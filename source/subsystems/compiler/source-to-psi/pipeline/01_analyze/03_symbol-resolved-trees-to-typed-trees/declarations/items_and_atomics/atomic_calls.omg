@@ -309,15 +309,15 @@ public machine publish_atomic_call_selection(
         event_handle: u32,
         occurrences: @[u32],
         selections: @mutable [AtomicSelectionRow],
-        pos: u64,
+        position: u64,
         finalized: u32,
         attached: u32
     ) -> AtomicPublishOutcome
-        requires pos <= occurrences.length
-        terminates by occurrences.length - pos {
-        transition pos < occurrences.length {
+        requires position <= occurrences.length
+        terminates by occurrences.length - position {
+        transition position < occurrences.length {
             true -> {
-                let occ: u64 = occurrences[pos] as u64;
+                let occ: u64 = occurrences[position] as u64;
                 match occ < selections.length {
                     false -> AtomicPublishOutcome {
                             status: 1u8,
@@ -327,7 +327,7 @@ public machine publish_atomic_call_selection(
                     true -> {
                         let row: AtomicSelectionRow = selections[occ];
                         match row.kind == 1u8 && row.span == call_span {
-                            false -> walk(operation, call_span, event_handle, occurrences, selections, pos + 1u64, finalized, attached),
+                            false -> walk(operation, call_span, event_handle, occurrences, selections, position + 1u64, finalized, attached),
                             true ->
                                 match row.target_kind {
                                     2u8 ->
@@ -344,7 +344,7 @@ public machine publish_atomic_call_selection(
                                                     true -> attached + 1u32,
                                                     false -> attached
                                                 };
-                                                walk(operation, call_span, event_handle, occurrences, selections, pos + 1u64, finalized, next_att)
+                                                walk(operation, call_span, event_handle, occurrences, selections, position + 1u64, finalized, next_att)
                                             },
                                             false -> AtomicPublishOutcome {
                                                     status: 2u8,
@@ -368,7 +368,7 @@ public machine publish_atomic_call_selection(
                                             true -> attached + 1u32,
                                             false -> attached
                                         };
-                                        walk(operation, call_span, event_handle, occurrences, selections, pos + 1u64, next_fin, next_att)
+                                        walk(operation, call_span, event_handle, occurrences, selections, position + 1u64, next_fin, next_att)
                                     },
                                     _ -> AtomicPublishOutcome {
                                             status: 2u8,

@@ -53,23 +53,23 @@ data UniqueRow [copy] {
 
 machine find_unique_carrier_step(
     types: @[InlineCarrierTypeRow],
-    idx: u64,
-    len: u64,
+    entry_index: u64,
+    byte_length: u64,
     target: u32,
     found_count: u64,
     first_idx: u64
 ) -> UniqueRow
-    requires idx <= len
-    requires len <= types.length
-    terminates by len - idx {
-    transition idx == len {
+    requires entry_index <= byte_length
+    requires byte_length <= types.length
+    terminates by byte_length - entry_index {
+    transition entry_index == byte_length {
         true -> UniqueRow { unique: found_count == 1u64, index: first_idx },
         false -> {
-            transition types[idx].type_id != target {
-                true -> find_unique_carrier_step(types, idx + 1u64, len, target, found_count, first_idx),
+            transition types[entry_index].type_id != target {
+                true -> find_unique_carrier_step(types, entry_index + 1u64, byte_length, target, found_count, first_idx),
                 false -> {
                     transition found_count == 0u64 {
-                        true -> find_unique_carrier_step(types, idx + 1u64, len, target, 1u64, idx),
+                        true -> find_unique_carrier_step(types, entry_index + 1u64, byte_length, target, 1u64, entry_index),
                         false -> UniqueRow { unique: false, index: 0u64 }
                     }
                 }
@@ -138,12 +138,12 @@ public machine inline_carrier_declaration(
     transition field.is_erased || !field.has_inline_carrier {
         true -> InlineCarrierLookup { found: false, carrier_index: 0u64 },
         false -> {
-            let u: UniqueRow = find_unique_carrier_step(types, 0u64, types_len, field.carrier_type_id, 0u64, 0u64);
-            transition u.unique && u.index < types_len {
+            let unit_value: UniqueRow = find_unique_carrier_step(types, 0u64, types_len, field.carrier_type_id, 0u64, 0u64);
+            transition unit_value.unique && unit_value.index < types_len {
                 false -> InlineCarrierLookup { found: false, carrier_index: 0u64 },
                 true -> {
-                    transition carrier_compatible(field, types[u.index], false) {
-                        true -> InlineCarrierLookup { found: true, carrier_index: u.index },
+                    transition carrier_compatible(field, types[unit_value.index], false) {
+                        true -> InlineCarrierLookup { found: true, carrier_index: unit_value.index },
                         false -> InlineCarrierLookup { found: false, carrier_index: 0u64 }
                     }
                 }
@@ -156,39 +156,39 @@ machine validate_fields_step(
     types: @[InlineCarrierTypeRow],
     types_len: u64,
     fields: @[InlineCarrierFieldRow],
-    idx: u64,
+    entry_index: u64,
     fields_len: u64
 ) -> InlineCarrierValidation
     requires types_len <= types.length
-    requires idx <= fields_len
+    requires entry_index <= fields_len
     requires fields_len <= fields.length
-    terminates by fields_len - idx {
-    transition idx == fields_len {
+    terminates by fields_len - entry_index {
+    transition entry_index == fields_len {
         true -> InlineCarrierValidation { status: IC_OK, failing_field_id: 0u32 },
         false -> {
-            let f: InlineCarrierFieldRow = fields[idx];
-            transition !f.has_inline_carrier {
-                true -> validate_fields_step(types, types_len, fields, idx + 1u64, fields_len),
+            let field: InlineCarrierFieldRow = fields[entry_index];
+            transition !field.has_inline_carrier {
+                true -> validate_fields_step(types, types_len, fields, entry_index + 1u64, fields_len),
                 false -> {
-                    let u: UniqueRow = find_unique_carrier_step(types, 0u64, types_len, f.carrier_type_id, 0u64, 0u64);
-                    transition u.unique && u.index < types_len {
+                    let unit_value: UniqueRow = find_unique_carrier_step(types, 0u64, types_len, field.carrier_type_id, 0u64, 0u64);
+                    transition unit_value.unique && unit_value.index < types_len {
                         false -> InlineCarrierValidation {
                                 status: IC_ERR_NO_EXACT_CARRIER,
-                                failing_field_id: f.field_id
+                                failing_field_id: field.field_id
                             },
                         true -> {
-                            transition f.is_erased || f.kind == IC_FIELD_STRUCTURAL {
+                            transition field.is_erased || field.kind == IC_FIELD_STRUCTURAL {
                                 true -> InlineCarrierValidation {
                                         status: IC_ERR_ERASED_OR_STRUCTURAL,
-                                        failing_field_id: f.field_id
+                                        failing_field_id: field.field_id
                                     },
                                 false -> {
-                                    transition carrier_compatible(f, types[u.index], true) {
+                                    transition carrier_compatible(field, types[unit_value.index], true) {
                                         false -> InlineCarrierValidation {
                                                 status: IC_ERR_CONTRACT_MISMATCH,
-                                                failing_field_id: f.field_id
+                                                failing_field_id: field.field_id
                                             },
-                                        true -> validate_fields_step(types, types_len, fields, idx + 1u64, fields_len)
+                                        true -> validate_fields_step(types, types_len, fields, entry_index + 1u64, fields_len)
                                     }
                                 }
                             }

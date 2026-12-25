@@ -58,19 +58,19 @@ public data StepRow [copy] {
 machine count_incoming_loop(
     edges: @[u64],
     edge_len: u64,
-    idx: u64,
+    index: u64,
     target_block: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires edge_len <= edges.length
-    requires idx <= edge_len
-    terminates by edge_len - idx {
-    transition (idx >= edge_len) {
-        true -> acc,
+    requires index <= edge_len
+    terminates by edge_len - index {
+    transition (index >= edge_len) {
+        true -> accumulator,
         false -> {
-            transition (edges[idx] == target_block && acc < 18446744073709551615u64) {
-                true -> count_incoming_loop(edges, edge_len, idx + 1u64, target_block, acc + 1u64),
-                false -> count_incoming_loop(edges, edge_len, idx + 1u64, target_block, acc)
+            transition (edges[index] == target_block && accumulator < 18446744073709551615u64) {
+                true -> count_incoming_loop(edges, edge_len, index + 1u64, target_block, accumulator + 1u64),
+                false -> count_incoming_loop(edges, edge_len, index + 1u64, target_block, accumulator)
             }
         }
     }
@@ -117,22 +117,32 @@ machine extract_branches_loop(
     all_targets: @[u64],
     target_len: u64,
     entry_block: u64,
-    idx: u64,
+    index: u64,
     out: @mutable [BranchRow],
     out_len: u64
 ) -> u64
     requires block_len <=
     blocks.length && target_len <= all_targets.length && out_len <= out.length
     ensures result <= out.length
-    requires idx <= block_len
-    terminates by block_len - idx {
-    transition (idx >= block_len) {
+    requires index <= block_len
+    terminates by block_len - index {
+    transition (index >= block_len) {
         true -> out_len,
         false -> {
-            let b: ConditionalBlockRow = blocks[idx];
-            let l1: u64 = maybe_push_branch(all_targets, target_len, entry_block, b.block_id, b.condition_id, b.when_true_target, true, out, out_len);
-            let l2: u64 = maybe_push_branch(all_targets, target_len, entry_block, b.block_id, b.condition_id, b.when_false_target, false, out, l1);
-            extract_branches_loop(blocks, block_len, all_targets, target_len, entry_block, idx + 1u64, out, l2)
+            let block: ConditionalBlockRow = blocks[index];
+            let l1: u64 = maybe_push_branch(
+                all_targets,
+                target_len,
+                entry_block,
+                block.block_id,
+                block.condition_id,
+                block.when_true_target,
+                true,
+                out,
+                out_len
+            );
+            let l2: u64 = maybe_push_branch(all_targets, target_len, entry_block, block.block_id, block.condition_id, block.when_false_target, false, out, l1);
+            extract_branches_loop(blocks, block_len, all_targets, target_len, entry_block, index + 1u64, out, l2)
         }
     }
 }
@@ -267,21 +277,21 @@ machine push_step(
 }
 
 machine append_steps_loop(
-    src: @[StepRow],
+    source: @[StepRow],
     src_len: u64,
-    idx: u64,
+    index: u64,
     out: @mutable [StepRow],
     out_len: u64
 ) -> u64
-    requires src_len <= src.length && out_len <= out.length
+    requires src_len <= source.length && out_len <= out.length
     ensures result <= out.length
-    requires idx <= src_len
-    terminates by src_len - idx {
-    transition (idx >= src_len || out_len >= out.length) {
+    requires index <= src_len
+    terminates by src_len - index {
+    transition (index >= src_len || out_len >= out.length) {
         true -> out_len,
         false -> {
-            out[out_len] = src[idx];
-            append_steps_loop(src, src_len, idx + 1u64, out, out_len + 1u64)
+            out[out_len] = source[index];
+            append_steps_loop(source, src_len, index + 1u64, out, out_len + 1u64)
         }
     }
 }

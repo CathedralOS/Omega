@@ -18,56 +18,56 @@ public data FoldResult [copy] {
 }
 
 machine clear_u8_val(
-    buf: @mutable [u8],
-    val: u8,
+    buffer: @mutable [u8],
+    value: u8,
     elem_index: u64
 ) -> u64
-    requires elem_index <= buf.length
-    terminates by buf.length - elem_index {
-    transition elem_index >= buf.length {
+    requires elem_index <= buffer.length
+    terminates by buffer.length - elem_index {
+    transition elem_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[elem_index] = val;
-            clear_u8_val(buf, val, elem_index + 1u64)
+            buffer[elem_index] = value;
+            clear_u8_val(buffer, value, elem_index + 1u64)
         }
     }
 }
 
 machine clear_bool_limit(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     elem_index: u64,
     limit: u64
 ) -> u64
-    requires elem_index <= buf.length
-    terminates by buf.length - elem_index {
-    transition elem_index >= limit || elem_index >= buf.length {
+    requires elem_index <= buffer.length
+    terminates by buffer.length - elem_index {
+    transition elem_index >= limit || elem_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[elem_index] = false;
-            clear_bool_limit(buf, elem_index + 1u64, limit)
+            buffer[elem_index] = false;
+            clear_bool_limit(buffer, elem_index + 1u64, limit)
         }
     }
 }
 
 machine get_u8_at(
-    buf: @[u8],
-    idx: u64,
+    buffer: @[u8],
+    index: u64,
     fallback: u8
 ) -> u8 {
-    transition idx < buf.length {
-        true -> buf[idx],
+    transition index < buffer.length {
+        true -> buffer[index],
         false -> fallback
     }
 }
 
 machine set_u8_if(
-    buf: @mutable [u8],
-    idx: u64,
-    val: u8
+    buffer: @mutable [u8],
+    index: u64,
+    value: u8
 ) -> u64 {
-    transition idx < buf.length {
+    transition index < buffer.length {
         true -> {
-            buf[idx] = val;
+            buffer[index] = value;
             1u64
         },
         false -> 0u64
@@ -76,11 +76,11 @@ machine set_u8_if(
 
 machine dec_use_count(
     use_counts: @mutable [u64],
-    v: u64
+    value: u64
 ) -> u64 {
-    transition v < use_counts.length && use_counts[v] > 0u64 {
+    transition value < use_counts.length && use_counts[value] > 0u64 {
         true -> {
-            use_counts[v] = use_counts[v] - 1u64;
+            use_counts[value] = use_counts[value] - 1u64;
             1u64
         },
         false -> 0u64
@@ -89,11 +89,11 @@ machine dec_use_count(
 
 machine dec_use_if_read(
     use_counts: @mutable [u64],
-    v: u64,
+    value: u64,
     access: u8
 ) -> u64 {
     transition access == |fs|::ACCESS_USE {
-        true -> dec_use_count(use_counts, v),
+        true -> dec_use_count(use_counts, value),
         false -> 0u64
     }
 }
@@ -248,8 +248,8 @@ machine apply_select_targets_loop(
     transition target_index >= t_len || target_index >= targets.length {
         true -> 0u64,
         false -> {
-            let t: SelectTarget = targets[target_index];
-            _ = rewrite_select_cond_if(insts, t.inst_idx, t.new_cond);
+            let target: SelectTarget = targets[target_index];
+            _ = rewrite_select_cond_if(insts, target.inst_idx, target.new_cond);
             apply_select_targets_loop(insts, targets, t_len, target_index + 1u64)
         }
     }
@@ -257,13 +257,13 @@ machine apply_select_targets_loop(
 
 machine rewrite_select_cond_if(
     insts: @mutable [|fs|::InstRec],
-    idx: u64,
+    index: u64,
     new_cond: u8
 ) -> u64 {
-    transition idx < insts.length {
+    transition index < insts.length {
         true -> {
-            let old: |fs|::InstRec = insts[idx];
-            insts[idx] = |fs|::InstRec {
+            let old: |fs|::InstRec = insts[index];
+            insts[index] = |fs|::InstRec {
                 kind: |fs|::INST_SELECT_I64,
                 cond: new_cond,
                 imm_val: old.imm_val,
@@ -312,12 +312,12 @@ machine rewrite_term_with_cond(
 }
 
 machine term_kind_for_cond(
-    c: u8
+    byte: u8
 ) -> u8 {
-    transition c == |conditions|::NE {
+    transition byte == |conditions|::NE {
         true -> |fs|::TERM_CBR_NONZERO,
         false -> {
-            transition c == |conditions|::EQ {
+            transition byte == |conditions|::EQ {
                 true -> |fs|::TERM_CBR_ZERO,
                 false -> |fs|::TERM_CBR_COND
             }
@@ -328,7 +328,7 @@ machine term_kind_for_cond(
 // ---------- State Advancement Across One Surviving Instruction ----------
 
 machine invalidate_vreg_on_write(
-    v: u64,
+    value: u64,
     access: u8,
     const_01: @mutable [u8],
     bool_producers: @mutable [u8],
@@ -337,9 +337,9 @@ machine invalidate_vreg_on_write(
     transition access == |fs|::ACCESS_DEF || access == |fs|::ACCESS_USE_DEF {
         false -> live_cmp,
         true -> {
-            _ = set_u8_if(const_01, v, |fs|::CONST_NONE);
-            _ = set_u8_if(bool_producers, v, |conditions|::NONE);
-            transition |fs|::live_cmp_uses_vreg(live_cmp, v) {
+            _ = set_u8_if(const_01, value, |fs|::CONST_NONE);
+            _ = set_u8_if(bool_producers, value, |conditions|::NONE);
+            transition |fs|::live_cmp_uses_vreg(live_cmp, value) {
                 true -> |fs|::live_cmp_none(),
                 false -> live_cmp
             }
@@ -375,12 +375,12 @@ machine record_producer_state(
                             transition ins.kind == |fs|::INST_SELECT_I64 && ins.op_count == 3u8 && ins.op0_access == |fs|::ACCESS_USE && ins.op1_access == |fs|::ACCESS_USE
                                     && ins.op2_access == |fs|::ACCESS_DEF && ins.reads_nzcv && ins.cond <= |conditions|::IGT {
                                 true -> {
-                                    let t: u8 = get_u8_at(const_01, ins.op0, |fs|::CONST_NONE);
-                                    let f: u8 = get_u8_at(const_01, ins.op1, |fs|::CONST_NONE);
-                                    transition t == 1u8 && f == 0u8 {
+                                    let target: u8 = get_u8_at(const_01, ins.op0, |fs|::CONST_NONE);
+                                    let field_value: u8 = get_u8_at(const_01, ins.op1, |fs|::CONST_NONE);
+                                    transition target == 1u8 && field_value == 0u8 {
                                         true -> set_u8_if(bool_producers, ins.op2, ins.cond),
                                         false -> {
-                                            transition t == 0u8 && f == 1u8 {
+                                            transition target == 0u8 && field_value == 1u8 {
                                                 true -> set_u8_if(bool_producers, ins.op2, |conditions|::encoding(ins.cond).inverse),
                                                 false -> 0u64
                                             }
@@ -409,13 +409,13 @@ machine record_producer_state(
 }
 
 machine set_u8_if_valid(
-    buf: @mutable [u8],
-    idx: u64,
-    val: u8,
+    buffer: @mutable [u8],
+    index: u64,
+    value: u8,
     sentinel: u8
 ) -> u64 {
-    transition val != sentinel {
-        true -> set_u8_if(buf, idx, val),
+    transition value != sentinel {
+        true -> set_u8_if(buffer, index, value),
         false -> 0u64
     }
 }
@@ -514,10 +514,10 @@ machine forward_scan_loop(
 machine get_orig_cond_if(
     enabled: bool8,
     bool_producers: @[u8],
-    v: u64
+    value: u64
 ) -> u8 {
     transition enabled {
-        true -> get_u8_at(bool_producers, v, |conditions|::NONE),
+        true -> get_u8_at(bool_producers, value, |conditions|::NONE),
         false -> |conditions|::NONE
     }
 }
@@ -644,26 +644,26 @@ machine has_later_kept(
 
 machine is_multi_def_at(
     is_multi_def: @[bool8],
-    v: u64
+    value: u64
 ) -> bool8 {
-    transition v < is_multi_def.length {
-        true -> is_multi_def[v],
+    transition value < is_multi_def.length {
+        true -> is_multi_def[value],
         false -> true
     }
 }
 
 machine use_count_at(
     use_counts: @[u64],
-    v: u64
+    value: u64
 ) -> u64 {
-    transition v < use_counts.length {
-        true -> use_counts[v],
+    transition value < use_counts.length {
+        true -> use_counts[value],
         false -> 1u64
     }
 }
 
 machine backward_dce_loop(
-    rem: u64,
+    remaining: u64,
     inst_count: u64,
     insts: @[|fs|::InstRec],
     term: |fs|::TermRec,
@@ -671,11 +671,11 @@ machine backward_dce_loop(
     use_counts: @mutable [u64],
     delete_flags: @mutable [bool8]
 ) -> u64
-    terminates by rem {
-    transition rem == 0u64 {
+    terminates by remaining {
+    transition remaining == 0u64 {
         true -> 0u64,
         false -> {
-            let inst_index: u64 = rem - 1u64;
+            let inst_index: u64 = remaining - 1u64;
             transition inst_index >= insts.length || inst_index >= delete_flags.length || delete_flags[inst_index] {
                 true -> backward_dce_loop(inst_index, inst_count, insts, term, is_multi_def, use_counts, delete_flags),
                 false -> {
@@ -695,17 +695,17 @@ machine backward_dce_loop(
 
 machine delete_dead_if(
     ok: bool8,
-    i: u64,
+    index: u64,
     ins: |fs|::InstRec,
     use_counts: @mutable [u64],
     delete_flags: @mutable [bool8]
 ) -> u64 {
-    transition ok && i < delete_flags.length {
+    transition ok && index < delete_flags.length {
         true -> {
             _ = dec_use_if_read(use_counts, ins.op0, ins.op0_access);
             _ = dec_use_if_read(use_counts, ins.op1, ins.op1_access);
             _ = dec_use_if_read(use_counts, ins.op2, ins.op2_access);
-            delete_flags[i] = true;
+            delete_flags[index] = true;
             1u64
         },
         false -> 0u64
@@ -727,8 +727,8 @@ machine compact_insts_loop(
             transition delete_flags[read_index] {
                 true -> compact_insts_loop(insts, delete_flags, inst_count, read_index + 1u64, write_index),
                 false -> {
-                    let cur: |fs|::InstRec = insts[read_index];
-                    let next_w: u64 = copy_inst_if(insts, write_index, cur);
+                    let current: |fs|::InstRec = insts[read_index];
+                    let next_w: u64 = copy_inst_if(insts, write_index, current);
                     compact_insts_loop(insts, delete_flags, inst_count, read_index + 1u64, next_w)
                 }
             }
@@ -738,20 +738,20 @@ machine compact_insts_loop(
 
 machine copy_inst_if(
     insts: @mutable [|fs|::InstRec],
-    w: u64,
-    v: |fs|::InstRec
+    width: u64,
+    value: |fs|::InstRec
 ) -> u64 {
-    transition w < insts.length {
+    transition width < insts.length {
         true -> {
-            insts[w] = v;
-            w + 1u64
+            insts[width] = value;
+            width + 1u64
         },
-        false -> w
+        false -> width
     }
 }
 
 machine backward_dead_compare_loop(
-    rem: u64,
+    remaining: u64,
     inst_count: u64,
     insts: @[|fs|::InstRec],
     term: |fs|::TermRec,
@@ -759,11 +759,11 @@ machine backward_dead_compare_loop(
     delete_flags: @mutable [bool8],
     flags_live: bool8
 ) -> u64
-    terminates by rem {
-    transition rem == 0u64 {
+    terminates by remaining {
+    transition remaining == 0u64 {
         true -> 0u64,
         false -> {
-            let inst_index: u64 = rem - 1u64;
+            let inst_index: u64 = remaining - 1u64;
             transition inst_index >= insts.length || inst_index >= delete_flags.length || delete_flags[inst_index] {
                 true -> backward_dead_compare_loop(inst_index, inst_count, insts, term, use_counts, delete_flags, flags_live),
                 false -> {
@@ -804,27 +804,27 @@ machine backward_dead_compare_loop(
 // Fails closed (returns false) if any referenced virtual register is out of bounds.
 machine account_spill_vreg_uses_loop(
     spill_vregs: @[u64],
-    idx: u64,
+    index: u64,
     use_counts: @mutable [u64],
     all_ok: bool8
 ) -> bool8
-    requires idx <= spill_vregs.length
-    terminates by spill_vregs.length - idx {
-    transition idx >= spill_vregs.length {
+    requires index <= spill_vregs.length
+    terminates by spill_vregs.length - index {
+    transition index >= spill_vregs.length {
         true -> all_ok,
         false -> {
-            let v: u64 = spill_vregs[idx];
-            transition v < use_counts.length {
+            let value: u64 = spill_vregs[index];
+            transition value < use_counts.length {
                 true -> {
-                    match use_counts[v] < 18446744073709551615u64 {
+                    match use_counts[value] < 18446744073709551615u64 {
                         true -> {
-                            use_counts[v] = use_counts[v] + 1u64;
+                            use_counts[value] = use_counts[value] + 1u64;
                         },
                         false -> {}
                     };
-                    account_spill_vreg_uses_loop(spill_vregs, idx + 1u64, use_counts, all_ok)
+                    account_spill_vreg_uses_loop(spill_vregs, index + 1u64, use_counts, all_ok)
                 },
-                false -> account_spill_vreg_uses_loop(spill_vregs, idx + 1u64, use_counts, false)
+                false -> account_spill_vreg_uses_loop(spill_vregs, index + 1u64, use_counts, false)
             }
         }
     }

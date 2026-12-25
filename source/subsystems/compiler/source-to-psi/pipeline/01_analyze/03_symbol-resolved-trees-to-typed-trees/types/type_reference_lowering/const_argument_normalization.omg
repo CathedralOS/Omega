@@ -39,17 +39,17 @@ public data HolderDedupSummary [copy] {
 machine count_needing_admission(
     indices: @[IndexSlot],
     cursor: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires cursor <= indices.length
-    requires acc <= cursor
+    requires accumulator <= cursor
     terminates by indices.length - cursor {
     transition cursor < indices.length {
-        false -> acc,
+        false -> accumulator,
         true -> {
             let next_acc: u64 = match indices[cursor].needs_admission {
-                true -> acc + 1u64,
-                false -> acc
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
             count_needing_admission(indices, cursor + 1u64, next_acc)
         }
@@ -110,19 +110,19 @@ machine count_frontier_demanded(
     arguments: @[IndexSlot],
     frontier: u32,
     cursor: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires cursor <= arguments.length
-    requires acc <= cursor
+    requires accumulator <= cursor
     terminates by arguments.length - cursor {
     transition cursor < arguments.length {
-        false -> acc,
+        false -> accumulator,
         true -> {
             let slot: IndexSlot = arguments[cursor];
             let demanded: bool8 = slot.arena_index > frontier && slot.needs_admission;
             let next_acc: u64 = match demanded {
-                true -> acc + 1u64,
-                false -> acc
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
             count_frontier_demanded(arguments, frontier, cursor + 1u64, next_acc)
         }
@@ -156,13 +156,13 @@ machine check_sorted_valid_loop(
     transition cursor == raw_holders.length {
         true -> true,
         false -> {
-            let h: u32 = raw_holders[cursor];
-            transition h == 0u32 {
+            let handle: u32 = raw_holders[cursor];
+            transition handle == 0u32 {
                 true -> check_sorted_valid_loop(raw_holders, cursor + 1u64, has_prev, prev),
                 false -> {
-                    transition has_prev && h < prev {
+                    transition has_prev && handle < prev {
                         true -> false,
-                        false -> check_sorted_valid_loop(raw_holders, cursor + 1u64, true, h)
+                        false -> check_sorted_valid_loop(raw_holders, cursor + 1u64, true, handle)
                     }
                 }
             }
@@ -370,16 +370,16 @@ public machine classify_application_arg_storage(
 
 machine any_const_or_value_param_step(
     param_is_const_or_value: @[bool8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= param_is_const_or_value.length
-    terminates by param_is_const_or_value.length - idx {
-    match idx >= param_is_const_or_value.length {
+    requires index <= param_is_const_or_value.length
+    terminates by param_is_const_or_value.length - index {
+    match index >= param_is_const_or_value.length {
         true -> false,
         false ->
-            match param_is_const_or_value[idx] {
+            match param_is_const_or_value[index] {
                 true -> true,
-                false -> any_const_or_value_param_step(param_is_const_or_value, idx + 1u64)
+                false -> any_const_or_value_param_step(param_is_const_or_value, index + 1u64)
             }
     }
 }

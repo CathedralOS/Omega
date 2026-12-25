@@ -489,16 +489,16 @@ machine compile_loaded(
     count: u64,
     blocks: u64,
     imports: u64,
-    w: @mutable MultiFileCompileWorkspace,
+    width: @mutable MultiFileCompileWorkspace,
     scratch: @mutable |syntax|::ParsedText,
     output: @mutable [u8]
 ) -> MultiFileCompileResult
-    requires count <= w.bindings.length &&
-    blocks <= w.additional.length && imports <= w.queue.bindings.length {
+    requires count <= width.bindings.length &&
+    blocks <= width.additional.length && imports <= width.queue.bindings.length {
     // Keep each large stage table in its own invocation frame so no single
     // frame holds both front-end typing tables and checking/publication state.
     mutable lowered: |ir|::LoweredProgram;
-    transition lower_loaded(bytes, source, entry, count, blocks, imports, w, scratch, @mutable lowered) {
+    transition lower_loaded(bytes, source, entry, count, blocks, imports, width, scratch, @mutable lowered) {
         false -> failed_result(MULTI_FILE_ERR_CHECK),
         true -> check_and_publish_loaded(@lowered, count, imports, output)
     }
@@ -511,30 +511,30 @@ machine lower_loaded(
     count: u64,
     blocks: u64,
     imports: u64,
-    w: @mutable MultiFileCompileWorkspace,
+    width: @mutable MultiFileCompileWorkspace,
     scratch: @mutable |syntax|::ParsedText,
     lowered: @mutable |ir|::LoweredProgram
 ) -> bool8
-    requires count <= w.bindings.length &&
-    blocks <= w.additional.length && imports <= w.queue.bindings.length {
+    requires count <= width.bindings.length &&
+    blocks <= width.additional.length && imports <= width.queue.bindings.length {
     mutable typed: |tside|::TypedSyntaxSideTable;
     let empty_adapters: [|adapter_requests|::Request; 0] = [];
     mutable prior: |type_batch|::TypedPage;
     mutable prior_facts: |prepare|::PreparedPage;
     mutable scratch_types: |type_batch|::TypedPage;
     mutable scratch_facts: |prepare|::PreparedPage;
-    let additional: @[|batch|::ParsedSource] = @w.additional[..blocks];
+    let additional: @[|batch|::ParsedSource] = @width.additional[..blocks];
     let resolved: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imports(
         source,
         entry,
-        @w.entry_parsed.roots,
+        @width.entry_parsed.roots,
         bytes,
         additional,
         |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
-        @w.queue.bindings[..imports],
-        @mutable w.entry_binding,
-        @mutable w.bindings[..count],
-        @mutable w.resolved,
+        @width.queue.bindings[..imports],
+        @mutable width.entry_binding,
+        @mutable width.bindings[..count],
+        @mutable width.resolved,
         false,
         "",
         scratch
@@ -545,14 +545,14 @@ machine lower_loaded(
         true -> {
             let typed_ok: bool8 = |type_batch|::type_imports(
                 source,
-                @w.entry_parsed.roots,
-                @w.entry_binding,
+                @width.entry_parsed.roots,
+                @width.entry_binding,
                 bytes,
                 additional,
-                @w.bindings[..count],
-                @mutable w.resolved,
+                @width.bindings[..count],
+                @mutable width.resolved,
                 @mutable typed,
-                @mutable w.typed_pages[..],
+                @mutable width.typed_pages[..],
                 false,
                 scratch,
                 @mutable scratch_types
@@ -561,15 +561,15 @@ machine lower_loaded(
                 false -> false,
                 true -> {
                     let prepared_ok: bool8 = |prepare|::prepare_with_scratch(
-                        @w.entry_parsed.roots,
-                        @w.entry_binding,
+                        @width.entry_parsed.roots,
+                        @width.entry_binding,
                         additional,
-                        @w.bindings[..count],
-                        @w.typed_pages[..],
-                        @mutable w.resolved,
+                        @width.bindings[..count],
+                        @width.typed_pages[..],
+                        @mutable width.resolved,
                         @mutable typed,
-                        @mutable w.prepared,
-                        @mutable w.prepared_pages[..],
+                        @mutable width.prepared,
+                        @mutable width.prepared_pages[..],
                         @empty_adapters[..],
                         @mutable prior,
                         scratch,
@@ -581,16 +581,16 @@ machine lower_loaded(
                         true ->
                             |lower|::lower_with_scratch(
                                 source,
-                                @w.entry_parsed,
-                                @w.entry_binding,
+                                @width.entry_parsed,
+                                @width.entry_binding,
                                 bytes,
                                 additional,
-                                @w.bindings[..count],
-                                @w.typed_pages[..],
-                                @w.prepared_pages[..],
-                                @mutable w.resolved,
+                                @width.bindings[..count],
+                                @width.typed_pages[..],
+                                @width.prepared_pages[..],
+                                @mutable width.resolved,
                                 @mutable typed,
-                                @mutable w.prepared,
+                                @mutable width.prepared,
                                 lowered,
                                 @mutable prior,
                                 @mutable prior_facts,

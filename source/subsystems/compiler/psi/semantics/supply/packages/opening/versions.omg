@@ -39,19 +39,19 @@ public data WitnessPreserveOp [copy] {
 
 machine between_ops_safe_loop(
     ops: @[BetweenOpRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    transition idx < ops.length {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    transition index < ops.length {
         true -> {
-            let op: BetweenOpRow = ops[idx];
-            transition op.kind == BETWEEN_TRIVIAL_READ_OR_CONST {
-                true -> between_ops_safe_loop(ops, idx + 1u64),
+            let operation: BetweenOpRow = ops[index];
+            transition operation.kind == BETWEEN_TRIVIAL_READ_OR_CONST {
+                true -> between_ops_safe_loop(ops, index + 1u64),
                 false -> {
-                    transition op.kind == BETWEEN_CALL_MACHINE && op.envelope_pure_sync && op.arity_matches && op.same_opening && op.has_witness_formal
-                            && op.all_args_safe {
-                        true -> between_ops_safe_loop(ops, idx + 1u64),
+                    transition operation.kind == BETWEEN_CALL_MACHINE && operation.envelope_pure_sync && operation.arity_matches && operation.same_opening
+                            && operation.has_witness_formal && operation.all_args_safe {
+                        true -> between_ops_safe_loop(ops, index + 1u64),
                         false -> false
                     }
                 }
@@ -73,15 +73,15 @@ public machine same_block_between_preserves_version(
 
 // 1:1 with `versions::preserves_package_witness`.
 public machine preserves_package_witness_op(
-    op: WitnessPreserveOp
+    operation: WitnessPreserveOp
 ) -> bool8 {
-    transition op.is_field_store_op && op.subject_path_static {
+    transition operation.is_field_store_op && operation.subject_path_static {
         false -> false,
         true -> {
-            transition op.in_package_sites {
-                true -> op.site_is_matching_store,
+            transition operation.in_package_sites {
+                true -> operation.site_is_matching_store,
                 false -> {
-                    op.is_scalar_field_store && op.dest_matches_subject && op.field_is_ordinary_scalar && !op.field_needs_opening
+                    operation.is_scalar_field_store && operation.dest_matches_subject && operation.field_is_ordinary_scalar && !operation.field_needs_opening
                 }
             }
         }

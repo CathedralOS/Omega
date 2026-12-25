@@ -1682,12 +1682,15 @@ machine check_reached_helpers(
     transition item_index < operations.length {
         false -> SI_OK,
         true -> {
-            let op: ModuleOperation = operations[item_index];
-            let site: OperationSite = OperationSite { machine_id: op.machine_id, operation_id: op.operation_id };
-            let required: bool8 = match op.kind == OP_KIND_BOUNDARY_CALL && site_is_reached(reached, site) {
+            let operation: ModuleOperation = operations[item_index];
+            let site: OperationSite = OperationSite {
+                machine_id: operation.machine_id,
+                operation_id: operation.operation_id
+            };
+            let required: bool8 = match operation.kind == OP_KIND_BOUNDARY_CALL && site_is_reached(reached, site) {
                 false -> false,
                 true -> {
-                    let index: u64 = lookup_boundary_row(boundaries, bounds_direct, boundary_indices, op.boundary_id);
+                    let index: u64 = lookup_boundary_row(boundaries, bounds_direct, boundary_indices, operation.boundary_id);
                     index < boundaries.length && is_helper(boundaries[index])
                 }
             };
@@ -1697,7 +1700,7 @@ machine check_reached_helpers(
                 _ -> binary_search_operation_site(covered_sorted, 0, covered_count, site)
             };
             transition {
-                op.kind > OP_KIND_BOUNDARY_CALL -> SI_ERR_INVALID_KIND,
+                operation.kind > OP_KIND_BOUNDARY_CALL -> SI_ERR_INVALID_KIND,
                 !covered -> SI_ERR_HELPER_UNCOVERED,
                 _ ->
                     check_reached_helpers(
@@ -1816,11 +1819,11 @@ machine collect_settle_executions(
     transition item_index < plan_ops.length {
         false -> SI_OK,
         true -> {
-            let op: PlanOperation = plan_ops[item_index];
-            let operation: |bm|::InterruptOperation = match op.kind == OP_KIND_BOUNDARY_CALL {
+            let op_entry: PlanOperation = plan_ops[item_index];
+            let operation: |bm|::InterruptOperation = match op_entry.kind == OP_KIND_BOUNDARY_CALL {
                 false -> |bm|::InterruptOperation::Absent,
                 true -> {
-                    let index: u64 = lookup_boundary_row(boundaries, bounds_direct, boundary_indices, op.boundary_id);
+                    let index: u64 = lookup_boundary_row(boundaries, bounds_direct, boundary_indices, op_entry.boundary_id);
                     match index < boundaries.length {
                         false -> |bm|::InterruptOperation::Absent,
                         true -> |bm|::static_interrupt_operation(boundaries[index].execution)
@@ -1830,9 +1833,12 @@ machine collect_settle_executions(
             let status: u32 = match operation {
                 |bm|::InterruptOperation::Absent -> SI_OK,
                 |bm|::InterruptOperation::Present { code } -> {
-                    let site: OperationSite = OperationSite { machine_id: op.machine_id, operation_id: op.psi_operation };
+                    let site: OperationSite = OperationSite {
+                        machine_id: op_entry.machine_id,
+                        operation_id: op_entry.psi_operation
+                    };
                     let check: u32 = match {
-                        code == |arch|::STATIC_INT_INSTALL -> check_scope(site, op.boundary_id, scopes, scopes_direct, scope_indices),
+                        code == |arch|::STATIC_INT_INSTALL -> check_scope(site, op_entry.boundary_id, scopes, scopes_direct, scope_indices),
                         helpers_direct -> check_helper(site, code, helpers),
                         _ -> check_helper(site, code, @helpers_sorted[..sorted_helper_count])
                     };
@@ -1841,7 +1847,7 @@ machine collect_settle_executions(
                         $execution_count >= executions_out.length -> SI_ERR_CAPACITY,
                         _ -> {
                             let index: u64 = $execution_count;
-                            executions_out[index] = ExecutionPair { boundary_id: op.boundary_id, operation_kind: code };
+                            executions_out[index] = ExecutionPair { boundary_id: op_entry.boundary_id, operation_kind: code };
                             $execution_count = index + 1;
                             SI_OK
                         }
@@ -1849,7 +1855,7 @@ machine collect_settle_executions(
                 }
             };
             transition {
-                op.kind > OP_KIND_BOUNDARY_CALL -> SI_ERR_INVALID_KIND,
+                op_entry.kind > OP_KIND_BOUNDARY_CALL -> SI_ERR_INVALID_KIND,
                 status != SI_OK -> status,
                 _ ->
                     collect_settle_executions(
@@ -1884,9 +1890,9 @@ machine check_scope(
     let row: u64 = match direct {
         true -> binary_search_scope(scopes, 0, scopes.length, site),
         false -> {
-            let pos: u64 = binary_search_site_index(indices, 0, scopes.length, site);
-            match pos < scopes.length {
-                true -> indices[pos].row_index,
+            let position: u64 = binary_search_site_index(indices, 0, scopes.length, site);
+            match position < scopes.length {
+                true -> indices[position].row_index,
                 false -> scopes.length
             }
         }
@@ -2528,17 +2534,17 @@ machine same_parameters(
     parameters: @[|ce|::EntryParameterSpec],
     first: u64,
     second: u64,
-    n: u64,
-    i: u64
+    count: u64,
+    index: u64
 ) -> bool8
-    requires i <= n
-    terminates by n - i {
+    requires index <= count
+    terminates by count - index {
     transition {
-        first > parameters.length || n > parameters.length - first -> false,
-        second > parameters.length || n > parameters.length - second -> false,
-        i >= n -> true,
-        !|ce|::same_parameter(parameters[first + i], parameters[second + i]) -> false,
-        _ -> same_parameters(parameters, first, second, n, i + 1)
+        first > parameters.length || count > parameters.length - first -> false,
+        second > parameters.length || count > parameters.length - second -> false,
+        index >= count -> true,
+        !|ce|::same_parameter(parameters[first + index], parameters[second + index]) -> false,
+        _ -> same_parameters(parameters, first, second, count, index + 1)
     }
 }
 
@@ -2571,14 +2577,15 @@ machine check_single_proposal(
         machine_id: proposal.machine_id,
         operation_id: proposal.operation_id
     };
-    let r: u64 = lookup_registration_row(registrations, registrations_direct, reg_indices, site);
-    let o: u64 = lookup_operation_row(operations, operations_direct, op_indices, site);
-    let c: u64 = lookup_callback_row(callbacks, callbacks_direct, cb_indices, proposal.machine_id, proposal.operation_id, proposal.application_index);
+    let range_value: u64 = lookup_registration_row(registrations, registrations_direct, reg_indices, site);
+    let offset: u64 = lookup_operation_row(operations, operations_direct, op_indices, site);
+    let count: u64 = lookup_callback_row(callbacks, callbacks_direct, cb_indices, proposal.machine_id, proposal.operation_id, proposal.application_index);
     transition {
-        r >= registrations.length -> SI_ERR_NO_REGISTRATION,
-        o >= operations.length -> SI_ERR_NO_OPERATION,
-        operations[o].kind != OP_KIND_BOUNDARY_CALL || operations[o].boundary_id != registrations[r].installer_boundary -> SI_ERR_INSTALLER_CHANGED,
-        c >= callbacks.length -> SI_ERR_CALLBACK_ABSENT,
+        range_value >= registrations.length -> SI_ERR_NO_REGISTRATION,
+        offset >= operations.length -> SI_ERR_NO_OPERATION,
+        operations[offset].kind != OP_KIND_BOUNDARY_CALL || operations[offset].boundary_id != registrations[range_value].installer_boundary ->
+            SI_ERR_INSTALLER_CHANGED,
+        count >= callbacks.length -> SI_ERR_CALLBACK_ABSENT,
         proposal.callback_caller_psi != plan_psi || proposal.callback_thunk_placement != proposal.placement_index -> SI_ERR_PLACEMENT_IDENTITY_CHANGED,
         entry_index >= entries.length -> SI_ERR_OCCURRENCE_MISSING,
         _ -> {
@@ -2594,7 +2601,7 @@ machine check_single_proposal(
                 occurrence.entry_param_count != proposal.entry_param_count || !same_parameters(parameters, occurrence.entry_param_start, proposal.entry_param_start, proposal.entry_param_count, 0) ->
                     SI_ERR_OCCURRENCE_CHANGED,
                 !site_is_reached(reached, site) && occurrence.thunk_entry_machine != plan_entry -> SI_ERR_UNREACHED_NON_ENTRY,
-                _ -> check_materialization(registrations[r], callback, proposal.materialization, registrars, binders)
+                _ -> check_materialization(registrations[range_value], callback, proposal.materialization, registrars, binders)
             }
         }
     }
@@ -2609,13 +2616,13 @@ machine check_materialization(
 ) -> u32 {
     let boundary: u64 = registration.registrar_boundary;
     let application: u64 = registration.registrar_app_id;
-    let i: u64 = find_selected_registrar(registrars, 0, registrars.length, boundary, application);
+    let index: u64 = find_selected_registrar(registrars, 0, registrars.length, boundary, application);
     transition {
-        i >= registrars.length -> SI_ERR_REGISTRAR_MISSING,
-        find_selected_registrar(registrars, i + 1, registrars.length, boundary, application) < registrars.length -> SI_ERR_REGISTRAR_AMBIGUOUS,
+        index >= registrars.length -> SI_ERR_REGISTRAR_MISSING,
+        find_selected_registrar(registrars, index + 1, registrars.length, boundary, application) < registrars.length -> SI_ERR_REGISTRAR_AMBIGUOUS,
         !materialization.present -> SI_ERR_MATERIALIZATION_MISSING,
         _ -> {
-            let registrar: SelectedRegistrar = registrars[i];
+            let registrar: SelectedRegistrar = registrars[index];
             let matches: BinderSearch = find_matching_binders(
                 binders,
                 0,
@@ -2738,12 +2745,12 @@ machine covers_callback(
     proposals: @[InstalledInterruptProposal],
     apps: @[SiKeyIndex]
 ) -> bool8 {
-    let i: u64 = binary_search_key_index(apps, 0, apps.length, callback.application_index);
+    let index: u64 = binary_search_key_index(apps, 0, apps.length, callback.application_index);
     transition {
-        i >= apps.length -> false,
-        apps[i].row_index >= proposals.length -> false,
+        index >= apps.length -> false,
+        apps[index].row_index >= proposals.length -> false,
         _ -> {
-            let proposal: InstalledInterruptProposal = proposals[apps[i].row_index];
+            let proposal: InstalledInterruptProposal = proposals[apps[index].row_index];
             proposal.machine_id == callback.machine_id && proposal.operation_id == callback.operation_id
         }
     }
@@ -2751,24 +2758,24 @@ machine covers_callback(
 
 machine check_reached_handlers_complete(
     callbacks: @[CheckedCallback],
-    i: u64,
+    index: u64,
     reached: @[OperationSite],
     proposals: @[InstalledInterruptProposal],
     apps: @[SiKeyIndex]
 ) -> u32
-    requires i <= callbacks.length
-    terminates by callbacks.length - i {
-    transition i < callbacks.length {
+    requires index <= callbacks.length
+    terminates by callbacks.length - index {
+    transition index < callbacks.length {
         false -> SI_OK,
         true -> {
-            let callback: CheckedCallback = callbacks[i];
+            let callback: CheckedCallback = callbacks[index];
             let site: OperationSite = OperationSite {
                 machine_id: callback.machine_id,
                 operation_id: callback.operation_id
             };
             transition {
                 site_is_reached(reached, site) && !covers_callback(callback, proposals, apps) -> SI_ERR_MISSING_REACHED_HANDLER,
-                _ -> check_reached_handlers_complete(callbacks, i + 1, reached, proposals, apps)
+                _ -> check_reached_handlers_complete(callbacks, index + 1, reached, proposals, apps)
             }
         }
     }
@@ -2776,16 +2783,16 @@ machine check_reached_handlers_complete(
 
 machine valid_registrations(
     registrations: @[CheckedRegistration],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= registrations.length
-    terminates by registrations.length - i {
-    transition i < registrations.length {
+    requires index <= registrations.length
+    terminates by registrations.length - index {
+    transition index < registrations.length {
         false -> true,
         true ->
             match {
-                registrations[i].machine_id == 0 || registrations[i].operation_id == 0 -> false,
-                _ -> valid_registrations(registrations, i + 1)
+                registrations[index].machine_id == 0 || registrations[index].operation_id == 0 -> false,
+                _ -> valid_registrations(registrations, index + 1)
             }
     }
 }
@@ -3041,15 +3048,15 @@ machine finish_admission(
     placements: @mutable [SiKeyIndex]
 ) -> AdmitSummary
     requires proposals.length <= applications.length && proposals.length <= placements.length {
-    let n: u64 = proposals.length;
-    heapsort_key_indices(applications, n);
-    heapsort_key_indices(placements, n);
-    let status: u32 = match key_indices_have_duplicate(@applications[..], 0, n) || key_indices_have_duplicate(@placements[..], 0, n) {
+    let count: u64 = proposals.length;
+    heapsort_key_indices(applications, count);
+    heapsort_key_indices(placements, count);
+    let status: u32 = match key_indices_have_duplicate(@applications[..], 0, count) || key_indices_have_duplicate(@placements[..], 0, count) {
         true -> SI_ERR_DUPLICATE_APP_OR_PLACEMENT,
-        false -> check_reached_handlers_complete(callbacks, 0, reached, proposals, @applications[..n])
+        false -> check_reached_handlers_complete(callbacks, 0, reached, proposals, @applications[..count])
     };
     transition status == SI_OK {
-        true -> AdmitSummary { status: SI_OK, admitted_count: n },
+        true -> AdmitSummary { status: SI_OK, admitted_count: count },
         false -> AdmitSummary { status: status, .. }
     }
 }

@@ -11,11 +11,11 @@ public machine build_occurrence_index(
 
 public machine lookup_occurrence_indexed(
     index: @[|fci|::OccurrenceIndexRow],
-    len: u64,
+    byte_length: u64,
     target: u64
 ) -> |fci|::IndexLookupResult
-    requires len <= index.length {
-    |fci|::lookup_occurrence_indexed(index, len, target)
+    requires byte_length <= index.length {
+    |fci|::lookup_occurrence_indexed(index, byte_length, target)
 }
 
 public machine parameter_accepts_stored_references(

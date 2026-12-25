@@ -60,39 +60,39 @@ public machine boundary_access_sorted_u64_contains(
 
 public machine boundary_access_exposed_contains_slice(
     positions: @[u64],
-    len: u64,
+    length: u64,
     pos_id: u64
 ) -> bool8
     reaches none {
-    |iet|::exposed_contains_slice(positions, len, pos_id)
+    |iet|::exposed_contains_slice(positions, length, pos_id)
 }
 
 public machine boundary_access_exposed_insert_slice(
     positions: @mutable [u64],
-    len: u64,
+    length: u64,
     pos_id: u64
 ) -> |iet|::ExposedInsertSliceResult
     reaches none {
-    |iet|::exposed_insert_slice(positions, len, pos_id)
+    |iet|::exposed_insert_slice(positions, length, pos_id)
 }
 
 public machine boundary_access_visit_enter_slice(
     rows: @mutable [|iet|::SubjectVisitRow],
-    len: u64,
+    length: u64,
     subject_id: u64,
     completed_immediately: bool8
 ) -> |iet|::VisitEnterSliceResult
     reaches none {
-    |iet|::visit_enter_slice(rows, len, subject_id, completed_immediately)
+    |iet|::visit_enter_slice(rows, length, subject_id, completed_immediately)
 }
 
 public machine boundary_access_visit_complete_slice(
     rows: @mutable [|iet|::SubjectVisitRow],
-    len: u64,
+    length: u64,
     subject_id: u64
 ) -> bool8
     reaches none {
-    |iet|::visit_complete_slice(rows, len, subject_id)
+    |iet|::visit_complete_slice(rows, length, subject_id)
 }
 
 public machine boundary_access_filter_isolated_with_scratch(

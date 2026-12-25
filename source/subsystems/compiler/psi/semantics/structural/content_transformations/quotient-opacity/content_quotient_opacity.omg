@@ -111,15 +111,15 @@ machine reaches_quotient(
 
 machine clear_visited_loop(
     visited: @mutable [bool8],
-    idx: u64
+    index: u64
 )
-    requires idx <= visited.length
-    terminates by visited.length - idx {
-    transition idx < visited.length {
+    requires index <= visited.length
+    terminates by visited.length - index {
+    transition index < visited.length {
         false -> {},
         true -> {
-            visited[idx] = false;
-            clear_visited_loop(visited, idx + 1u64)
+            visited[index] = false;
+            clear_visited_loop(visited, index + 1u64)
         }
     }
 }

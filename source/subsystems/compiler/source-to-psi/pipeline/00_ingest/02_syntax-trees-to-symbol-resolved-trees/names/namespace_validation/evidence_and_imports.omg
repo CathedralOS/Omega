@@ -134,7 +134,7 @@ public machine collect_evidence_requirements(
                     // without clearing the visited bitmap or touching the work stack.
                     match root_node.refines_trait_index == EVIDENCE_ABSENT && root_node.parent_edge_count == 0u32 {
                         true -> {
-                            let res: EvidenceWriteResult = append_requirements(
+                            let outcome: EvidenceWriteResult = append_requirements(
                                 requirements,
                                 root_node.requirement_start as u64,
                                 root_node.requirement_count as u64,
@@ -142,8 +142,8 @@ public machine collect_evidence_requirements(
                                 0u64
                             );
                             EvidenceCollectionResult {
-                                count: clamp_u64_to_u32(res.written_count),
-                                overflow: res.overflow || res.written_count > 4294967295u64
+                                count: clamp_u64_to_u32(outcome.written_count),
+                                overflow: outcome.overflow || outcome.written_count > 4294967295u64
                             }
                         },
                         false -> {
@@ -152,7 +152,7 @@ public machine collect_evidence_requirements(
                                 true -> EvidenceCollectionResult { count: 0u32, overflow: true },
                                 false -> {
                                     work_stack[0u64] = root_trait_index;
-                                    let res: EvidenceWriteResult = depth_first_collect(
+                                    let computed: EvidenceWriteResult = depth_first_collect(
                                         traits,
                                         requirements,
                                         parent_trait_indices,
@@ -164,8 +164,8 @@ public machine collect_evidence_requirements(
                                         0u64
                                     );
                                     EvidenceCollectionResult {
-                                        count: clamp_u64_to_u32(res.written_count),
-                                        overflow: res.overflow || res.written_count > 4294967295u64
+                                        count: clamp_u64_to_u32(computed.written_count),
+                                        overflow: computed.overflow || computed.written_count > 4294967295u64
                                     }
                                 }
                             }

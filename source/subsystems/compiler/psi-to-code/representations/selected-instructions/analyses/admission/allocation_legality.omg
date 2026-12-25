@@ -80,14 +80,14 @@ public data FunctionCounts [copy] {
 machine frag_partition_point(
     frags: @[UnitFragment],
     start: u64,
-    len: u64,
+    byte_length: u64,
     point: u32
 ) -> u64 {
-    transition (len == 0u64 || start > frags.length || len > frags.length - start) {
+    transition (byte_length == 0u64 || start > frags.length || byte_length > frags.length - start) {
         true -> 0u64,
         false -> {
-            let end_idx: u64 = start + len;
-            go(frags, start, start, end_idx, len, point) - start
+            let end_idx: u64 = start + byte_length;
+            go(frags, start, start, end_idx, byte_length, point) - start
         }
     }
 
@@ -131,15 +131,15 @@ machine frag_partition_point(
 machine action_lower_bound(
     actions: @[UnitAction],
     start: u64,
-    len: u64,
+    byte_length: u64,
     point: u32
 ) -> u64
-    ensures result <= len {
-    transition (len == 0u64 || start > actions.length || len > actions.length - start) {
+    ensures result <= byte_length {
+    transition (byte_length == 0u64 || start > actions.length || byte_length > actions.length - start) {
         true -> 0u64,
         false -> {
-            let end_idx: u64 = start + len;
-            go(actions, start, start, end_idx, len, point) - start
+            let end_idx: u64 = start + byte_length;
+            go(actions, start, start, end_idx, byte_length, point) - start
         }
     }
 
@@ -183,23 +183,23 @@ machine action_lower_bound(
 machine action_matches_block(
     actions: @[UnitAction],
     start: u64,
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     block: u32,
     point: u32
 ) -> bool8
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len || start > actions.length || idx >= actions.length - start) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length || start > actions.length || index >= actions.length - start) {
         true -> false,
         false -> {
-            let act: UnitAction = actions[start + idx];
+            let act: UnitAction = actions[start + index];
             transition (act.point != point) {
                 true -> false,
                 false -> {
                     transition (act.block == block) {
                         true -> true,
-                        false -> action_matches_block(actions, start, len, idx + 1u64, block, point)
+                        false -> action_matches_block(actions, start, byte_length, index + 1u64, block, point)
                     }
                 }
             }
@@ -215,10 +215,10 @@ machine frag_contains_point(
 ) -> bool8 {
     transition (fpos > 0u64 && start <= frags.length && fpos - 1u64 < frags.length - start) {
         true -> {
-            let idx: u64 = start + (fpos - 1u64);
-            transition (idx < frags.length) {
+            let index: u64 = start + (fpos - 1u64);
+            transition (index < frags.length) {
                 true -> {
-                    point < frags[idx].end
+                    point < frags[index].end
                 },
                 false -> false
             }
@@ -236,11 +236,11 @@ machine frag_contains_block_point(
 ) -> bool8 {
     transition (fpos > 0u64 && start <= frags.length && fpos - 1u64 < frags.length - start) {
         true -> {
-            let idx: u64 = start + (fpos - 1u64);
-            transition (idx < frags.length) {
+            let index: u64 = start + (fpos - 1u64);
+            transition (index < frags.length) {
                 true -> {
-                    let f: UnitFragment = frags[idx];
-                    f.block == block && point < f.end
+                    let field_value: UnitFragment = frags[index];
+                    field_value.block == block && point < field_value.end
                 },
                 false -> false
             }
@@ -322,11 +322,11 @@ machine find_arch_unit_row(
                     false -> arch_units.length,
                     true -> {
                         let mid: u64 = low_index + half_span;
-                        let cur: u16 = arch_units[mid].unit;
-                        transition cur == unit {
+                        let current: u16 = arch_units[mid].unit;
+                        transition current == unit {
                             true -> mid,
                             false -> {
-                                transition cur < unit {
+                                transition current < unit {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
@@ -501,9 +501,9 @@ machine try_push_candidate(
             let vidx: u64 = |avail|::lookup_view_index(views, view_len, vid);
             transition (vidx < view_len && vidx < views.length) {
                 true -> {
-                    let v: |avail|::RegisterViewDesc = views[vidx];
-                    transition (v.allocatable && !view_conflicts_at_point(
-                            v,
+                    let value: |avail|::RegisterViewDesc = views[vidx];
+                    transition (value.allocatable && !view_conflicts_at_point(
+                            value,
                             all_units,
                             reserved,
                             reserved_len,
@@ -619,23 +619,23 @@ machine collect_unconstrained_candidates_loop(
 }
 
 machine slices_equal_u16(
-    buf: @[u16],
+    buffer: @[u16],
     a_start: u64,
     b_start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64
 ) -> bool8
-    requires offset <= len
-    terminates by len - offset {
-    transition (offset >= len) {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    transition (offset >= byte_length) {
         true -> true,
         false -> {
-            transition (a_start > buf.length || b_start > buf.length || offset >= buf.length - a_start || offset >= buf.length - b_start) {
+            transition (a_start > buffer.length || b_start > buffer.length || offset >= buffer.length - a_start || offset >= buffer.length - b_start) {
                 true -> false,
                 false -> {
-                    transition (buf[a_start + offset] != buf[b_start + offset]) {
+                    transition (buffer[a_start + offset] != buffer[b_start + offset]) {
                         true -> false,
-                        false -> slices_equal_u16(buf, a_start, b_start, len, offset + 1u64)
+                        false -> slices_equal_u16(buffer, a_start, b_start, byte_length, offset + 1u64)
                     }
                 }
             }
@@ -682,12 +682,12 @@ machine prev_span_matches(
 }
 
 machine sat_sub_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (a >= b) {
+    transition (left >= right) {
         true -> {
-            a - b
+            left - right
         },
         false -> 0u64
     }
@@ -994,7 +994,7 @@ machine compute_vfrags_loop(
                                 cand_pool_len: pool_len
                             },
                         true -> {
-                            let res: SpanComputeResult = compute_frag_points_loop(
+                            let outcome: SpanComputeResult = compute_frag_points_loop(
                                 reg_class,
                                 class_desc,
                                 class_view_ids,
@@ -1029,8 +1029,8 @@ machine compute_vfrags_loop(
                                 out_pool,
                                 pool_len
                             );
-                            transition (res.status != LEGAL_OK) {
-                                true -> res,
+                            transition (outcome.status != LEGAL_OK) {
+                                true -> outcome,
                                 false ->
                                     compute_vfrags_loop(
                                         reg_class,
@@ -1063,9 +1063,9 @@ machine compute_vfrags_loop(
                                         entry_block,
                                         entry_point,
                                         out_spans,
-                                        res.span_count,
+                                        outcome.span_count,
                                         out_pool,
-                                        res.cand_pool_len
+                                        outcome.cand_pool_len
                                     )
                             }
                         }
@@ -1151,8 +1151,8 @@ machine compute_frag_points_loop(
                                         cand_pool_len: pool_len
                                     },
                                 false -> {
-                                    let v: |avail|::RegisterViewDesc = views[vidx];
-                                    transition (v.class_id != reg_class) {
+                                    let value: |avail|::RegisterViewDesc = views[vidx];
+                                    transition (value.class_id != reg_class) {
                                         true ->
                                             SpanComputeResult {
                                                 status: LEGAL_ERR_UNKNOWN_FIXED_VIEW,
@@ -1164,7 +1164,7 @@ machine compute_frag_points_loop(
                                             },
                                         false -> {
                                             transition (view_conflicts_at_point(
-                                                    v,
+                                                    value,
                                                     all_units,
                                                     reserved,
                                                     reserved_len,
@@ -1367,12 +1367,12 @@ machine compute_frag_points_loop(
 }
 
 machine min_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    transition (a < b) {
-        true -> a,
-        false -> b
+    transition (left < right) {
+        true -> left,
+        false -> right
     }
 }
 
@@ -1393,26 +1393,26 @@ machine diff_frags_loop(
     left_frags: @[UnitFragment],
     right: ArchUnitRow,
     right_frags: @[UnitFragment],
-    idx: u64,
+    index: u64,
     limit: u32
 ) -> u32
-    requires idx <= left.frags_len
-    terminates by left.frags_len - idx {
-    transition (idx >= left.frags_len || idx >= right.frags_len) {
+    requires index <= left.frags_len
+    terminates by left.frags_len - index {
+    transition (index >= left.frags_len || index >= right.frags_len) {
         true -> {
             transition (left.frags_len == right.frags_len) {
                 true -> limit,
                 false -> {
-                    transition (idx < left.frags_len) {
+                    transition (index < left.frags_len) {
                         true -> {
-                            transition (left.frags_start <= left_frags.length && idx < left_frags.length - left.frags_start) {
-                                true -> min_u32(limit, left_frags[left.frags_start + idx].start),
+                            transition (left.frags_start <= left_frags.length && index < left_frags.length - left.frags_start) {
+                                true -> min_u32(limit, left_frags[left.frags_start + index].start),
                                 false -> 0u32
                             }
                         },
                         false -> {
-                            transition (idx < right.frags_len && right.frags_start <= right_frags.length && idx < right_frags.length - right.frags_start) {
-                                true -> min_u32(limit, right_frags[right.frags_start + idx].start),
+                            transition (index < right.frags_len && right.frags_start <= right_frags.length && index < right_frags.length - right.frags_start) {
+                                true -> min_u32(limit, right_frags[right.frags_start + index].start),
                                 false -> 0u32
                             }
                         }
@@ -1421,20 +1421,20 @@ machine diff_frags_loop(
             }
         },
         false -> {
-            transition (left.frags_start > left_frags.length || idx >= left_frags.length - left.frags_start || right.frags_start > right_frags.length
-                    || idx >= right_frags.length - right.frags_start) {
+            transition (left.frags_start > left_frags.length || index >= left_frags.length - left.frags_start || right.frags_start > right_frags.length
+                    || index >= right_frags.length - right.frags_start) {
                 true -> 0u32,
                 false -> {
-                    let a: UnitFragment = left_frags[left.frags_start + idx];
-                    let b: UnitFragment = right_frags[right.frags_start + idx];
-                    transition (a.block != b.block || a.start != b.start || a.end != b.end) {
+                    let first: UnitFragment = left_frags[left.frags_start + index];
+                    let second: UnitFragment = right_frags[right.frags_start + index];
+                    transition (first.block != second.block || first.start != second.start || first.end != second.end) {
                         true -> {
-                            transition (a.block == b.block && a.start == b.start) {
-                                true -> min_u32(limit, min_u32(a.end, b.end)),
-                                false -> min_u32(limit, min_u32(a.start, b.start))
+                            transition (first.block == second.block && first.start == second.start) {
+                                true -> min_u32(limit, min_u32(first.end, second.end)),
+                                false -> min_u32(limit, min_u32(first.start, second.start))
                             }
                         },
-                        false -> diff_frags_loop(left, left_frags, right, right_frags, idx + 1u64, limit)
+                        false -> diff_frags_loop(left, left_frags, right, right_frags, index + 1u64, limit)
                     }
                 }
             }
@@ -1447,26 +1447,26 @@ machine diff_actions_loop(
     left_actions: @[UnitAction],
     right: ArchUnitRow,
     right_actions: @[UnitAction],
-    idx: u64,
+    index: u64,
     limit: u32
 ) -> u32
-    requires idx <= left.actions_len
-    terminates by left.actions_len - idx {
-    transition (idx >= left.actions_len || idx >= right.actions_len) {
+    requires index <= left.actions_len
+    terminates by left.actions_len - index {
+    transition (index >= left.actions_len || index >= right.actions_len) {
         true -> {
             transition (left.actions_len == right.actions_len) {
                 true -> limit,
                 false -> {
-                    transition (idx < left.actions_len) {
+                    transition (index < left.actions_len) {
                         true -> {
-                            transition (left.actions_start <= left_actions.length && idx < left_actions.length - left.actions_start) {
-                                true -> min_u32(limit, left_actions[left.actions_start + idx].point),
+                            transition (left.actions_start <= left_actions.length && index < left_actions.length - left.actions_start) {
+                                true -> min_u32(limit, left_actions[left.actions_start + index].point),
                                 false -> 0u32
                             }
                         },
                         false -> {
-                            transition (idx < right.actions_len && right.actions_start <= right_actions.length && idx < right_actions.length - right.actions_start) {
-                                true -> min_u32(limit, right_actions[right.actions_start + idx].point),
+                            transition (index < right.actions_len && right.actions_start <= right_actions.length && index < right_actions.length - right.actions_start) {
+                                true -> min_u32(limit, right_actions[right.actions_start + index].point),
                                 false -> 0u32
                             }
                         }
@@ -1475,15 +1475,15 @@ machine diff_actions_loop(
             }
         },
         false -> {
-            transition (left.actions_start > left_actions.length || idx >= left_actions.length - left.actions_start || right.actions_start > right_actions.length
-                    || idx >= right_actions.length - right.actions_start) {
+            transition (left.actions_start > left_actions.length || index >= left_actions.length - left.actions_start || right.actions_start > right_actions.length
+                    || index >= right_actions.length - right.actions_start) {
                 true -> 0u32,
                 false -> {
-                    let a: UnitAction = left_actions[left.actions_start + idx];
-                    let b: UnitAction = right_actions[right.actions_start + idx];
-                    transition (a.block != b.block || a.point != b.point) {
-                        true -> min_u32(limit, min_u32(a.point, b.point)),
-                        false -> diff_actions_loop(left, left_actions, right, right_actions, idx + 1u64, limit)
+                    let first: UnitAction = left_actions[left.actions_start + index];
+                    let second: UnitAction = right_actions[right.actions_start + index];
+                    transition (first.block != second.block || first.point != second.point) {
+                        true -> min_u32(limit, min_u32(first.point, second.point)),
+                        false -> diff_actions_loop(left, left_actions, right, right_actions, index + 1u64, limit)
                     }
                 }
             }
@@ -1496,36 +1496,36 @@ machine block_domains_limit(
     prev_len: u64,
     curr: @[BlockDomain],
     curr_len: u64,
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= prev_len
-    terminates by prev_len - idx {
-    transition (idx >= prev_len || idx >= curr_len) {
+    requires index <= prev_len
+    terminates by prev_len - index {
+    transition (index >= prev_len || index >= curr_len) {
         true -> {
             transition (prev_len == curr_len) {
                 true -> 4294967295u32,
                 false -> {
-                    transition (idx == 0u64 || idx - 1u64 >= curr.length) {
+                    transition (index == 0u64 || index - 1u64 >= curr.length) {
                         true -> 0u32,
-                        false -> curr[idx - 1u64].end
+                        false -> curr[index - 1u64].end
                     }
                 }
             }
         },
         false -> {
-            transition (idx >= prev.length || idx >= curr.length) {
+            transition (index >= prev.length || index >= curr.length) {
                 true -> 0u32,
                 false -> {
-                    let a: BlockDomain = prev[idx];
-                    let b: BlockDomain = curr[idx];
-                    transition (a.block != b.block || a.start != b.start || a.end != b.end) {
+                    let left: BlockDomain = prev[index];
+                    let block_entry: BlockDomain = curr[index];
+                    transition (left.block != block_entry.block || left.start != block_entry.start || left.end != block_entry.end) {
                         true -> {
-                            transition (idx == 0u64) {
+                            transition (index == 0u64) {
                                 true -> 0u32,
-                                false -> curr[idx - 1u64].end
+                                false -> curr[index - 1u64].end
                             }
                         },
-                        false -> block_domains_limit(prev, prev_len, curr, curr_len, idx + 1u64)
+                        false -> block_domains_limit(prev, prev_len, curr, curr_len, index + 1u64)
                     }
                 }
             }
@@ -1569,19 +1569,19 @@ machine row_earliest_point(
 
 machine drain_arch_tail(
     units: @[ArchUnitRow],
-    len: u64,
+    byte_length: u64,
     frags: @[UnitFragment],
     actions: @[UnitAction],
-    idx: u64,
+    index: u64,
     limit: u32
 ) -> u32
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len || idx >= units.length) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length || index >= units.length) {
         true -> limit,
         false -> {
-            let next_lim: u32 = row_earliest_point(units[idx], frags, actions, limit);
-            drain_arch_tail(units, len, frags, actions, idx + 1u64, next_lim)
+            let next_lim: u32 = row_earliest_point(units[index], frags, actions, limit);
+            drain_arch_tail(units, byte_length, frags, actions, index + 1u64, next_lim)
         }
     }
 }
@@ -1596,23 +1596,23 @@ machine advance_curr_below(
     curr_len: u64,
     curr_frags: @[UnitFragment],
     curr_actions: @[UnitAction],
-    j: u64,
+    inner_index: u64,
     target_unit: u16,
     limit: u32
 ) -> ArchAdvanceResult
-    requires j <= curr_len
+    requires inner_index <= curr_len
     ensures result.next_j <= curr_len
-    terminates by curr_len - j {
-    transition (j >= curr_len || j >= curr_units.length) {
-        true -> ArchAdvanceResult { next_j: j, limit: limit },
+    terminates by curr_len - inner_index {
+    transition (inner_index >= curr_len || inner_index >= curr_units.length) {
+        true -> ArchAdvanceResult { next_j: inner_index, limit: limit },
         false -> {
-            let r: ArchUnitRow = curr_units[j];
-            transition (r.unit < target_unit) {
+            let row: ArchUnitRow = curr_units[inner_index];
+            transition (row.unit < target_unit) {
                 true -> {
-                    let next_lim: u32 = row_earliest_point(r, curr_frags, curr_actions, limit);
-                    advance_curr_below(curr_units, curr_len, curr_frags, curr_actions, j + 1u64, target_unit, next_lim)
+                    let next_lim: u32 = row_earliest_point(row, curr_frags, curr_actions, limit);
+                    advance_curr_below(curr_units, curr_len, curr_frags, curr_actions, inner_index + 1u64, target_unit, next_lim)
                 },
-                false -> ArchAdvanceResult { next_j: j, limit: limit }
+                false -> ArchAdvanceResult { next_j: inner_index, limit: limit }
             }
         }
     }
@@ -1627,26 +1627,26 @@ machine merge_arch_diff_loop(
     curr_len: u64,
     curr_frags: @[UnitFragment],
     curr_actions: @[UnitAction],
-    i: u64,
-    j: u64,
+    index: u64,
+    inner_index: u64,
     limit: u32
 ) -> u32
-    requires i <= prev_len && j <= curr_len
-    terminates by prev_len - i {
-    transition (i >= prev_len || i >= prev_units.length) {
-        true -> drain_arch_tail(curr_units, curr_len, curr_frags, curr_actions, j, limit),
+    requires index <= prev_len && inner_index <= curr_len
+    terminates by prev_len - index {
+    transition (index >= prev_len || index >= prev_units.length) {
+        true -> drain_arch_tail(curr_units, curr_len, curr_frags, curr_actions, inner_index, limit),
         false -> {
-            let l: ArchUnitRow = prev_units[i];
-            let adv: ArchAdvanceResult = advance_curr_below(curr_units, curr_len, curr_frags, curr_actions, j, l.unit, limit);
+            let left_bound: ArchUnitRow = prev_units[index];
+            let adv: ArchAdvanceResult = advance_curr_below(curr_units, curr_len, curr_frags, curr_actions, inner_index, left_bound.unit, limit);
             let j2: u64 = adv.next_j;
             let lim2: u32 = adv.limit;
             transition (j2 >= curr_len || j2 >= curr_units.length) {
-                true -> drain_arch_tail(prev_units, prev_len, prev_frags, prev_actions, i, lim2),
+                true -> drain_arch_tail(prev_units, prev_len, prev_frags, prev_actions, index, lim2),
                 false -> {
-                    let r: ArchUnitRow = curr_units[j2];
-                    transition (l.unit == r.unit) {
+                    let row: ArchUnitRow = curr_units[j2];
+                    transition (left_bound.unit == row.unit) {
                         true -> {
-                            let next_lim: u32 = min_u32(lim2, first_unit_diff_point(l, prev_frags, prev_actions, r, curr_frags, curr_actions));
+                            let next_lim: u32 = min_u32(lim2, first_unit_diff_point(left_bound, prev_frags, prev_actions, row, curr_frags, curr_actions));
                             merge_arch_diff_loop(
                                 prev_units,
                                 prev_len,
@@ -1656,13 +1656,13 @@ machine merge_arch_diff_loop(
                                 curr_len,
                                 curr_frags,
                                 curr_actions,
-                                i + 1u64,
+                                index + 1u64,
                                 j2 + 1u64,
                                 next_lim
                             )
                         },
                         false -> {
-                            let next_lim: u32 = row_earliest_point(l, prev_frags, prev_actions, lim2);
+                            let next_lim: u32 = row_earliest_point(left_bound, prev_frags, prev_actions, lim2);
                             merge_arch_diff_loop(
                                 prev_units,
                                 prev_len,
@@ -1672,7 +1672,7 @@ machine merge_arch_diff_loop(
                                 curr_len,
                                 curr_frags,
                                 curr_actions,
-                                i + 1u64,
+                                index + 1u64,
                                 j2,
                                 next_lim
                             )
@@ -1732,15 +1732,15 @@ public machine count_function_legality(
 machine count_spans_loop(
     spans: @[LegalitySpan],
     span_len: u64,
-    idx: u64,
+    index: u64,
     point_count: u64,
     candidate_count: u64,
     vreg_count: u64,
     trans_count: u64
 ) -> FunctionCounts
-    requires idx <= span_len
-    terminates by span_len - idx {
-    transition (idx >= span_len || idx >= spans.length) {
+    requires index <= span_len
+    terminates by span_len - index {
+    transition (index >= span_len || index >= spans.length) {
         true ->
             FunctionCounts {
                 ok: true,
@@ -1750,8 +1750,8 @@ machine count_spans_loop(
                 entry_transition_count: trans_count
             },
         false -> {
-            let s: LegalitySpan = spans[idx];
-            transition (s.end < s.start) {
+            let span: LegalitySpan = spans[index];
+            transition (span.end < span.start) {
                 true -> FunctionCounts {
                         ok: false,
                         virtual_register_count: 0u64,
@@ -1760,7 +1760,7 @@ machine count_spans_loop(
                         entry_transition_count: 0u64
                     },
                 false -> {
-                    let width: u64 = (s.end - s.start) as u64;
+                    let width: u64 = (span.end - span.start) as u64;
                     let max_u64: u64 = 18446744073709551615u64;
                     transition (width > max_u64 - point_count) {
                         true ->
@@ -1773,7 +1773,7 @@ machine count_spans_loop(
                             },
                         false -> {
                             let next_points: u64 = point_count + width;
-                            transition (s.cands_len > 4294967295u64) {
+                            transition (span.cands_len > 4294967295u64) {
                                 true ->
                                     FunctionCounts {
                                         ok: false,
@@ -1783,7 +1783,7 @@ machine count_spans_loop(
                                         entry_transition_count: 0u64
                                     },
                                 false -> {
-                                    let cands: u64 = width * s.cands_len;
+                                    let cands: u64 = width * span.cands_len;
                                     transition (cands > max_u64 - candidate_count) {
                                         true ->
                                             FunctionCounts {
@@ -1793,7 +1793,7 @@ machine count_spans_loop(
                                                 candidate_count: 0u64,
                                                 entry_transition_count: 0u64
                                             },
-                                        false -> count_spans_loop(spans, span_len, idx + 1u64, next_points, candidate_count + cands, vreg_count, trans_count)
+                                        false -> count_spans_loop(spans, span_len, index + 1u64, next_points, candidate_count + cands, vreg_count, trans_count)
                                     }
                                 }
                             }
@@ -1806,17 +1806,17 @@ machine count_spans_loop(
 }
 
 machine zero_early_offsets_loop(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     limit: u64,
     slot_index: u64
 )
-    requires limit <= buf.length && slot_index <= limit
+    requires limit <= buffer.length && slot_index <= limit
     terminates by limit - slot_index {
     transition slot_index >= limit {
         true -> {},
         false -> {
-            buf[slot_index] = 0u64;
-            zero_early_offsets_loop(buf, limit, slot_index + 1u64)
+            buffer[slot_index] = 0u64;
+            zero_early_offsets_loop(buffer, limit, slot_index + 1u64)
         }
     }
 }

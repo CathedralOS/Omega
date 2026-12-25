@@ -70,7 +70,7 @@ machine eval_scalar_bit_op(
     width: u8,
     lhs_val: u64
 ) -> u64 {
-    let val: u64 = match width {
+    let value: u64 = match width {
         8u8 -> lhs_val & 255u64,
         16u8 -> lhs_val & 65535u64,
         32u8 -> lhs_val & 4294967295u64,
@@ -79,62 +79,63 @@ machine eval_scalar_bit_op(
     match aux {
         |selected_ir|::SEL_BIT_OP_LEADING_ZEROS -> {
             let shifted: u64 = match width {
-                8u8 -> val <<% 56u64,
-                16u8 -> val <<% 48u64,
-                32u8 -> val <<% 32u64,
-                _ -> val
+                8u8 -> value <<% 56u64,
+                16u8 -> value <<% 48u64,
+                32u8 -> value <<% 32u64,
+                _ -> value
             };
             count_clz(shifted, width as u64, 0u64)
         },
         |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS ->
-            match val == 0u64 {
+            match value == 0u64 {
                 true -> width as u64,
-                false -> count_ctz(val, width as u64, 0u64)
+                false -> count_ctz(value, width as u64, 0u64)
             },
-        |selected_ir|::SEL_BIT_OP_COUNT_ONES -> count_popcnt(val, width as u64, 0u64),
+        |selected_ir|::SEL_BIT_OP_COUNT_ONES -> count_popcnt(value, width as u64, 0u64),
         _ ->
             match width {
-                8u8 -> val,
-                16u8 -> ((val & 255u64) <<% 8u64) | ((val >> 8u64) & 255u64),
-                32u8 -> ((val & 255u64) <<% 24u64) | (((val >> 8u64) & 255u64) <<% 16u64) | (((val >> 16u64) & 255u64) <<% 8u64) | ((val >> 24u64) & 255u64),
+                8u8 -> value,
+                16u8 -> ((value & 255u64) <<% 8u64) | ((value >> 8u64) & 255u64),
+                32u8 ->
+                    ((value & 255u64) <<% 24u64) | (((value >> 8u64) & 255u64) <<% 16u64) | (((value >> 16u64) & 255u64) <<% 8u64) | ((value >> 24u64) & 255u64),
                 _ ->
-                    ((val & 255u64) <<% 56u64) | (((val >> 8u64) & 255u64) <<% 48u64) | (((val >> 16u64) & 255u64) <<% 40u64) | (((val >> 24u64) & 255u64) <<% 32u64) | (((val >> 32u64) & 255u64) <<% 24u64) | (((val >> 40u64) & 255u64) <<% 16u64) | (((val >> 48u64) & 255u64) <<% 8u64) | ((val >> 56u64) & 255u64)
+                    ((value & 255u64) <<% 56u64) | (((value >> 8u64) & 255u64) <<% 48u64) | (((value >> 16u64) & 255u64) <<% 40u64) | (((value >> 24u64) & 255u64) <<% 32u64) | (((value >> 32u64) & 255u64) <<% 24u64) | (((value >> 40u64) & 255u64) <<% 16u64) | (((value >> 48u64) & 255u64) <<% 8u64) | ((value >> 56u64) & 255u64)
             }
     }
 
     machine count_popcnt(
         word: u64,
         remaining: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         terminates by remaining {
         transition remaining == 0u64 || word == 0u64 {
-            true -> acc,
-            false -> count_popcnt(word >> 1u64, remaining - 1u64, acc +% (word & 1u64))
+            true -> accumulator,
+            false -> count_popcnt(word >> 1u64, remaining - 1u64, accumulator +% (word & 1u64))
         }
     }
 
     machine count_clz(
         word: u64,
         remaining: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         terminates by remaining {
         transition remaining == 0u64 || (word & |ctrack|::SIGN_BIT_U64) != 0u64 {
-            true -> acc,
-            false -> count_clz(word <<% 1u64, remaining - 1u64, acc +% 1u64)
+            true -> accumulator,
+            false -> count_clz(word <<% 1u64, remaining - 1u64, accumulator +% 1u64)
         }
     }
 
     machine count_ctz(
         word: u64,
         remaining: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         terminates by remaining {
         transition remaining == 0u64 || (word & 1u64) != 0u64 {
-            true -> acc,
-            false -> count_ctz(word >> 1u64, remaining - 1u64, acc +% 1u64)
+            true -> accumulator,
+            false -> count_ctz(word >> 1u64, remaining - 1u64, accumulator +% 1u64)
         }
     }
 }
@@ -160,7 +161,7 @@ machine try_fold_constant_or_self_cancel_flag_free(
     bv_defined: @[u16]
 ) -> ConstantFoldOutcome
     requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
-    let op: u8 = inst.opcode;
+    let operation: u8 = inst.opcode;
     let none_res: ConstantFoldOutcome = ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 };
     let left_v: u64 = (inst.source_left_vreg as u64);
     let right_v: u64 = (inst.source_right_vreg as u64);
@@ -173,7 +174,7 @@ machine try_fold_constant_or_self_cancel_flag_free(
     let aux: u8 = inst.auxiliary_kind;
     let shift: u8 = inst.shift_amount;
     let imm: u64 = inst.immediate_value;
-    match op {
+    match operation {
         // 0. MAT_BOOL and CSEL do not require rules.scalar for boolean/flag folding.
         |selected_ir|::SEL_OP_MAT_BOOL ->
             match constants.rules.fold_booleans && constants.flags.known && aux <= 9u8 {
@@ -224,7 +225,7 @@ machine try_fold_constant_or_self_cancel_flag_free(
             match constants.rules.scalar {
                 false -> none_res,
                 true ->
-                    match op {
+                    match operation {
                         |selected_ir|::SEL_OP_ADD_RR -> {
                             let rhs_known: bool8 = has_known && right_v < |ctrack|::MAX_REWRITE_VREGS && tracks[right_v].known;
                             let rhs_val: u64 = match rhs_known {

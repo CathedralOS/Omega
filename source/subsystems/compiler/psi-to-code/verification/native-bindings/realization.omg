@@ -191,19 +191,17 @@ machine system_call(
 }
 
 machine same_execution(
-    a: |boundary|::NativeBindingExecution,
-    b: |boundary|::NativeBindingExecution
+    left: |boundary|::NativeBindingExecution,
+    right: |boundary|::NativeBindingExecution
 ) -> bool8 {
-    a.valid && b.valid && |bd|::compare_digest(@a.receipt, @b.receipt) == 0 && |bd|::compare_digest(@a.contract, @b.contract) == 0 && |bd|::compare_digest(
-        @a.calling,
-        @b.calling
-    ) == 0
+    left.valid && right.valid && |bd|::compare_digest(@left.receipt, @right.receipt) == 0 && |bd|::compare_digest(@left.contract, @right.contract) == 0
+        && |bd|::compare_digest(@left.calling, @right.calling) == 0
 }
 
 machine
-    same_stack(a: |boundary|::NativeBindingStack, b: |boundary|::NativeBindingStack)
+    same_stack(left: |boundary|::NativeBindingStack, right: |boundary|::NativeBindingStack)
     -> bool8 {
-    a.valid && b.valid && a.kind == b.kind && a.bytes == b.bytes && same_execution(a.execution, b.execution)
+    left.valid && right.valid && left.kind == right.kind && left.bytes == right.bytes && same_execution(left.execution, right.execution)
 }
 
 public machine same_realization(

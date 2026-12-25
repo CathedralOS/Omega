@@ -54,15 +54,15 @@ public machine is_strictly_ordered_u64(
 
     machine check(
         rows: @[u64],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i >= 1u64 && i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index >= 1u64 && index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                transition rows[i - 1u64] >= rows[i] {
+                transition rows[index - 1u64] >= rows[index] {
                     true -> false,
-                    false -> check(rows, i + 1u64)
+                    false -> check(rows, index + 1u64)
                 }
             },
             false -> true
@@ -95,11 +95,11 @@ public machine contains_sorted_u64(
                     false -> false,
                     true -> {
                         let mid: u64 = low_index + half_span;
-                        let v: u64 = rows[mid];
-                        transition v == target {
+                        let value: u64 = rows[mid];
+                        transition value == target {
                             true -> true,
                             false -> {
-                                transition v < target {
+                                transition value < target {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
@@ -184,13 +184,13 @@ public machine entry_roster_matches(
         terminates by main_roots.length - ri {
         transition ri < main_roots.length {
             true -> {
-                let r: u64 = main_roots[ri];
-                transition r == main_entry {
+                let range_value: u64 = main_roots[ri];
+                transition range_value == main_entry {
                     true -> scan(main_roots, main_entry, entries, ri + 1u64, ei),
                     false -> {
                         transition ei < entries.length {
                             true -> {
-                                transition entries[ei].entry == r {
+                                transition entries[ei].entry == range_value {
                                     true -> scan(main_roots, main_entry, entries, ri + 1u64, ei + 1u64),
                                     false -> false
                                 }
@@ -223,15 +223,15 @@ public machine find_entry_summary(
 
     machine entries_strictly_ordered(
         entries: @[EntrySummarySpan],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i >= 1u64 && i <= entries.length
-        terminates by entries.length - i {
-        transition i < entries.length {
+        requires index >= 1u64 && index <= entries.length
+        terminates by entries.length - index {
+        transition index < entries.length {
             true -> {
-                transition entries[i - 1u64].entry < entries[i].entry {
+                transition entries[index - 1u64].entry < entries[index].entry {
                     false -> false,
-                    true -> entries_strictly_ordered(entries, i + 1u64)
+                    true -> entries_strictly_ordered(entries, index + 1u64)
                 }
             },
             false -> true
@@ -253,11 +253,11 @@ public machine find_entry_summary(
                     false -> entries.length,
                     true -> {
                         let mid: u64 = low_index + half_span;
-                        let v: u64 = entries[mid].entry;
-                        transition v == target {
+                        let value: u64 = entries[mid].entry;
+                        transition value == target {
                             true -> mid,
                             false -> {
-                                transition v < target {
+                                transition value < target {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
@@ -345,27 +345,28 @@ public machine seal_execution_facts(
         roots_pool: @[u64],
         reached_pool: @[u64],
         bytes_pool: @[u8],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= entries.length
-        terminates by entries.length - i {
-        transition i < entries.length {
+        requires index <= entries.length
+        terminates by entries.length - index {
+        transition index < entries.length {
             true -> {
-                let e: EntrySummarySpan = entries[i];
-                let bounds_ok: bool8 = e.roots_start <= roots_pool.length && e.roots_len <= roots_pool.length - e.roots_start && e.reached_start <= reached_pool.length
-                    && e.reached_len <= reached_pool.length - e.reached_start && e.bytes_start <= bytes_pool.length && e.bytes_len <= bytes_pool.length - e.bytes_start;
+                let current_entry: EntrySummarySpan = entries[index];
+                let bounds_ok: bool8 = current_entry.roots_start <= roots_pool.length && current_entry.roots_len <= roots_pool.length - current_entry.roots_start
+                    && current_entry.reached_start <= reached_pool.length && current_entry.reached_len <= reached_pool.length - current_entry.reached_start
+                    && current_entry.bytes_start <= bytes_pool.length && current_entry.bytes_len <= bytes_pool.length - current_entry.bytes_start;
                 transition !bounds_ok {
                     true -> EXEC_FACTS_ERR_SUMMARY_UNORDERED,
                     false -> {
-                        let rs: @[u64] = roots_pool[e.roots_start..e.roots_start + e.roots_len];
-                        let rc: @[u64] = reached_pool[e.reached_start..e.reached_start + e.reached_len];
+                        let rs: @[u64] = roots_pool[current_entry.roots_start..current_entry.roots_start + current_entry.roots_len];
+                        let rc: @[u64] = reached_pool[current_entry.reached_start..current_entry.reached_start + current_entry.reached_len];
                         let ok_ord: bool8 = is_strictly_ordered_u64(rs) && is_strictly_ordered_u64(rc) && is_sorted_subset_u64(rs, rc);
                         transition !ok_ord {
                             true -> EXEC_FACTS_ERR_SUMMARY_UNORDERED,
                             false -> {
-                                transition !contains_sorted_u64(rs, e.entry) {
+                                transition !contains_sorted_u64(rs, current_entry.entry) {
                                     true -> EXEC_FACTS_ERR_ENTRY_OMITS_SELF,
-                                    false -> validate_entries(entries, roots_pool, reached_pool, bytes_pool, i + 1u64)
+                                    false -> validate_entries(entries, roots_pool, reached_pool, bytes_pool, index + 1u64)
                                 }
                             }
                         }
@@ -407,18 +408,18 @@ public machine seal_execution_facts(
         enc: @mutable |de|::DomainDigestEncoder,
         entries: @[EntrySummarySpan],
         bytes_pool: @[u8],
-        i: u64
+        index: u64
     )
-        requires i <= entries.length
-        terminates by entries.length - i {
-        transition i < entries.length {
+        requires index <= entries.length
+        terminates by entries.length - index {
+        transition index < entries.length {
             true -> {
-                let e: EntrySummarySpan = entries[i];
-                transition e.bytes_start <= bytes_pool.length && e.bytes_len <= bytes_pool.length - e.bytes_start {
+                let current_entry: EntrySummarySpan = entries[index];
+                transition current_entry.bytes_start <= bytes_pool.length && current_entry.bytes_len <= bytes_pool.length - current_entry.bytes_start {
                     true -> {
-                        |de|::dde_u64(enc, e.entry);
-                        |de|::dde_bytes(enc, bytes_pool[e.bytes_start..e.bytes_start + e.bytes_len]);
-                        hash_entries(enc, entries, bytes_pool, i + 1u64)
+                        |de|::dde_u64(enc, current_entry.entry);
+                        |de|::dde_bytes(enc, bytes_pool[current_entry.bytes_start..current_entry.bytes_start + current_entry.bytes_len]);
+                        hash_entries(enc, entries, bytes_pool, index + 1u64)
                     },
                     false -> done()
                 }

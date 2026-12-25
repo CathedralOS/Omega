@@ -32,43 +32,43 @@ machine bit_mask_u64(
 
 public machine dominates_flat(
     dom_bits: @[u64],
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> bool8 {
-    match a < 64u64 && b < dom_bits.length {
+    match left < 64u64 && right < dom_bits.length {
         false -> false,
-        true -> (dom_bits[b] & bit_mask_u64(a)) != 0u64
+        true -> (dom_bits[right] & bit_mask_u64(left)) != 0u64
     }
 }
 
 machine clear_u64_prefix(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64,
     index: u64
 )
-    requires count <= buf.length && index <= count
+    requires count <= buffer.length && index <= count
     terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
-            buf[index] = 0u64;
-            clear_u64_prefix(buf, count, index + 1u64)
+            buffer[index] = 0u64;
+            clear_u64_prefix(buffer, count, index + 1u64)
         }
     }
 }
 
 machine clear_bool_prefix(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     count: u64,
     index: u64
 )
-    requires count <= buf.length && index <= count
+    requires count <= buffer.length && index <= count
     terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
-            buf[index] = false;
-            clear_bool_prefix(buf, count, index + 1u64)
+            buffer[index] = false;
+            clear_bool_prefix(buffer, count, index + 1u64)
         }
     }
 }
@@ -199,24 +199,24 @@ public machine compute_dominators_64(
         pred_index: u64,
         p_end: u64,
         has_first: bool8,
-        acc: u64
+        accumulator: u64
     ) -> u64
         requires pred_index <= preds.length
         terminates by preds.length - pred_index {
         transition pred_index < p_end && pred_index < preds.length {
-            false -> acc,
+            false -> accumulator,
             true -> {
-                let p: u64 = preds[pred_index];
-                let p_reach: bool8 = match p < reachable.length && p < dom_bits.length {
-                    true -> reachable[p],
+                let position: u64 = preds[pred_index];
+                let p_reach: bool8 = match position < reachable.length && position < dom_bits.length {
+                    true -> reachable[position],
                     false -> false
                 };
-                match p_reach && p < dom_bits.length {
-                    false -> intersect_preds(preds, reachable, dom_bits, pred_index + 1u64, p_end, has_first, acc),
+                match p_reach && position < dom_bits.length {
+                    false -> intersect_preds(preds, reachable, dom_bits, pred_index + 1u64, p_end, has_first, accumulator),
                     true -> {
-                        let p_dom: u64 = dom_bits[p];
+                        let p_dom: u64 = dom_bits[position];
                         let next_acc: u64 = match has_first {
-                            true -> acc & p_dom,
+                            true -> accumulator & p_dom,
                             false -> p_dom
                         };
                         intersect_preds(preds, reachable, dom_bits, pred_index + 1u64, p_end, true, next_acc)
@@ -237,9 +237,9 @@ public machine compute_dominators_64(
         transition pred_index < p_end && pred_index < preds.length {
             false -> false,
             true -> {
-                let p: u64 = preds[pred_index];
-                let ok: bool8 = match p < reachable.length {
-                    true -> reachable[p],
+                let position: u64 = preds[pred_index];
+                let ok: bool8 = match position < reachable.length {
+                    true -> reachable[position],
                     false -> false
                 };
                 match ok {
@@ -372,10 +372,10 @@ public machine mark_natural_loop(
         transition pred_index < p_end && pred_index < preds.length {
             false -> found,
             true -> {
-                let p: u64 = preds[pred_index];
-                match dominates_flat(dom_bits, header, p) && p < in_loop.length {
+                let position: u64 = preds[pred_index];
+                match dominates_flat(dom_bits, header, position) && position < in_loop.length {
                     true -> {
-                        in_loop[p] = true;
+                        in_loop[position] = true;
                         let next_f: u64 = match found < in_loop.length {
                             true -> found + 1u64,
                             false -> found
@@ -400,14 +400,14 @@ public machine mark_natural_loop(
         transition pred_index < p_end && pred_index < preds.length {
             false -> added,
             true -> {
-                let p: u64 = preds[pred_index];
-                match p < in_loop.length {
+                let position: u64 = preds[pred_index];
+                match position < in_loop.length {
                     false -> mark_preds(preds, pred_index + 1u64, p_end, in_loop, added),
                     true ->
-                        match in_loop[p] {
+                        match in_loop[position] {
                             true -> mark_preds(preds, pred_index + 1u64, p_end, in_loop, added),
                             false -> {
-                                in_loop[p] = true;
+                                in_loop[position] = true;
                                 mark_preds(preds, pred_index + 1u64, p_end, in_loop, true)
                             }
                         }
@@ -470,16 +470,16 @@ public machine mark_natural_loop(
         flags: @[bool8],
         num_blocks: u64,
         flag_index: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         requires flag_index <= flags.length
         terminates by flags.length - flag_index {
         transition flag_index < num_blocks && flag_index < flags.length {
-            false -> acc,
+            false -> accumulator,
             true -> {
-                let next_acc: u64 = match flags[flag_index] && acc < flags.length {
-                    true -> acc + 1u64,
-                    false -> acc
+                let next_acc: u64 = match flags[flag_index] && accumulator < flags.length {
+                    true -> accumulator + 1u64,
+                    false -> accumulator
                 };
                 count_true(flags, num_blocks, flag_index + 1u64, next_acc)
             }
@@ -488,22 +488,22 @@ public machine mark_natural_loop(
 }
 
 machine sat_sub_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a > b {
-        true -> a - b,
+    match left > right {
+        true -> left - right,
         false -> 0u64
     }
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a < b {
-        true -> a,
-        false -> b
+    match left < right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -525,19 +525,19 @@ public machine compute_hoist_headroom(
 }
 
 public machine load_hoist_is_safe(
-    q: LoadHoistQuery
+    quotient: LoadHoistQuery
 ) -> bool8 {
-    let total_off: u64 = (q.base_off as u64) + (q.byte_offset as u64);
-    match !q.is_preheader_settled && !q.is_loop_block_settled && q.load_width > 0u32 && total_off <= 4294967295u64 {
+    let total_off: u64 = (quotient.base_off as u64) + (quotient.byte_offset as u64);
+    match !quotient.is_preheader_settled && !quotient.is_loop_block_settled && quotient.load_width > 0u32 && total_off <= 4294967295u64 {
         false -> false,
         true ->
-            match q.root_kind {
+            match quotient.root_kind {
                 1u8 -> true,
-                2u8 -> !q.has_unknown_write && !q.has_unknown_ptr_write && !q.is_written,
-                3u8 -> !q.has_unknown_write && !q.has_unknown_ptr_write && !q.is_escaped && !q.is_written,
+                2u8 -> !quotient.has_unknown_write && !quotient.has_unknown_ptr_write && !quotient.is_written,
+                3u8 -> !quotient.has_unknown_write && !quotient.has_unknown_ptr_write && !quotient.is_escaped && !quotient.is_written,
                 4u8 -> {
-                    let end: u64 = total_off + (q.load_width as u64);
-                    !q.has_unknown_write && !q.is_escaped && !q.is_written && end <= q.slot_size
+                    let end: u64 = total_off + (quotient.load_width as u64);
+                    !quotient.has_unknown_write && !quotient.is_escaped && !quotient.is_written && end <= quotient.slot_size
                 },
                 _ -> false
             }

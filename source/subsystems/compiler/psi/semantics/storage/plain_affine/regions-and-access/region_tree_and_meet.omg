@@ -52,39 +52,39 @@ public machine region_header_new_initializing(
 }
 
 public machine region_available_root_header(
-    h: RegionHeader
+    handle: RegionHeader
 ) -> bool8 {
-    h.whole
+    handle.whole
 }
 
 public machine region_tag_available_root_header(
-    h: RegionHeader
+    handle: RegionHeader
 ) -> bool8 {
-    h.mode == 0u64 && h.base
+    handle.mode == 0u64 && handle.base
 }
 
 public machine region_moved_whole_root_header(
-    h: RegionHeader
+    handle: RegionHeader
 ) -> bool8 {
-    (!h.base) && h.child_len == 0u64
+    (!handle.base) && handle.child_len == 0u64
 }
 
 machine find_child_slice_loop(
     children: @[ChildSlot],
-    len: u64,
+    byte_length: u64,
     seg: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires len <= children.length
-    requires idx <= len
-    ensures result <= len
-    terminates by len - idx {
-    transition (idx >= len) {
-        true -> len,
+    requires byte_length <= children.length
+    requires index <= byte_length
+    ensures result <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
+        true -> byte_length,
         false -> {
-            transition (children[idx].segment == seg) {
-                true -> idx,
-                false -> find_child_slice_loop(children, len, seg, idx + 1u64)
+            transition (children[index].segment == seg) {
+                true -> index,
+                false -> find_child_slice_loop(children, byte_length, seg, index + 1u64)
             }
         }
     }
@@ -93,17 +93,17 @@ machine find_child_slice_loop(
 /// Caller-owned slice variant of `region_available_child` with no fixed child cap.
 /// Fails closed (`false`) if `h.child_len > children.length`.
 public machine region_available_child_slice(
-    h: RegionHeader,
+    handle: RegionHeader,
     children: @[ChildSlot],
     seg: u64
 ) -> bool8 {
-    transition (h.child_len > children.length) {
+    transition (handle.child_len > children.length) {
         true -> false,
         false -> {
-            let pos: u64 = find_child_slice_loop(children, h.child_len, seg, 0u64);
-            transition (pos < h.child_len) {
-                true -> children[pos].available,
-                false -> h.base
+            let position: u64 = find_child_slice_loop(children, handle.child_len, seg, 0u64);
+            transition (position < handle.child_len) {
+                true -> children[position].available,
+                false -> handle.base
             }
         }
     }
@@ -111,60 +111,60 @@ public machine region_available_child_slice(
 
 machine count_unavail_children_slice_loop(
     children: @[ChildSlot],
-    len: u64,
-    idx: u64,
-    acc: u64
+    byte_length: u64,
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires len <= children.length
-    requires idx <= len
-    requires acc <= idx
-    ensures result <= len
-    terminates by len - idx {
-    transition (idx >= len) {
-        true -> acc,
+    requires byte_length <= children.length
+    requires index <= byte_length
+    requires accumulator <= index
+    ensures result <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
+        true -> accumulator,
         false -> {
-            transition (children[idx].available) {
-                true -> count_unavail_children_slice_loop(children, len, idx + 1u64, acc),
-                false -> count_unavail_children_slice_loop(children, len, idx + 1u64, acc + 1u64)
+            transition (children[index].available) {
+                true -> count_unavail_children_slice_loop(children, byte_length, index + 1u64, accumulator),
+                false -> count_unavail_children_slice_loop(children, byte_length, index + 1u64, accumulator + 1u64)
             }
         }
     }
 }
 
 machine refresh_region_header(
-    h: @mutable RegionHeader,
+    handle: @mutable RegionHeader,
     children: @[ChildSlot]
 )
-    requires h.child_len <= children.length
-    ensures h.child_len <= children.length {
-    let unavail: u64 = count_unavail_children_slice_loop(children, h.child_len, 0u64, 0u64);
-    let promotes: bool8 = h.mode == 1u64 && h.base && unavail == 0u64;
+    requires handle.child_len <= children.length
+    ensures handle.child_len <= children.length {
+    let unavail: u64 = count_unavail_children_slice_loop(children, handle.child_len, 0u64, 0u64);
+    let promotes: bool8 = handle.mode == 1u64 && handle.base && unavail == 0u64;
     transition (promotes) {
         true -> {
-            h.mode = 0u64;
-            h.whole = true;
-            h.unavailable_children = 0u64;
+            handle.mode = 0u64;
+            handle.whole = true;
+            handle.unavailable_children = 0u64;
         },
         false -> {
-            h.whole = h.mode == 0u64 && h.base && unavail == 0u64;
-            h.unavailable_children = unavail;
+            handle.whole = handle.mode == 0u64 && handle.base && unavail == 0u64;
+            handle.unavailable_children = unavail;
         }
     }
 }
 
 machine shift_children_left_slice_loop(
     children: @mutable [ChildSlot],
-    len: u64,
-    pos: u64
+    byte_length: u64,
+    position: u64
 )
-    requires len <= children.length
-    requires pos <= len
-    terminates by len - pos {
-    transition (len <= 1u64 || pos >= len - 1u64) {
+    requires byte_length <= children.length
+    requires position <= byte_length
+    terminates by byte_length - position {
+    transition (byte_length <= 1u64 || position >= byte_length - 1u64) {
         true -> {},
         false -> {
-            children[pos] = children[pos + 1u64];
-            shift_children_left_slice_loop(children, len, pos + 1u64)
+            children[position] = children[position + 1u64];
+            shift_children_left_slice_loop(children, byte_length, position + 1u64)
         }
     }
 }
@@ -173,42 +173,42 @@ machine shift_children_left_slice_loop(
 /// Updates or prunes when equal to `h.base`; returns `REGION_ERR_CAPACITY` if full
 /// or `REGION_ERR_CORRUPT_LEN` if `h.child_len > children.length`.
 public machine region_set_child_slice(
-    h: @mutable RegionHeader,
+    handle: @mutable RegionHeader,
     children: @mutable [ChildSlot],
     seg: u64,
     available: bool8
 ) -> u64
-    ensures h.child_len <= children.length || result == REGION_ERR_CORRUPT_LEN {
-    transition (h.child_len > children.length) {
+    ensures handle.child_len <= children.length || result == REGION_ERR_CORRUPT_LEN {
+    transition (handle.child_len > children.length) {
         true -> REGION_ERR_CORRUPT_LEN,
         false -> {
-            let pos: u64 = find_child_slice_loop(@children[..], h.child_len, seg, 0u64);
-            transition (pos < h.child_len) {
+            let position: u64 = find_child_slice_loop(@children[..], handle.child_len, seg, 0u64);
+            transition (position < handle.child_len) {
                 true -> {
-                    transition (available == h.base) {
+                    transition (available == handle.base) {
                         true -> {
-                            shift_children_left_slice_loop(children, h.child_len, pos);
-                            h.child_len = h.child_len - 1u64;
-                            refresh_region_header(h, @children[..]);
+                            shift_children_left_slice_loop(children, handle.child_len, position);
+                            handle.child_len = handle.child_len - 1u64;
+                            refresh_region_header(handle, @children[..]);
                             REGION_OK
                         },
                         false -> {
-                            children[pos] = ChildSlot { segment: seg, available: available };
-                            refresh_region_header(h, @children[..]);
+                            children[position] = ChildSlot { segment: seg, available: available };
+                            refresh_region_header(handle, @children[..]);
                             REGION_OK
                         }
                     }
                 },
                 false -> {
-                    transition (available == h.base) {
+                    transition (available == handle.base) {
                         true -> REGION_OK,
                         false -> {
-                            transition (h.child_len >= children.length) {
+                            transition (handle.child_len >= children.length) {
                                 true -> REGION_ERR_CAPACITY,
                                 false -> {
-                                    children[h.child_len] = ChildSlot { segment: seg, available: available };
-                                    h.child_len = h.child_len + 1u64;
-                                    refresh_region_header(h, @children[..]);
+                                    children[handle.child_len] = ChildSlot { segment: seg, available: available };
+                                    handle.child_len = handle.child_len + 1u64;
+                                    refresh_region_header(handle, @children[..]);
                                     REGION_OK
                                 }
                             }
@@ -223,19 +223,19 @@ public machine region_set_child_slice(
 /// Caller-owned header variant of `region_partition_root`, lifting the 1000-partition cap
 /// to checked `u64` bounds (`REGION_ERR_PARTITION_OVERFLOW` on `u64::MAX`).
 public machine region_partition_root_slice(
-    h: @mutable RegionHeader
+    handle: @mutable RegionHeader
 ) -> u64 {
-    transition (h.mode == 2u64) {
+    transition (handle.mode == 2u64) {
         true -> {
-            h.whole = false;
+            handle.whole = false;
             REGION_OK
         },
         false -> {
-            transition (h.partition_count < 18446744073709551615u64) {
+            transition (handle.partition_count < 18446744073709551615u64) {
                 true -> {
-                    h.mode = 2u64;
-                    h.partition_count = h.partition_count + 1u64;
-                    h.whole = false;
+                    handle.mode = 2u64;
+                    handle.partition_count = handle.partition_count + 1u64;
+                    handle.whole = false;
                     REGION_OK
                 },
                 false -> REGION_ERR_PARTITION_OVERFLOW
@@ -249,23 +249,23 @@ machine apply_other_vacancies_slice_loop(
     mine_children: @mutable [ChildSlot],
     other_children: @[ChildSlot],
     other_len: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires mine_h.child_len <= mine_children.length
     requires other_len <= other_children.length
-    requires idx <= other_len
+    requires index <= other_len
     ensures mine_h.child_len <= mine_children.length || result == REGION_ERR_CORRUPT_LEN
-    terminates by other_len - idx {
-    transition (idx >= other_len) {
+    terminates by other_len - index {
+    transition (index >= other_len) {
         true -> REGION_OK,
         false -> {
-            let c: ChildSlot = other_children[idx];
-            transition (c.available) {
-                true -> apply_other_vacancies_slice_loop(mine_h, mine_children, other_children, other_len, idx + 1u64),
+            let count: ChildSlot = other_children[index];
+            transition (count.available) {
+                true -> apply_other_vacancies_slice_loop(mine_h, mine_children, other_children, other_len, index + 1u64),
                 false -> {
-                    let status: u64 = region_set_child_slice(mine_h, mine_children, c.segment, false);
+                    let status: u64 = region_set_child_slice(mine_h, mine_children, count.segment, false);
                     transition (status == REGION_OK && mine_h.child_len <= mine_children.length) {
-                        true -> apply_other_vacancies_slice_loop(mine_h, mine_children, other_children, other_len, idx + 1u64),
+                        true -> apply_other_vacancies_slice_loop(mine_h, mine_children, other_children, other_len, index + 1u64),
                         false -> status
                     }
                 }

@@ -207,14 +207,14 @@ public machine encode_structural_domain_minimal(
                 match !is_valid_route_tag(route.tag) {
                     true -> |codec|::CODEC_ERR_INVALID_TAG,
                     false -> {
-                        let r0: u8 = |wire|::write_u8(writer, buffer, route.tag);
-                        let r1: u8 = match r0 == |codec|::CODEC_OK {
+                        let first_value: u8 = |wire|::write_u8(writer, buffer, route.tag);
+                        let second_value: u8 = match first_value == |codec|::CODEC_OK {
                             true -> |wire|::write_u32(writer, buffer, route.declaration_identity),
-                            false -> r0
+                            false -> first_value
                         };
-                        let r2: u8 = match r1 == |codec|::CODEC_OK {
+                        let r2: u8 = match second_value == |codec|::CODEC_OK {
                             true -> |wire|::write_u32(writer, buffer, route.target_identity),
-                            false -> r1
+                            false -> second_value
                         };
                         match r2 == |codec|::CODEC_OK {
                             true -> encode_routes(writer, buffer, routes, route_index + 1u64),

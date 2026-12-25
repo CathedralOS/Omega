@@ -194,19 +194,19 @@ public machine dedup_profiles_preserving_order(
 
 machine contains_profile(
     items: @[u16],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     target: u16
 ) -> bool8
-    requires len <= items.length
-    requires idx <= len
-    terminates by len - idx {
-    transition idx == len {
+    requires byte_length <= items.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> false,
         false -> {
-            transition items[idx] == target {
+            transition items[index] == target {
                 true -> true,
-                false -> contains_profile(items, len, idx + 1u64, target)
+                false -> contains_profile(items, byte_length, index + 1u64, target)
             }
         }
     }
@@ -215,25 +215,25 @@ machine contains_profile(
 machine dedup_profiles_loop(
     profiles: @[u16],
     profile_len: u64,
-    idx: u64,
+    index: u64,
     out_profiles: @mutable [u16],
     written: u64
 ) -> u64
     requires profile_len <= profiles.length
     requires profile_len <= out_profiles.length
-    requires idx <= profile_len
-    requires written <= idx
+    requires index <= profile_len
+    requires written <= index
     ensures result <= profile_len
-    terminates by profile_len - idx {
-    transition idx < profile_len {
+    terminates by profile_len - index {
+    transition index < profile_len {
         false -> written,
         true -> {
-            let p: u16 = profiles[idx];
-            transition contains_profile(out_profiles, written, 0u64, p) {
-                true -> dedup_profiles_loop(profiles, profile_len, idx + 1u64, out_profiles, written),
+            let position: u16 = profiles[index];
+            transition contains_profile(out_profiles, written, 0u64, position) {
+                true -> dedup_profiles_loop(profiles, profile_len, index + 1u64, out_profiles, written),
                 false -> {
-                    out_profiles[written] = p;
-                    dedup_profiles_loop(profiles, profile_len, idx + 1u64, out_profiles, written + 1u64)
+                    out_profiles[written] = position;
+                    dedup_profiles_loop(profiles, profile_len, index + 1u64, out_profiles, written + 1u64)
                 }
             }
         }
@@ -252,15 +252,15 @@ public machine select_unique_contract_supplier(
 machine supplier_scan(
     candidates: @[PackageContractCandidate],
     count: u64,
-    idx: u64,
+    index: u64,
     found_one: bool8,
     found_pkg: u64,
     found_root: u64
 ) -> ContractSupplierResult
     requires count <= candidates.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> {
             transition found_one {
                 true -> ContractSupplierResult {
@@ -272,9 +272,9 @@ machine supplier_scan(
             }
         },
         false -> {
-            let c: PackageContractCandidate = candidates[idx];
-            transition c.matches_closure {
-                false -> supplier_scan(candidates, count, idx + 1u64, found_one, found_pkg, found_root),
+            let third: PackageContractCandidate = candidates[index];
+            transition third.matches_closure {
+                false -> supplier_scan(candidates, count, index + 1u64, found_one, found_pkg, found_root),
                 true -> {
                     transition found_one {
                         true -> ContractSupplierResult {
@@ -282,7 +282,7 @@ machine supplier_scan(
                                 package_id: 0u64,
                                 root_handle: 0u64
                             },
-                        false -> supplier_scan(candidates, count, idx + 1u64, true, c.package_id, c.root_handle)
+                        false -> supplier_scan(candidates, count, index + 1u64, true, third.package_id, third.root_handle)
                     }
                 }
             }
@@ -364,33 +364,33 @@ public machine contract_mask(
 
 machine compute_contract_mask(
     collected: @[u8],
-    len: u64,
-    idx: u64,
-    acc: u16
+    byte_length: u64,
+    index: u64,
+    accumulator: u16
 ) -> u16
-    requires len <= collected.length
-    requires idx <= len
-    terminates by len - idx {
-    transition idx == len {
-        true -> acc,
-        false -> compute_contract_mask(collected, len, idx + 1u64, acc | contract_bit(collected[idx]))
+    requires byte_length <= collected.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index == byte_length {
+        true -> accumulator,
+        false -> compute_contract_mask(collected, byte_length, index + 1u64, accumulator | contract_bit(collected[index]))
     }
 }
 
 machine validate_partition_plan(
     collected: @[u8],
     count: u64,
-    idx: u64,
+    index: u64,
     seen_mask: u16,
     supplier_status_by_contract: @[u8],
     pkg_rem: u64,
     tc_rem: u64
 ) -> SeedPlanOutcome
     requires count <= collected.length
-    requires idx <= count
+    requires index <= count
     requires supplier_status_by_contract.length >= CONTRACT_COUNT
-    terminates by count - idx {
-    transition idx == count {
+    terminates by count - index {
+    transition index == count {
         true -> SeedPlanOutcome {
                 status: SEED_OK,
                 package_seeded_count: 0u64,
@@ -398,9 +398,9 @@ machine validate_partition_plan(
                 seen_mask: seen_mask
             },
         false -> {
-            let c: u8 = collected[idx];
-            let ci: u64 = c as u64;
-            let bit: u16 = contract_bit(c);
+            let byte: u8 = collected[index];
+            let ci: u64 = byte as u64;
+            let bit: u16 = contract_bit(byte);
             transition ci >= CONTRACT_COUNT || (seen_mask & bit) != 0 {
                 true -> SeedPlanOutcome {
                         status: SEED_ERR_UNKNOWN_SLOT,
@@ -434,7 +434,7 @@ machine validate_partition_plan(
                                             validate_partition_plan(
                                                 collected,
                                                 count,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 seen_mask | bit,
                                                 supplier_status_by_contract,
                                                 pkg_rem - 1u64,
@@ -455,7 +455,7 @@ machine validate_partition_plan(
                                             validate_partition_plan(
                                                 collected,
                                                 count,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 seen_mask | bit,
                                                 supplier_status_by_contract,
                                                 pkg_rem,
@@ -513,7 +513,7 @@ public machine partition_seed_contracts(
 machine partition_seeded_contracts(
     collected: @[u8],
     count: u64,
-    idx: u64,
+    index: u64,
     seen_mask: u16,
     supplier_status_by_contract: @[u8],
     out_pkg: @mutable [u8],
@@ -522,12 +522,12 @@ machine partition_seeded_contracts(
     tc_len: u64
 ) -> SeedPlanOutcome
     requires count <= collected.length
-    requires idx <= count
+    requires index <= count
     requires supplier_status_by_contract.length >= CONTRACT_COUNT
     requires pkg_len <= out_pkg.length
     requires tc_len <= out_tc.length
-    terminates by count - idx {
-    transition idx == count {
+    terminates by count - index {
+    transition index == count {
         true -> SeedPlanOutcome {
                 status: SEED_OK,
                 package_seeded_count: pkg_len,
@@ -535,9 +535,9 @@ machine partition_seeded_contracts(
                 seen_mask: seen_mask
             },
         false -> {
-            let c: u8 = collected[idx];
-            let ci: u64 = c as u64;
-            let bit: u16 = contract_bit(c);
+            let byte: u8 = collected[index];
+            let ci: u64 = byte as u64;
+            let bit: u16 = contract_bit(byte);
             transition ci >= CONTRACT_COUNT || (seen_mask & bit) != 0 {
                 true -> SeedPlanOutcome {
                         status: SEED_ERR_UNKNOWN_SLOT,
@@ -568,11 +568,11 @@ machine partition_seeded_contracts(
                                                 seen_mask: seen_mask
                                             },
                                         false -> {
-                                            out_pkg[pkg_len] = c;
+                                            out_pkg[pkg_len] = byte;
                                             partition_seeded_contracts(
                                                 collected,
                                                 count,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 seen_mask | bit,
                                                 supplier_status_by_contract,
                                                 out_pkg,
@@ -593,11 +593,11 @@ machine partition_seeded_contracts(
                                                 seen_mask: seen_mask
                                             },
                                         false -> {
-                                            out_tc[tc_len] = c;
+                                            out_tc[tc_len] = byte;
                                             partition_seeded_contracts(
                                                 collected,
                                                 count,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 seen_mask | bit,
                                                 supplier_status_by_contract,
                                                 out_pkg,
@@ -619,52 +619,52 @@ machine partition_seeded_contracts(
 
 machine captured_entries_sorted_loop(
     entries: @[CapturedEntryKeyed],
-    len: u64,
-    pos: u64
+    byte_length: u64,
+    position: u64
 ) -> bool8
-    requires len <= entries.length && pos <= len
-    terminates by len - pos {
-    transition pos < len {
+    requires byte_length <= entries.length && position <= byte_length
+    terminates by byte_length - position {
+    transition position < byte_length {
         false -> true,
         true ->
-            match pos == 0u64 {
-                true -> captured_entries_sorted_loop(entries, len, 1u64),
+            match position == 0u64 {
+                true -> captured_entries_sorted_loop(entries, byte_length, 1u64),
                 false ->
-                    match entries[pos].key < entries[pos - 1u64].key {
+                    match entries[position].key < entries[position - 1u64].key {
                         true -> false,
-                        false -> captured_entries_sorted_loop(entries, len, pos + 1u64)
+                        false -> captured_entries_sorted_loop(entries, byte_length, position + 1u64)
                     }
             }
     }
 }
 
 machine copy_captured_range(
-    src: @[CapturedEntryKeyed],
-    dst: @mutable [CapturedEntryKeyed],
-    pos: u64,
+    source: @[CapturedEntryKeyed],
+    destination: @mutable [CapturedEntryKeyed],
+    position: u64,
     end: u64
 )
-    requires pos <= end && end <= src.length && end <= dst.length
-    terminates by end - pos {
-    transition pos < end {
+    requires position <= end && end <= source.length && end <= destination.length
+    terminates by end - position {
+    transition position < end {
         false -> {},
         true -> {
-            dst[pos] = src[pos];
-            copy_captured_range(src, dst, pos + 1u64, end)
+            destination[position] = source[position];
+            copy_captured_range(source, destination, position + 1u64, end)
         }
     }
 }
 
 machine merge_captured_run(
-    src: @[CapturedEntryKeyed],
-    dst: @mutable [CapturedEntryKeyed],
+    source: @[CapturedEntryKeyed],
+    destination: @mutable [CapturedEntryKeyed],
     mid: u64,
     right: u64,
     li: u64,
     ri: u64,
     out: u64
 )
-    requires mid <= right && right <= src.length && right <= dst.length
+    requires mid <= right && right <= source.length && right <= destination.length
     requires li <= mid && mid <= ri && ri <= right && out <= right
     terminates by right - out {
     transition out < right {
@@ -672,27 +672,27 @@ machine merge_captured_run(
         true ->
             match li < mid && ri < right {
                 true ->
-                    match src[ri].key < src[li].key {
+                    match source[ri].key < source[li].key {
                         true -> {
-                            dst[out] = src[ri];
-                            merge_captured_run(src, dst, mid, right, li, ri + 1u64, out + 1u64)
+                            destination[out] = source[ri];
+                            merge_captured_run(source, destination, mid, right, li, ri + 1u64, out + 1u64)
                         },
                         false -> {
-                            dst[out] = src[li];
-                            merge_captured_run(src, dst, mid, right, li + 1u64, ri, out + 1u64)
+                            destination[out] = source[li];
+                            merge_captured_run(source, destination, mid, right, li + 1u64, ri, out + 1u64)
                         }
                     },
                 false ->
                     match li < mid {
                         true -> {
-                            dst[out] = src[li];
-                            merge_captured_run(src, dst, mid, right, li + 1u64, ri, out + 1u64)
+                            destination[out] = source[li];
+                            merge_captured_run(source, destination, mid, right, li + 1u64, ri, out + 1u64)
                         },
                         false ->
                             match ri < right {
                                 true -> {
-                                    dst[out] = src[ri];
-                                    merge_captured_run(src, dst, mid, right, li, ri + 1u64, out + 1u64)
+                                    destination[out] = source[ri];
+                                    merge_captured_run(source, destination, mid, right, li, ri + 1u64, out + 1u64)
                                 },
                                 false -> {}
                             }
@@ -702,34 +702,34 @@ machine merge_captured_run(
 }
 
 machine merge_captured_pass(
-    src: @[CapturedEntryKeyed],
-    dst: @mutable [CapturedEntryKeyed],
-    len: u64,
+    source: @[CapturedEntryKeyed],
+    destination: @mutable [CapturedEntryKeyed],
+    byte_length: u64,
     width: u64,
-    pos: u64
+    position: u64
 )
-    requires len <= src.length && len <= dst.length
-    requires width > 0u64 && width <= len && pos <= len
-    terminates by len - pos {
-    let remaining_after_pos: u64 = len - pos;
+    requires byte_length <= source.length && byte_length <= destination.length
+    requires width > 0u64 && width <= byte_length && position <= byte_length
+    terminates by byte_length - position {
+    let remaining_after_pos: u64 = byte_length - position;
     transition remaining_after_pos <= width {
-        true -> copy_captured_range(src, dst, pos, len),
+        true -> copy_captured_range(source, destination, position, byte_length),
         false -> {
             let tail_after_mid: u64 = remaining_after_pos - width;
-            let mid_index: u64 = len - tail_after_mid;
-            transition pos <= mid_index && mid_index <= len {
+            let mid_index: u64 = byte_length - tail_after_mid;
+            transition position <= mid_index && mid_index <= byte_length {
                 false -> {},
                 true -> {
                     transition tail_after_mid <= width {
-                        true -> merge_captured_run(src, dst, mid_index, len, pos, mid_index, pos),
+                        true -> merge_captured_run(source, destination, mid_index, byte_length, position, mid_index, position),
                         false -> {
                             let tail_after_right: u64 = tail_after_mid - width;
-                            let right_index: u64 = len - tail_after_right;
-                            transition mid_index <= right_index && right_index <= len && len - right_index < len - pos {
+                            let right_index: u64 = byte_length - tail_after_right;
+                            transition mid_index <= right_index && right_index <= byte_length && byte_length - right_index < byte_length - position {
                                 false -> {},
                                 true -> {
-                                    merge_captured_run(src, dst, mid_index, right_index, pos, mid_index, pos);
-                                    merge_captured_pass(src, dst, len, width, right_index)
+                                    merge_captured_run(source, destination, mid_index, right_index, position, mid_index, position);
+                                    merge_captured_pass(source, destination, byte_length, width, right_index)
                                 }
                             }
                         }
@@ -741,33 +741,33 @@ machine merge_captured_pass(
 }
 
 machine mergesort_captured_rounds(
-    a: @mutable [CapturedEntryKeyed],
-    b: @mutable [CapturedEntryKeyed],
-    len: u64,
+    left_slice: @mutable [CapturedEntryKeyed],
+    bytes: @mutable [CapturedEntryKeyed],
+    byte_length: u64,
     width: u64,
     in_b: bool8
 )
-    requires len <= a.length && len <= b.length
-    requires width > 0u64 && width <= len
-    terminates by len - width {
-    transition width >= len {
+    requires byte_length <= left_slice.length && byte_length <= bytes.length
+    requires width > 0u64 && width <= byte_length
+    terminates by byte_length - width {
+    transition width >= byte_length {
         true ->
             match in_b {
-                true -> copy_captured_range(@b[..], a, 0u64, len),
+                true -> copy_captured_range(@bytes[..], left_slice, 0u64, byte_length),
                 false -> {}
             },
         false -> {
             match in_b {
-                true -> merge_captured_pass(@b[..], a, len, width, 0u64),
-                false -> merge_captured_pass(@a[..], b, len, width, 0u64)
+                true -> merge_captured_pass(@bytes[..], left_slice, byte_length, width, 0u64),
+                false -> merge_captured_pass(@left_slice[..], bytes, byte_length, width, 0u64)
             };
-            let remaining_width: u64 = len - width;
+            let remaining_width: u64 = byte_length - width;
             let next_width: u64 = match width <= remaining_width {
-                true -> len - (remaining_width - width),
-                false -> len
+                true -> byte_length - (remaining_width - width),
+                false -> byte_length
             };
-            transition next_width <= len && len - next_width < len - width {
-                true -> mergesort_captured_rounds(a, b, len, next_width, !in_b),
+            transition next_width <= byte_length && byte_length - next_width < byte_length - width {
+                true -> mergesort_captured_rounds(left_slice, bytes, byte_length, next_width, !in_b),
                 false -> {}
             }
         }
@@ -778,51 +778,51 @@ machine mergesort_captured_rounds(
 // caller scratch followed by last-wins compaction.
 public machine finalize_captured_entries_last_wins_with_scratch(
     entries: @mutable [CapturedEntryKeyed],
-    len: u64,
+    byte_length: u64,
     scratch: @mutable [CapturedEntryKeyed]
 ) -> u64
-    requires len <= entries.length && len <= scratch.length
-    ensures result <= len {
-    transition len <= 1u64 {
-        true -> len,
+    requires byte_length <= entries.length && byte_length <= scratch.length
+    ensures result <= byte_length {
+    transition byte_length <= 1u64 {
+        true -> byte_length,
         false -> {
-            match captured_entries_sorted_loop(@entries[..], len, 1u64) {
+            match captured_entries_sorted_loop(@entries[..], byte_length, 1u64) {
                 true -> {},
-                false -> mergesort_captured_rounds(entries, scratch, len, 1u64, false)
+                false -> mergesort_captured_rounds(entries, scratch, byte_length, 1u64, false)
             };
-            compact_last_wins(entries, len, 1u64, 0u64)
+            compact_last_wins(entries, byte_length, 1u64, 0u64)
         }
     }
 }
 
 machine compact_last_wins(
     entries: @mutable [CapturedEntryKeyed],
-    len: u64,
+    byte_length: u64,
     read_idx: u64,
     kept_idx: u64
 ) -> u64
-    requires len <= entries.length
-    requires len > 0u64
-    requires read_idx <= len
+    requires byte_length <= entries.length
+    requires byte_length > 0u64
+    requires read_idx <= byte_length
     requires kept_idx < read_idx
-    ensures result <= len
-    terminates by len - read_idx {
-    transition read_idx < len {
+    ensures result <= byte_length
+    terminates by byte_length - read_idx {
+    transition read_idx < byte_length {
         false -> {
             kept_idx + 1u64
         },
         true -> {
-            let cur: CapturedEntryKeyed = entries[read_idx];
+            let current: CapturedEntryKeyed = entries[read_idx];
             let prev: CapturedEntryKeyed = entries[kept_idx];
-            transition cur.key == prev.key {
+            transition current.key == prev.key {
                 true -> {
-                    entries[kept_idx] = cur;
-                    compact_last_wins(entries, len, read_idx + 1u64, kept_idx)
+                    entries[kept_idx] = current;
+                    compact_last_wins(entries, byte_length, read_idx + 1u64, kept_idx)
                 },
                 false -> {
                     let next_kept: u64 = kept_idx + 1u64;
-                    entries[next_kept] = cur;
-                    compact_last_wins(entries, len, read_idx + 1u64, next_kept)
+                    entries[next_kept] = current;
+                    compact_last_wins(entries, byte_length, read_idx + 1u64, next_kept)
                 }
             }
         }

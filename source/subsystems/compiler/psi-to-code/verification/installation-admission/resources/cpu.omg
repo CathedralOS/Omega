@@ -83,14 +83,14 @@ public machine empty_state_effects(
 }
 
 public machine compose_state_effects(
-    a: StateEffectsSummary,
-    b: StateEffectsSummary
+    left: StateEffectsSummary,
+    right: StateEffectsSummary
 ) -> StateEffectsSummary {
     StateEffectsSummary {
-        read_regs_mask: a.read_regs_mask | b.read_regs_mask,
-        written_regs_mask: a.written_regs_mask | b.written_regs_mask,
-        used_states: a.used_states | b.used_states,
-        clobbered_states: a.clobbered_states | b.clobbered_states
+        read_regs_mask: left.read_regs_mask | right.read_regs_mask,
+        written_regs_mask: left.written_regs_mask | right.written_regs_mask,
+        used_states: left.used_states | right.used_states,
+        clobbered_states: left.clobbered_states | right.clobbered_states
     }
 }
 
@@ -185,16 +185,16 @@ machine finish_footprint_iter(
     model: @[UnitDescriptor],
     unit_written: @[bool8],
     unit_read: @[bool8],
-    idx: u64,
+    index: u64,
     read_regs: u64,
     written_regs: u64,
     used_states: u32,
     clobbered_states: u32,
     floating_control: bool8
 ) -> FinishFootprintOutcome
-    requires model.length == unit_written.length && model.length == unit_read.length && idx <= model.length
-    terminates by model.length - idx {
-    transition (idx >= model.length) {
+    requires model.length == unit_written.length && model.length == unit_read.length && index <= model.length
+    terminates by model.length - index {
+    transition (index >= model.length) {
         true ->
             FinishFootprintOutcome {
                 status: CPU_OK,
@@ -211,13 +211,23 @@ machine finish_footprint_iter(
                 }
             },
         false -> {
-            let in_w: bool8 = unit_written[idx];
-            let in_r: bool8 = unit_read[idx];
+            let in_w: bool8 = unit_written[index];
+            let in_r: bool8 = unit_read[index];
             transition (!in_w && !in_r) {
                 true ->
-                    finish_footprint_iter(model, unit_written, unit_read, idx + 1u64, read_regs, written_regs, used_states, clobbered_states, floating_control),
+                    finish_footprint_iter(
+                        model,
+                        unit_written,
+                        unit_read,
+                        index + 1u64,
+                        read_regs,
+                        written_regs,
+                        used_states,
+                        clobbered_states,
+                        floating_control
+                    ),
                 false -> {
-                    let desc: UnitDescriptor = model[idx];
+                    let desc: UnitDescriptor = model[index];
                     transition (!desc.valid || desc.kind > UNIT_KIND_ZERO) {
                         true ->
                             FinishFootprintOutcome {
@@ -237,7 +247,7 @@ machine finish_footprint_iter(
                                         model,
                                         unit_written,
                                         unit_read,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         read_regs,
                                         written_regs,
                                         used_states,
@@ -284,7 +294,7 @@ machine finish_footprint_iter(
                                                 model,
                                                 unit_written,
                                                 unit_read,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 next_reads,
                                                 next_writes,
                                                 next_used,
@@ -328,10 +338,10 @@ machine finish_sorted_footprint_step(
     used_states: u32,
     clobbered_states: u32,
     floating_control: bool8,
-    rem: u64
+    remaining: u64
 ) -> FinishFootprintOutcome
     requires ui <= written_units.length && ri <= read_units.length
-    terminates by rem {
+    terminates by remaining {
     match unit < model.length {
         false ->
             FinishFootprintOutcome {
@@ -360,7 +370,7 @@ machine finish_sorted_footprint_step(
                     let next_fc: bool8 = floating_control || desc.kind == UNIT_KIND_FLOATING_CONTROL;
                     match desc.kind == UNIT_KIND_ZERO {
                         true ->
-                            match rem > 0u64 {
+                            match remaining > 0u64 {
                                 true ->
                                     finish_sorted_footprint_loop(
                                         model,
@@ -373,7 +383,7 @@ machine finish_sorted_footprint_step(
                                         used_states,
                                         clobbered_states,
                                         next_fc,
-                                        rem - 1u64
+                                        remaining - 1u64
                                     ),
                                 false ->
                                     match ui < written_units.length || ri < read_units.length {
@@ -433,7 +443,7 @@ machine finish_sorted_footprint_step(
                                         true -> written_regs | desc.register_bit,
                                         false -> written_regs
                                     };
-                                    match rem > 0u64 {
+                                    match remaining > 0u64 {
                                         true ->
                                             finish_sorted_footprint_loop(
                                                 model,
@@ -446,7 +456,7 @@ machine finish_sorted_footprint_step(
                                                 next_used,
                                                 next_clob,
                                                 next_fc,
-                                                rem - 1u64
+                                                remaining - 1u64
                                             ),
                                         false ->
                                             match ui < written_units.length || ri < read_units.length {
@@ -498,10 +508,10 @@ machine finish_sorted_footprint_loop(
     used_states: u32,
     clobbered_states: u32,
     floating_control: bool8,
-    rem: u64
+    remaining: u64
 ) -> FinishFootprintOutcome
     requires ui <= written_units.length && ri <= read_units.length
-    terminates by rem {
+    terminates by remaining {
     match ui < written_units.length || ri < read_units.length {
         false ->
             FinishFootprintOutcome {
@@ -519,7 +529,7 @@ machine finish_sorted_footprint_loop(
                 }
             },
         true ->
-            match rem > 0u64 {
+            match remaining > 0u64 {
                 false ->
                     FinishFootprintOutcome {
                         status: CPU_ERR_UNKNOWN_UNIT,
@@ -533,9 +543,9 @@ machine finish_sorted_footprint_loop(
                 true ->
                     match ui < written_units.length && ri < read_units.length {
                         true -> {
-                            let u: u64 = written_units[ui];
-                            let r: u64 = read_units[ri];
-                            match u < r {
+                            let unit_value: u64 = written_units[ui];
+                            let range_value: u64 = read_units[ri];
+                            match unit_value < range_value {
                                 true ->
                                     finish_sorted_footprint_step(
                                         model,
@@ -543,7 +553,7 @@ machine finish_sorted_footprint_loop(
                                         read_units,
                                         ui + 1u64,
                                         ri,
-                                        u,
+                                        unit_value,
                                         true,
                                         false,
                                         read_regs,
@@ -551,10 +561,10 @@ machine finish_sorted_footprint_loop(
                                         used_states,
                                         clobbered_states,
                                         floating_control,
-                                        rem - 1u64
+                                        remaining - 1u64
                                     ),
                                 false ->
-                                    match r < u {
+                                    match range_value < unit_value {
                                         true ->
                                             finish_sorted_footprint_step(
                                                 model,
@@ -562,7 +572,7 @@ machine finish_sorted_footprint_loop(
                                                 read_units,
                                                 ui,
                                                 ri + 1u64,
-                                                r,
+                                                range_value,
                                                 false,
                                                 true,
                                                 read_regs,
@@ -570,7 +580,7 @@ machine finish_sorted_footprint_loop(
                                                 used_states,
                                                 clobbered_states,
                                                 floating_control,
-                                                rem - 1u64
+                                                remaining - 1u64
                                             ),
                                         false ->
                                             finish_sorted_footprint_step(
@@ -579,7 +589,7 @@ machine finish_sorted_footprint_loop(
                                                 read_units,
                                                 ui + 1u64,
                                                 ri + 1u64,
-                                                u,
+                                                unit_value,
                                                 true,
                                                 true,
                                                 read_regs,
@@ -587,7 +597,7 @@ machine finish_sorted_footprint_loop(
                                                 used_states,
                                                 clobbered_states,
                                                 floating_control,
-                                                rem - 1u64
+                                                remaining - 1u64
                                             )
                                     }
                             }
@@ -609,7 +619,7 @@ machine finish_sorted_footprint_loop(
                                         used_states,
                                         clobbered_states,
                                         floating_control,
-                                        rem - 1u64
+                                        remaining - 1u64
                                     ),
                                 false ->
                                     finish_sorted_footprint_step(
@@ -626,7 +636,7 @@ machine finish_sorted_footprint_loop(
                                         used_states,
                                         clobbered_states,
                                         floating_control,
-                                        rem - 1u64
+                                        remaining - 1u64
                                     )
                             }
                     }

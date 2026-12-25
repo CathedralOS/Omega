@@ -348,15 +348,15 @@ public machine map_boundary_result_kind(
 machine publish_contracts_step(
     contracts: @[CallableContractEntry],
     contract_count: u64,
-    idx: u64,
+    index: u64,
     machine_count: u64,
     next_obligation: u64,
     out_contracts: @mutable [PublishedContractRow]
 ) -> PublishCatalogResult
     requires contract_count <= contracts.length
-    requires idx <= contract_count
-    terminates by contract_count - idx {
-    match idx < contract_count {
+    requires index <= contract_count
+    terminates by contract_count - index {
+    match index < contract_count {
         false -> PublishCatalogResult {
                 status: STATUS_OK,
                 published_contracts: contract_count,
@@ -364,21 +364,21 @@ machine publish_contracts_step(
                 next_obligation: next_obligation
             },
         true -> {
-            match idx < out_contracts.length {
+            match index < out_contracts.length {
                 false ->
                     PublishCatalogResult {
                         status: STATUS_CAPACITY_EXCEEDED,
-                        published_contracts: idx,
+                        published_contracts: index,
                         published_descriptors: 0u64,
                         next_obligation: next_obligation
                     },
                 true -> {
-                    let entry: CallableContractEntry = contracts[idx];
+                    let entry: CallableContractEntry = contracts[index];
                     match entry.has_result_lifetimes {
                         false ->
                             PublishCatalogResult {
                                 status: STATUS_MISSING_RESULT_LIFETIMES,
-                                published_contracts: idx,
+                                published_contracts: index,
                                 published_descriptors: 0u64,
                                 next_obligation: next_obligation
                             },
@@ -387,7 +387,7 @@ machine publish_contracts_step(
                                 true ->
                                     PublishCatalogResult {
                                         status: STATUS_CONTRACT_ID_OVERFLOW,
-                                        published_contracts: idx,
+                                        published_contracts: index,
                                         published_descriptors: 0u64,
                                         next_obligation: next_obligation
                                     },
@@ -397,7 +397,7 @@ machine publish_contracts_step(
                                         false ->
                                             PublishCatalogResult {
                                                 status: STATUS_CONTRACT_ID_OVERFLOW,
-                                                published_contracts: idx,
+                                                published_contracts: index,
                                                 published_descriptors: 0u64,
                                                 next_obligation: next_obligation
                                             },
@@ -407,13 +407,13 @@ machine publish_contracts_step(
                                                 false ->
                                                     PublishCatalogResult {
                                                         status: STATUS_OBLIGATION_OVERFLOW,
-                                                        published_contracts: idx,
+                                                        published_contracts: index,
                                                         published_descriptors: 0u64,
                                                         next_obligation: next_obligation
                                                     },
                                                 true -> {
                                                     let eff_mask: u64 = progress_termination_mask(entry.envelope, entry.termination_premises_mask);
-                                                    out_contracts[idx] = PublishedContractRow {
+                                                    out_contracts[index] = PublishedContractRow {
                                                         contract_id: entry.contract_id,
                                                         proof_contract_id: proof_id_sum.value,
                                                         first_ensures_obligation: next_obligation,
@@ -424,7 +424,7 @@ machine publish_contracts_step(
                                                     publish_contracts_step(
                                                         contracts,
                                                         contract_count,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         machine_count,
                                                         next_ob_sum.value,
                                                         out_contracts
@@ -446,16 +446,16 @@ machine publish_contracts_step(
 machine publish_descriptors_step(
     descriptors: @[MachineSelectionEntry],
     descriptor_count: u64,
-    idx: u64,
+    index: u64,
     envelopes: @[EnvelopeSlot],
     published_contracts: u64,
     next_obligation: u64,
     out_descriptors: @mutable [PublishedDescriptorRow]
 ) -> PublishCatalogResult
     requires descriptor_count <= descriptors.length
-    requires idx <= descriptor_count
-    terminates by descriptor_count - idx {
-    match idx < descriptor_count {
+    requires index <= descriptor_count
+    terminates by descriptor_count - index {
+    match index < descriptor_count {
         false ->
             PublishCatalogResult {
                 status: STATUS_OK,
@@ -464,22 +464,22 @@ machine publish_descriptors_step(
                 next_obligation: next_obligation
             },
         true -> {
-            match idx < out_descriptors.length {
+            match index < out_descriptors.length {
                 false ->
                     PublishCatalogResult {
                         status: STATUS_CAPACITY_EXCEEDED,
                         published_contracts: published_contracts,
-                        published_descriptors: idx,
+                        published_descriptors: index,
                         next_obligation: next_obligation
                     },
                 true -> {
-                    let sel: MachineSelectionEntry = descriptors[idx];
+                    let sel: MachineSelectionEntry = descriptors[index];
                     match sel.machine_id == 0u64 {
                         true ->
                             PublishCatalogResult {
                                 status: STATUS_MISSING_MACHINE_ENVELOPE,
                                 published_contracts: published_contracts,
-                                published_descriptors: idx,
+                                published_descriptors: index,
                                 next_obligation: next_obligation
                             },
                         false -> {
@@ -489,7 +489,7 @@ machine publish_descriptors_step(
                                     PublishCatalogResult {
                                         status: STATUS_MISSING_MACHINE_ENVELOPE,
                                         published_contracts: published_contracts,
-                                        published_descriptors: idx,
+                                        published_descriptors: index,
                                         next_obligation: next_obligation
                                     },
                                 true -> {
@@ -499,7 +499,7 @@ machine publish_descriptors_step(
                                             PublishCatalogResult {
                                                 status: STATUS_MISSING_MACHINE_ENVELOPE,
                                                 published_contracts: published_contracts,
-                                                published_descriptors: idx,
+                                                published_descriptors: index,
                                                 next_obligation: next_obligation
                                             },
                                         true -> {
@@ -509,11 +509,11 @@ machine publish_descriptors_step(
                                                     PublishCatalogResult {
                                                         status: STATUS_OBLIGATION_OVERFLOW,
                                                         published_contracts: published_contracts,
-                                                        published_descriptors: idx,
+                                                        published_descriptors: index,
                                                         next_obligation: next_obligation
                                                     },
                                                 true -> {
-                                                    out_descriptors[idx] = PublishedDescriptorRow {
+                                                    out_descriptors[index] = PublishedDescriptorRow {
                                                         descriptor_id: sel.descriptor_id,
                                                         contract_id: sel.contract_id,
                                                         machine_id: sel.machine_id,
@@ -523,7 +523,7 @@ machine publish_descriptors_step(
                                                     publish_descriptors_step(
                                                         descriptors,
                                                         descriptor_count,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         envelopes,
                                                         published_contracts,
                                                         next_ob_sum.value,

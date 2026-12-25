@@ -147,16 +147,16 @@ public machine validate_privilege_exit(
 
     machine all_u64(
         flags: @[bool8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= flags.length
-        terminates by flags.length - idx {
-        match idx >= flags.length {
+        requires index <= flags.length
+        terminates by flags.length - index {
+        match index >= flags.length {
             true -> true,
             false ->
-                match flags[idx] {
+                match flags[index] {
                     false -> false,
-                    true -> all_u64(flags, idx + 1u64)
+                    true -> all_u64(flags, index + 1u64)
                 }
         }
     }
@@ -182,17 +182,17 @@ public machine validate_block_parameters(
         slot_id: u64,
         block_id: u64,
         position: u32,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= slots.length
-        terminates by slots.length - idx {
-        match idx >= slots.length {
+        requires index <= slots.length
+        terminates by slots.length - index {
+        match index >= slots.length {
             true -> false,
             false -> {
-                let s: StructuralSlotSpec = slots[idx];
-                match s.id == slot_id && s.kind == SLOT_BLOCK_PARAMETER && s.owner_id == block_id && s.position == position {
+                let slot: StructuralSlotSpec = slots[index];
+                match slot.id == slot_id && slot.kind == SLOT_BLOCK_PARAMETER && slot.owner_id == block_id && slot.position == position {
                     true -> true,
-                    false -> has_matching_slot(slots, slot_id, block_id, position, idx + 1u64)
+                    false -> has_matching_slot(slots, slot_id, block_id, position, index + 1u64)
                 }
             }
         }
@@ -202,21 +202,21 @@ public machine validate_block_parameters(
         block_id: u64,
         block_params: @[StructuralParamSpec],
         slots: @[StructuralSlotSpec],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= block_params.length
-        terminates by block_params.length - idx {
-        match idx >= block_params.length {
+        requires index <= block_params.length
+        terminates by block_params.length - index {
+        match index >= block_params.length {
             true -> ERR_OK,
             false -> {
-                let p: StructuralParamSpec = block_params[idx];
-                let pos_u64: u64 = p.position as u64;
-                match pos_u64 != idx {
+                let parameter: StructuralParamSpec = block_params[index];
+                let pos_u64: u64 = parameter.position as u64;
+                match pos_u64 != index {
                     true -> ERR_BLOCK_PARAM_DENSE_POS,
                     false ->
-                        match has_matching_slot(slots, p.slot_id, block_id, p.position, 0u64) {
+                        match has_matching_slot(slots, parameter.slot_id, block_id, parameter.position, 0u64) {
                             false -> ERR_BLOCK_PARAM_SLOT_MISMATCH,
-                            true -> walk(block_id, block_params, slots, idx + 1u64)
+                            true -> walk(block_id, block_params, slots, index + 1u64)
                         }
                 }
             }
@@ -234,18 +234,18 @@ public machine validate_parameter_slots(
         slots: @[StructuralSlotSpec],
         slot_id: u64,
         position: u32,
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= slots.length
-        terminates by slots.length - idx {
-        match idx >= slots.length {
+        requires index <= slots.length
+        terminates by slots.length - index {
+        match index >= slots.length {
             true -> ERR_PARAM_NO_DECLARED_SLOT,
             false -> {
-                let s: StructuralSlotSpec = slots[idx];
-                match s.id == slot_id {
-                    false -> check_slot(slots, slot_id, position, idx + 1u64),
+                let slot: StructuralSlotSpec = slots[index];
+                match slot.id == slot_id {
+                    false -> check_slot(slots, slot_id, position, index + 1u64),
                     true ->
-                        match s.kind == SLOT_PARAMETER && s.position == position {
+                        match slot.kind == SLOT_PARAMETER && slot.position == position {
                             true -> ERR_OK,
                             false -> ERR_PARAM_SLOT_KIND_MISMATCH
                         }
@@ -257,18 +257,18 @@ public machine validate_parameter_slots(
     machine walk(
         sig_params: @[StructuralParamSpec],
         slots: @[StructuralSlotSpec],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= sig_params.length
-        terminates by sig_params.length - idx {
-        match idx >= sig_params.length {
+        requires index <= sig_params.length
+        terminates by sig_params.length - index {
+        match index >= sig_params.length {
             true -> ERR_OK,
             false -> {
-                let p: StructuralParamSpec = sig_params[idx];
-                let code: u32 = check_slot(slots, p.slot_id, p.position, 0u64);
+                let parameter: StructuralParamSpec = sig_params[index];
+                let code: u32 = check_slot(slots, parameter.slot_id, parameter.position, 0u64);
                 match code != ERR_OK {
                     true -> code,
-                    false -> walk(sig_params, slots, idx + 1u64)
+                    false -> walk(sig_params, slots, index + 1u64)
                 }
             }
         }
@@ -286,17 +286,17 @@ public machine validate_block_parameter_slots(
         slot_id: u64,
         block_id: u64,
         position: u32,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= block_params.length
-        terminates by block_params.length - idx {
-        match idx >= block_params.length {
+        requires index <= block_params.length
+        terminates by block_params.length - index {
+        match index >= block_params.length {
             true -> false,
             false -> {
-                let p: StructuralParamSpec = block_params[idx];
-                match p.slot_id == slot_id && p.block_id == block_id && p.position == position {
+                let parameter: StructuralParamSpec = block_params[index];
+                match parameter.slot_id == slot_id && parameter.block_id == block_id && parameter.position == position {
                     true -> true,
-                    false -> has_param(block_params, slot_id, block_id, position, idx + 1u64)
+                    false -> has_param(block_params, slot_id, block_id, position, index + 1u64)
                 }
             }
         }
@@ -305,20 +305,20 @@ public machine validate_block_parameter_slots(
     machine walk(
         block_params: @[StructuralParamSpec],
         slots: @[StructuralSlotSpec],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= slots.length
-        terminates by slots.length - idx {
-        match idx >= slots.length {
+        requires index <= slots.length
+        terminates by slots.length - index {
+        match index >= slots.length {
             true -> ERR_OK,
             false -> {
-                let s: StructuralSlotSpec = slots[idx];
-                match s.kind != SLOT_BLOCK_PARAMETER {
-                    true -> walk(block_params, slots, idx + 1u64),
+                let slot: StructuralSlotSpec = slots[index];
+                match slot.kind != SLOT_BLOCK_PARAMETER {
+                    true -> walk(block_params, slots, index + 1u64),
                     false ->
-                        match has_param(block_params, s.id, s.owner_id, s.position, 0u64) {
+                        match has_param(block_params, slot.id, slot.owner_id, slot.position, 0u64) {
                             false -> ERR_SLOT_NO_MATCHING_BLOCK_PARAM,
-                            true -> walk(block_params, slots, idx + 1u64)
+                            true -> walk(block_params, slots, index + 1u64)
                         }
                 }
             }
@@ -337,18 +337,18 @@ public machine validate_block_entry_claims(
     machine find_param_mult_owned(
         block_params: @[StructuralParamSpec],
         slot_id: u64,
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= block_params.length
-        terminates by block_params.length - idx {
-        match idx >= block_params.length {
+        requires index <= block_params.length
+        terminates by block_params.length - index {
+        match index >= block_params.length {
             true -> ERR_BLOCK_CLAIM_UNBOUND,
             false -> {
-                let p: StructuralParamSpec = block_params[idx];
-                match p.slot_id == slot_id {
-                    false -> find_param_mult_owned(block_params, slot_id, idx + 1u64),
+                let parameter: StructuralParamSpec = block_params[index];
+                match parameter.slot_id == slot_id {
+                    false -> find_param_mult_owned(block_params, slot_id, index + 1u64),
                     true ->
-                        match p.access == ACCESS_OWNED && (p.multiplicity == MULT_AFFINE || p.multiplicity == MULT_LINEAR) {
+                        match parameter.access == ACCESS_OWNED && (parameter.multiplicity == MULT_AFFINE || parameter.multiplicity == MULT_LINEAR) {
                             true -> ERR_OK,
                             false -> ERR_BLOCK_CLAIM_NOT_OWNED_AFFINE
                         }
@@ -363,23 +363,23 @@ public machine validate_block_entry_claims(
         a_len: u64,
         b_start: u64,
         b_len: u64,
-        idx: u64
+        index: u64
     ) -> bool8
         requires a_start <= steps.length
         requires a_len <= steps.length - a_start
         requires b_start <= steps.length
         requires b_len <= steps.length - b_start
-        requires idx <= a_len
-        requires idx <= b_len
-        terminates by a_len - idx {
-        match idx >= a_len || idx >= b_len {
+        requires index <= a_len
+        requires index <= b_len
+        terminates by a_len - index {
+        match index >= a_len || index >= b_len {
             true -> true,
             false -> {
-                let sa: CompletionStepSpec = steps[a_start + idx];
-                let sb: CompletionStepSpec = steps[b_start + idx];
+                let sa: CompletionStepSpec = steps[a_start + index];
+                let sb: CompletionStepSpec = steps[b_start + index];
                 match sa.kind == sb.kind && sa.id == sb.id {
                     false -> false,
-                    true -> steps_prefix_conflict(steps, a_start, a_len, b_start, b_len, idx + 1u64)
+                    true -> steps_prefix_conflict(steps, a_start, a_len, b_start, b_len, index + 1u64)
                 }
             }
         }
@@ -388,7 +388,7 @@ public machine validate_block_entry_claims(
     machine check_prior(
         claims: @[BlockEntryClaimSpec],
         steps: @[CompletionStepSpec],
-        cur: BlockEntryClaimSpec,
+        current: BlockEntryClaimSpec,
         limit: u64,
         prev_idx: u64
     ) -> bool8
@@ -399,24 +399,25 @@ public machine validate_block_entry_claims(
             true -> true,
             false -> {
                 let prev: BlockEntryClaimSpec = claims[prev_idx];
-                match prev.input_slot != cur.input_slot {
-                    true -> check_prior(claims, steps, cur, limit, prev_idx + 1u64),
+                match prev.input_slot != current.input_slot {
+                    true -> check_prior(claims, steps, current, limit, prev_idx + 1u64),
                     false -> {
-                        let conflict: bool8 = match prev.step_start > steps.length || cur.step_start > steps.length {
+                        let conflict: bool8 = match prev.step_start > steps.length || current.step_start > steps.length {
                             true -> true,
                             false ->
                                 match prev.step_count > steps.length - prev.step_start {
                                     true -> true,
                                     false ->
-                                        match cur.step_count > steps.length - cur.step_start {
+                                        match current.step_count > steps.length - current.step_start {
                                             true -> true,
-                                            false -> steps_prefix_conflict(steps, prev.step_start, prev.step_count, cur.step_start, cur.step_count, 0u64)
+                                            false ->
+                                                steps_prefix_conflict(steps, prev.step_start, prev.step_count, current.step_start, current.step_count, 0u64)
                                         }
                                 }
                         };
                         match conflict {
                             true -> false,
-                            false -> check_prior(claims, steps, cur, limit, prev_idx + 1u64)
+                            false -> check_prior(claims, steps, current, limit, prev_idx + 1u64)
                         }
                     }
                 }
@@ -428,24 +429,24 @@ public machine validate_block_entry_claims(
         block_params: @[StructuralParamSpec],
         claims: @[BlockEntryClaimSpec],
         steps: @[CompletionStepSpec],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= claims.length
-        terminates by claims.length - idx {
-        match idx >= claims.length {
+        requires index <= claims.length
+        terminates by claims.length - index {
+        match index >= claims.length {
             true -> ERR_OK,
             false -> {
-                let c: BlockEntryClaimSpec = claims[idx];
-                let param_res: u32 = find_param_mult_owned(block_params, c.input_slot, 0u64);
+                let count: BlockEntryClaimSpec = claims[index];
+                let param_res: u32 = find_param_mult_owned(block_params, count.input_slot, 0u64);
                 match param_res != ERR_OK {
                     true -> param_res,
                     false ->
-                        match !c.is_static_owned || c.step_start > steps.length || c.step_count > steps.length - c.step_start {
+                        match !count.is_static_owned || count.step_start > steps.length || count.step_count > steps.length - count.step_start {
                             true -> ERR_BLOCK_CLAIM_NOT_STATIC,
                             false ->
-                                match check_prior(claims, steps, c, idx, 0u64) {
+                                match check_prior(claims, steps, count, index, 0u64) {
                                     false -> ERR_BLOCK_CLAIM_CONFLICT,
-                                    true -> walk(block_params, claims, steps, idx + 1u64)
+                                    true -> walk(block_params, claims, steps, index + 1u64)
                                 }
                         }
                 }
@@ -483,26 +484,26 @@ public machine validate_owned_completion_steps(
         steps: @[CompletionStepSpec],
         start: u64,
         count: u64,
-        idx: u64,
+        index: u64,
         has_fixed: bool8
     ) -> u32
         requires start <= steps.length
         requires count <= steps.length - start
-        requires idx <= count
-        terminates by count - idx {
-        match idx >= count {
+        requires index <= count
+        terminates by count - index {
+        match index >= count {
             true ->
                 match has_fixed {
                     true -> 1u32,
                     false -> 0u32
                 },
             false -> {
-                let s: CompletionStepSpec = steps[start + idx];
-                match s.kind == STEP_CASE || s.kind == STEP_FIELD {
-                    true -> check_kinds(steps, start, count, idx + 1u64, has_fixed),
+                let state: CompletionStepSpec = steps[start + index];
+                match state.kind == STEP_CASE || state.kind == STEP_FIELD {
+                    true -> check_kinds(steps, start, count, index + 1u64, has_fixed),
                     false ->
-                        match s.kind == STEP_FIXED_INDEX {
-                            true -> check_kinds(steps, start, count, idx + 1u64, true),
+                        match state.kind == STEP_FIXED_INDEX {
+                            true -> check_kinds(steps, start, count, index + 1u64, true),
                             false -> 2u32
                         }
                 }
@@ -514,19 +515,19 @@ public machine validate_owned_completion_steps(
         steps: @[CompletionStepSpec],
         start: u64,
         count: u64,
-        idx: u64
+        index: u64
     ) -> u32
         requires start <= steps.length
         requires count <= steps.length - start
-        requires idx <= count
-        terminates by count - idx {
-        match idx >= count {
+        requires index <= count
+        terminates by count - index {
+        match index >= count {
             true -> ERR_OK,
             false -> {
-                let s: CompletionStepSpec = steps[start + idx];
-                match s.kind == STEP_FIXED_INDEX && !s.parent_is_inline_owned {
+                let state: CompletionStepSpec = steps[start + index];
+                match state.kind == STEP_FIXED_INDEX && !state.parent_is_inline_owned {
                     true -> ERR_LOAN_FIXED_INDEX_STORAGE,
-                    false -> check_fixed_parents(steps, start, count, idx + 1u64)
+                    false -> check_fixed_parents(steps, start, count, index + 1u64)
                 }
             }
         }
@@ -606,38 +607,38 @@ public machine validate_operation_result_slots(
     machine walk(
         slots: @[StructuralSlotSpec],
         sorted_ops: @[OpProducerSpec],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= slots.length
-        terminates by slots.length - idx {
-        match idx >= slots.length {
+        requires index <= slots.length
+        terminates by slots.length - index {
+        match index >= slots.length {
             true -> ERR_OK,
             false -> {
-                let s: StructuralSlotSpec = slots[idx];
-                match s.kind != SLOT_OPERATION_RESULT {
-                    true -> walk(slots, sorted_ops, idx + 1u64),
+                let slot: StructuralSlotSpec = slots[index];
+                match slot.kind != SLOT_OPERATION_RESULT {
+                    true -> walk(slots, sorted_ops, index + 1u64),
                     false -> {
-                        let pos: u64 = lookup_producer(sorted_ops, s.owner_id);
-                        match pos >= sorted_ops.length {
+                        let position: u64 = lookup_producer(sorted_ops, slot.owner_id);
+                        match position >= sorted_ops.length {
                             true -> ERR_OP_RESULT_NO_PRODUCER,
                             false -> {
-                                let op: OpProducerSpec = sorted_ops[pos];
-                                match op.op_id != s.owner_id {
+                                let operation: OpProducerSpec = sorted_ops[position];
+                                match operation.op_id != slot.owner_id {
                                     true -> ERR_OP_RESULT_NO_PRODUCER,
                                     false -> {
-                                        let has_dup: bool8 = match pos + 1u64 >= sorted_ops.length {
+                                        let has_dup: bool8 = match position + 1u64 >= sorted_ops.length {
                                             true -> false,
-                                            false -> sorted_ops[pos + 1u64].op_id == s.owner_id
+                                            false -> sorted_ops[position + 1u64].op_id == slot.owner_id
                                         };
                                         match has_dup {
                                             true -> ERR_OP_RESULT_DUP_PRODUCER,
                                             false ->
-                                                match !op.has_structural_result {
+                                                match !operation.has_structural_result {
                                                     true -> ERR_OP_RESULT_NOT_STRUCTURAL,
                                                     false ->
-                                                        match op.result_slot != s.id || op.result_type != s.structural_type {
+                                                        match operation.result_slot != slot.id || operation.result_type != slot.structural_type {
                                                             true -> ERR_OP_RESULT_MISMATCH,
-                                                            false -> walk(slots, sorted_ops, idx + 1u64)
+                                                            false -> walk(slots, sorted_ops, index + 1u64)
                                                         }
                                                 }
                                         }
@@ -666,19 +667,19 @@ public machine validate_partial_affine_discard_actions(
     machine is_supported_param(
         params: @[StructuralParamSpec],
         slot_id: u64,
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= params.length
-        terminates by params.length - idx {
+        requires index <= params.length
+        terminates by params.length - index {
         // Returns: 0 = not found, 1 = found & supported owned affine/linear, 2 = found & unsupported
-        match idx >= params.length {
+        match index >= params.length {
             true -> 0u32,
             false -> {
-                let p: StructuralParamSpec = params[idx];
-                match p.slot_id == slot_id {
-                    false -> is_supported_param(params, slot_id, idx + 1u64),
+                let parameter: StructuralParamSpec = params[index];
+                match parameter.slot_id == slot_id {
+                    false -> is_supported_param(params, slot_id, index + 1u64),
                     true ->
-                        match p.access == ACCESS_OWNED && (p.multiplicity == MULT_AFFINE || p.multiplicity == MULT_LINEAR) {
+                        match parameter.access == ACCESS_OWNED && (parameter.multiplicity == MULT_AFFINE || parameter.multiplicity == MULT_LINEAR) {
                             true -> 1u32,
                             false -> 2u32
                         }
@@ -690,17 +691,17 @@ public machine validate_partial_affine_discard_actions(
     machine has_whole_root_discard(
         actions: @[CleanupActionSpec],
         slot_id: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= actions.length
-        terminates by actions.length - idx {
-        match idx >= actions.length {
+        requires index <= actions.length
+        terminates by actions.length - index {
+        match index >= actions.length {
             true -> false,
             false -> {
-                let a: CleanupActionSpec = actions[idx];
-                match a.kind == CLEANUP_DISCARD_ROOT && a.slot_id == slot_id {
+                let left: CleanupActionSpec = actions[index];
+                match left.kind == CLEANUP_DISCARD_ROOT && left.slot_id == slot_id {
                     true -> true,
-                    false -> has_whole_root_discard(actions, slot_id, idx + 1u64)
+                    false -> has_whole_root_discard(actions, slot_id, index + 1u64)
                 }
             }
         }
@@ -710,39 +711,39 @@ public machine validate_partial_affine_discard_actions(
         sig_params: @[StructuralParamSpec],
         block_params: @[StructuralParamSpec],
         actions: @[CleanupActionSpec],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= actions.length
-        terminates by actions.length - idx {
-        match idx >= actions.length {
+        requires index <= actions.length
+        terminates by actions.length - index {
+        match index >= actions.length {
             true -> ERR_OK,
             false -> {
-                let a: CleanupActionSpec = actions[idx];
-                match a.kind != CLEANUP_DISCARD_RESIDUAL {
-                    true -> walk(sig_params, block_params, actions, idx + 1u64),
+                let left: CleanupActionSpec = actions[index];
+                match left.kind != CLEANUP_DISCARD_RESIDUAL {
+                    true -> walk(sig_params, block_params, actions, index + 1u64),
                     false -> {
-                        let sig_res: u32 = is_supported_param(sig_params, a.slot_id, 0u64);
+                        let sig_res: u32 = is_supported_param(sig_params, left.slot_id, 0u64);
                         let supported: bool8 = match sig_res == 1u32 {
                             true -> true,
                             false ->
                                 match sig_res == 2u32 {
                                     true -> false,
                                     false ->
-                                        match a.is_owned_cleanup_op_result {
+                                        match left.is_owned_cleanup_op_result {
                                             true -> true,
-                                            false -> is_supported_param(block_params, a.slot_id, 0u64) == 1u32
+                                            false -> is_supported_param(block_params, left.slot_id, 0u64) == 1u32
                                         }
                                 }
                         };
                         match !supported {
                             true -> ERR_DISCARD_BAD_CUSTODY_ROOT,
                             false ->
-                                match has_whole_root_discard(actions, a.slot_id, 0u64) {
+                                match has_whole_root_discard(actions, left.slot_id, 0u64) {
                                     true -> ERR_DISCARD_WHOLE_ROOT_CONFLICT,
                                     false ->
-                                        match a.resolved_leaf_type != a.leaf_type {
+                                        match left.resolved_leaf_type != left.leaf_type {
                                             true -> ERR_DISCARD_LEAF_MISMATCH,
-                                            false -> walk(sig_params, block_params, actions, idx + 1u64)
+                                            false -> walk(sig_params, block_params, actions, index + 1u64)
                                         }
                                 }
                         }

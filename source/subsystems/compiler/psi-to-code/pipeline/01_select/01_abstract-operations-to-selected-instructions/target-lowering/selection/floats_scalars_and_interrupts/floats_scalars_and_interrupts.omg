@@ -88,10 +88,10 @@ machine find_entry_loop(
                 param_or_op_id: 0u64
             },
         _ -> {
-            let idx: u64 = remaining - 1u64;
-            match entries[idx].value_id == value_id {
-                true -> entries[idx],
-                _ -> find_entry_loop(entries, idx, value_id)
+            let index: u64 = remaining - 1u64;
+            match entries[index].value_id == value_id {
+                true -> entries[index],
+                _ -> find_entry_loop(entries, index, value_id)
             }
         }
     }
@@ -240,7 +240,7 @@ machine check_runtime_indices_from_loop(
     match remaining == 0u64 {
         true -> ERR_OK,
         _ -> {
-            let idx: u64 = remaining - 1u64;
+            let index: u64 = remaining - 1u64;
             let operand: ScalarDefEntry = resolved_scalar_source_from(
                 integers,
                 int_count,
@@ -254,7 +254,7 @@ machine check_runtime_indices_from_loop(
                 block_param_count,
                 fn_params,
                 fn_param_count,
-                runs[idx].index_value
+                runs[index].index_value
             );
             match operand.source_kind == SRC_NONE {
                 true -> ERR_UNKNOWN_VALUE,
@@ -275,7 +275,7 @@ machine check_runtime_indices_from_loop(
                                 fn_params,
                                 fn_param_count,
                                 runs,
-                                idx
+                                index
                             ),
                         _ -> ERR_VALUE_TYPE_MISMATCH
                     }
@@ -380,8 +380,8 @@ machine check_float_args_from_loop(
     match remaining == 0u64 {
         true -> ERR_OK,
         _ -> {
-            let idx: u64 = remaining - 1u64;
-            let src: ScalarDefEntry = resolved_scalar_source_from(
+            let index: u64 = remaining - 1u64;
+            let source: ScalarDefEntry = resolved_scalar_source_from(
                 integers,
                 int_count,
                 scalar_homes,
@@ -394,12 +394,12 @@ machine check_float_args_from_loop(
                 block_param_count,
                 fn_params,
                 fn_param_count,
-                args[idx]
+                args[index]
             );
-            match src.source_kind == SRC_NONE {
+            match source.source_kind == SRC_NONE {
                 true -> ERR_UNKNOWN_VALUE,
                 _ ->
-                    match src.scalar_kind == expected_scalar {
+                    match source.scalar_kind == expected_scalar {
                         true ->
                             check_float_args_from_loop(
                                 integers,
@@ -415,7 +415,7 @@ machine check_float_args_from_loop(
                                 fn_params,
                                 fn_param_count,
                                 args,
-                                idx,
+                                index,
                                 expected_scalar
                             ),
                         _ -> ERR_VALUE_TYPE_MISMATCH

@@ -11,10 +11,10 @@ public machine reads_is_single_activation_leaf(
 }
 
 public machine reads_coordinate_eq(
-    a: |sel|::ReadCoordinate,
-    b: |sel|::ReadCoordinate
+    left: |sel|::ReadCoordinate,
+    right: |sel|::ReadCoordinate
 ) -> bool8 {
-    |sel|::read_coordinate_eq(a, b)
+    |sel|::read_coordinate_eq(left, right)
 }
 
 public machine reads_classify_recordable_read(

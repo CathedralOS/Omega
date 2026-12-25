@@ -100,9 +100,9 @@ public machine x86_float_result_policy_size(
 }
 
 public machine x86_machine_register_encoding(
-    reg: |na|::MachineRegister
+    register: |na|::MachineRegister
 ) -> |fe|::OptU8 {
-    |fe|::x86_64_machine_register_encoding(reg)
+    |fe|::x86_64_machine_register_encoding(register)
 }
 
 public machine x86_expected_stack_probe_touches(

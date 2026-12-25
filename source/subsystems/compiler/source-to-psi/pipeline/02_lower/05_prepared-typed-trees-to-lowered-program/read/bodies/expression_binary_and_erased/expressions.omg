@@ -56,10 +56,10 @@ machine find_slot_rev(
     match remaining == 0u64 {
         true -> SlotLookupResult { status: EXPR_FOREIGN, slot_index: 0u64 },
         false -> {
-            let idx: u64 = remaining - 1u64;
-            match slots[idx].symbol == symbol {
-                true -> SlotLookupResult { status: EXPR_OK, slot_index: idx },
-                false -> find_slot_rev(slots, symbol, idx)
+            let index: u64 = remaining - 1u64;
+            match slots[index].symbol == symbol {
+                true -> SlotLookupResult { status: EXPR_OK, slot_index: index },
+                false -> find_slot_rev(slots, symbol, index)
             }
         }
     }
@@ -174,21 +174,22 @@ machine check_formed_loop(
                 true -> false,
                 false -> {
                     let top: u64 = sp - 1u64;
-                    let cur: u64 = stack[top];
-                    match cur < terms.length {
+                    let current: u64 = stack[top];
+                    match current < terms.length {
                         false -> false,
                         true -> {
-                            let n: ScalarTermNode = terms[cur];
-                            match is_leaf_formed(n.kind) {
+                            let count: ScalarTermNode = terms[current];
+                            match is_leaf_formed(count.kind) {
                                 true -> check_formed_loop(terms, arg_indices, stack, top, remaining_steps - 1u64),
                                 false ->
-                                    match n.kind == TERM_DECL_APP {
+                                    match count.kind == TERM_DECL_APP {
                                         false -> false,
                                         true ->
-                                            match n.args_start <= arg_indices.length && n.args_len <= arg_indices.length - n.args_start && n.args_len <= stack.length - top {
+                                            match count.args_start <= arg_indices.length && count.args_len <= arg_indices.length - count.args_start
+                                                    && count.args_len <= stack.length - top {
                                                 false -> false,
                                                 true -> {
-                                                    let pushed: PushArgsResult = push_term_args(arg_indices, n.args_start, n.args_len, stack, top);
+                                                    let pushed: PushArgsResult = push_term_args(arg_indices, count.args_start, count.args_len, stack, top);
                                                     match pushed.ok {
                                                         false -> false,
                                                         true -> check_formed_loop(terms, arg_indices, stack, pushed.sp, remaining_steps - 1u64)
@@ -215,20 +216,20 @@ public machine erased_term_operands_formed(
     match root < terms.length {
         false -> FormationCheckResult { formed: false, used_stack: false },
         true -> {
-            let n: ScalarTermNode = terms[root];
-            match is_leaf_formed(n.kind) {
+            let count: ScalarTermNode = terms[root];
+            match is_leaf_formed(count.kind) {
                 true -> FormationCheckResult { formed: true, used_stack: false },
                 false ->
-                    match n.kind == TERM_DECL_APP {
+                    match count.kind == TERM_DECL_APP {
                         false -> FormationCheckResult { formed: false, used_stack: false },
                         true ->
-                            match n.args_len == 0u64 {
+                            match count.args_len == 0u64 {
                                 true -> FormationCheckResult { formed: true, used_stack: false },
                                 false ->
-                                    match n.args_start <= arg_indices.length && n.args_len <= arg_indices.length - n.args_start && n.args_len <= stack.length {
+                                    match count.args_start <= arg_indices.length && count.args_len <= arg_indices.length - count.args_start && count.args_len <= stack.length {
                                         false -> FormationCheckResult { formed: false, used_stack: false },
                                         true -> {
-                                            let pushed: PushArgsResult = push_term_args(arg_indices, n.args_start, n.args_len, stack, 0u64);
+                                            let pushed: PushArgsResult = push_term_args(arg_indices, count.args_start, count.args_len, stack, 0u64);
                                             match pushed.ok {
                                                 false -> FormationCheckResult { formed: false, used_stack: true },
                                                 true -> {

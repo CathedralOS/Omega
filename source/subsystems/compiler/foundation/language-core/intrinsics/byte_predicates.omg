@@ -14,24 +14,24 @@ public machine pred_is_valid_utf8(
     check_at(bytes, 0u64)
 
     machine is_cont(
-        b: u8
+        byte: u8
     ) -> bool8
         reaches none {
-        (b & 0xC0u8) == 0x80u8
+        (byte & 0xC0u8) == 0x80u8
     }
 
     machine check_at(
         bytes: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= bytes.length
+        requires index <= bytes.length
         reaches none
-        terminates by bytes.length - idx {
-        transition idx >= bytes.length {
+        terminates by bytes.length - index {
+        transition index >= bytes.length {
             true -> true,
             false -> {
-                let b0: u8 = bytes[idx];
-                let i1: u64 = idx + 1u64;
+                let b0: u8 = bytes[index];
+                let i1: u64 = index + 1u64;
                 transition {
                     b0 < 0x80u8 -> check_at(bytes, i1),
                     b0 >= 0xC2u8 && b0 <= 0xDFu8 -> {
@@ -115,15 +115,15 @@ machine has_no_nul(
 
     machine scan(
         bytes: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= bytes.length
+        requires index <= bytes.length
         reaches none
-        terminates by bytes.length - idx {
+        terminates by bytes.length - index {
         transition {
-            idx >= bytes.length -> true,
-            bytes[idx] == 0u8 -> false,
-            _ -> scan(bytes, idx + 1u64)
+            index >= bytes.length -> true,
+            bytes[index] == 0u8 -> false,
+            _ -> scan(bytes, index + 1u64)
         }
     }
 }
@@ -136,15 +136,15 @@ machine is_ascii_only(
 
     machine scan(
         bytes: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= bytes.length
+        requires index <= bytes.length
         reaches none
-        terminates by bytes.length - idx {
+        terminates by bytes.length - index {
         transition {
-            idx >= bytes.length -> true,
-            bytes[idx] >= 128u8 -> false,
-            _ -> scan(bytes, idx + 1u64)
+            index >= bytes.length -> true,
+            bytes[index] >= 128u8 -> false,
+            _ -> scan(bytes, index + 1u64)
         }
     }
 }
@@ -178,11 +178,11 @@ public machine pred_is_subslice_preserving(
 }
 
 public machine pred_implies(
-    a: u8,
-    b: u8
+    first_byte: u8,
+    byte: u8
 ) -> bool8
     reaches none {
-    a == b || (a == PRED_ASCII_ONLY && b == PRED_VALID_UTF8)
+    first_byte == byte || (first_byte == PRED_ASCII_ONLY && byte == PRED_VALID_UTF8)
 }
 
 const PRED_MASK_NONE: u8 = 0u8;

@@ -274,18 +274,18 @@ machine op_slices_equal_loop(
     right_pool: @[u64],
     right_start: u64,
     offset: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires offset <= len
-    terminates by len - offset {
-    match offset < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         true -> {
             let left_index: u64 = left_start +% offset;
             let right_index: u64 = right_start +% offset;
             match left_index < left_pool.length && right_index < right_pool.length {
                 true ->
                     match left_pool[left_index] == right_pool[right_index] {
-                        true -> op_slices_equal_loop(left_pool, left_start, right_pool, right_start, offset + 1u64, len),
+                        true -> op_slices_equal_loop(left_pool, left_start, right_pool, right_start, offset + 1u64, byte_length),
                         false -> false
                     },
                 false -> false
@@ -299,21 +299,21 @@ machine copy_ops_to_slice_loop(
     pool: @[u64],
     start: u64,
     offset: u64,
-    len: u64,
-    dst: @mutable [u64],
+    byte_length: u64,
+    destination: @mutable [u64],
     dst_count: @mutable u64
 ) -> bool8
-    requires offset <= len
-    terminates by len - offset {
-    match offset < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         true -> {
             let src_index: u64 = start +% offset;
             let dst_index: u64 = $dst_count;
-            match src_index < pool.length && dst_index < dst.length {
+            match src_index < pool.length && dst_index < destination.length {
                 true -> {
-                    dst[dst_index] = pool[src_index];
+                    destination[dst_index] = pool[src_index];
                     $dst_count = dst_index + 1u64;
-                    copy_ops_to_slice_loop(pool, start, offset + 1u64, len, dst, dst_count)
+                    copy_ops_to_slice_loop(pool, start, offset + 1u64, byte_length, destination, dst_count)
                 },
                 false -> false
             }
@@ -326,31 +326,31 @@ machine append_unique_ops_to_slice_loop(
     pool: @[u64],
     start: u64,
     offset: u64,
-    len: u64,
-    dst: @mutable [u64],
+    byte_length: u64,
+    destination: @mutable [u64],
     dst_count: @mutable u64
 ) -> bool8
-    requires offset <= len
-    terminates by len - offset {
-    match offset < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         true -> {
             let src_index: u64 = start +% offset;
             match src_index < pool.length {
                 true -> {
                     let op_value: u64 = pool[src_index];
                     let current_count: u64 = $dst_count;
-                    let already_present: bool8 = match current_count <= dst.length {
-                        true -> contains_u64_loop(@dst[..], 0u64, current_count, op_value),
+                    let already_present: bool8 = match current_count <= destination.length {
+                        true -> contains_u64_loop(@destination[..], 0u64, current_count, op_value),
                         false -> true
                     };
                     match already_present {
-                        true -> append_unique_ops_to_slice_loop(pool, start, offset + 1u64, len, dst, dst_count),
+                        true -> append_unique_ops_to_slice_loop(pool, start, offset + 1u64, byte_length, destination, dst_count),
                         false ->
-                            match current_count < dst.length {
+                            match current_count < destination.length {
                                 true -> {
-                                    dst[current_count] = op_value;
+                                    destination[current_count] = op_value;
                                     $dst_count = current_count + 1u64;
-                                    append_unique_ops_to_slice_loop(pool, start, offset + 1u64, len, dst, dst_count)
+                                    append_unique_ops_to_slice_loop(pool, start, offset + 1u64, byte_length, destination, dst_count)
                                 },
                                 false -> false
                             }
@@ -367,7 +367,7 @@ machine append_region_ops_to_slice_loop(
     region: @[BindingSite],
     site_index: u64,
     region_ops: @[u64],
-    dst: @mutable [u64],
+    destination: @mutable [u64],
     dst_count: @mutable u64
 ) -> bool8
     requires site_index <= region.length
@@ -375,9 +375,9 @@ machine append_region_ops_to_slice_loop(
     match site_index < region.length {
         true -> {
             let site: BindingSite = region[site_index];
-            let ok: bool8 = append_unique_ops_to_slice_loop(region_ops, site.operation_start as u64, 0u64, site.operation_len as u64, dst, dst_count);
+            let ok: bool8 = append_unique_ops_to_slice_loop(region_ops, site.operation_start as u64, 0u64, site.operation_len as u64, destination, dst_count);
             match ok {
-                true -> append_region_ops_to_slice_loop(region, site_index + 1u64, region_ops, dst, dst_count),
+                true -> append_region_ops_to_slice_loop(region, site_index + 1u64, region_ops, destination, dst_count),
                 false -> false
             }
         },
@@ -389,17 +389,17 @@ machine append_region_ops_to_slice_loop(
 machine u64_prefix_is_sorted_loop(
     values: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= values.length
-    requires idx > 0u64 && idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index > 0u64 && index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match values[idx] < values[idx - 1u64] {
+            match values[index] < values[index - 1u64] {
                 true -> false,
-                false -> u64_prefix_is_sorted_loop(values, count, idx + 1u64)
+                false -> u64_prefix_is_sorted_loop(values, count, index + 1u64)
             }
     }
 }

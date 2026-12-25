@@ -57,18 +57,18 @@ public machine atomic_perms_contains(
     required: AtomicPermissions
 ) -> bool8
     reaches none {
-    let g: u16 = granted.mask & AP_ALL_BITS_MASK;
-    let r: u16 = required.mask & AP_ALL_BITS_MASK;
-    (r & ~g) == 0u16
+    let group: u16 = granted.mask & AP_ALL_BITS_MASK;
+    let range_value: u16 = required.mask & AP_ALL_BITS_MASK;
+    (range_value & ~group) == 0u16
 }
 
 // Lexicographic comparison matching Rust's derived `Ord` on the 12 booleans in field order (bit 0 most significant).
 public machine atomic_perms_cmp(
-    a: AtomicPermissions,
-    b: AtomicPermissions
+    left: AtomicPermissions,
+    right: AtomicPermissions
 ) -> u8
     reaches none {
-    cmp_bit(a.mask & AP_ALL_BITS_MASK, b.mask & AP_ALL_BITS_MASK, 0u16)
+    cmp_bit(left.mask & AP_ALL_BITS_MASK, right.mask & AP_ALL_BITS_MASK, 0u16)
 
     machine cmp_bit(
         am: u16,
@@ -171,19 +171,19 @@ public machine access_perms_ordinary(
 }
 
 public machine access_perms_cmp(
-    a: AccessPermissions,
-    b: AccessPermissions
+    left: AccessPermissions,
+    right: AccessPermissions
 ) -> u8
     reaches none {
     transition {
-        !a.read && b.read -> 0u8,
-        a.read && !b.read -> 2u8,
-        !a.take && b.take -> 0u8,
-        a.take && !b.take -> 2u8,
-        !a.write && b.write -> 0u8,
-        a.write && !b.write -> 2u8,
-        !a.swap && b.swap -> 0u8,
-        a.swap && !b.swap -> 2u8,
-        _ -> atomic_perms_cmp(a.atomic, b.atomic)
+        !left.read && right.read -> 0u8,
+        left.read && !right.read -> 2u8,
+        !left.take && right.take -> 0u8,
+        left.take && !right.take -> 2u8,
+        !left.write && right.write -> 0u8,
+        left.write && !right.write -> 2u8,
+        !left.swap && right.swap -> 0u8,
+        left.swap && !right.swap -> 2u8,
+        _ -> atomic_perms_cmp(left.atomic, right.atomic)
     }
 }

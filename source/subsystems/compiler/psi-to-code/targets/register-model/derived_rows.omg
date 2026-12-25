@@ -751,15 +751,15 @@ public machine append_system_call_constraints(
     }
 
     machine fail_cursor(
-        cur: DerivedRowsCursor,
+        current: DerivedRowsCursor,
         status: u8
     ) -> DerivedRowsCursor
-        ensures result.row_count == cur.row_count && result.operand_count == cur.operand_count && result.unit_count == cur.unit_count {
+        ensures result.row_count == current.row_count && result.operand_count == current.operand_count && result.unit_count == current.unit_count {
         DerivedRowsCursor {
             status: status,
-            row_count: cur.row_count,
-            operand_count: cur.operand_count,
-            unit_count: cur.unit_count
+            row_count: current.row_count,
+            operand_count: current.operand_count,
+            unit_count: current.unit_count
         }
     }
 
@@ -790,7 +790,7 @@ public machine append_system_call_constraints(
 
     machine gather_clobbers(
         out_units: @mutable [u16],
-        cur: DerivedRowsCursor,
+        current: DerivedRowsCursor,
         model_views: @[|rv|::RegisterView],
         model_name_pool: @[u8],
         model_unit_pool: @[u16],
@@ -798,7 +798,7 @@ public machine append_system_call_constraints(
         roster_name_pool: @[u8],
         clobber_index: u64
     ) -> DerivedRowsCursor
-        requires cur.unit_count <= out_units.length && clobber_index <= clobber_slice.length
+        requires current.unit_count <= out_units.length && clobber_index <= clobber_slice.length
         ensures result.unit_count <= out_units.length
         terminates by clobber_slice.length - clobber_index {
         transition clobber_index < clobber_slice.length {
@@ -809,15 +809,19 @@ public machine append_system_call_constraints(
                         let units_range: |rv|::SliceRange = model_views[view_index].units;
                         transition units_range.start <= units_range.end && units_range.end <= model_unit_pool.length {
                             true -> {
-                                let copied: CopyRangeResult = append_units_copy(out_units, cur.unit_count, model_unit_pool[units_range.start..units_range.end]);
+                                let copied: CopyRangeResult = append_units_copy(
+                                    out_units,
+                                    current.unit_count,
+                                    model_unit_pool[units_range.start..units_range.end]
+                                );
                                 transition copied.ok && copied.next_count <= out_units.length {
                                     true ->
                                         gather_clobbers(
                                             out_units,
                                             DerivedRowsCursor {
                                                 status: DERIVED_OK,
-                                                row_count: cur.row_count,
-                                                operand_count: cur.operand_count,
+                                                row_count: current.row_count,
+                                                operand_count: current.operand_count,
                                                 unit_count: copied.next_count
                                             },
                                             model_views,
@@ -827,16 +831,16 @@ public machine append_system_call_constraints(
                                             roster_name_pool,
                                             clobber_index + 1u64
                                         ),
-                                    false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                    false -> fail_cursor(current, DERIVED_ERR_BUFFER_TOO_SMALL)
                                 }
                             },
-                            false -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
+                            false -> fail_cursor(current, DERIVED_ERR_UNKNOWN_VIEW)
                         }
                     },
-                    false -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
+                    false -> fail_cursor(current, DERIVED_ERR_UNKNOWN_VIEW)
                 }
             },
-            false -> cur
+            false -> current
         }
     }
 
@@ -894,7 +898,7 @@ public machine append_system_call_constraints(
         out_rows: @mutable [|cc|::RegisterInstructionConstraint],
         out_operands: @mutable [|cc|::RegisterOperandConstraint],
         out_units_len: u64,
-        cur: DerivedRowsCursor,
+        current: DerivedRowsCursor,
         model_views: @[|rv|::RegisterView],
         arg_view_indices: @[u64],
         result_view: |rv|::RegisterView,
@@ -904,9 +908,9 @@ public machine append_system_call_constraints(
         keys: @[|cc|::RegisterConstraintKey],
         position: u64
     ) -> DerivedRowsCursor
-        requires cur.row_count <= out_rows.length
-            && cur.operand_count <= out_operands.length
-            && cur.unit_count <= out_units_len
+        requires current.row_count <= out_rows.length
+            && current.operand_count <= out_operands.length
+            && current.unit_count <= out_units_len
             && arg_view_indices.length == 6u64
             && position <= keys.length
         ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units_len
@@ -917,11 +921,11 @@ public machine append_system_call_constraints(
                 let returns_value: bool8 = (position % 2u64) != 0u64;
                 transition argument_count <= 6u64 {
                     true -> {
-                        let op_start: u64 = cur.operand_count;
+                        let op_start: u64 = current.operand_count;
                         transition returns_value {
                             true -> {
                                 let needed_ops: u64 = argument_count + 1u64;
-                                transition cur.row_count < out_rows.length {
+                                transition current.row_count < out_rows.length {
                                     true -> {
                                         transition needed_ops <= out_operands.length - op_start {
                                             true -> {
@@ -938,7 +942,7 @@ public machine append_system_call_constraints(
                                                 transition written_args && result_slot < out_operands.length && next_op_count <= out_operands.length {
                                                     true -> {
                                                         out_operands[result_slot] = operand_fixed(argument_count as u16, |cc|::OP_ACCESS_DEF, result_view);
-                                                        out_rows[cur.row_count] = |cc|::RegisterInstructionConstraint {
+                                                        out_rows[current.row_count] = |cc|::RegisterInstructionConstraint {
                                                             id: 0u16,
                                                             key: keys[position],
                                                             operands: |rv|::SliceRange { start: op_start, end: next_op_count },
@@ -952,9 +956,9 @@ public machine append_system_call_constraints(
                                                             out_units_len,
                                                             DerivedRowsCursor {
                                                                 status: DERIVED_OK,
-                                                                row_count: cur.row_count + 1u64,
+                                                                row_count: current.row_count + 1u64,
                                                                 operand_count: next_op_count,
-                                                                unit_count: cur.unit_count
+                                                                unit_count: current.unit_count
                                                             },
                                                             model_views,
                                                             arg_view_indices,
@@ -966,17 +970,17 @@ public machine append_system_call_constraints(
                                                             position + 1u64
                                                         )
                                                     },
-                                                    false -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
+                                                    false -> fail_cursor(current, DERIVED_ERR_UNKNOWN_VIEW)
                                                 }
                                             },
-                                            false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                            false -> fail_cursor(current, DERIVED_ERR_BUFFER_TOO_SMALL)
                                         }
                                     },
-                                    false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                    false -> fail_cursor(current, DERIVED_ERR_BUFFER_TOO_SMALL)
                                 }
                             },
                             false -> {
-                                transition cur.row_count < out_rows.length {
+                                transition current.row_count < out_rows.length {
                                     true -> {
                                         transition argument_count <= out_operands.length - op_start {
                                             true -> {
@@ -991,7 +995,7 @@ public machine append_system_call_constraints(
                                                 );
                                                 transition written_args && next_op_count <= out_operands.length {
                                                     true -> {
-                                                        out_rows[cur.row_count] = |cc|::RegisterInstructionConstraint {
+                                                        out_rows[current.row_count] = |cc|::RegisterInstructionConstraint {
                                                             id: 0u16,
                                                             key: keys[position],
                                                             operands: |rv|::SliceRange { start: op_start, end: next_op_count },
@@ -1005,9 +1009,9 @@ public machine append_system_call_constraints(
                                                             out_units_len,
                                                             DerivedRowsCursor {
                                                                 status: DERIVED_OK,
-                                                                row_count: cur.row_count + 1u64,
+                                                                row_count: current.row_count + 1u64,
                                                                 operand_count: next_op_count,
-                                                                unit_count: cur.unit_count
+                                                                unit_count: current.unit_count
                                                             },
                                                             model_views,
                                                             arg_view_indices,
@@ -1019,21 +1023,21 @@ public machine append_system_call_constraints(
                                                             position + 1u64
                                                         )
                                                     },
-                                                    false -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
+                                                    false -> fail_cursor(current, DERIVED_ERR_UNKNOWN_VIEW)
                                                 }
                                             },
-                                            false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                            false -> fail_cursor(current, DERIVED_ERR_BUFFER_TOO_SMALL)
                                         }
                                     },
-                                    false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                    false -> fail_cursor(current, DERIVED_ERR_BUFFER_TOO_SMALL)
                                 }
                             }
                         }
                     },
-                    false -> fail_cursor(cur, DERIVED_ERR_ARITY_OUT_OF_RANGE)
+                    false -> fail_cursor(current, DERIVED_ERR_ARITY_OUT_OF_RANGE)
                 }
             },
-            false -> cur
+            false -> current
         }
     }
 
@@ -1162,15 +1166,15 @@ public machine append_float_scalar_call_constraints(
     }
 
     machine fail_cursor(
-        cur: DerivedRowsCursor,
+        current: DerivedRowsCursor,
         status: u8
     ) -> DerivedRowsCursor
-        ensures result.row_count == cur.row_count && result.operand_count == cur.operand_count && result.unit_count == cur.unit_count {
+        ensures result.row_count == current.row_count && result.operand_count == current.operand_count && result.unit_count == current.unit_count {
         DerivedRowsCursor {
             status: status,
-            row_count: cur.row_count,
-            operand_count: cur.operand_count,
-            unit_count: cur.unit_count
+            row_count: current.row_count,
+            operand_count: current.operand_count,
+            unit_count: current.unit_count
         }
     }
 
@@ -1239,7 +1243,7 @@ public machine append_float_scalar_call_constraints(
         out_rows: @mutable [|cc|::RegisterInstructionConstraint],
         out_operands: @mutable [|cc|::RegisterOperandConstraint],
         out_units: @mutable [u16],
-        cur: DerivedRowsCursor,
+        current: DerivedRowsCursor,
         base_len: u64,
         base_sorted: bool8,
         model_unit_pool: @[u16],
@@ -1247,10 +1251,13 @@ public machine append_float_scalar_call_constraints(
         output_key: |cc|::RegisterConstraintKey,
         result_view: |rv|::RegisterView
     ) -> DerivedRowsCursor
-        requires base_len <= cur.row_count && cur.row_count <= out_rows.length && cur.operand_count <= out_operands.length && cur.unit_count <= out_units.length
+        requires base_len <= current.row_count
+            && current.row_count <= out_rows.length
+            && current.operand_count <= out_operands.length
+            && current.unit_count <= out_units.length
         ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length {
-        let base_row_index: u64 = find_base_row_index(@out_rows[0u64..cur.row_count], base_len, base_sorted, input_key);
-        transition base_row_index < cur.row_count {
+        let base_row_index: u64 = find_base_row_index(@out_rows[0u64..current.row_count], base_len, base_sorted, input_key);
+        transition base_row_index < current.row_count {
             true -> {
                 let base_row: |cc|::RegisterInstructionConstraint = out_rows[base_row_index];
                 let src_op_start: u64 = base_row.operands.start;
@@ -1259,12 +1266,12 @@ public machine append_float_scalar_call_constraints(
                 let src_clob_end: u64 = base_row.clobbers.end;
                 let wu_start: u64 = result_view.write_units.start;
                 let wu_end: u64 = result_view.write_units.end;
-                transition src_op_start <= src_op_end && src_op_end <= cur.operand_count && src_clob_start <= src_clob_end && src_clob_end <= cur.unit_count
+                transition src_op_start <= src_op_end && src_op_end <= current.operand_count && src_clob_start <= src_clob_end && src_clob_end <= current.unit_count
                         && wu_start <= wu_end && wu_end <= model_unit_pool.length {
                     true -> {
                         let base_op_count: u64 = src_op_end - src_op_start;
-                        let op_start: u64 = cur.operand_count;
-                        transition cur.row_count < out_rows.length {
+                        let op_start: u64 = current.operand_count;
+                        transition current.row_count < out_rows.length {
                             true -> {
                                 transition base_op_count <= 65534u64 {
                                     true -> {
@@ -1287,13 +1294,13 @@ public machine append_float_scalar_call_constraints(
                                                                     out_units,
                                                                     src_clob_start,
                                                                     src_clob_end,
-                                                                    cur.unit_count,
-                                                                    cur.unit_count,
+                                                                    current.unit_count,
+                                                                    current.unit_count,
                                                                     model_unit_pool[wu_start..wu_end]
                                                                 );
                                                                 transition filtered.ok && filtered.next_count <= out_units.length {
                                                                     true -> {
-                                                                        out_rows[cur.row_count] = |cc|::RegisterInstructionConstraint {
+                                                                        out_rows[current.row_count] = |cc|::RegisterInstructionConstraint {
                                                                             id: base_row.id,
                                                                             key: output_key,
                                                                             operands: |rv|::SliceRange { start: op_start, end: next_op_count },
@@ -1303,33 +1310,33 @@ public machine append_float_scalar_call_constraints(
                                                                         };
                                                                         DerivedRowsCursor {
                                                                             status: DERIVED_OK,
-                                                                            row_count: cur.row_count + 1u64,
+                                                                            row_count: current.row_count + 1u64,
                                                                             operand_count: next_op_count,
                                                                             unit_count: filtered.next_count
                                                                         }
                                                                     },
-                                                                    false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                                                    false -> fail_cursor(current, DERIVED_ERR_BUFFER_TOO_SMALL)
                                                                 }
                                                             },
-                                                            false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                                            false -> fail_cursor(current, DERIVED_ERR_BUFFER_TOO_SMALL)
                                                         }
                                                     },
-                                                    false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                                    false -> fail_cursor(current, DERIVED_ERR_BUFFER_TOO_SMALL)
                                                 }
                                             },
-                                            false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                            false -> fail_cursor(current, DERIVED_ERR_BUFFER_TOO_SMALL)
                                         }
                                     },
-                                    false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                                    false -> fail_cursor(current, DERIVED_ERR_BUFFER_TOO_SMALL)
                                 }
                             },
-                            false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                            false -> fail_cursor(current, DERIVED_ERR_BUFFER_TOO_SMALL)
                         }
                     },
-                    false -> fail_cursor(cur, DERIVED_ERR_MISSING_BASE_ROW)
+                    false -> fail_cursor(current, DERIVED_ERR_MISSING_BASE_ROW)
                 }
             },
-            false -> fail_cursor(cur, DERIVED_ERR_MISSING_BASE_ROW)
+            false -> fail_cursor(current, DERIVED_ERR_MISSING_BASE_ROW)
         }
     }
 
@@ -1337,7 +1344,7 @@ public machine append_float_scalar_call_constraints(
         out_rows: @mutable [|cc|::RegisterInstructionConstraint],
         out_operands: @mutable [|cc|::RegisterOperandConstraint],
         out_units: @mutable [u16],
-        cur: DerivedRowsCursor,
+        current: DerivedRowsCursor,
         base_len: u64,
         base_sorted: bool8,
         model_unit_pool: @[u16],
@@ -1346,10 +1353,10 @@ public machine append_float_scalar_call_constraints(
         result_view: |rv|::RegisterView,
         pair_index: u64
     ) -> DerivedRowsCursor
-        requires base_len <= cur.row_count
-            && cur.row_count <= out_rows.length
-            && cur.operand_count <= out_operands.length
-            && cur.unit_count <= out_units.length
+        requires base_len <= current.row_count
+            && current.row_count <= out_rows.length
+            && current.operand_count <= out_operands.length
+            && current.unit_count <= out_units.length
             && pair_index <= input_keys.length
             && pair_index <= output_keys.length
         ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length
@@ -1360,7 +1367,7 @@ public machine append_float_scalar_call_constraints(
                     out_rows,
                     out_operands,
                     out_units,
-                    cur,
+                    current,
                     base_len,
                     base_sorted,
                     model_unit_pool,
@@ -1386,7 +1393,7 @@ public machine append_float_scalar_call_constraints(
                     false -> next_cur
                 }
             },
-            false -> cur
+            false -> current
         }
     }
 
@@ -1394,7 +1401,7 @@ public machine append_float_scalar_call_constraints(
         out_rows: @mutable [|cc|::RegisterInstructionConstraint],
         out_operands: @mutable [|cc|::RegisterOperandConstraint],
         out_units: @mutable [u16],
-        cur: DerivedRowsCursor,
+        current: DerivedRowsCursor,
         base_len: u64,
         base_sorted: bool8,
         model_views: @[|rv|::RegisterView],
@@ -1405,10 +1412,10 @@ public machine append_float_scalar_call_constraints(
         roster_key_pool: @[|cc|::RegisterConstraintKey],
         roster_index: u64
     ) -> DerivedRowsCursor
-        requires base_len <= cur.row_count
-            && cur.row_count <= out_rows.length
-            && cur.operand_count <= out_operands.length
-            && cur.unit_count <= out_units.length
+        requires base_len <= current.row_count
+            && current.row_count <= out_rows.length
+            && current.operand_count <= out_operands.length
+            && current.unit_count <= out_units.length
             && roster_index <= rosters.length
         ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length
         terminates by rosters.length - roster_index {
@@ -1425,7 +1432,7 @@ public machine append_float_scalar_call_constraints(
                             out_rows,
                             out_operands,
                             out_units,
-                            cur,
+                            current,
                             base_len,
                             base_sorted,
                             model_unit_pool,
@@ -1476,10 +1483,10 @@ public machine append_float_scalar_call_constraints(
                             false -> after_inputs
                         }
                     },
-                    false -> cur
+                    false -> current
                 }
             },
-            false -> cur
+            false -> current
         }
     }
 
@@ -1487,7 +1494,7 @@ public machine append_float_scalar_call_constraints(
         out_rows: @mutable [|cc|::RegisterInstructionConstraint],
         out_operands: @mutable [|cc|::RegisterOperandConstraint],
         out_units: @mutable [u16],
-        cur: DerivedRowsCursor,
+        current: DerivedRowsCursor,
         base_len: u64,
         base_sorted: bool8,
         model_views: @[|rv|::RegisterView],
@@ -1500,7 +1507,10 @@ public machine append_float_scalar_call_constraints(
         return_base: |cc|::RegisterConstraintKey,
         return_key: |cc|::RegisterConstraintKey
     ) -> DerivedRowsCursor
-        requires base_len <= cur.row_count && cur.row_count <= out_rows.length && cur.operand_count <= out_operands.length && cur.unit_count <= out_units.length
+        requires base_len <= current.row_count
+            && current.row_count <= out_rows.length
+            && current.operand_count <= out_operands.length
+            && current.unit_count <= out_units.length
         ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count <= out_units.length {
         transition inputs_len < keys_slice.length && mixed_slice.length > 0u64 {
             true -> {
@@ -1511,7 +1521,7 @@ public machine append_float_scalar_call_constraints(
                             out_rows,
                             out_operands,
                             out_units,
-                            cur,
+                            current,
                             base_len,
                             base_sorted,
                             model_unit_pool,
@@ -1525,51 +1535,54 @@ public machine append_float_scalar_call_constraints(
                             false -> after_mixed
                         }
                     },
-                    false -> fail_cursor(cur, DERIVED_ERR_UNKNOWN_VIEW)
+                    false -> fail_cursor(current, DERIVED_ERR_UNKNOWN_VIEW)
                 }
             },
-            false -> append_return_row(out_rows, out_operands, cur, base_len, base_sorted, float_home, return_base, return_key)
+            false -> append_return_row(out_rows, out_operands, current, base_len, base_sorted, float_home, return_base, return_key)
         }
     }
 
     machine append_return_row(
         out_rows: @mutable [|cc|::RegisterInstructionConstraint],
         out_operands: @mutable [|cc|::RegisterOperandConstraint],
-        cur: DerivedRowsCursor,
+        current: DerivedRowsCursor,
         base_len: u64,
         base_sorted: bool8,
         float_home: |rv|::RegisterView,
         return_base: |cc|::RegisterConstraintKey,
         return_key: |cc|::RegisterConstraintKey
     ) -> DerivedRowsCursor
-        requires base_len <= cur.row_count && cur.row_count <= out_rows.length && cur.operand_count <= out_operands.length
-        ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count == cur.unit_count {
-        let base_row_index: u64 = find_base_row_index(@out_rows[0u64..cur.row_count], base_len, base_sorted, return_base);
-        transition base_row_index < cur.row_count {
+        requires base_len <= current.row_count && current.row_count <= out_rows.length && current.operand_count <= out_operands.length
+        ensures result.row_count <= out_rows.length && result.operand_count <= out_operands.length && result.unit_count == current.unit_count {
+        let base_row_index: u64 = find_base_row_index(@out_rows[0u64..current.row_count], base_len, base_sorted, return_base);
+        transition base_row_index < current.row_count {
             true -> {
-                transition cur.row_count < out_rows.length && cur.operand_count < out_operands.length {
+                transition current.row_count < out_rows.length && current.operand_count < out_operands.length {
                     true -> {
                         let base_row: |cc|::RegisterInstructionConstraint = out_rows[base_row_index];
-                        out_operands[cur.operand_count] = operand_fixed(0u16, |cc|::OP_ACCESS_USE, float_home);
-                        out_rows[cur.row_count] = |cc|::RegisterInstructionConstraint {
+                        out_operands[current.operand_count] = operand_fixed(0u16, |cc|::OP_ACCESS_USE, float_home);
+                        out_rows[current.row_count] = |cc|::RegisterInstructionConstraint {
                             id: base_row.id,
                             key: return_key,
-                            operands: |rv|::SliceRange { start: cur.operand_count, end: cur.operand_count + 1u64 },
+                            operands: |rv|::SliceRange {
+                                start: current.operand_count,
+                                end: current.operand_count + 1u64
+                            },
                             implicit_uses: base_row.implicit_uses,
                             implicit_defs: base_row.implicit_defs,
                             clobbers: base_row.clobbers
                         };
                         DerivedRowsCursor {
                             status: DERIVED_OK,
-                            row_count: cur.row_count + 1u64,
-                            operand_count: cur.operand_count + 1u64,
-                            unit_count: cur.unit_count
+                            row_count: current.row_count + 1u64,
+                            operand_count: current.operand_count + 1u64,
+                            unit_count: current.unit_count
                         }
                     },
-                    false -> fail_cursor(cur, DERIVED_ERR_BUFFER_TOO_SMALL)
+                    false -> fail_cursor(current, DERIVED_ERR_BUFFER_TOO_SMALL)
                 }
             },
-            false -> fail_cursor(cur, DERIVED_ERR_MISSING_BASE_ROW)
+            false -> fail_cursor(current, DERIVED_ERR_MISSING_BASE_ROW)
         }
     }
 }

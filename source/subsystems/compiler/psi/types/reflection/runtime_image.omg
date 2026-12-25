@@ -34,52 +34,52 @@ public data ImageHeaderInfo [copy] {
 }
 
 machine put_word(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     slot: u64,
     value: u64
 ) -> bool8 {
     match slot <= 1048576u64 {
         true -> {
-            let res: |cb|::WriteResult = |cb|::write_u64(buf, slot * 8u64, value);
-            res.ok
+            let outcome: |cb|::WriteResult = |cb|::write_u64(buffer, slot * 8u64, value);
+            outcome.ok
         },
         false -> false
     }
 }
 
 machine get_word(
-    buf: @[u8],
+    buffer: @[u8],
     slot: u64
 ) -> |cb|::OptU64 {
     match slot <= 1048576u64 {
-        true -> |cb|::u64_at(buf, slot * 8u64),
+        true -> |cb|::u64_at(buffer, slot * 8u64),
         false -> |cb|::OptU64 { some: false, value: 0u64 }
     }
 }
 
 machine zero_prefix(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     byte_count: u64
 ) -> bool8 {
-    match byte_count <= buf.length {
+    match byte_count <= buffer.length {
         true -> {
-            walk(buf, 0u64, byte_count);
+            walk(buffer, 0u64, byte_count);
             true
         },
         false -> false
     }
 
     machine walk(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         byte_index: u64,
         byte_count: u64
     )
-        requires byte_index <= byte_count && byte_count <= buf.length
+        requires byte_index <= byte_count && byte_count <= buffer.length
         terminates by byte_count - byte_index {
         transition byte_index < byte_count {
             true -> {
-                buf[byte_index] = 0u8;
-                walk(buf, byte_index + 1u64, byte_count)
+                buffer[byte_index] = 0u8;
+                walk(buffer, byte_index + 1u64, byte_count)
             },
             false -> {}
         }
@@ -87,29 +87,29 @@ machine zero_prefix(
 }
 
 machine append_bytes(
-    buf: @mutable [u8],
-    len: @mutable u64,
-    src: @[u8]
+    buffer: @mutable [u8],
+    byte_length: @mutable u64,
+    source_value: @[u8]
 ) -> bool8 {
-    let cur: u64 = $len;
-    match cur <= buf.length && src.length <= buf.length - cur {
+    let current: u64 = $byte_length;
+    match current <= buffer.length && source_value.length <= buffer.length - current {
         true -> {
-            copy(buf, src, cur, 0u64);
-            $len = cur + src.length;
+            copy(buffer, source_value, current, 0u64);
+            $byte_length = current + source_value.length;
             true
         },
         false -> false
     }
 
     machine copy(
-        buf: @mutable [u8],
-        src: @[u8],
+        buffer: @mutable [u8],
+        source_value: @[u8],
         base: u64,
         byte_index: u64
     )
-        requires byte_index <= src.length && base <= buf.length && src.length <= buf.length - base
-        terminates by src.length - byte_index {
-        copy_words_loop(@mutable buf[base + byte_index..base + src.length], @src[byte_index..src.length], 0u64);
+        requires byte_index <= source_value.length && base <= buffer.length && source_value.length <= buffer.length - base
+        terminates by source_value.length - byte_index {
+        copy_words_loop(@mutable buffer[base + byte_index..base + source_value.length], @source_value[byte_index..source_value.length], 0u64);
 
         machine copy_words_loop(
             destination: @mutable [u8],
@@ -142,15 +142,15 @@ machine append_bytes(
 }
 
 machine write_text_span_slice(
-    buf: @mutable [u8],
-    len: @mutable u64,
+    buffer: @mutable [u8],
+    byte_length: @mutable u64,
     slot: u64,
     bytes: @[u8],
     bytes_len: u64,
     sp: |n|::TextSpan
 ) -> bool8
     requires slot < 1048576u64 {
-    let start: u64 = $len;
+    let start: u64 = $byte_length;
     let st: u64 = sp.start as u64;
     let ln: u64 = match sp.some {
         true -> sp.len as u64,
@@ -160,39 +160,39 @@ machine write_text_span_slice(
         true -> true,
         false ->
             match bytes_len <= bytes.length && st <= bytes_len && ln <= bytes_len - st && st <= bytes.length && ln <= bytes.length - st {
-                true -> append_bytes(buf, len, @bytes[st..(st + ln)]),
+                true -> append_bytes(buffer, byte_length, @bytes[st..(st + ln)]),
                 false -> false
             }
     };
-    ok && put_word(buf, slot, start) && put_word(buf, slot + 1u64, ln)
+    ok && put_word(buffer, slot, start) && put_word(buffer, slot + 1u64, ln)
 }
 
 machine write_handle_span_slice(
-    buf: @mutable [u8],
-    len: @mutable u64,
+    buffer: @mutable [u8],
+    byte_length: @mutable u64,
     slot: u64,
     handles: @[u32],
     handles_len: u64,
     range: |n|::RangeSpan
 ) -> bool8
     requires slot < 1048576u64 {
-    let start: u64 = $len;
+    let start: u64 = $byte_length;
     let st: u64 = range.start as u64;
     let ln: u64 = range.len as u64;
     let ok: bool8 = match handles_len <= handles.length && st <= handles_len && ln <= handles_len - st && st <= handles.length && ln <= handles.length - st {
-        true -> walk(buf, len, handles, st, ln, 0u64),
+        true -> walk(buffer, byte_length, handles, st, ln, 0u64),
         false -> false
     };
-    let cur_len: u64 = $len;
+    let cur_len: u64 = $byte_length;
     let byte_len: u64 = match cur_len >= start {
         true -> cur_len - start,
         false -> 0u64
     };
-    ok && put_word(buf, slot, start) && put_word(buf, slot + 1u64, byte_len)
+    ok && put_word(buffer, slot, start) && put_word(buffer, slot + 1u64, byte_len)
 
     machine walk(
-        buf: @mutable [u8],
-        len: @mutable u64,
+        buffer: @mutable [u8],
+        byte_length: @mutable u64,
         handles: @[u32],
         st: u64,
         ln: u64,
@@ -202,9 +202,9 @@ machine write_handle_span_slice(
         terminates by ln - handle_index {
         transition handle_index < ln {
             true -> {
-                let w: [u8; 8] = |cb|::u64_to_le_bytes(handles[st + handle_index] as u64);
-                match append_bytes(buf, len, @w[..]) {
-                    true -> walk(buf, len, handles, st, ln, handle_index + 1u64),
+                let width: [u8; 8] = |cb|::u64_to_le_bytes(handles[st + handle_index] as u64);
+                match append_bytes(buffer, byte_length, @width[..]) {
+                    true -> walk(buffer, byte_length, handles, st, ln, handle_index + 1u64),
                     false -> false
                 }
             },
@@ -214,31 +214,31 @@ machine write_handle_span_slice(
 }
 
 machine write_u64_span_slice(
-    buf: @mutable [u8],
-    len: @mutable u64,
+    buffer: @mutable [u8],
+    byte_length: @mutable u64,
     slot: u64,
     u64s: @[u64],
     u64s_len: u64,
     range: |n|::RangeSpan
 ) -> bool8
     requires slot < 1048576u64 {
-    let start: u64 = $len;
+    let start: u64 = $byte_length;
     let st: u64 = range.start as u64;
     let ln: u64 = range.len as u64;
     let ok: bool8 = match u64s_len <= u64s.length && st <= u64s_len && ln <= u64s_len - st && st <= u64s.length && ln <= u64s.length - st {
-        true -> walk(buf, len, u64s, st, ln, 0u64),
+        true -> walk(buffer, byte_length, u64s, st, ln, 0u64),
         false -> false
     };
-    let cur_len: u64 = $len;
+    let cur_len: u64 = $byte_length;
     let byte_len: u64 = match cur_len >= start {
         true -> cur_len - start,
         false -> 0u64
     };
-    ok && put_word(buf, slot, start) && put_word(buf, slot + 1u64, byte_len)
+    ok && put_word(buffer, slot, start) && put_word(buffer, slot + 1u64, byte_len)
 
     machine walk(
-        buf: @mutable [u8],
-        len: @mutable u64,
+        buffer: @mutable [u8],
+        byte_length: @mutable u64,
         u64s: @[u64],
         st: u64,
         ln: u64,
@@ -248,9 +248,9 @@ machine write_u64_span_slice(
         terminates by ln - value_index {
         transition value_index < ln {
             true -> {
-                let w: [u8; 8] = |cb|::u64_to_le_bytes(u64s[st + value_index]);
-                match append_bytes(buf, len, @w[..]) {
-                    true -> walk(buf, len, u64s, st, ln, value_index + 1u64),
+                let width: [u8; 8] = |cb|::u64_to_le_bytes(u64s[st + value_index]);
+                match append_bytes(buffer, byte_length, @width[..]) {
+                    true -> walk(buffer, byte_length, u64s, st, ln, value_index + 1u64),
                     false -> false
                 }
             },
@@ -272,7 +272,7 @@ machine encode_node_record_slice(
     match !zero_prefix(scratch, hdr_bytes) {
         true -> ImageEncodeResult { ok: false, len: 0u64 },
         false -> {
-            mutable len: u64 = hdr_bytes;
+            mutable length: u64 = hdr_bytes;
             let ok: bool8 = match nd.kind {
                 0u8 -> allow_invalid_sentinel,
                 1u8 -> {
@@ -293,39 +293,39 @@ machine encode_node_record_slice(
                         false -> 0u64
                     };
                     let pr_ok: bool8 = match nd.handles_b.len > 0u32 {
-                        true -> write_handle_span_slice(scratch, @mutable len, 28u64, handles, hdr.handles_len, nd.handles_b),
+                        true -> write_handle_span_slice(scratch, @mutable length, 28u64, handles, hdr.handles_len, nd.handles_b),
                         false -> true
                     };
                     put_word(scratch, 0u64, 1u64) && put_word(scratch, 6u64, nd.shape as u64) && p_ok && put_word(scratch, 7u64, herm) && write_text_span_slice(
                         scratch,
-                        @mutable len,
+                        @mutable length,
                         8u64,
                         bytes,
                         hdr.bytes_len,
                         nd.text_a
-                    ) && write_text_span_slice(scratch, @mutable len, 10u64, bytes, hdr.bytes_len, nd.text_b) && write_text_span_slice(
+                    ) && write_text_span_slice(scratch, @mutable length, 10u64, bytes, hdr.bytes_len, nd.text_b) && write_text_span_slice(
                         scratch,
-                        @mutable len,
+                        @mutable length,
                         16u64,
                         bytes,
                         hdr.bytes_len,
                         nd.text_f
-                    ) && write_text_span_slice(scratch, @mutable len, 18u64, bytes, hdr.bytes_len, nd.text_d) && write_text_span_slice(
+                    ) && write_text_span_slice(scratch, @mutable length, 18u64, bytes, hdr.bytes_len, nd.text_d) && write_text_span_slice(
                         scratch,
-                        @mutable len,
+                        @mutable length,
                         20u64,
                         bytes,
                         hdr.bytes_len,
                         nd.text_e
-                    ) && put_word(scratch, 22u64, len) && put_word(scratch, 23u64, 0u64) && write_handle_span_slice(
+                    ) && put_word(scratch, 22u64, length) && put_word(scratch, 23u64, 0u64) && write_handle_span_slice(
                         scratch,
-                        @mutable len,
+                        @mutable length,
                         24u64,
                         handles,
                         hdr.handles_len,
                         nd.handles_a
-                    ) && write_u64_span_slice(scratch, @mutable len, 26u64, u64s, hdr.u64s_len, nd.u64s_a) && pr_ok && put_word(scratch, 30u64, len)
-                        && put_word(scratch, 31u64, 0u64) && put_word(scratch, 32u64, len) && put_word(scratch, 33u64, 0u64)
+                    ) && write_u64_span_slice(scratch, @mutable length, 26u64, u64s, hdr.u64s_len, nd.u64s_a) && pr_ok && put_word(scratch, 30u64, length)
+                        && put_word(scratch, 31u64, 0u64) && put_word(scratch, 32u64, length) && put_word(scratch, 33u64, 0u64)
                 },
                 2u8 ->
                     put_word(scratch, 0u64, 2u64) && put_word(scratch, 1u64, nd.declaration_position as u64) && put_word(
@@ -342,15 +342,15 @@ machine encode_node_record_slice(
                             true -> 1u64,
                             false -> 0u64
                         }
-                    ) && put_word(scratch, 5u64, nd.owner_case as u64) && write_text_span_slice(scratch, @mutable len, 8u64, bytes, hdr.bytes_len, nd.text_a)
-                        && write_text_span_slice(scratch, @mutable len, 10u64, bytes, hdr.bytes_len, nd.text_b) && write_text_span_slice(
+                    ) && put_word(scratch, 5u64, nd.owner_case as u64) && write_text_span_slice(scratch, @mutable length, 8u64, bytes, hdr.bytes_len, nd.text_a)
+                        && write_text_span_slice(scratch, @mutable length, 10u64, bytes, hdr.bytes_len, nd.text_b) && write_text_span_slice(
                         scratch,
-                        @mutable len,
+                        @mutable length,
                         12u64,
                         bytes,
                         hdr.bytes_len,
                         nd.text_c
-                    ) && write_handle_span_slice(scratch, @mutable len, 28u64, handles, hdr.handles_len, nd.handles_b),
+                    ) && write_handle_span_slice(scratch, @mutable length, 28u64, handles, hdr.handles_len, nd.handles_b),
                 3u8 ->
                     put_word(scratch, 0u64, 3u64) && put_word(scratch, 1u64, nd.declaration_position as u64) && put_word(
                         scratch,
@@ -359,26 +359,26 @@ machine encode_node_record_slice(
                             true -> 1u64,
                             false -> 0u64
                         }
-                    ) && put_word(scratch, 3u64, nd.stable_number) && write_text_span_slice(scratch, @mutable len, 8u64, bytes, hdr.bytes_len, nd.text_a)
-                        && write_text_span_slice(scratch, @mutable len, 10u64, bytes, hdr.bytes_len, nd.text_b) && write_handle_span_slice(
+                    ) && put_word(scratch, 3u64, nd.stable_number) && write_text_span_slice(scratch, @mutable length, 8u64, bytes, hdr.bytes_len, nd.text_a)
+                        && write_text_span_slice(scratch, @mutable length, 10u64, bytes, hdr.bytes_len, nd.text_b) && write_handle_span_slice(
                         scratch,
-                        @mutable len,
+                        @mutable length,
                         24u64,
                         handles,
                         hdr.handles_len,
                         nd.handles_a
-                    ) && write_u64_span_slice(scratch, @mutable len, 26u64, u64s, hdr.u64s_len, nd.u64s_a),
+                    ) && write_u64_span_slice(scratch, @mutable length, 26u64, u64s, hdr.u64s_len, nd.u64s_a),
                 4u8 ->
-                    put_word(scratch, 0u64, 4u64) && write_text_span_slice(scratch, @mutable len, 8u64, bytes, hdr.bytes_len, nd.text_a) && write_text_span_slice(
+                    put_word(scratch, 0u64, 4u64) && write_text_span_slice(scratch, @mutable length, 8u64, bytes, hdr.bytes_len, nd.text_a) && write_text_span_slice(
                         scratch,
-                        @mutable len,
+                        @mutable length,
                         10u64,
                         bytes,
                         hdr.bytes_len,
                         nd.text_b
-                    ) && write_text_span_slice(scratch, @mutable len, 14u64, bytes, hdr.bytes_len, nd.text_c) && write_text_span_slice(
+                    ) && write_text_span_slice(scratch, @mutable length, 14u64, bytes, hdr.bytes_len, nd.text_c) && write_text_span_slice(
                         scratch,
-                        @mutable len,
+                        @mutable length,
                         16u64,
                         bytes,
                         hdr.bytes_len,
@@ -387,21 +387,21 @@ machine encode_node_record_slice(
                 5u8 ->
                     put_word(scratch, 0u64, 5u64) && put_word(scratch, 1u64, nd.declaration_position as u64) && write_text_span_slice(
                         scratch,
-                        @mutable len,
+                        @mutable length,
                         8u64,
                         bytes,
                         hdr.bytes_len,
                         nd.text_a
-                    ) && write_text_span_slice(scratch, @mutable len, 10u64, bytes, hdr.bytes_len, nd.text_b) && write_text_span_slice(
+                    ) && write_text_span_slice(scratch, @mutable length, 10u64, bytes, hdr.bytes_len, nd.text_b) && write_text_span_slice(
                         scratch,
-                        @mutable len,
+                        @mutable length,
                         16u64,
                         bytes,
                         hdr.bytes_len,
                         nd.text_c
-                    ) && write_text_span_slice(scratch, @mutable len, 18u64, bytes, hdr.bytes_len, nd.text_d) && write_text_span_slice(
+                    ) && write_text_span_slice(scratch, @mutable length, 18u64, bytes, hdr.bytes_len, nd.text_d) && write_text_span_slice(
                         scratch,
-                        @mutable len,
+                        @mutable length,
                         20u64,
                         bytes,
                         hdr.bytes_len,
@@ -412,7 +412,7 @@ machine encode_node_record_slice(
             ImageEncodeResult {
                 ok: ok,
                 len: match ok {
-                    true -> len,
+                    true -> length,
                     false -> 0u64
                 }
             }
@@ -439,20 +439,20 @@ public machine schema_encode_image_slice(
             match !zero_prefix(output, table_bytes) {
                 true -> ImageEncodeResult { ok: false, len: 0u64 },
                 false -> {
-                    mutable len: u64 = table_bytes;
+                    mutable byte_length: u64 = table_bytes;
                     let hdr_ok: bool8 = put_word(output, 0u64, SCHEMA_IMAGE_VERSION) && put_word(output, 1u64, node_count) && put_word(
                         output,
                         2u64,
                         hdr.root as u64
                     ) && put_word(output, 3u64, hdr.revision) && put_word(output, 4u64, hdr.authority_kind as u64) && write_text_span_slice(
                         output,
-                        @mutable len,
+                        @mutable byte_length,
                         5u64,
                         bytes,
                         hdr.bytes_len,
                         hdr.requester
                     );
-                    let nodes_ok: bool8 = hdr_ok && write_nodes(hdr, nodes, bytes, handles, u64s, output, @mutable len, scratch, 0u64, node_count);
+                    let nodes_ok: bool8 = hdr_ok && write_nodes(hdr, nodes, bytes, handles, u64s, output, @mutable byte_length, scratch, 0u64, node_count);
                     let sr_len: u64 = match hdr.source_revision.some {
                         true -> hdr.source_revision.len as u64,
                         false -> 0u64
@@ -462,14 +462,14 @@ public machine schema_encode_image_slice(
                         true -> true,
                         false ->
                             match sr_st <= hdr.bytes_len && sr_len <= hdr.bytes_len - sr_st && sr_st <= bytes.length && sr_len <= bytes.length - sr_st {
-                                true -> append_bytes(output, @mutable len, @bytes[sr_st..(sr_st + sr_len)]) == true,
+                                true -> append_bytes(output, @mutable byte_length, @bytes[sr_st..(sr_st + sr_len)]) == true,
                                 false -> false
                             }
                     };
                     ImageEncodeResult {
                         ok: sr_ok,
                         len: match sr_ok {
-                            true -> len,
+                            true -> byte_length,
                             false -> 0u64
                         }
                     }
@@ -485,7 +485,7 @@ public machine schema_encode_image_slice(
         handles: @[u32],
         u64s: @[u64],
         output: @mutable [u8],
-        len: @mutable u64,
+        byte_length: @mutable u64,
         scratch: @mutable [u8],
         node_index: u64,
         node_count: u64
@@ -494,15 +494,15 @@ public machine schema_encode_image_slice(
         terminates by node_count - node_index {
         transition node_index < node_count {
             true -> {
-                let rec: ImageEncodeResult = encode_node_record_slice(hdr, bytes, handles, u64s, nodes[node_index], node_index == 0u64, scratch);
-                let start: u64 = $len;
-                let ok: bool8 = rec.ok && rec.len <= scratch.length && append_bytes(output, len, @scratch[0u64..rec.len]) && put_word(
+                let record: ImageEncodeResult = encode_node_record_slice(hdr, bytes, handles, u64s, nodes[node_index], node_index == 0u64, scratch);
+                let start: u64 = $byte_length;
+                let ok: bool8 = record.ok && record.len <= scratch.length && append_bytes(output, byte_length, @scratch[0u64..record.len]) && put_word(
                     output,
                     SCHEMA_HEADER_WORDS + (node_index * 2u64),
                     start
-                ) && put_word(output, SCHEMA_HEADER_WORDS + (node_index * 2u64) + 1u64, rec.len);
+                ) && put_word(output, SCHEMA_HEADER_WORDS + (node_index * 2u64) + 1u64, record.len);
                 match ok {
-                    true -> write_nodes(hdr, nodes, bytes, handles, u64s, output, len, scratch, node_index + 1u64, node_count),
+                    true -> write_nodes(hdr, nodes, bytes, handles, u64s, output, byte_length, scratch, node_index + 1u64, node_count),
                     false -> false
                 }
             },

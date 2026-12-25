@@ -61,10 +61,10 @@ public data ProjectedQual [copy] {
 machine find_type_idx(
     types: @[TypeDecl],
     target_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= types.length {
-    transition idx == 0u64 && types.length > 0u64 {
+    requires index <= types.length {
+    transition index == 0u64 && types.length > 0u64 {
         true -> {
             let first_id: u64 = types[0u64].id;
             transition {
@@ -79,7 +79,7 @@ machine find_type_idx(
                 _ -> scan(types, target_id, 0u64)
             }
         },
-        false -> scan(types, target_id, idx)
+        false -> scan(types, target_id, index)
     }
 
     machine scan(
@@ -103,20 +103,20 @@ machine find_type_idx(
 machine copy_segs(
     pool: @mutable [PathSeg],
     src_start: u64,
-    len: u64,
+    byte_length: u64,
     dst_start: u64,
     offset: u64
 ) -> bool8
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> true,
         false ->
             match src_start <= pool.length && offset < pool.length - src_start && dst_start <= pool.length && offset < pool.length - dst_start {
                 true -> {
-                    let s: PathSeg = pool[src_start + offset];
-                    pool[dst_start + offset] = s;
-                    copy_segs(pool, src_start, len, dst_start, offset + 1u64)
+                    let state: PathSeg = pool[src_start + offset];
+                    pool[dst_start + offset] = state;
+                    copy_segs(pool, src_start, byte_length, dst_start, offset + 1u64)
                 },
                 false -> false
             }
@@ -186,16 +186,16 @@ data RecordPushResult [copy] {
 // Mirrors FixedArray uniform vs per-index membership intersection in incoming_memberships.rs
 machine has_fixed_index_qual(
     quals: @[ProjectedQual],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= quals.length
-    terminates by quals.length - idx {
-    match idx == quals.length {
+    requires index <= quals.length
+    terminates by quals.length - index {
+    match index == quals.length {
         true -> false,
         false ->
-            match quals[idx].starts_with_fixed_index {
+            match quals[index].starts_with_fixed_index {
                 true -> true,
-                false -> has_fixed_index_qual(quals, idx + 1u64)
+                false -> has_fixed_index_qual(quals, index + 1u64)
             }
     }
 }
@@ -218,73 +218,73 @@ public data ArraySelectSliceResult [copy] {
 }
 
 machine clear_bool_slice_loop(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            buf[idx] = false;
-            clear_bool_slice_loop(buf, count, idx + 1u64)
+            buffer[index] = false;
+            clear_bool_slice_loop(buffer, count, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine copy_bool_slice_loop(
-    dst: @mutable [bool8],
-    src: @[bool8],
+    destination: @mutable [bool8],
+    source: @[bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= dst.length && count <= src.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= destination.length && count <= source.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[idx] = src[idx];
-            copy_bool_slice_loop(dst, src, count, idx + 1u64)
+            destination[index] = source[index];
+            copy_bool_slice_loop(destination, source, count, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine intersect_bool_slice_loop(
-    dst: @mutable [bool8],
-    src: @[bool8],
+    destination: @mutable [bool8],
+    source: @[bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= dst.length && count <= src.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= destination.length && count <= source.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[idx] = dst[idx] && src[idx];
-            intersect_bool_slice_loop(dst, src, count, idx + 1u64)
+            destination[index] = destination[index] && source[index];
+            intersect_bool_slice_loop(destination, source, count, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine count_bool_slice_loop(
-    buf: @[bool8],
+    buffer: @[bool8],
     count: u64,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires count <= buf.length && idx <= count && acc <= idx
+    requires count <= buffer.length && index <= count && accumulator <= index
     ensures result <= count
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let next_acc: u64 = match buf[idx] && acc < count {
-                true -> acc + 1u64,
-                false -> acc
+            let next_acc: u64 = match buffer[index] && accumulator < count {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            count_bool_slice_loop(buf, count, idx + 1u64, next_acc)
+            count_bool_slice_loop(buffer, count, index + 1u64, next_acc)
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -361,7 +361,7 @@ machine push_record_fields_rev_slice(
     fields: @[FieldDecl],
     in_cur: u64,
     out_cur: u64,
-    rem: u64,
+    remaining: u64,
     item: WorkFrame,
     work: @mutable [WorkFrame],
     sp: u64,
@@ -370,9 +370,9 @@ machine push_record_fields_rev_slice(
     pool: @mutable [PathSeg],
     pool_used: u64
 ) -> RecordPushResult
-    requires rem <= in_cur && in_cur <= fields.length && rem <= out_cur && out_cur <= fields.length
-    terminates by rem {
-    match rem == 0u64 {
+    requires remaining <= in_cur && in_cur <= fields.length && remaining <= out_cur && out_cur <= fields.length
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> RecordPushResult {
                 ok: true,
                 sp: sp,
@@ -387,7 +387,7 @@ machine push_record_fields_rev_slice(
             let mismatched: bool8 = inp.decl_identity == 0u64 || inp.decl_identity != outp.decl_identity || inp.relevance != outp.relevance || inp.is_erased != outp.is_erased;
             match {
                 mismatched -> record_push_fail(sp, pair_count, pool_used),
-                outp.is_erased -> push_record_fields_rev_slice(fields, next_in, next_out, rem - 1u64, item, work, sp, pairs, pair_count, pool, pool_used),
+                outp.is_erased -> push_record_fields_rev_slice(fields, next_in, next_out, remaining - 1u64, item, work, sp, pairs, pair_count, pool, pool_used),
                 _ -> {
                     let step: RecordPushResult = push_one_record_field(inp, outp, item, work, sp, pairs, pair_count, pool, pool_used);
                     match step.ok {
@@ -397,7 +397,7 @@ machine push_record_fields_rev_slice(
                                 fields,
                                 next_in,
                                 next_out,
-                                rem - 1u64,
+                                remaining - 1u64,
                                 item,
                                 work,
                                 step.sp,
@@ -416,23 +416,23 @@ machine push_record_fields_rev_slice(
 machine push_array_elements_rev_slice(
     elem_a: u64,
     elem_b: u64,
-    rem: u64,
+    remaining: u64,
     item: WorkFrame,
     work: @mutable [WorkFrame],
     sp: u64,
     pool: @mutable [PathSeg],
     pool_used: u64
 ) -> RecordPushResult
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> RecordPushResult { ok: true, sp: sp, pair_count: 0u64, pool_used: pool_used },
         false -> {
-            let idx: u64 = rem - 1u64;
-            let pa: AppendSegResult = append_path_seg(pool, pool_used, item.a_start, item.a_len, PathSeg { kind: SEG_FIXED_INDEX, id: idx });
+            let index: u64 = remaining - 1u64;
+            let pa: AppendSegResult = append_path_seg(pool, pool_used, item.a_start, item.a_len, PathSeg { kind: SEG_FIXED_INDEX, id: index });
             match !pa.ok {
                 true -> RecordPushResult { ok: false, sp: sp, pair_count: 0u64, pool_used: pool_used },
                 false -> {
-                    let pb: AppendSegResult = append_path_seg(pool, pa.next_used, item.b_start, item.b_len, PathSeg { kind: SEG_FIXED_INDEX, id: idx });
+                    let pb: AppendSegResult = append_path_seg(pool, pa.next_used, item.b_start, item.b_len, PathSeg { kind: SEG_FIXED_INDEX, id: index });
                     match !pb.ok || sp >= work.length {
                         true -> RecordPushResult { ok: false, sp: sp, pair_count: 0u64, pool_used: pa.next_used },
                         false -> {
@@ -446,7 +446,7 @@ machine push_array_elements_rev_slice(
                                 b_start: pb.new_start,
                                 b_len: pb.new_len
                             };
-                            push_array_elements_rev_slice(elem_a, elem_b, idx, item, work, sp + 1u64, pool, pb.next_used)
+                            push_array_elements_rev_slice(elem_a, elem_b, index, item, work, sp + 1u64, pool, pb.next_used)
                         }
                     }
                 }
@@ -748,25 +748,25 @@ public machine compute_package_field_paths_with_scratch(
 machine mark_domains_for_index_loop(
     quals: @[ProjectedQual],
     target_index: u64,
-    idx: u64,
+    index: u64,
     domain_count: u64,
     index_domains: @mutable [bool8]
 ) -> bool8
-    requires idx <= quals.length && domain_count <= index_domains.length
-    terminates by quals.length - idx {
-    match idx == quals.length {
+    requires index <= quals.length && domain_count <= index_domains.length
+    terminates by quals.length - index {
+    match index == quals.length {
         true -> true,
         false -> {
-            let q: ProjectedQual = quals[idx];
-            let applies: bool8 = !q.starts_with_fixed_index || q.fixed_index == target_index;
+            let quotient: ProjectedQual = quals[index];
+            let applies: bool8 = !quotient.starts_with_fixed_index || quotient.fixed_index == target_index;
             match applies {
-                false -> mark_domains_for_index_loop(quals, target_index, idx + 1u64, domain_count, index_domains),
+                false -> mark_domains_for_index_loop(quals, target_index, index + 1u64, domain_count, index_domains),
                 true ->
-                    match q.domain_bit < domain_count {
+                    match quotient.domain_bit < domain_count {
                         false -> false,
                         true -> {
-                            index_domains[q.domain_bit] = true;
-                            mark_domains_for_index_loop(quals, target_index, idx + 1u64, domain_count, index_domains)
+                            index_domains[quotient.domain_bit] = true;
+                            mark_domains_for_index_loop(quals, target_index, index + 1u64, domain_count, index_domains)
                         }
                     }
             }
@@ -777,21 +777,21 @@ machine mark_domains_for_index_loop(
 machine intersect_indices_slice_loop(
     quals: @[ProjectedQual],
     count: u64,
-    idx: u64,
+    index: u64,
     domain_count: u64,
     common_domains: @mutable [bool8],
     index_domains: @mutable [bool8]
 ) -> bool8
-    requires idx <= count && domain_count <= common_domains.length && domain_count <= index_domains.length
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count && domain_count <= common_domains.length && domain_count <= index_domains.length
+    terminates by count - index {
+    match index == count {
         true -> true,
         false -> {
             clear_bool_slice_loop(index_domains, domain_count, 0u64);
-            match mark_domains_for_index_loop(quals, idx, 0u64, domain_count, index_domains) {
+            match mark_domains_for_index_loop(quals, index, 0u64, domain_count, index_domains) {
                 false -> false,
                 true -> {
-                    match idx == 0u64 {
+                    match index == 0u64 {
                         true -> {
                             copy_bool_slice_loop(common_domains, @index_domains[..], domain_count, 0u64);
                         },
@@ -799,7 +799,7 @@ machine intersect_indices_slice_loop(
                             intersect_bool_slice_loop(common_domains, @index_domains[..], domain_count, 0u64);
                         }
                     };
-                    intersect_indices_slice_loop(quals, count, idx + 1u64, domain_count, common_domains, index_domains)
+                    intersect_indices_slice_loop(quals, count, index + 1u64, domain_count, common_domains, index_domains)
                 }
             }
         }

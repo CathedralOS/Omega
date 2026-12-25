@@ -99,11 +99,11 @@ machine scan_pieces_stack_cursor_step(
     match cursor < end {
         false -> |bv|::CheckedU32 { ok: true, value: frame_cursor },
         true -> {
-            let p: |bv|::ValuePiece = pieces[cursor];
-            match p.is_register {
+            let position: |bv|::ValuePiece = pieces[cursor];
+            match position.is_register {
                 true -> scan_pieces_stack_cursor_step(pieces, cursor + 1u64, end, frame_cursor),
                 false -> {
-                    let end_off: |bv|::CheckedU32 = |bv|::checked_add_u32(p.stack_offset, p.byte_size as u32);
+                    let end_off: |bv|::CheckedU32 = |bv|::checked_add_u32(position.stack_offset, position.byte_size as u32);
                     match end_off.ok {
                         false -> |bv|::CheckedU32 { ok: false, value: 0u32 },
                         true -> scan_pieces_stack_cursor_step(pieces, cursor + 1u64, end, max_u32(frame_cursor, end_off.value))
@@ -375,8 +375,8 @@ machine emit_arg_sign_extends_step(
                                 op_count: op_count
                             },
                         true -> {
-                            let p: |bv|::ValuePiece = pieces[arg.piece_start];
-                            match p.is_register {
+                            let position: |bv|::ValuePiece = pieces[arg.piece_start];
+                            match position.is_register {
                                 false -> emit_arg_sign_extends_step(args, pieces, cursor + 1u64, end, ops, op_count),
                                 true -> {
                                     let pushed: |bv|::EmitOpsResult = |bv|::push_op(
@@ -384,7 +384,7 @@ machine emit_arg_sign_extends_step(
                                         op_count,
                                         |bv|::AdapterOpRow {
                                             op_kind: |bv|::OP_SIGN_EXTEND,
-                                            reg_id: p.reg_id,
+                                            reg_id: position.reg_id,
                                             base_reg_id: 0u64,
                                             offset: 0u32,
                                             size_or_bits: arg.signed_extend_bits,
@@ -545,7 +545,7 @@ machine emit_foreign_call_ops(
     ops_out: @mutable [|bv|::AdapterOpRow]
 ) -> |bv|::EmitOpsResult
     requires home_count <= homes.length {
-    let p0: |bv|::EmitOpsResult = |bv|::push_op(
+    let first_param: |bv|::EmitOpsResult = |bv|::push_op(
         ops_out,
         0u64,
         |bv|::AdapterOpRow {
@@ -560,13 +560,13 @@ machine emit_foreign_call_ops(
             const_val: req.stack_commit_granule
         }
     );
-    let p1: |bv|::EmitOpsResult = match p0.status == |bv|::BR_STATUS_OK && has_lr {
-        false -> p0,
-        true -> |bv|::emit_memory(cfg, homes, home_count, |bv|::REG_AARCH64_X30, lr_offset, 8u8, false, ops_out, p0.op_count)
+    let second_param: |bv|::EmitOpsResult = match first_param.status == |bv|::BR_STATUS_OK && has_lr {
+        false -> first_param,
+        true -> |bv|::emit_memory(cfg, homes, home_count, |bv|::REG_AARCH64_X30, lr_offset, 8u8, false, ops_out, first_param.op_count)
     };
-    let p2: |bv|::EmitOpsResult = match p1.status == |bv|::BR_STATUS_OK {
-        false -> p1,
-        true -> |bv|::emit_memory(cfg, homes, home_count, req.frame_register, fp_offset, 8u8, false, ops_out, p1.op_count)
+    let p2: |bv|::EmitOpsResult = match second_param.status == |bv|::BR_STATUS_OK {
+        false -> second_param,
+        true -> |bv|::emit_memory(cfg, homes, home_count, req.frame_register, fp_offset, 8u8, false, ops_out, second_param.op_count)
     };
     let p3: |bv|::EmitOpsResult = match p2.status == |bv|::BR_STATUS_OK {
         false -> p2,

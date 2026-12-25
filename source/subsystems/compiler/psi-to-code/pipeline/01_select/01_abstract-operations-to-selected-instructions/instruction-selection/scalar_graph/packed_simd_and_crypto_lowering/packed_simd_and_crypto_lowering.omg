@@ -128,10 +128,10 @@ public machine validate_crypto_lane_record(
 }
 
 public machine plan_f32x8_lowering(
-    op: F32x8OpKind,
+    operation: F32x8OpKind,
     has_vector256: bool8
 ) -> F32x8LoweringPlan {
-    let input_count: u64 = match op {
+    let input_count: u64 = match operation {
         F32x8OpKind::Splat -> 1u64,
         F32x8OpKind::Hsum -> 1u64,
         F32x8OpKind::ConvertToI32x8Sat -> 1u64,
@@ -139,18 +139,18 @@ public machine plan_f32x8_lowering(
         F32x8OpKind::Binary -> 2u64,
         F32x8OpKind::Fma -> 3u64
     };
-    let input_bytes: u64 = match op {
+    let input_bytes: u64 = match operation {
         F32x8OpKind::Splat -> 4u64,
         _ -> 32u64
     };
-    let result_bytes: u64 = match op {
+    let result_bytes: u64 = match operation {
         F32x8OpKind::Hsum -> 4u64,
         _ -> 32u64
     };
     let fallback_halves: u64 = match has_vector256 {
         true -> 0u64,
         false ->
-            match op {
+            match operation {
                 F32x8OpKind::Splat -> 8u64,
                 F32x8OpKind::Hsum -> 8u64,
                 _ -> 2u64

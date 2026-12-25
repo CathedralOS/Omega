@@ -53,16 +53,16 @@ machine u32_to_i32_bits(
 }
 
 machine i32_to_u32_bits(
-    val: i32
+    value: i32
 ) -> u32 {
-    transition val >= 0i32 {
+    transition value >= 0i32 {
         true -> {
-            val as u32
+            value as u32
         },
         _ -> {
-            let v64: i64 = val as i64;
-            let u: i64 = v64 + 4294967296i64;
-            u as u32
+            let v64: i64 = value as i64;
+            let unit_value: i64 = v64 + 4294967296i64;
+            unit_value as u32
         }
     }
 }
@@ -72,8 +72,8 @@ public machine patch_x86_64_import_thunk(
     thunk_address: u64,
     slot_address: u64
 ) -> u8 {
-    let cur: OptI32 = decode_x86_64_import_thunk(bytes);
-    transition !cur.some || cur.value != 0i32 {
+    let current: OptI32 = decode_x86_64_import_thunk(bytes);
+    transition !current.some || current.value != 0i32 {
         true -> THUNK_ERR_NOT_ZERO_PLACEHOLDER,
         _ -> {
             transition thunk_address > 9223372036854775801u64 || slot_address > 9223372036854775807u64 {

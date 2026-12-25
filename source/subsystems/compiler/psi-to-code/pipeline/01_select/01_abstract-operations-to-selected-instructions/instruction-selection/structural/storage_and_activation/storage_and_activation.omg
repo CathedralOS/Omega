@@ -26,10 +26,10 @@ public machine ssa_argument_slot_id(
 // 2. entry_block_views_and_dispatch.omg
 public machine ssa_lookup_sorted_view(
     views: @[|ebd|::SortedViewEntry],
-    len: u64,
+    length: u64,
     place: u64
 ) -> |ebd|::ViewLookupResult {
-    |ebd|::lookup_sorted_view(views, len, place)
+    |ebd|::lookup_sorted_view(views, length, place)
 }
 
 // 3. primitive_locals_lowering.omg

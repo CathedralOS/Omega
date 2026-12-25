@@ -35,25 +35,25 @@ public data OptU32 [copy] {
 }
 
 public machine domain_coord_cmp(
-    a: DomainCoordinate,
-    b: DomainCoordinate
+    left: DomainCoordinate,
+    right: DomainCoordinate
 ) -> i8 {
-    match a.arena_index < b.arena_index {
+    match left.arena_index < right.arena_index {
         true -> CMP_LESS,
         false ->
-            match a.arena_index > b.arena_index {
+            match left.arena_index > right.arena_index {
                 true -> CMP_GREATER,
                 false ->
-                    match a.generation < b.generation {
+                    match left.generation < right.generation {
                         true -> CMP_LESS,
                         false ->
-                            match a.generation > b.generation {
+                            match left.generation > right.generation {
                                 true -> CMP_GREATER,
                                 false ->
-                                    match a.semantic_id < b.semantic_id {
+                                    match left.semantic_id < right.semantic_id {
                                         true -> CMP_LESS,
                                         false ->
-                                            match a.semantic_id > b.semantic_id {
+                                            match left.semantic_id > right.semantic_id {
                                                 true -> CMP_GREATER,
                                                 false -> CMP_EQUAL
                                             }
@@ -65,15 +65,15 @@ public machine domain_coord_cmp(
 }
 
 public machine pending_field_domain_cmp(
-    a: PendingFieldDomain,
-    b: PendingFieldDomain
+    left: PendingFieldDomain,
+    right: PendingFieldDomain
 ) -> i8 {
-    match a.path_tag < b.path_tag {
+    match left.path_tag < right.path_tag {
         true -> CMP_LESS,
         false ->
-            match a.path_tag > b.path_tag {
+            match left.path_tag > right.path_tag {
                 true -> CMP_GREATER,
-                false -> domain_coord_cmp(a.coordinate, b.coordinate)
+                false -> domain_coord_cmp(left.coordinate, right.coordinate)
             }
     }
 }
@@ -102,14 +102,14 @@ public machine consume_pending_field_domain(
     match found.found {
         false -> false,
         true -> {
-            let idx: u64 = found.value as u64;
-            match idx < consumed.length {
+            let index: u64 = found.value as u64;
+            match index < consumed.length {
                 false -> false,
                 true ->
-                    match consumed[idx] {
+                    match consumed[index] {
                         true -> false,
                         false -> {
-                            consumed[idx] = true;
+                            consumed[index] = true;
                             true
                         }
                     }
@@ -122,21 +122,21 @@ machine find_pending_range(
     pending: @[PendingFieldDomain],
     target: PendingFieldDomain,
     lo: u64,
-    len: u64
+    byte_length: u64
 ) -> OptU32
     requires lo <= pending.length
-    requires len <= pending.length - lo
-    terminates by len {
-    match len > 0u64 {
+    requires byte_length <= pending.length - lo
+    terminates by byte_length {
+    match byte_length > 0u64 {
         false -> OptU32 { found: false, value: 0u32 },
         true -> {
-            let half: u64 = len / 2u64;
-            match half < len && half <= pending.length - lo {
+            let half: u64 = byte_length / 2u64;
+            match half < byte_length && half <= pending.length - lo {
                 false -> OptU32 { found: false, value: 0u32 },
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = len - half;
-                    match rem >= 1u64 {
+                    let remaining: u64 = byte_length - half;
+                    match remaining >= 1u64 {
                         false -> OptU32 { found: false, value: 0u32 },
                         true -> {
                             let ord: i8 = pending_field_domain_cmp(pending[mid], target);
@@ -148,7 +148,7 @@ machine find_pending_range(
                                     },
                                 false ->
                                     match ord == CMP_LESS {
-                                        true -> find_pending_range(pending, target, mid + 1u64, rem - 1u64),
+                                        true -> find_pending_range(pending, target, mid + 1u64, remaining - 1u64),
                                         false -> find_pending_range(pending, target, lo, half)
                                     }
                             }
@@ -173,21 +173,21 @@ machine lookup_callback_binder_range(
     entries: @[CallbackBinderEntry],
     binder_id: u32,
     lo: u64,
-    len: u64
+    byte_length: u64
 ) -> OptU32
     requires lo <= entries.length
-    requires len <= entries.length - lo
-    terminates by len {
-    match len > 0u64 {
+    requires byte_length <= entries.length - lo
+    terminates by byte_length {
+    match byte_length > 0u64 {
         false -> OptU32 { found: false, value: 0u32 },
         true -> {
-            let half: u64 = len / 2u64;
-            match half < len && half <= entries.length - lo {
+            let half: u64 = byte_length / 2u64;
+            match half < byte_length && half <= entries.length - lo {
                 false -> OptU32 { found: false, value: 0u32 },
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = len - half;
-                    match rem >= 1u64 {
+                    let remaining: u64 = byte_length - half;
+                    match remaining >= 1u64 {
                         false -> OptU32 { found: false, value: 0u32 },
                         true -> {
                             let row: CallbackBinderEntry = entries[mid];
@@ -195,7 +195,7 @@ machine lookup_callback_binder_range(
                                 true -> OptU32 { found: true, value: row.binder_index },
                                 false ->
                                     match row.binder_id < binder_id {
-                                        true -> lookup_callback_binder_range(entries, binder_id, mid + 1u64, rem - 1u64),
+                                        true -> lookup_callback_binder_range(entries, binder_id, mid + 1u64, remaining - 1u64),
                                         false -> lookup_callback_binder_range(entries, binder_id, lo, half)
                                     }
                             }
@@ -241,25 +241,25 @@ machine find_service_span_start(
     rows: @[ServiceApplicationEntry],
     identity_tag: u64,
     lo: u64,
-    len: u64
+    byte_length: u64
 ) -> u64
     requires lo <= rows.length
-    requires len <= rows.length - lo
-    terminates by len {
-    match len > 0u64 {
+    requires byte_length <= rows.length - lo
+    terminates by byte_length {
+    match byte_length > 0u64 {
         false -> lo,
         true -> {
-            let half: u64 = len / 2u64;
-            match half < len && half <= rows.length - lo {
+            let half: u64 = byte_length / 2u64;
+            match half < byte_length && half <= rows.length - lo {
                 false -> lo,
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = len - half;
-                    match rem >= 1u64 {
+                    let remaining: u64 = byte_length - half;
+                    match remaining >= 1u64 {
                         false -> lo,
                         true ->
                             match rows[mid].identity_tag < identity_tag {
-                                true -> find_service_span_start(rows, identity_tag, mid + 1u64, rem - 1u64),
+                                true -> find_service_span_start(rows, identity_tag, mid + 1u64, remaining - 1u64),
                                 false -> find_service_span_start(rows, identity_tag, lo, half)
                             }
                     }

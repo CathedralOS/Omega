@@ -85,88 +85,92 @@ machine find_three_helper_apps_iter(
     applications: @[|cb|::CallbackApplicationRecord],
     machine_id: u32,
     operation_id: u32,
-    idx: u64,
-    acc: ThreeHelperApps
+    index: u64,
+    accumulator: ThreeHelperApps
 ) -> ThreeHelperApps
-    requires idx <= applications.length
-    terminates by applications.length - idx {
-    transition (idx >= applications.length) {
-        true -> acc,
+    requires index <= applications.length
+    terminates by applications.length - index {
+    transition (index >= applications.length) {
+        true -> accumulator,
         false -> {
-            let app: |cb|::CallbackApplicationRecord = applications[idx];
+            let app: |cb|::CallbackApplicationRecord = applications[index];
             let next: ThreeHelperApps = match app.registrar_machine_id == machine_id && app.registrar_operation_id == operation_id {
-                false -> acc,
+                false -> accumulator,
                 true ->
                     match app.static_machine_ordinal == 1u32 {
                         true ->
-                            match acc.cnt1 == 0u64 {
-                                true -> ThreeHelperApps {
+                            match accumulator.cnt1 == 0u64 {
+                                true ->
+                                    ThreeHelperApps {
                                         cnt1: 1u64,
-                                        idx1: idx,
-                                        cnt2: acc.cnt2,
-                                        idx2: acc.idx2,
-                                        cnt3: acc.cnt3,
-                                        idx3: acc.idx3
+                                        idx1: index,
+                                        cnt2: accumulator.cnt2,
+                                        idx2: accumulator.idx2,
+                                        cnt3: accumulator.cnt3,
+                                        idx3: accumulator.idx3
                                     },
-                                false -> ThreeHelperApps {
+                                false ->
+                                    ThreeHelperApps {
                                         cnt1: 2u64,
-                                        idx1: acc.idx1,
-                                        cnt2: acc.cnt2,
-                                        idx2: acc.idx2,
-                                        cnt3: acc.cnt3,
-                                        idx3: acc.idx3
+                                        idx1: accumulator.idx1,
+                                        cnt2: accumulator.cnt2,
+                                        idx2: accumulator.idx2,
+                                        cnt3: accumulator.cnt3,
+                                        idx3: accumulator.idx3
                                     }
                             },
                         false ->
                             match app.static_machine_ordinal == 2u32 {
                                 true ->
-                                    match acc.cnt2 == 0u64 {
-                                        true -> ThreeHelperApps {
-                                                cnt1: acc.cnt1,
-                                                idx1: acc.idx1,
+                                    match accumulator.cnt2 == 0u64 {
+                                        true ->
+                                            ThreeHelperApps {
+                                                cnt1: accumulator.cnt1,
+                                                idx1: accumulator.idx1,
                                                 cnt2: 1u64,
-                                                idx2: idx,
-                                                cnt3: acc.cnt3,
-                                                idx3: acc.idx3
+                                                idx2: index,
+                                                cnt3: accumulator.cnt3,
+                                                idx3: accumulator.idx3
                                             },
-                                        false -> ThreeHelperApps {
-                                                cnt1: acc.cnt1,
-                                                idx1: acc.idx1,
+                                        false ->
+                                            ThreeHelperApps {
+                                                cnt1: accumulator.cnt1,
+                                                idx1: accumulator.idx1,
                                                 cnt2: 2u64,
-                                                idx2: acc.idx2,
-                                                cnt3: acc.cnt3,
-                                                idx3: acc.idx3
+                                                idx2: accumulator.idx2,
+                                                cnt3: accumulator.cnt3,
+                                                idx3: accumulator.idx3
                                             }
                                     },
                                 false ->
                                     match app.static_machine_ordinal == 3u32 {
                                         true ->
-                                            match acc.cnt3 == 0u64 {
+                                            match accumulator.cnt3 == 0u64 {
                                                 true ->
                                                     ThreeHelperApps {
-                                                        cnt1: acc.cnt1,
-                                                        idx1: acc.idx1,
-                                                        cnt2: acc.cnt2,
-                                                        idx2: acc.idx2,
+                                                        cnt1: accumulator.cnt1,
+                                                        idx1: accumulator.idx1,
+                                                        cnt2: accumulator.cnt2,
+                                                        idx2: accumulator.idx2,
                                                         cnt3: 1u64,
-                                                        idx3: idx
+                                                        idx3: index
                                                     },
                                                 false ->
                                                     ThreeHelperApps {
-                                                        cnt1: acc.cnt1,
-                                                        idx1: acc.idx1,
-                                                        cnt2: acc.cnt2,
-                                                        idx2: acc.idx2,
+                                                        cnt1: accumulator.cnt1,
+                                                        idx1: accumulator.idx1,
+                                                        cnt2: accumulator.cnt2,
+                                                        idx2: accumulator.idx2,
                                                         cnt3: 2u64,
-                                                        idx3: acc.idx3
+                                                        idx3: accumulator.idx3
                                                     }
                                             },
-                                        false -> acc
+                                        false -> accumulator
                                     }
                             }
                     }
             };
-            find_three_helper_apps_iter(applications, machine_id, operation_id, idx + 1u64, next)
+            find_three_helper_apps_iter(applications, machine_id, operation_id, index + 1u64, next)
         }
     }
 }
@@ -178,61 +182,61 @@ machine find_three_helper_bodies_iter(
     body2: |cb|::CallbackBodyIdentity,
     check3: bool8,
     body3: |cb|::CallbackBodyIdentity,
-    idx: u64,
-    acc: ThreeHelperBodies
+    index: u64,
+    accumulator: ThreeHelperBodies
 ) -> ThreeHelperBodies
-    requires idx <= machines.length
-    terminates by machines.length - idx {
-    transition (idx >= machines.length) {
-        true -> acc,
+    requires index <= machines.length
+    terminates by machines.length - index {
+    transition (index >= machines.length) {
+        true -> accumulator,
         false -> {
-            let m: |cb|::CallbackMachineRecord = machines[idx];
-            let next: ThreeHelperBodies = match m.machine_id != 0u32 && m.has_declaration {
-                false -> acc,
+            let machine_entry: |cb|::CallbackMachineRecord = machines[index];
+            let next: ThreeHelperBodies = match machine_entry.machine_id != 0u32 && machine_entry.has_declaration {
+                false -> accumulator,
                 true -> {
-                    let hit1: bool8 = |cb|::body_identity_eq(m.declaration, body1);
-                    let hit2: bool8 = check2 && |cb|::body_identity_eq(m.declaration, body2);
-                    let hit3: bool8 = check3 && |cb|::body_identity_eq(m.declaration, body3);
+                    let hit1: bool8 = |cb|::body_identity_eq(machine_entry.declaration, body1);
+                    let hit2: bool8 = check2 && |cb|::body_identity_eq(machine_entry.declaration, body2);
+                    let hit3: bool8 = check3 && |cb|::body_identity_eq(machine_entry.declaration, body3);
                     let c1: u64 = match hit1 {
                         true ->
-                            match acc.cnt1 == 0u64 {
+                            match accumulator.cnt1 == 0u64 {
                                 true -> 1u64,
                                 false -> 2u64
                             },
-                        false -> acc.cnt1
+                        false -> accumulator.cnt1
                     };
-                    let m1: u32 = match hit1 && acc.cnt1 == 0u64 {
-                        true -> m.machine_id,
-                        false -> acc.m1
+                    let m1: u32 = match hit1 && accumulator.cnt1 == 0u64 {
+                        true -> machine_entry.machine_id,
+                        false -> accumulator.m1
                     };
                     let c2: u64 = match hit2 {
                         true ->
-                            match acc.cnt2 == 0u64 {
+                            match accumulator.cnt2 == 0u64 {
                                 true -> 1u64,
                                 false -> 2u64
                             },
-                        false -> acc.cnt2
+                        false -> accumulator.cnt2
                     };
-                    let m2: u32 = match hit2 && acc.cnt2 == 0u64 {
-                        true -> m.machine_id,
-                        false -> acc.m2
+                    let m2: u32 = match hit2 && accumulator.cnt2 == 0u64 {
+                        true -> machine_entry.machine_id,
+                        false -> accumulator.m2
                     };
                     let c3: u64 = match hit3 {
                         true ->
-                            match acc.cnt3 == 0u64 {
+                            match accumulator.cnt3 == 0u64 {
                                 true -> 1u64,
                                 false -> 2u64
                             },
-                        false -> acc.cnt3
+                        false -> accumulator.cnt3
                     };
-                    let m3: u32 = match hit3 && acc.cnt3 == 0u64 {
-                        true -> m.machine_id,
-                        false -> acc.m3
+                    let m3: u32 = match hit3 && accumulator.cnt3 == 0u64 {
+                        true -> machine_entry.machine_id,
+                        false -> accumulator.m3
                     };
                     ThreeHelperBodies { cnt1: c1, m1: m1, cnt2: c2, m2: m2, cnt3: c3, m3: m3 }
                 }
             };
-            find_three_helper_bodies_iter(machines, body1, check2, body2, check3, body3, idx + 1u64, next)
+            find_three_helper_bodies_iter(machines, body1, check2, body2, check3, body3, index + 1u64, next)
         }
     }
 }
@@ -240,13 +244,13 @@ machine find_three_helper_bodies_iter(
 machine resolve_registration_helpers(
     applications: @[|cb|::CallbackApplicationRecord],
     machines: @[|cb|::CallbackMachineRecord],
-    reg: InstalledInterruptRegistration
+    register: InstalledInterruptRegistration
 ) -> InstalledHelperRootsEntry {
-    match reg.machine_id == 0u32 || reg.operation_id == 0u32 {
+    match register.machine_id == 0u32 || register.operation_id == 0u32 {
         true ->
             InstalledHelperRootsEntry {
-                machine_id: reg.machine_id,
-                operation_id: reg.operation_id,
+                machine_id: register.machine_id,
+                operation_id: register.operation_id,
                 status: CBROOT_ERR_NO_UNIQUE_HELPER_APP,
                 helper_1: 0u32,
                 helper_2: 0u32,
@@ -261,12 +265,12 @@ machine resolve_registration_helpers(
                 cnt3: 0u64,
                 idx3: 0u64
             };
-            let apps: ThreeHelperApps = find_three_helper_apps_iter(applications, reg.machine_id, reg.operation_id, 0u64, empty_apps);
+            let apps: ThreeHelperApps = find_three_helper_apps_iter(applications, register.machine_id, register.operation_id, 0u64, empty_apps);
             match apps.cnt1 != 1u64 || apps.idx1 >= applications.length {
                 true ->
                     InstalledHelperRootsEntry {
-                        machine_id: reg.machine_id,
-                        operation_id: reg.operation_id,
+                        machine_id: register.machine_id,
+                        operation_id: register.operation_id,
                         status: CBROOT_ERR_NO_UNIQUE_HELPER_APP,
                         helper_1: 0u32,
                         helper_2: 0u32,
@@ -296,8 +300,8 @@ machine resolve_registration_helpers(
                     match bodies.cnt1 != 1u64 {
                         true ->
                             InstalledHelperRootsEntry {
-                                machine_id: reg.machine_id,
-                                operation_id: reg.operation_id,
+                                machine_id: register.machine_id,
+                                operation_id: register.operation_id,
                                 status: CBROOT_ERR_NO_UNIQUE_HELPER_BODY,
                                 helper_1: 0u32,
                                 helper_2: 0u32,
@@ -307,8 +311,8 @@ machine resolve_registration_helpers(
                             match !has2 {
                                 true ->
                                     InstalledHelperRootsEntry {
-                                        machine_id: reg.machine_id,
-                                        operation_id: reg.operation_id,
+                                        machine_id: register.machine_id,
+                                        operation_id: register.operation_id,
                                         status: CBROOT_ERR_NO_UNIQUE_HELPER_APP,
                                         helper_1: 0u32,
                                         helper_2: 0u32,
@@ -318,8 +322,8 @@ machine resolve_registration_helpers(
                                     match bodies.cnt2 != 1u64 {
                                         true ->
                                             InstalledHelperRootsEntry {
-                                                machine_id: reg.machine_id,
-                                                operation_id: reg.operation_id,
+                                                machine_id: register.machine_id,
+                                                operation_id: register.operation_id,
                                                 status: CBROOT_ERR_NO_UNIQUE_HELPER_BODY,
                                                 helper_1: 0u32,
                                                 helper_2: 0u32,
@@ -329,8 +333,8 @@ machine resolve_registration_helpers(
                                             match !has3 {
                                                 true ->
                                                     InstalledHelperRootsEntry {
-                                                        machine_id: reg.machine_id,
-                                                        operation_id: reg.operation_id,
+                                                        machine_id: register.machine_id,
+                                                        operation_id: register.operation_id,
                                                         status: CBROOT_ERR_NO_UNIQUE_HELPER_APP,
                                                         helper_1: 0u32,
                                                         helper_2: 0u32,
@@ -340,8 +344,8 @@ machine resolve_registration_helpers(
                                                     match bodies.cnt3 != 1u64 {
                                                         true ->
                                                             InstalledHelperRootsEntry {
-                                                                machine_id: reg.machine_id,
-                                                                operation_id: reg.operation_id,
+                                                                machine_id: register.machine_id,
+                                                                operation_id: register.operation_id,
                                                                 status: CBROOT_ERR_NO_UNIQUE_HELPER_BODY,
                                                                 helper_1: 0u32,
                                                                 helper_2: 0u32,
@@ -349,8 +353,8 @@ machine resolve_registration_helpers(
                                                             },
                                                         false ->
                                                             InstalledHelperRootsEntry {
-                                                                machine_id: reg.machine_id,
-                                                                operation_id: reg.operation_id,
+                                                                machine_id: register.machine_id,
+                                                                operation_id: register.operation_id,
                                                                 status: CBROOT_OK,
                                                                 helper_1: bodies.m1,
                                                                 helper_2: bodies.m2,
@@ -368,35 +372,35 @@ machine resolve_registration_helpers(
 }
 
 machine helper_entry_lt(
-    a: InstalledHelperRootsEntry,
-    b: InstalledHelperRootsEntry
+    left: InstalledHelperRootsEntry,
+    right: InstalledHelperRootsEntry
 ) -> bool8 {
-    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.operation_id < b.operation_id)
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && left.operation_id < right.operation_id)
 }
 
 machine is_strictly_sorted_helper_entries(
-    buf: @[InstalledHelperRootsEntry],
-    len: u64,
+    buffer: @[InstalledHelperRootsEntry],
+    byte_length: u64,
     entry_index: u64
 ) -> bool8
-    requires len <= buf.length && entry_index >= 1u64 && entry_index <= len
-    terminates by len - entry_index {
-    transition (entry_index >= len) {
+    requires byte_length <= buffer.length && entry_index >= 1u64 && entry_index <= byte_length
+    terminates by byte_length - entry_index {
+    transition (entry_index >= byte_length) {
         true -> true,
         false ->
-            match helper_entry_lt(buf[entry_index - 1u64], buf[entry_index]) {
-                true -> is_strictly_sorted_helper_entries(buf, len, entry_index + 1u64),
+            match helper_entry_lt(buffer[entry_index - 1u64], buffer[entry_index]) {
+                true -> is_strictly_sorted_helper_entries(buffer, byte_length, entry_index + 1u64),
                 false -> false
             }
     }
 }
 
 machine sift_down_helper_entry(
-    buf: @mutable [InstalledHelperRootsEntry],
+    buffer: @mutable [InstalledHelperRootsEntry],
     root_index: u64,
     heap_size: u64
 )
-    requires heap_size <= buf.length && root_index < heap_size
+    requires heap_size <= buffer.length && root_index < heap_size
     terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -406,19 +410,19 @@ machine sift_down_helper_entry(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match helper_entry_lt(buf[left_child], buf[right_child]) {
+                    match helper_entry_lt(buffer[left_child], buffer[right_child]) {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && helper_entry_lt(buf[root_index], buf[largest_child]) {
+            transition heap_size - largest_child < heap_size - root_index && helper_entry_lt(buffer[root_index], buffer[largest_child]) {
                 true -> {
-                    let saved_root: InstalledHelperRootsEntry = buf[root_index];
-                    buf[root_index] = buf[largest_child];
-                    buf[largest_child] = saved_root;
-                    sift_down_helper_entry(buf, largest_child, heap_size)
+                    let saved_root: InstalledHelperRootsEntry = buffer[root_index];
+                    buffer[root_index] = buffer[largest_child];
+                    buffer[largest_child] = saved_root;
+                    sift_down_helper_entry(buffer, largest_child, heap_size)
                 },
                 false -> {}
             }
@@ -428,72 +432,72 @@ machine sift_down_helper_entry(
 }
 
 machine build_helper_heap(
-    buf: @mutable [InstalledHelperRootsEntry],
+    buffer: @mutable [InstalledHelperRootsEntry],
     heap_size: u64,
     remaining_roots: u64
 )
-    requires heap_size <= buf.length && remaining_roots <= heap_size
+    requires heap_size <= buffer.length && remaining_roots <= heap_size
     terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         true -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_helper_entry(buf, root_index, heap_size);
-            build_helper_heap(buf, heap_size, root_index)
+            sift_down_helper_entry(buffer, root_index, heap_size);
+            build_helper_heap(buffer, heap_size, root_index)
         },
         false -> {}
     }
 }
 
 machine drain_helper_heap(
-    buf: @mutable [InstalledHelperRootsEntry],
+    buffer: @mutable [InstalledHelperRootsEntry],
     heap_size: u64
 )
-    requires heap_size <= buf.length
+    requires heap_size <= buffer.length
     terminates by heap_size {
     transition heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
-            let saved_root: InstalledHelperRootsEntry = buf[0u64];
-            buf[0u64] = buf[last_index];
-            buf[last_index] = saved_root;
-            sift_down_helper_entry(buf, 0u64, last_index);
-            drain_helper_heap(buf, last_index)
+            let saved_root: InstalledHelperRootsEntry = buffer[0u64];
+            buffer[0u64] = buffer[last_index];
+            buffer[last_index] = saved_root;
+            sift_down_helper_entry(buffer, 0u64, last_index);
+            drain_helper_heap(buffer, last_index)
         },
         false -> {}
     }
 }
 
 machine heapsort_helper_entries(
-    buf: @mutable [InstalledHelperRootsEntry],
-    len: u64
+    buffer: @mutable [InstalledHelperRootsEntry],
+    byte_length: u64
 )
-    requires len <= buf.length {
-    match len <= 1u64 {
+    requires byte_length <= buffer.length {
+    match byte_length <= 1u64 {
         true -> {},
         false -> {
-            build_helper_heap(buf, len, len / 2u64);
-            drain_helper_heap(buf, len)
+            build_helper_heap(buffer, byte_length, byte_length / 2u64);
+            drain_helper_heap(buffer, byte_length)
         }
     }
 }
 
 machine dedup_and_mark_duplicates_iter(
-    buf: @mutable [InstalledHelperRootsEntry],
-    len: u64,
+    buffer: @mutable [InstalledHelperRootsEntry],
+    byte_length: u64,
     read_idx: u64,
     write_idx: u64
 ) -> u64
-    requires len <= buf.length && read_idx <= len && write_idx <= read_idx && write_idx > 0u64
-    terminates by len - read_idx {
-    transition (read_idx >= len) {
+    requires byte_length <= buffer.length && read_idx <= byte_length && write_idx <= read_idx && write_idx > 0u64
+    terminates by byte_length - read_idx {
+    transition (read_idx >= byte_length) {
         true -> write_idx,
         false -> {
-            let cur: InstalledHelperRootsEntry = buf[read_idx];
-            let prev: InstalledHelperRootsEntry = buf[write_idx - 1u64];
-            let same_key: bool8 = cur.machine_id == prev.machine_id && cur.operation_id == prev.operation_id;
+            let current: InstalledHelperRootsEntry = buffer[read_idx];
+            let prev: InstalledHelperRootsEntry = buffer[write_idx - 1u64];
+            let same_key: bool8 = current.machine_id == prev.machine_id && current.operation_id == prev.operation_id;
             transition (same_key) {
                 true -> {
-                    buf[write_idx - 1u64] = InstalledHelperRootsEntry {
+                    buffer[write_idx - 1u64] = InstalledHelperRootsEntry {
                         machine_id: prev.machine_id,
                         operation_id: prev.operation_id,
                         status: CBROOT_ERR_DUPLICATE_REGISTRATION,
@@ -501,11 +505,11 @@ machine dedup_and_mark_duplicates_iter(
                         helper_2: 0u32,
                         helper_3: 0u32
                     };
-                    dedup_and_mark_duplicates_iter(buf, len, read_idx + 1u64, write_idx)
+                    dedup_and_mark_duplicates_iter(buffer, byte_length, read_idx + 1u64, write_idx)
                 },
                 false -> {
-                    buf[write_idx] = cur;
-                    dedup_and_mark_duplicates_iter(buf, len, read_idx + 1u64, write_idx + 1u64)
+                    buffer[write_idx] = current;
+                    dedup_and_mark_duplicates_iter(buffer, byte_length, read_idx + 1u64, write_idx + 1u64)
                 }
             }
         }
@@ -516,16 +520,16 @@ machine build_helper_roots_iter(
     registrations: @[InstalledInterruptRegistration],
     applications: @[|cb|::CallbackApplicationRecord],
     machines: @[|cb|::CallbackMachineRecord],
-    idx: u64,
+    index: u64,
     out_entries: @mutable [InstalledHelperRootsEntry]
 ) -> u32
-    requires idx <= registrations.length && registrations.length <= out_entries.length
-    terminates by registrations.length - idx {
-    transition (idx >= registrations.length) {
+    requires index <= registrations.length && registrations.length <= out_entries.length
+    terminates by registrations.length - index {
+    transition (index >= registrations.length) {
         true -> CBROOT_OK,
         false -> {
-            out_entries[idx] = resolve_registration_helpers(applications, machines, registrations[idx]);
-            build_helper_roots_iter(registrations, applications, machines, idx + 1u64, out_entries)
+            out_entries[index] = resolve_registration_helpers(applications, machines, registrations[index]);
+            build_helper_roots_iter(registrations, applications, machines, index + 1u64, out_entries)
         }
     }
 }
@@ -577,31 +581,31 @@ data PreparedRowMatch [copy] {
 machine find_prepared_row_iter(
     rows: @[PreparedCallbackProviderRow],
     identity_id: u32,
-    idx: u64,
+    index: u64,
     found_count: u64,
     found_index: u64
 ) -> PreparedRowMatch
-    requires idx <= rows.length
-    terminates by rows.length - idx {
+    requires index <= rows.length
+    terminates by rows.length - index {
     transition (identity_id == 0u32) {
         true -> PreparedRowMatch { match_count: 0u64, row_index: 0u64 },
         false -> {
-            transition (idx >= rows.length) {
+            transition (index >= rows.length) {
                 true -> PreparedRowMatch { match_count: found_count, row_index: found_index },
                 false -> {
-                    transition (rows[idx].requirement_identity_id == identity_id) {
+                    transition (rows[index].requirement_identity_id == identity_id) {
                         true -> {
                             let next_count: u64 = match found_count == 0u64 {
                                 true -> 1u64,
                                 false -> 2u64
                             };
                             let next_index: u64 = match found_count == 0u64 {
-                                true -> idx,
+                                true -> index,
                                 false -> found_index
                             };
-                            find_prepared_row_iter(rows, identity_id, idx + 1u64, next_count, next_index)
+                            find_prepared_row_iter(rows, identity_id, index + 1u64, next_count, next_index)
                         },
-                        false -> find_prepared_row_iter(rows, identity_id, idx + 1u64, found_count, found_index)
+                        false -> find_prepared_row_iter(rows, identity_id, index + 1u64, found_count, found_index)
                     }
                 }
             }
@@ -612,19 +616,19 @@ machine find_prepared_row_iter(
 machine count_calling_matches_iter(
     calling_requirements: @[u32],
     target_req: u32,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= calling_requirements.length && acc <= idx
-    terminates by calling_requirements.length - idx {
-    transition (idx >= calling_requirements.length) {
-        true -> acc,
+    requires index <= calling_requirements.length && accumulator <= index
+    terminates by calling_requirements.length - index {
+    transition (index >= calling_requirements.length) {
+        true -> accumulator,
         false -> {
-            let hit: u64 = match (calling_requirements[idx] == target_req) {
+            let hit: u64 = match (calling_requirements[index] == target_req) {
                 true -> 1u64,
                 false -> 0u64
             };
-            count_calling_matches_iter(calling_requirements, target_req, idx + 1u64, acc + hit)
+            count_calling_matches_iter(calling_requirements, target_req, index + 1u64, accumulator + hit)
         }
     }
 }
@@ -688,15 +692,15 @@ machine select_callbacks_iter(
     uses: @[CallbackUseRecord],
     calling_requirements: @[u32],
     prepared_rows: @[PreparedCallbackProviderRow],
-    idx: u64,
+    index: u64,
     out_roots: @mutable [u32],
     roots_len: u64,
     out_diags: @mutable [u32],
     diags_len: u64
 ) -> SelectCallbacksOutcome
-    requires idx <= uses.length && roots_len <= out_roots.length && diags_len <= out_diags.length
-    terminates by uses.length - idx {
-    transition (idx >= uses.length) {
+    requires index <= uses.length && roots_len <= out_roots.length && diags_len <= out_diags.length
+    terminates by uses.length - index {
+    transition (index >= uses.length) {
         true -> {
             let status: u32 = match (diags_len == 0u64) {
                 true -> CBROOT_OK,
@@ -709,9 +713,9 @@ machine select_callbacks_iter(
             }
         },
         false -> {
-            let u: CallbackUseRecord = uses[idx];
-            let reg: ForeignEvalOutcome = evaluate_registration_foreign(u, prepared_rows);
-            transition (reg.has_error) {
+            let unit_value: CallbackUseRecord = uses[index];
+            let register: ForeignEvalOutcome = evaluate_registration_foreign(unit_value, prepared_rows);
+            transition (register.has_error) {
                 true -> {
                     transition (diags_len >= out_diags.length) {
                         true -> SelectCallbacksOutcome {
@@ -720,16 +724,16 @@ machine select_callbacks_iter(
                                 diagnostics_len: diags_len
                             },
                         false -> {
-                            out_diags[diags_len] = reg.error_code;
-                            select_callbacks_iter(uses, calling_requirements, prepared_rows, idx + 1u64, out_roots, roots_len, out_diags, diags_len + 1u64)
+                            out_diags[diags_len] = register.error_code;
+                            select_callbacks_iter(uses, calling_requirements, prepared_rows, index + 1u64, out_roots, roots_len, out_diags, diags_len + 1u64)
                         }
                     }
                 },
                 false -> {
-                    let plan_matches: u64 = count_calling_matches_iter(calling_requirements, u.requirement_id, 0u64, 0u64);
-                    transition (!u.has_checked_entry) {
+                    let plan_matches: u64 = count_calling_matches_iter(calling_requirements, unit_value.requirement_id, 0u64, 0u64);
+                    transition (!unit_value.has_checked_entry) {
                         true -> {
-                            transition (reg.is_foreign && u.satisfaction_is_boundary) {
+                            transition (register.is_foreign && unit_value.satisfaction_is_boundary) {
                                 true -> {
                                     transition (diags_len >= out_diags.length) {
                                         true -> SelectCallbacksOutcome {
@@ -743,7 +747,7 @@ machine select_callbacks_iter(
                                                 uses,
                                                 calling_requirements,
                                                 prepared_rows,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 out_roots,
                                                 roots_len,
                                                 out_diags,
@@ -767,7 +771,7 @@ machine select_callbacks_iter(
                                                         uses,
                                                         calling_requirements,
                                                         prepared_rows,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         out_roots,
                                                         roots_len,
                                                         out_diags,
@@ -781,7 +785,7 @@ machine select_callbacks_iter(
                                                 uses,
                                                 calling_requirements,
                                                 prepared_rows,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 out_roots,
                                                 roots_len,
                                                 out_diags,
@@ -806,7 +810,7 @@ machine select_callbacks_iter(
                                                 uses,
                                                 calling_requirements,
                                                 prepared_rows,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 out_roots,
                                                 roots_len,
                                                 out_diags,
@@ -816,13 +820,13 @@ machine select_callbacks_iter(
                                     }
                                 },
                                 false -> {
-                                    transition (!reg.is_foreign) {
+                                    transition (!register.is_foreign) {
                                         true ->
                                             select_callbacks_iter(
                                                 uses,
                                                 calling_requirements,
                                                 prepared_rows,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 out_roots,
                                                 roots_len,
                                                 out_diags,
@@ -836,12 +840,12 @@ machine select_callbacks_iter(
                                                         diagnostics_len: diags_len
                                                     },
                                                 false -> {
-                                                    out_roots[roots_len] = u.usage_id;
+                                                    out_roots[roots_len] = unit_value.usage_id;
                                                     select_callbacks_iter(
                                                         uses,
                                                         calling_requirements,
                                                         prepared_rows,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         out_roots,
                                                         roots_len + 1u64,
                                                         out_diags,

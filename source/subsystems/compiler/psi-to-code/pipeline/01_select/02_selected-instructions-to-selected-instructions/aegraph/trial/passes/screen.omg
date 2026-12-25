@@ -42,16 +42,16 @@ public machine empty_screen_candidate(
 public machine empty_screen_state(
     diversify: bool8
 ) -> ScreenState {
-    let z: ScreenCandidate = empty_screen_candidate();
+    let third_value: ScreenCandidate = empty_screen_candidate();
     ScreenState {
         eligible: 0u64,
         has_widest: false,
-        widest: z,
-        copies: [z, z, z],
+        widest: third_value,
+        copies: [third_value, third_value, third_value],
         copies_len: 0u64,
         diversify: diversify,
         has_literal: false,
-        literal: z
+        literal: third_value
     }
 }
 
@@ -140,18 +140,18 @@ public machine screen_consider(
         state: @mutable ScreenState,
         cand: ScreenCandidate
     ) {
-        let len: u64 = match
+        let length: u64 = match
         state.copies_len <= SCREEN_SHORTLIST_LIMIT {
             true -> state.copies_len, false -> SCREEN_SHORTLIST_LIMIT
         }
         ;
-        match len == 0u64 {
+        match length == 0u64 {
             true -> {
                 state.copies[0u64] = cand;
                 state.copies_len = 1u64;
             },
             false ->
-                match len == 1u64 {
+                match length == 1u64 {
                     true ->
                         match copies_better(cand, state.copies[0u64]) {
                             true -> {
@@ -165,7 +165,7 @@ public machine screen_consider(
                             }
                         },
                     false ->
-                        match len == 2u64 {
+                        match length == 2u64 {
                             true ->
                                 match copies_better(cand, state.copies[0u64]) {
                                     true -> {
@@ -270,11 +270,11 @@ public machine screen_select_keys(
         transition src_idx < copies_len {
             false -> dst_idx,
             true -> {
-                let c: |tr|::SiteCoord = copies[src_idx].coord;
-                match has_widest && |tr|::site_coord_eq(c, widest_coord) {
+                let count: |tr|::SiteCoord = copies[src_idx].coord;
+                match has_widest && |tr|::site_coord_eq(count, widest_coord) {
                     true -> filter_non_widest(copies, copies_len, has_widest, widest_coord, src_idx + 1u64, dst_idx, out),
                     false -> {
-                        out[dst_idx] = c;
+                        out[dst_idx] = count;
                         filter_non_widest(copies, copies_len, has_widest, widest_coord, src_idx + 1u64, dst_idx + 1u64, out)
                     }
                 }
@@ -284,34 +284,34 @@ public machine screen_select_keys(
 
     machine contains_key(
         keys: @[|tr|::SiteCoord],
-        len: u64,
+        byte_length: u64,
         coord: |tr|::SiteCoord,
         index: u64
     ) -> bool8
-        requires len <= keys.length && index <= len
-        terminates by len - index {
-        transition index < len {
+        requires byte_length <= keys.length && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> false,
             true ->
                 match |tr|::site_coord_eq(keys[index], coord) {
                     true -> true,
-                    false -> contains_key(keys, len, coord, index + 1u64)
+                    false -> contains_key(keys, byte_length, coord, index + 1u64)
                 }
         }
     }
 
     machine push_unique(
         coord: |tr|::SiteCoord,
-        len: u64,
+        byte_length: u64,
         out_keys: @mutable [|tr|::SiteCoord]
     ) -> u64
-        requires len <= SCREEN_SHORTLIST_LIMIT && out_keys.length >= SCREEN_SHORTLIST_LIMIT
+        requires byte_length <= SCREEN_SHORTLIST_LIMIT && out_keys.length >= SCREEN_SHORTLIST_LIMIT
         ensures result <= SCREEN_SHORTLIST_LIMIT {
-        match len >= SCREEN_SHORTLIST_LIMIT || contains_key(out_keys, len, coord, 0u64) {
-            true -> len,
+        match byte_length >= SCREEN_SHORTLIST_LIMIT || contains_key(out_keys, byte_length, coord, 0u64) {
+            true -> byte_length,
             false -> {
-                out_keys[len] = coord;
-                len + 1u64
+                out_keys[byte_length] = coord;
+                byte_length + 1u64
             }
         }
     }
@@ -319,22 +319,22 @@ public machine screen_select_keys(
     machine push_rest(
         filtered: @[|tr|::SiteCoord],
         filtered_len: u64,
-        idx: u64,
-        len: u64,
+        index: u64,
+        byte_length: u64,
         out_keys: @mutable [|tr|::SiteCoord]
     ) -> u64
         requires filtered_len <= SCREEN_SHORTLIST_LIMIT
             && filtered.length >= SCREEN_SHORTLIST_LIMIT
-            && len <= SCREEN_SHORTLIST_LIMIT
+            && byte_length <= SCREEN_SHORTLIST_LIMIT
             && out_keys.length >= SCREEN_SHORTLIST_LIMIT
-            && idx <= SCREEN_SHORTLIST_LIMIT
+            && index <= SCREEN_SHORTLIST_LIMIT
         ensures result <= SCREEN_SHORTLIST_LIMIT
-        terminates by SCREEN_SHORTLIST_LIMIT - idx {
-        transition idx < filtered_len && len < SCREEN_SHORTLIST_LIMIT {
-            false -> len,
+        terminates by SCREEN_SHORTLIST_LIMIT - index {
+        transition index < filtered_len && byte_length < SCREEN_SHORTLIST_LIMIT {
+            false -> byte_length,
             true -> {
-                let next_len: u64 = push_unique(filtered[idx], len, out_keys);
-                push_rest(filtered, filtered_len, idx + 1u64, next_len, out_keys)
+                let next_len: u64 = push_unique(filtered[index], byte_length, out_keys);
+                push_rest(filtered, filtered_len, index + 1u64, next_len, out_keys)
             }
         }
     }

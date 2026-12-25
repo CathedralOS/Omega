@@ -35,10 +35,10 @@ machine empty_returning_homes(
 machine is_pow2_u16(
     value: u16
 ) -> bool8 {
-    let v: u64 = value as u64;
-    match v == 0u64 {
+    let entry_value: u64 = value as u64;
+    match entry_value == 0u64 {
         true -> false,
-        false -> (v & (v - 1u64)) == 0u64
+        false -> (entry_value & (entry_value - 1u64)) == 0u64
     }
 }
 
@@ -93,10 +93,10 @@ machine add_returning_home(
                                 next_align: next_align
                             },
                         false -> {
-                            let rem: u64 = end_u64 % align_u64;
-                            let pad: u64 = match rem == 0u64 {
+                            let remaining: u64 = end_u64 % align_u64;
+                            let pad: u64 = match remaining == 0u64 {
                                 true -> 0u64,
-                                false -> align_u64 - rem
+                                false -> align_u64 - remaining
                             };
                             match pad > MAX_U32_U64 - end_u64 {
                                 true -> AddHomeStepResult {

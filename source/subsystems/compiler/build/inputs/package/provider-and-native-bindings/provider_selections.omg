@@ -221,17 +221,17 @@ machine verified_entries_strictly_sorted(
 
     machine step(
         entries: @[VerifiedEntry],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires entries.length >= 1u64 && idx <= entries.length - 1u64
+        requires entries.length >= 1u64 && index <= entries.length - 1u64
         reaches none
-        terminates by entries.length - idx {
-        transition idx < entries.length - 1u64 {
+        terminates by entries.length - index {
+        transition index < entries.length - 1u64 {
             false -> true,
             true ->
-                match compare_source_admit_key(entries[idx].key, entries[idx + 1u64].key) < 0i8 {
+                match compare_source_admit_key(entries[index].key, entries[index + 1u64].key) < 0i8 {
                     false -> false,
-                    true -> step(entries, idx + 1u64)
+                    true -> step(entries, index + 1u64)
                 }
         }
     }

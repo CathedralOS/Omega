@@ -103,16 +103,16 @@ public machine copy_into(
     }
 
     machine copy_slots(
-        src: @[Slot],
-        dst: @mutable [Slot],
+        source: @[Slot],
+        destination: @mutable [Slot],
         index: u64
     )
-        requires index <= src.length && src.length <= dst.length
-        terminates by src.length - index {
-        transition index < src.length {
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[index] = src[index];
-                copy_slots(src, dst, index + 1u64)
+                destination[index] = source[index];
+                copy_slots(source, destination, index + 1u64)
             },
             false -> {}
         }
@@ -293,8 +293,8 @@ public machine set(
     ) -> bool8
         requires start <= old_used, old_len <= old_used - start
         reaches none {
-        let dst: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable output.bytes);
-        transition start <= dst.length && replace(@mutable dst[start..], old_len, tail_len, bytes) {
+        let destination: @mutable [u8] = |dynamic_buffer|::as_mut_slice::<u8>(@mutable output.bytes);
+        transition start <= destination.length && replace(@mutable destination[start..], old_len, tail_len, bytes) {
             false -> {
                 |dynamic_buffer|::truncate::<u8>(@mutable output.bytes, old_used);
                 false
@@ -376,12 +376,12 @@ machine shift(
                 true -> length - copied - 1u64,
                 false -> copied
             };
-            let src: u64 = from +| at;
-            let dst: u64 = to +| at;
-            transition src < bytes.length && dst < bytes.length {
+            let source: u64 = from +| at;
+            let destination: u64 = to +| at;
+            transition source < bytes.length && destination < bytes.length {
                 false -> false,
                 true -> {
-                    bytes[dst] = bytes[src];
+                    bytes[destination] = bytes[source];
                     shift(bytes, from, to, length, copied + 1u64)
                 }
             }

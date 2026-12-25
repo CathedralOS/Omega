@@ -110,33 +110,33 @@ public machine decode_crash_cause_tag(
 }
 
 machine read_digest_bytes(
-    r: @mutable |w|::WireReader,
+    reader: @mutable |w|::WireReader,
     bytes: @[u8],
     out: @mutable [u8; 32]
 ) -> u8 {
-    match r.offset <= bytes.length && 32u64 <= bytes.length - r.offset {
+    match reader.offset <= bytes.length && 32u64 <= bytes.length - reader.offset {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
-            let off: u64 = r.offset;
-            let end: u64 = off + 32u64;
-            copy_32(@bytes[off..end], out, 0u64);
-            r.offset = end;
+            let byte_offset: u64 = reader.offset;
+            let end: u64 = byte_offset + 32u64;
+            copy_32(@bytes[byte_offset..end], out, 0u64);
+            reader.offset = end;
             |err|::CODEC_OK
         }
     }
 
     machine copy_32(
-        src: @[u8],
+        source: @[u8],
         out: @mutable [u8; 32],
         byte_index: u64
     )
-        requires src.length == 32u64
+        requires source.length == 32u64
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
-                out[byte_index] = src[byte_index];
-                copy_32(src, out, byte_index + 1u64)
+                out[byte_index] = source[byte_index];
+                copy_32(source, out, byte_index + 1u64)
             },
             _ -> done()
         }
@@ -148,72 +148,72 @@ machine read_digest_bytes(
 
 public machine encode_access_view_input(
     wr: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
-    rec: @AccessViewInputRecord
+    buffer: @mutable [u8],
+    record: @AccessViewInputRecord
 ) -> u8 {
-    let s0: u8 = |w|::write_id(wr, buf, rec.machine_id);
+    let s0: u8 = |w|::write_id(wr, buffer, record.machine_id);
     let s1: u8 = match s0 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buf, rec.position),
+        true -> |w|::write_u32(wr, buffer, record.position),
         _ -> s0
     };
     let s2: u8 = match s1 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buf, rec.runtime_position),
+        true -> |w|::write_u32(wr, buffer, record.runtime_position),
         _ -> s1
     };
     let s3: u8 = match s2 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buf, rec.carrier_identity),
+        true -> |w|::write_u32(wr, buffer, record.carrier_identity),
         _ -> s2
     };
     let s4: u8 = match s3 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buf, rec.source_machine_identity),
+        true -> |w|::write_u32(wr, buffer, record.source_machine_identity),
         _ -> s3
     };
     let s5: u8 = match s4 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buf, rec.source_state_identity),
+        true -> |w|::write_u32(wr, buffer, record.source_state_identity),
         _ -> s4
     };
     let s6: u8 = match s5 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buf, rec.source_parameter_identity),
+        true -> |w|::write_u32(wr, buffer, record.source_parameter_identity),
         _ -> s5
     };
     let s7: u8 = match s6 == |err|::CODEC_OK {
         true ->
-            match decode_structural_access_tag(rec.access).status == |err|::CODEC_OK {
-                true -> |w|::write_u8(wr, buf, rec.access),
+            match decode_structural_access_tag(record.access).status == |err|::CODEC_OK {
+                true -> |w|::write_u8(wr, buffer, record.access),
                 _ -> |err|::CODEC_ERR_INVALID_TAG
             },
         _ -> s6
     };
     let s8: u8 = match s7 == |err|::CODEC_OK {
-        true -> |w|::write_bool(wr, buf, rec.binding_is_const),
+        true -> |w|::write_bool(wr, buffer, record.binding_is_const),
         _ -> s7
     };
     let s9: u8 = match s8 == |err|::CODEC_OK {
-        true -> |w|::write_bool(wr, buf, rec.binding_is_mutable),
+        true -> |w|::write_bool(wr, buffer, record.binding_is_mutable),
         _ -> s8
     };
     let s10: u8 = match s9 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buf, rec.view_identity),
+        true -> |w|::write_u32(wr, buffer, record.view_identity),
         _ -> s9
     };
     let s11: u8 = match s10 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buf, rec.policy_identity),
+        true -> |w|::write_u32(wr, buffer, record.policy_identity),
         _ -> s10
     };
     let s12: u8 = match s11 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buf, rec.policy_plan_machine_identity),
+        true -> |w|::write_u32(wr, buffer, record.policy_plan_machine_identity),
         _ -> s11
     };
     let s13: u8 = match s12 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buf, rec.schema_identity),
+        true -> |w|::write_u32(wr, buffer, record.schema_identity),
         _ -> s12
     };
     let s14: u8 = match s13 == |err|::CODEC_OK {
-        true -> |w|::write_u64(wr, buf, rec.placement_report_fingerprint),
+        true -> |w|::write_u64(wr, buffer, record.placement_report_fingerprint),
         _ -> s13
     };
     match s14 == |err|::CODEC_OK {
-        true -> |w|::write_bytes(wr, buf, @rec.placement_commitment[..]),
+        true -> |w|::write_bytes(wr, buffer, @record.placement_commitment[..]),
         _ -> s14
     }
 }
@@ -314,58 +314,58 @@ public machine decode_access_view_input(
 
 public machine encode_quotient_adaptation(
     wr: @mutable |w|::WireWriter,
-    buf: @mutable [u8],
-    rec: @QuotientAdaptationRecord
+    buffer: @mutable [u8],
+    record: @QuotientAdaptationRecord
 ) -> u8 {
-    let s0: u8 = |w|::write_id(wr, buf, rec.machine_id);
+    let s0: u8 = |w|::write_id(wr, buffer, record.machine_id);
     let s1: u8 = match s0 == |err|::CODEC_OK {
-        true -> |w|::write_id(wr, buf, rec.copy_id),
+        true -> |w|::write_id(wr, buffer, record.copy_id),
         _ -> s0
     };
     let s2: u8 = match s1 == |err|::CODEC_OK {
-        true -> |w|::write_id(wr, buf, rec.source_id),
+        true -> |w|::write_id(wr, buffer, record.source_id),
         _ -> s1
     };
     let s3: u8 = match s2 == |err|::CODEC_OK {
-        true -> |w|::write_id(wr, buf, rec.result_id),
+        true -> |w|::write_id(wr, buffer, record.result_id),
         _ -> s2
     };
     let s4: u8 = match s3 == |err|::CODEC_OK {
-        true -> |w|::write_id(wr, buf, rec.source_type),
+        true -> |w|::write_id(wr, buffer, record.source_type),
         _ -> s3
     };
     let s5: u8 = match s4 == |err|::CODEC_OK {
-        true -> |w|::write_id(wr, buf, rec.result_type),
+        true -> |w|::write_id(wr, buffer, record.result_type),
         _ -> s4
     };
     let s6: u8 = match s5 == |err|::CODEC_OK {
-        true -> |w|::write_u32(wr, buf, rec.representation),
+        true -> |w|::write_u32(wr, buffer, record.representation),
         _ -> s5
     };
     match s6 != |err|::CODEC_OK {
         true -> s6,
         _ ->
-            match rec.license_tag == QUOTIENT_LICENSE_MINT {
-                true -> |w|::write_u8(wr, buf, QUOTIENT_LICENSE_MINT),
+            match record.license_tag == QUOTIENT_LICENSE_MINT {
+                true -> |w|::write_u8(wr, buffer, QUOTIENT_LICENSE_MINT),
                 _ ->
-                    match rec.license_tag == QUOTIENT_LICENSE_INPUT {
+                    match record.license_tag == QUOTIENT_LICENSE_INPUT {
                         true -> {
-                            let l0: u8 = |w|::write_u8(wr, buf, QUOTIENT_LICENSE_INPUT);
+                            let l0: u8 = |w|::write_u8(wr, buffer, QUOTIENT_LICENSE_INPUT);
                             let l1: u8 = match l0 == |err|::CODEC_OK {
-                                true -> |w|::write_u32(wr, buf, rec.license_operation),
+                                true -> |w|::write_u32(wr, buffer, record.license_operation),
                                 _ -> l0
                             };
                             match l1 == |err|::CODEC_OK {
-                                true -> |w|::write_u32(wr, buf, rec.license_position),
+                                true -> |w|::write_u32(wr, buffer, record.license_position),
                                 _ -> l1
                             }
                         },
                         _ ->
-                            match rec.license_tag == QUOTIENT_LICENSE_RESULT {
+                            match record.license_tag == QUOTIENT_LICENSE_RESULT {
                                 true -> {
-                                    let l0: u8 = |w|::write_u8(wr, buf, QUOTIENT_LICENSE_RESULT);
+                                    let l0: u8 = |w|::write_u8(wr, buffer, QUOTIENT_LICENSE_RESULT);
                                     match l0 == |err|::CODEC_OK {
-                                        true -> |w|::write_u32(wr, buf, rec.license_operation),
+                                        true -> |w|::write_u32(wr, buffer, record.license_operation),
                                         _ -> l0
                                     }
                                 },
@@ -380,14 +380,14 @@ public machine decode_quotient_adaptation(
     rd: @mutable |w|::WireReader,
     bytes: @[u8]
 ) -> ReadQuotientAdaptationResult {
-    let r0: |w|::ReadU64Result = |w|::read_id(rd, bytes);
-    let r1: |w|::ReadU64Result = match r0.status == |err|::CODEC_OK {
+    let first_value: |w|::ReadU64Result = |w|::read_id(rd, bytes);
+    let second_value: |w|::ReadU64Result = match first_value.status == |err|::CODEC_OK {
         true -> |w|::read_id(rd, bytes),
-        _ -> |w|::ReadU64Result { status: r0.status, value: 0u64 }
+        _ -> |w|::ReadU64Result { status: first_value.status, value: 0u64 }
     };
-    let r2: |w|::ReadU64Result = match r1.status == |err|::CODEC_OK {
+    let r2: |w|::ReadU64Result = match second_value.status == |err|::CODEC_OK {
         true -> |w|::read_id(rd, bytes),
-        _ -> |w|::ReadU64Result { status: r1.status, value: 0u64 }
+        _ -> |w|::ReadU64Result { status: second_value.status, value: 0u64 }
     };
     let r3: |w|::ReadU64Result = match r2.status == |err|::CODEC_OK {
         true -> |w|::read_id(rd, bytes),
@@ -432,8 +432,8 @@ public machine decode_quotient_adaptation(
                     ReadQuotientAdaptationResult {
                         status: |err|::CODEC_OK,
                         record: QuotientAdaptationRecord {
-                            machine_id: r0.value,
-                            copy_id: r1.value,
+                            machine_id: first_value.value,
+                            copy_id: second_value.value,
                             source_id: r2.value,
                             result_id: r3.value,
                             source_type: r4.value,
@@ -455,8 +455,8 @@ public machine decode_quotient_adaptation(
                             ReadQuotientAdaptationResult {
                                 status: rpos.status,
                                 record: QuotientAdaptationRecord {
-                                    machine_id: r0.value,
-                                    copy_id: r1.value,
+                                    machine_id: first_value.value,
+                                    copy_id: second_value.value,
                                     source_id: r2.value,
                                     result_id: r3.value,
                                     source_type: r4.value,
@@ -475,8 +475,8 @@ public machine decode_quotient_adaptation(
                                     ReadQuotientAdaptationResult {
                                         status: rop.status,
                                         record: QuotientAdaptationRecord {
-                                            machine_id: r0.value,
-                                            copy_id: r1.value,
+                                            machine_id: first_value.value,
+                                            copy_id: second_value.value,
                                             source_id: r2.value,
                                             result_id: r3.value,
                                             source_type: r4.value,

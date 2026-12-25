@@ -17,32 +17,32 @@ use codecs/machines/scalar/rows/scalar_field_layout.omg as field_layout;
 // remains in the operation stream, including traps and calls.
 public machine read_membership(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
-    op: @mutable |scalar|::ScalarOperation,
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar|::ScalarOperation,
     locals: @mutable |local_records|::Locals
 ) -> bool8 {
-    let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
     let id: u64 = |local_records|::local_id(locals, place.value);
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     mutable path: |places|::StructuralPathList;
     let path_status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
-    pos.offset = reader.offset;
+    cursor_position.offset = reader.offset;
     transition {
         !place.ok || id == 0 || id > locals.slots.length || path_status != |err|::CODEC_OK -> false,
-        !|scalar|::is_boolean(op.result.scalar_type) -> false,
+        !|scalar|::is_boolean(operation.result.scalar_type) -> false,
         path.len != 0 -> {
             let home: |local_records|::Place = locals.slots[id - 1];
             let member: |local_records|::Member = |local_records|::copy_member(locals, id, @path);
-            let key: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let key: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
             let item: |local_records|::CaseFields = |local_records|::member_case_fields(locals, member, key.value);
             transition {
                 !home.live || member.storage == 0 || member.case_count == 0 || member.width == 0 -> false,
                 !key.ok || key.value == 0 || item.case_id != key.value -> false,
                 _ -> {
-                    op.left = id;
-                    op.right = key.value;
-                    op.constant = member.first;
-                    op.constant_high = 1u64;
+                    operation.left = id;
+                    operation.right = key.value;
+                    operation.constant = member.first;
+                    operation.constant_high = 1u64;
                     locals.ordered = true;
                     true
                 }
@@ -52,22 +52,22 @@ public machine read_membership(
         _ -> {
             let selected: u64 = |local_records|::active_case(locals, id);
             let home: |local_records|::Place = locals.slots[id - 1];
-            let key: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let key: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
             let item: |local_records|::CaseFields = |local_records|::case_fields(locals, home, key.value, home.case_count);
             transition {
                 !key.ok || key.value == 0 || item.case_id != key.value -> false,
                 selected == 0 -> {
                     // The caller supplies the discriminant in the first record slot.
-                    op.left = id;
-                    op.right = key.value;
-                    op.constant = 0u64;
-                    op.constant_high = 0u64;
+                    operation.left = id;
+                    operation.right = key.value;
+                    operation.constant = 0u64;
+                    operation.constant_high = 0u64;
                     locals.ordered = true;
                     true
                 },
                 _ -> {
-                    op.kind = |scalar|::BOOLEAN_CONSTANT;
-                    op.constant = match key.value == selected {
+                    operation.kind = |scalar|::BOOLEAN_CONSTANT;
+                    operation.constant = match key.value == selected {
                         true -> 1u64,
                         false -> 0u64
                     };
@@ -98,17 +98,17 @@ public machine readable_field(
 // resulting scalar reads and replacements as for direct access.
 public machine read_scalar_projection(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
-    op: @mutable |scalar|::ScalarOperation,
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar|::ScalarOperation,
     locals: @|local_records|::Locals,
     layout: @|scalar|::FieldLayout,
     entry: bool8,
     runtime_indices: @mutable |scalar|::RuntimeIndexPool
 ) -> bool8 {
-    let store: bool8 = op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
-    let observe: bool8 = |scalar|::storage_observation(op.kind);
-    let address: bool8 = op.kind == |structural|::OP_STORAGE_ADDRESS;
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    let store: bool8 = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+    let observe: bool8 = |scalar|::storage_observation(operation.kind);
+    let address: bool8 = operation.kind == |structural|::OP_STORAGE_ADDRESS;
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     let source: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
     let place: u64 = |local_records|::local_id(locals, source.value);
     let valid: bool8 = match observe {
@@ -118,9 +118,9 @@ public machine read_scalar_projection(
                 true -> |scalar|::address_type(),
                 false -> |scalar|::unsigned_type(64)
             };
-            access.status == |err|::CODEC_OK && access.value == |tags|::ACCESS_SHARED_BORROW && |scalar|::same_type(op.result.scalar_type, expected)
+            access.status == |err|::CODEC_OK && access.value == |tags|::ACCESS_SHARED_BORROW && |scalar|::same_type(operation.result.scalar_type, expected)
         },
-        false -> store || op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
+        false -> store || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
     };
     mutable path: |local_records|::FieldPath;
     mutable projection: |places|::StructuralPathList;
@@ -143,18 +143,18 @@ public machine read_scalar_projection(
                 home.record_loan || (store && home.projection.position != 0) -> false,
                 store -> {
                     let value: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
-                    pos.offset = reader.offset;
-                    op.left = place;
-                    op.right = value.value;
-                    op.kind = |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
+                    cursor_position.offset = reader.offset;
+                    operation.left = place;
+                    operation.right = value.value;
+                    operation.kind = |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
                     |inputs|::writable(home.access) && value.status == |err|::CODEC_OK && value.value != 0
                 },
                 _ -> {
-                    pos.offset = reader.offset;
-                    op.left = place;
-                    op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
+                    cursor_position.offset = reader.offset;
+                    operation.left = place;
+                    operation.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
                     home.access != |tags|::ACCESS_WRITE_ONLY_BORROW && |scalar|::same_type(
-                        op.result.scalar_type,
+                        operation.result.scalar_type,
                         |field_layout|::local_field_type(layout, place, 0)
                     )
                 }
@@ -207,15 +207,15 @@ public machine read_scalar_projection(
                         prefix_len == 0 && home.extent == 0 -> false,
                         prefix_len != 0 && (member.storage == 0 || member.nested || member.width == 0 || member.first >= home.count || member.width > home.count - member.first) ->
                             false,
-                        op.result.id != 0 || !|scalar|::same_type(op.result.scalar_type, |scalar|::unit_result_type()) -> false,
+                        operation.result.id != 0 || !|scalar|::same_type(operation.result.scalar_type, |scalar|::unit_result_type()) -> false,
                         stored.status != |err|::CODEC_OK || stored.value == 0 -> false,
                         _ -> {
-                            pos.offset = reader.offset;
-                            op.left = place;
-                            op.right = stored.value;
+                            cursor_position.offset = reader.offset;
+                            operation.left = place;
+                            operation.right = stored.value;
                             |scalar|::alloc_runtime_index(
                                 runtime_indices,
-                                @mutable op.runtime_index_slot,
+                                @mutable operation.runtime_index_slot,
                                 |scalar|::RuntimeIndex {
                                     value: value,
                                     outer_value: outer_value,
@@ -238,16 +238,16 @@ public machine read_scalar_projection(
                         }
                     }
                 },
-                !|scalar|::same_type(op.result.scalar_type, element) -> false,
+                !|scalar|::same_type(operation.result.scalar_type, element) -> false,
                 prefix_len == 0 && home.extent == 0 -> false,
                 prefix_len != 0 && (member.storage == 0 || member.nested || member.width == 0 || member.first >= home.count || member.width > home.count - member.first) ->
                     false,
                 _ -> {
-                    pos.offset = reader.offset;
-                    op.left = place;
+                    cursor_position.offset = reader.offset;
+                    operation.left = place;
                     |scalar|::alloc_runtime_index(
                         runtime_indices,
-                        @mutable op.runtime_index_slot,
+                        @mutable operation.runtime_index_slot,
                         |scalar|::RuntimeIndex {
                             value: value,
                             outer_value: outer_value,
@@ -278,9 +278,9 @@ public machine read_scalar_projection(
                 home.element.tag != 0 && |scalar|::admitted_type(home.element).tag == 0 -> false,
                 home.element.tag == 0 && (home.count == 0 || (!entry && !|local_records|::readable_record(locals, place))) -> false,
                 _ -> {
-                    pos.offset = reader.offset;
-                    op.left = place;
-                    op.constant = 0;
+                    cursor_position.offset = reader.offset;
+                    operation.left = place;
+                    operation.constant = 0;
                     true
                 }
             }
@@ -294,23 +294,23 @@ public machine read_scalar_projection(
                 store -> {
                     let stored: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                     transition {
-                        |local_records|::is_shared(locals, place) || op.result.id != 0 || !|scalar|::same_type(op.result.scalar_type, |scalar|::unit_result_type()) ->
+                        |local_records|::is_shared(locals, place) || operation.result.id != 0 || !|scalar|::same_type(operation.result.scalar_type, |scalar|::unit_result_type()) ->
                             false,
                         stored.status != |err|::CODEC_OK || stored.value == 0 -> false,
                         _ -> {
-                            pos.offset = reader.offset;
-                            op.left = place;
-                            op.right = stored.value;
-                            op.constant = index;
+                            cursor_position.offset = reader.offset;
+                            operation.left = place;
+                            operation.right = stored.value;
+                            operation.constant = index;
                             true
                         }
                     }
                 },
-                !observe && !|scalar|::same_type(op.result.scalar_type, element) -> false,
+                !observe && !|scalar|::same_type(operation.result.scalar_type, element) -> false,
                 _ -> {
-                    pos.offset = reader.offset;
-                    op.left = place;
-                    op.constant = match observe {
+                    cursor_position.offset = reader.offset;
+                    operation.left = place;
+                    operation.constant = match observe {
                         true -> index +| 1,
                         false -> index
                     };
@@ -318,7 +318,7 @@ public machine read_scalar_projection(
                 }
             }
         },
-        store && (|local_records|::is_shared(locals, place) || locals.slots[place - 1].requirements.end != 0 || op.result.id != 0 || !|scalar|::same_type(op.result.scalar_type, |scalar|::unit_result_type())) ->
+        store && (|local_records|::is_shared(locals, place) || locals.slots[place - 1].requirements.end != 0 || operation.result.id != 0 || !|scalar|::same_type(operation.result.scalar_type, |scalar|::unit_result_type())) ->
             false,
         !readable_field(locals, place, @path, entry) -> false,
         _ -> {
@@ -355,25 +355,25 @@ public machine read_scalar_projection(
                     transition stored.status == |err|::CODEC_OK && stored.value != 0 {
                         false -> false,
                         true -> {
-                            pos.offset = reader.offset;
-                            op.left = place;
-                            op.right = stored.value;
-                            op.constant = index;
-                            op.kind = |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
+                            cursor_position.offset = reader.offset;
+                            operation.left = place;
+                            operation.right = stored.value;
+                            operation.constant = index;
+                            operation.kind = |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
                             true
                         }
                     }
                 },
-                !observe && !|scalar|::same_type(op.result.scalar_type, ty) -> false,
+                !observe && !|scalar|::same_type(operation.result.scalar_type, ty) -> false,
                 _ -> {
-                    pos.offset = reader.offset;
-                    op.left = place;
-                    op.constant = match observe {
+                    cursor_position.offset = reader.offset;
+                    operation.left = place;
+                    operation.constant = match observe {
                         true -> index +| 1,
                         false -> index
                     };
-                    op.kind = match observe {
-                        true -> op.kind,
+                    operation.kind = match observe {
+                        true -> operation.kind,
                         false -> |structural|::OP_SCALAR_STRUCTURAL_FIELD
                     };
                     true

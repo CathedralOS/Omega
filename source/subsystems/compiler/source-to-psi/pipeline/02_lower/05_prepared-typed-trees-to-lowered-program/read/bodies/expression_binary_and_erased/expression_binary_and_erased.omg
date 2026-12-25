@@ -12,32 +12,32 @@ use expressions.omg as expr;
 // binary.omg
 
 public machine arithmetic_operand_hint(
-    op: u64,
+    operation: u64,
     peer_carrier: u64,
     expected_carrier: u64,
     right_operand: bool8
 ) -> u64 {
-    |bin|::arithmetic_operand_hint(op, peer_carrier, expected_carrier, right_operand)
+    |bin|::arithmetic_operand_hint(operation, peer_carrier, expected_carrier, right_operand)
 }
 
 public machine select_address_arithmetic(
-    op: u64,
+    operation: u64,
     left: |bin|::OperandType,
     right: |bin|::OperandType,
     suffix: u64
 ) -> |bin|::BinarySelectionResult {
-    |bin|::select_address_arithmetic(op, left, right, suffix)
+    |bin|::select_address_arithmetic(operation, left, right, suffix)
 }
 
 public machine select_binary_operator(
-    op: u64,
+    operation: u64,
     left: |bin|::OperandType,
     right: |bin|::OperandType,
     left_anon: bool8,
     right_anon: bool8,
     suffix: u64
 ) -> |bin|::BinarySelectionResult {
-    |bin|::select_binary_operator(op, left, right, left_anon, right_anon, suffix)
+    |bin|::select_binary_operator(operation, left, right, left_anon, right_anon, suffix)
 }
 
 // expressions.omg

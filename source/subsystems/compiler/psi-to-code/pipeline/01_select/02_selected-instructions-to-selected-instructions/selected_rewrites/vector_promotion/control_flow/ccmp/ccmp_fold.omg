@@ -14,27 +14,27 @@ public data BlockFoldResult [copy] {
 }
 
 machine clear_u8_val(
-    buf: @mutable [u8],
-    val: u8,
+    buffer: @mutable [u8],
+    value: u8,
     elem_index: u64
 ) -> u64
-    requires elem_index <= buf.length
-    terminates by buf.length - elem_index {
-    transition elem_index >= buf.length {
+    requires elem_index <= buffer.length
+    terminates by buffer.length - elem_index {
+    transition elem_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[elem_index] = val;
-            clear_u8_val(buf, val, elem_index + 1u64)
+            buffer[elem_index] = value;
+            clear_u8_val(buffer, value, elem_index + 1u64)
         }
     }
 }
 
 machine clear_chains_loop(
-    buf: @mutable [|cm|::ActiveBoolChain],
+    buffer: @mutable [|cm|::ActiveBoolChain],
     chain_index: u64
 ) -> u64
-    requires chain_index <= buf.length
-    terminates by buf.length - chain_index {
+    requires chain_index <= buffer.length
+    terminates by buffer.length - chain_index {
     let empty_m: |cm|::ChainMeta = |cm|::ChainMeta {
         inst_id: 0u64,
         head_cond: |conditions|::NONE,
@@ -50,34 +50,34 @@ machine clear_chains_loop(
         last_idx: 0u64,
         meta: empty_m
     };
-    transition chain_index >= buf.length {
+    transition chain_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[chain_index] = empty_c;
-            clear_chains_loop(buf, chain_index + 1u64)
+            buffer[chain_index] = empty_c;
+            clear_chains_loop(buffer, chain_index + 1u64)
         }
     }
 }
 
 machine get_u8_at(
-    buf: @[u8],
-    idx: u64,
+    buffer: @[u8],
+    index: u64,
     fallback: u8
 ) -> u8 {
-    transition idx < buf.length {
-        true -> buf[idx],
+    transition index < buffer.length {
+        true -> buffer[index],
         false -> fallback
     }
 }
 
 machine set_u8_if(
-    buf: @mutable [u8],
-    idx: u64,
-    val: u8
+    buffer: @mutable [u8],
+    index: u64,
+    value: u8
 ) -> u64 {
-    transition idx < buf.length {
+    transition index < buffer.length {
         true -> {
-            buf[idx] = val;
+            buffer[index] = value;
             1u64
         },
         false -> 0u64
@@ -152,10 +152,10 @@ machine upsert_chain_meta(
     meta_len: u64,
     meta_entry: |cm|::ChainMeta
 ) -> u64 {
-    let pos: u64 = find_chain_meta(metas, meta_len, meta_entry.inst_id, 0u64);
-    transition pos != |cm|::EMPTY_IDX && pos < metas.length {
+    let position: u64 = find_chain_meta(metas, meta_len, meta_entry.inst_id, 0u64);
+    transition position != |cm|::EMPTY_IDX && position < metas.length {
         true -> {
-            metas[pos] = meta_entry;
+            metas[position] = meta_entry;
             meta_len
         },
         false -> {
@@ -220,32 +220,32 @@ machine hoist_inst_before(
 machine shift_right_loop(
     insts: @mutable [|cm|::InstRec],
     head_idx: u64,
-    cur: u64
+    current: u64
 ) -> u64
-    terminates by cur {
-    transition cur <= head_idx || cur >= insts.length {
+    terminates by current {
+    transition current <= head_idx || current >= insts.length {
         true -> 0u64,
         false -> {
-            insts[cur] = insts[cur - 1u64];
-            shift_right_loop(insts, head_idx, cur - 1u64)
+            insts[current] = insts[current - 1u64];
+            shift_right_loop(insts, head_idx, current - 1u64)
         }
     }
 }
 
 machine rewrite_compare_to_ccmp(
     insts: @mutable [|cm|::InstRec],
-    idx: u64,
+    index: u64,
     form: |cm|::CcmpFormMatch,
     ccmp_cond: u8,
     nzcv: u8
 ) -> u64 {
-    transition idx >= insts.length {
+    transition index >= insts.length {
         true -> 0u64,
         false -> {
-            let old: |cm|::InstRec = insts[idx];
+            let old: |cm|::InstRec = insts[index];
             transition form.form_kind == |cm|::FORM_IMM {
                 true -> {
-                    insts[idx] = |cm|::InstRec {
+                    insts[index] = |cm|::InstRec {
                         id: old.id,
                         kind: |cm|::INST_CCMP_IMM,
                         cond: ccmp_cond,
@@ -270,7 +270,7 @@ machine rewrite_compare_to_ccmp(
                 false -> {
                     let o0: u64 = select_u64(form.swap, old.op1, old.op0);
                     let o1: u64 = select_u64(form.swap, old.op0, old.op1);
-                    insts[idx] = |cm|::InstRec {
+                    insts[index] = |cm|::InstRec {
                         id: old.id,
                         kind: |cm|::INST_CCMP_REG,
                         cond: ccmp_cond,
@@ -299,33 +299,33 @@ machine rewrite_compare_to_ccmp(
 
 machine select_u64(
     cond: bool8,
-    t: u64,
-    f: u64
+    target: u64,
+    field_value: u64
 ) -> u64 {
     transition cond {
-        true -> t,
-        false -> f
+        true -> target,
+        false -> field_value
     }
 }
 
 machine rewrite_select_to_mat_bool(
     insts: @mutable [|cm|::InstRec],
-    idx: u64,
+    index: u64,
     out_cond: u8,
-    dst: u64
+    destination: u64
 ) -> u64 {
-    transition idx >= insts.length {
+    transition index >= insts.length {
         true -> 0u64,
         false -> {
-            let old: |cm|::InstRec = insts[idx];
-            insts[idx] = |cm|::InstRec {
+            let old: |cm|::InstRec = insts[index];
+            insts[index] = |cm|::InstRec {
                 id: old.id,
                 kind: |cm|::INST_MAT_BOOL,
                 cond: out_cond,
                 nzcv: 0u8,
                 imm_val: 0u64,
                 op_count: 1u8,
-                op0: dst,
+                op0: destination,
                 op0_access: |cm|::ACCESS_DEF,
                 op1: 0u64,
                 op1_access: |cm|::ACCESS_NONE,
@@ -580,7 +580,7 @@ data FlagTrack [copy] {
 }
 
 machine invalidate_vreg_on_write(
-    v: u64,
+    value: u64,
     access: u8,
     const_01: @mutable [u8],
     bool_chains: @mutable [|cm|::ActiveBoolChain]
@@ -588,20 +588,20 @@ machine invalidate_vreg_on_write(
     transition access == |cm|::ACCESS_DEF || access == |cm|::ACCESS_USE_DEF {
         false -> 0u64,
         true -> {
-            _ = set_u8_if(const_01, v, |cm|::CONST_NONE);
-            clear_one_chain_if(bool_chains, v)
+            _ = set_u8_if(const_01, value, |cm|::CONST_NONE);
+            clear_one_chain_if(bool_chains, value)
         }
     }
 }
 
 machine clear_one_chain_if(
     bool_chains: @mutable [|cm|::ActiveBoolChain],
-    v: u64
+    value: u64
 ) -> u64 {
-    transition v < bool_chains.length {
+    transition value < bool_chains.length {
         true -> {
-            let old: |cm|::ActiveBoolChain = bool_chains[v];
-            bool_chains[v] = |cm|::ActiveBoolChain {
+            let old: |cm|::ActiveBoolChain = bool_chains[value];
+            bool_chains[value] = |cm|::ActiveBoolChain {
                 valid: false,
                 vreg: old.vreg,
                 mat_idx: old.mat_idx,
@@ -617,7 +617,7 @@ machine clear_one_chain_if(
 
 machine advance_flag_track(
     ins: |cm|::InstRec,
-    idx: u64,
+    index: u64,
     ft: FlagTrack
 ) -> FlagTrack {
     transition !ins.writes_nzcv {
@@ -625,16 +625,16 @@ machine advance_flag_track(
         false -> {
             transition |cm|::is_plain_compare(ins.kind) {
                 true -> FlagTrack {
-                        first_idx: idx,
-                        last_idx: idx,
+                        first_idx: index,
+                        last_idx: index,
                         chain_len: 1u64,
-                        live_plain_cmp: idx
+                        live_plain_cmp: index
                     },
                 false -> {
                     transition |cm|::is_ccmp(ins.kind) && ft.chain_len > 0u64 && ft.chain_len < 18446744073709551615u64 {
                         true -> FlagTrack {
                                 first_idx: ft.first_idx,
-                                last_idx: idx,
+                                last_idx: index,
                                 chain_len: ft.chain_len + 1u64,
                                 live_plain_cmp: |cm|::EMPTY_IDX
                             },
@@ -653,7 +653,7 @@ machine advance_flag_track(
 
 machine seed_chain_or_const(
     ins: |cm|::InstRec,
-    idx: u64,
+    index: u64,
     ft: FlagTrack,
     metas: @[|cm|::ChainMeta],
     meta_len: u64,
@@ -680,23 +680,23 @@ machine seed_chain_or_const(
                             && ins.reads_nzcv && ft.chain_len > 0u64 && ins.op0 < bool_chains.length {
                         false -> 0u64,
                         true -> {
-                            let pos: u64 = find_chain_meta(metas, meta_len, ins.id, 0u64);
-                            transition pos != |cm|::EMPTY_IDX && pos < metas.length && metas[pos].chain_len == ft.chain_len {
+                            let position: u64 = find_chain_meta(metas, meta_len, ins.id, 0u64);
+                            transition position != |cm|::EMPTY_IDX && position < metas.length && metas[position].chain_len == ft.chain_len {
                                 true -> {
                                     bool_chains[ins.op0] = |cm|::ActiveBoolChain {
                                         valid: true,
                                         vreg: ins.op0,
-                                        mat_idx: idx,
+                                        mat_idx: index,
                                         first_idx: ft.first_idx,
                                         last_idx: ft.last_idx,
-                                        meta: metas[pos]
+                                        meta: metas[position]
                                     };
                                     1u64
                                 },
                                 false -> {
                                     transition ft.chain_len == 1u64 {
                                         true -> {
-                                            let m: |cm|::ChainMeta = |cm|::ChainMeta {
+                                            let mask: |cm|::ChainMeta = |cm|::ChainMeta {
                                                 inst_id: ins.id,
                                                 head_cond: ins.cond,
                                                 out_cond: ins.cond,
@@ -706,10 +706,10 @@ machine seed_chain_or_const(
                                             bool_chains[ins.op0] = |cm|::ActiveBoolChain {
                                                 valid: true,
                                                 vreg: ins.op0,
-                                                mat_idx: idx,
+                                                mat_idx: index,
                                                 first_idx: ft.first_idx,
                                                 last_idx: ft.last_idx,
-                                                meta: m
+                                                meta: mask
                                             };
                                             1u64
                                         },
@@ -1011,17 +1011,17 @@ machine scan_one_select_loop(
 // ---------- Dead MaterializeI64 Cleanup ----------
 
 machine clear_bool_limit(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     elem_index: u64,
     limit: u64
 ) -> u64
-    requires elem_index <= buf.length
-    terminates by buf.length - elem_index {
-    transition elem_index >= limit || elem_index >= buf.length {
+    requires elem_index <= buffer.length
+    terminates by buffer.length - elem_index {
+    transition elem_index >= limit || elem_index >= buffer.length {
         true -> 0u64,
         false -> {
-            buf[elem_index] = false;
-            clear_bool_limit(buf, elem_index + 1u64, limit)
+            buffer[elem_index] = false;
+            clear_bool_limit(buffer, elem_index + 1u64, limit)
         }
     }
 }
@@ -1045,7 +1045,7 @@ machine has_later_kept(
 }
 
 machine cleanup_dead_mat_loop(
-    rem: u64,
+    remaining: u64,
     inst_count: u64,
     can_transfer_work: bool8,
     insts: @[|cm|::InstRec],
@@ -1053,11 +1053,11 @@ machine cleanup_dead_mat_loop(
     use_counts: @[u64],
     delete_flags: @mutable [bool8]
 ) -> u64
-    terminates by rem {
-    transition rem == 0u64 {
+    terminates by remaining {
+    transition remaining == 0u64 {
         true -> 0u64,
         false -> {
-            let inst_index: u64 = rem - 1u64;
+            let inst_index: u64 = remaining - 1u64;
             transition inst_index >= insts.length || inst_index >= delete_flags.length {
                 true -> cleanup_dead_mat_loop(inst_index, inst_count, can_transfer_work, insts, is_multi_def, use_counts, delete_flags),
                 false -> {
@@ -1076,12 +1076,12 @@ machine cleanup_dead_mat_loop(
 
 machine set_delete_if(
     cond: bool8,
-    buf: @mutable [bool8],
-    idx: u64
+    buffer: @mutable [bool8],
+    index: u64
 ) -> u64 {
-    transition cond && idx < buf.length {
+    transition cond && index < buffer.length {
         true -> {
-            buf[idx] = true;
+            buffer[index] = true;
             1u64
         },
         false -> 0u64
@@ -1103,8 +1103,8 @@ machine compact_insts_loop(
             transition delete_flags[read_index] {
                 true -> compact_insts_loop(insts, delete_flags, inst_count, read_index + 1u64, write_index),
                 false -> {
-                    let cur: |cm|::InstRec = insts[read_index];
-                    let next_w: u64 = write_inst_if(insts, write_index, cur);
+                    let current: |cm|::InstRec = insts[read_index];
+                    let next_w: u64 = write_inst_if(insts, write_index, current);
                     compact_insts_loop(insts, delete_flags, inst_count, read_index + 1u64, next_w)
                 }
             }
@@ -1314,29 +1314,29 @@ public machine count_ccmp_vreg_uses_and_multi_def(
         defs: @mutable [u64],
         seen_params: @mutable [bool8],
         multi: @mutable [bool8],
-        pos: u64
+        position: u64
     )
-        requires uses.length == defs.length && defs.length == multi.length && multi.length == seen_params.length && pos <= uses.length
-        terminates by uses.length - pos {
-        transition pos < uses.length {
+        requires uses.length == defs.length && defs.length == multi.length && multi.length == seen_params.length && position <= uses.length
+        terminates by uses.length - position {
+        transition position < uses.length {
             false -> {},
             true -> {
-                uses[pos] = 0u64;
-                defs[pos] = 0u64;
-                seen_params[pos] = false;
-                multi[pos] = false;
-                zero_all(uses, defs, seen_params, multi, pos + 1u64)
+                uses[position] = 0u64;
+                defs[position] = 0u64;
+                seen_params[position] = false;
+                multi[position] = false;
+                zero_all(uses, defs, seen_params, multi, position + 1u64)
             }
         }
     }
 
     machine bump_u64(
-        buf: @mutable [u64],
+        buffer: @mutable [u64],
         vreg: u64
     ) -> bool8 {
-        match vreg < buf.length {
+        match vreg < buffer.length {
             true -> {
-                buf[vreg] = sat_inc_u64(buf[vreg]);
+                buffer[vreg] = sat_inc_u64(buffer[vreg]);
                 true
             },
             false -> false
@@ -1369,28 +1369,28 @@ public machine count_ccmp_vreg_uses_and_multi_def(
         uses: @mutable [u64],
         defs: @mutable [u64],
         seen_params: @mutable [bool8],
-        pos: u64,
+        position: u64,
         all_ok: bool8
     ) -> bool8
-        requires defs.length == seen_params.length && pos <= metas.length
-        terminates by metas.length - pos {
-        transition pos < metas.length {
+        requires defs.length == seen_params.length && position <= metas.length
+        terminates by metas.length - position {
+        transition position < metas.length {
             false -> all_ok,
             true -> {
-                let m: CcmpVregOriginMeta = metas[pos];
-                let def_ok: bool8 = match m.is_entry_defined || m.has_entry_fixed_view {
-                    true -> bump_u64(defs, m.vreg),
+                let mask: CcmpVregOriginMeta = metas[position];
+                let def_ok: bool8 = match mask.is_entry_defined || mask.has_entry_fixed_view {
+                    true -> bump_u64(defs, mask.vreg),
                     false ->
-                        match m.is_block_parameter {
-                            true -> bump_block_param_def(defs, seen_params, m.vreg),
+                        match mask.is_block_parameter {
+                            true -> bump_block_param_def(defs, seen_params, mask.vreg),
                             false -> true
                         }
                 };
-                let spill_ok: bool8 = match m.has_spill_address_register {
-                    true -> bump_u64(uses, m.spill_address_register),
+                let spill_ok: bool8 = match mask.has_spill_address_register {
+                    true -> bump_u64(uses, mask.spill_address_register),
                     false -> true
                 };
-                count_entry_origins(metas, uses, defs, seen_params, pos + 1u64, all_ok && def_ok && spill_ok)
+                count_entry_origins(metas, uses, defs, seen_params, position + 1u64, all_ok && def_ok && spill_ok)
             }
         }
     }
@@ -1398,16 +1398,16 @@ public machine count_ccmp_vreg_uses_and_multi_def(
     machine count_spill_vreg_uses(
         spill_vregs: @[u64],
         uses: @mutable [u64],
-        pos: u64,
+        position: u64,
         all_ok: bool8
     ) -> bool8
-        requires pos <= spill_vregs.length
-        terminates by spill_vregs.length - pos {
-        transition pos < spill_vregs.length {
+        requires position <= spill_vregs.length
+        terminates by spill_vregs.length - position {
+        transition position < spill_vregs.length {
             false -> all_ok,
             true -> {
-                let ok: bool8 = bump_u64(uses, spill_vregs[pos]);
-                count_spill_vreg_uses(spill_vregs, uses, pos + 1u64, all_ok && ok)
+                let ok: bool8 = bump_u64(uses, spill_vregs[position]);
+                count_spill_vreg_uses(spill_vregs, uses, position + 1u64, all_ok && ok)
             }
         }
     }
@@ -1440,19 +1440,19 @@ public machine count_ccmp_vreg_uses_and_multi_def(
         count: u64,
         uses: @mutable [u64],
         defs: @mutable [u64],
-        pos: u64,
+        position: u64,
         all_ok: bool8
     ) -> bool8
-        requires count <= rows.length && pos <= count
-        terminates by count - pos {
-        transition pos < count {
+        requires count <= rows.length && position <= count
+        terminates by count - position {
+        transition position < count {
             false -> all_ok,
             true -> {
-                let r: |cm|::InstRec = rows[pos];
-                let ok0: bool8 = count_operand(r.op_count >= 1u8, r.op0, r.op0_access, uses, defs);
-                let ok1: bool8 = count_operand(r.op_count >= 2u8, r.op1, r.op1_access, uses, defs);
-                let ok2: bool8 = count_operand(r.op_count >= 3u8, r.op2, r.op2_access, uses, defs);
-                count_insts(rows, count, uses, defs, pos + 1u64, all_ok && ok0 && ok1 && ok2)
+                let range_value: |cm|::InstRec = rows[position];
+                let ok0: bool8 = count_operand(range_value.op_count >= 1u8, range_value.op0, range_value.op0_access, uses, defs);
+                let ok1: bool8 = count_operand(range_value.op_count >= 2u8, range_value.op1, range_value.op1_access, uses, defs);
+                let ok2: bool8 = count_operand(range_value.op_count >= 3u8, range_value.op2, range_value.op2_access, uses, defs);
+                count_insts(rows, count, uses, defs, position + 1u64, all_ok && ok0 && ok1 && ok2)
             }
         }
     }
@@ -1462,30 +1462,30 @@ public machine count_ccmp_vreg_uses_and_multi_def(
         uses: @mutable [u64],
         defs: @mutable [u64],
         seen_params: @mutable [bool8],
-        pos: u64,
+        position: u64,
         all_ok: bool8
     ) -> bool8
-        requires defs.length == seen_params.length && pos <= edges.length
-        terminates by edges.length - pos {
-        transition pos < edges.length {
+        requires defs.length == seen_params.length && position <= edges.length
+        terminates by edges.length - position {
+        transition position < edges.length {
             false -> all_ok,
             true -> {
-                let e: CcmpEdgeRegister = edges[pos];
-                let is_use: bool8 = e.role == CCMP_EDGE_ROLE_ARGUMENT || e.role == CCMP_EDGE_ROLE_STRUCTURAL || e.role == CCMP_EDGE_ROLE_CASE;
-                let is_def: bool8 = e.role == CCMP_EDGE_ROLE_PARAMETER || e.role == CCMP_EDGE_ROLE_CASE_PARAMETER;
+                let edge: CcmpEdgeRegister = edges[position];
+                let is_use: bool8 = edge.role == CCMP_EDGE_ROLE_ARGUMENT || edge.role == CCMP_EDGE_ROLE_STRUCTURAL || edge.role == CCMP_EDGE_ROLE_CASE;
+                let is_def: bool8 = edge.role == CCMP_EDGE_ROLE_PARAMETER || edge.role == CCMP_EDGE_ROLE_CASE_PARAMETER;
                 let edge_ok: bool8 = match is_use {
-                    true -> bump_u64(uses, e.vreg),
+                    true -> bump_u64(uses, edge.vreg),
                     false ->
                         match is_def {
-                            true -> bump_block_param_def(defs, seen_params, e.vreg),
+                            true -> bump_block_param_def(defs, seen_params, edge.vreg),
                             false -> {
-                                let u_ok: bool8 = bump_u64(uses, e.vreg);
-                                let d_ok: bool8 = bump_u64(defs, e.vreg);
+                                let u_ok: bool8 = bump_u64(uses, edge.vreg);
+                                let d_ok: bool8 = bump_u64(defs, edge.vreg);
                                 u_ok && d_ok
                             }
                         }
                 };
-                count_edges(edges, uses, defs, seen_params, pos + 1u64, all_ok && edge_ok)
+                count_edges(edges, uses, defs, seen_params, position + 1u64, all_ok && edge_ok)
             }
         }
     }
@@ -1493,15 +1493,15 @@ public machine count_ccmp_vreg_uses_and_multi_def(
     machine finalize_multi_def(
         defs: @[u64],
         multi: @mutable [bool8],
-        pos: u64
+        position: u64
     )
-        requires defs.length == multi.length && pos <= defs.length
-        terminates by defs.length - pos {
-        transition pos < defs.length {
+        requires defs.length == multi.length && position <= defs.length
+        terminates by defs.length - position {
+        transition position < defs.length {
             false -> {},
             true -> {
-                multi[pos] = defs[pos] > 1u64;
-                finalize_multi_def(defs, multi, pos + 1u64)
+                multi[position] = defs[position] > 1u64;
+                finalize_multi_def(defs, multi, position + 1u64)
             }
         }
     }

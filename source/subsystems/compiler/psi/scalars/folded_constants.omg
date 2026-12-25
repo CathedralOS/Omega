@@ -32,33 +32,33 @@ public data ProviderCandidate [copy] {
 // FoldedConstantDependency derives Ord through its optional candidate.
 // Two providers of one requirement can have the same plan digest.
 machine dep_strictly_less(
-    a: FoldedDep,
-    b: FoldedDep
+    left: FoldedDep,
+    right: FoldedDep
 ) -> bool8 {
     match {
-        a.target_id != b.target_id -> a.target_id < b.target_id,
-        a.requirement_id != b.requirement_id -> a.requirement_id < b.requirement_id,
-        a.plan_hi != b.plan_hi -> a.plan_hi < b.plan_hi,
-        a.plan_lo != b.plan_lo -> a.plan_lo < b.plan_lo,
-        !a.has_candidate -> b.has_candidate,
-        !b.has_candidate -> false,
-        a.boundary_id != b.boundary_id -> a.boundary_id < b.boundary_id,
-        a.machine_id != b.machine_id -> a.machine_id < b.machine_id,
-        _ -> a.decl_id < b.decl_id
+        left.target_id != right.target_id -> left.target_id < right.target_id,
+        left.requirement_id != right.requirement_id -> left.requirement_id < right.requirement_id,
+        left.plan_hi != right.plan_hi -> left.plan_hi < right.plan_hi,
+        left.plan_lo != right.plan_lo -> left.plan_lo < right.plan_lo,
+        !left.has_candidate -> right.has_candidate,
+        !right.has_candidate -> false,
+        left.boundary_id != right.boundary_id -> left.boundary_id < right.boundary_id,
+        left.machine_id != right.machine_id -> left.machine_id < right.machine_id,
+        _ -> left.decl_id < right.decl_id
     }
 }
 
 machine candidates_sorted_by_boundary(
     cands: @[ProviderCandidate],
-    idx: u64,
+    index: u64,
     cand_count: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= cand_count && cand_count <= cands.length
-    terminates by cand_count - idx {
-    transition idx < cand_count {
+    requires index >= 1u64 && index <= cand_count && cand_count <= cands.length
+    terminates by cand_count - index {
+    transition index < cand_count {
         true ->
-            match cands[idx - 1u64].boundary_id <= cands[idx].boundary_id {
-                true -> candidates_sorted_by_boundary(cands, idx + 1u64, cand_count),
+            match cands[index - 1u64].boundary_id <= cands[index].boundary_id {
+                true -> candidates_sorted_by_boundary(cands, index + 1u64, cand_count),
                 false -> false
             },
         false -> true
@@ -104,12 +104,12 @@ machine lower_bound_candidate_boundary(
         transition span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
-                let rem: u64 = span - half;
-                match half < span && half <= cand_count - lo && rem >= 1u64 {
+                let remaining: u64 = span - half;
+                match half < span && half <= cand_count - lo && remaining >= 1u64 {
                     true -> {
                         let mid: u64 = lo + half;
                         match cands[mid].boundary_id < boundary_id {
-                            true -> bsearch(cands, cand_count, boundary_id, mid + 1u64, rem - 1u64),
+                            true -> bsearch(cands, cand_count, boundary_id, mid + 1u64, remaining - 1u64),
                             false -> bsearch(cands, cand_count, boundary_id, lo, half)
                         }
                     },
@@ -124,24 +124,24 @@ machine lower_bound_candidate_boundary(
 machine count_matching_candidates_sorted_loop(
     dep: FoldedDep,
     cands: @[ProviderCandidate],
-    idx: u64,
+    index: u64,
     cand_count: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires cand_count <= cands.length
-    requires idx <= cand_count
-    terminates by cand_count - idx {
-    transition idx >= cand_count || acc >= 2u64 {
-        true -> acc,
+    requires index <= cand_count
+    terminates by cand_count - index {
+    transition index >= cand_count || accumulator >= 2u64 {
+        true -> accumulator,
         false -> {
-            let c: ProviderCandidate = cands[idx];
-            match c.boundary_id != dep.boundary_id {
-                true -> acc,
+            let count: ProviderCandidate = cands[index];
+            match count.boundary_id != dep.boundary_id {
+                true -> accumulator,
                 false -> {
-                    let m: bool8 = c.machine_id == dep.machine_id && c.decl_id == dep.decl_id && c.requirement_id == dep.requirement_id;
-                    match m {
-                        true -> count_matching_candidates_sorted_loop(dep, cands, idx + 1u64, cand_count, acc + 1u64),
-                        false -> count_matching_candidates_sorted_loop(dep, cands, idx + 1u64, cand_count, acc)
+                    let mask: bool8 = count.machine_id == dep.machine_id && count.decl_id == dep.decl_id && count.requirement_id == dep.requirement_id;
+                    match mask {
+                        true -> count_matching_candidates_sorted_loop(dep, cands, index + 1u64, cand_count, accumulator + 1u64),
+                        false -> count_matching_candidates_sorted_loop(dep, cands, index + 1u64, cand_count, accumulator)
                     }
                 }
             }
@@ -152,21 +152,21 @@ machine count_matching_candidates_sorted_loop(
 machine count_matching_candidates_loop(
     dep: FoldedDep,
     cands: @[ProviderCandidate],
-    idx: u64,
+    index: u64,
     cand_count: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires cand_count <= cands.length
-    requires idx <= cand_count
-    terminates by cand_count - idx {
-    transition idx >= cand_count || acc >= 2u64 {
-        true -> acc,
+    requires index <= cand_count
+    terminates by cand_count - index {
+    transition index >= cand_count || accumulator >= 2u64 {
+        true -> accumulator,
         false -> {
-            let c: ProviderCandidate = cands[idx];
-            let m: bool8 = c.boundary_id == dep.boundary_id && c.machine_id == dep.machine_id && c.decl_id == dep.decl_id && c.requirement_id == dep.requirement_id;
-            transition m {
-                true -> count_matching_candidates_loop(dep, cands, idx + 1u64, cand_count, acc + 1u64),
-                false -> count_matching_candidates_loop(dep, cands, idx + 1u64, cand_count, acc)
+            let count: ProviderCandidate = cands[index];
+            let mask: bool8 = count.boundary_id == dep.boundary_id && count.machine_id == dep.machine_id && count.decl_id == dep.decl_id && count.requirement_id == dep.requirement_id;
+            transition mask {
+                true -> count_matching_candidates_loop(dep, cands, index + 1u64, cand_count, accumulator + 1u64),
+                false -> count_matching_candidates_loop(dep, cands, index + 1u64, cand_count, accumulator)
             }
         }
     }
@@ -186,7 +186,7 @@ machine is_req_non_empty(
 
 machine validate_deps_loop(
     deps: @[FoldedDep],
-    idx: u64,
+    index: u64,
     dep_count: u64,
     req_non_empty: @[u8],
     cands: @[ProviderCandidate],
@@ -195,13 +195,13 @@ machine validate_deps_loop(
 ) -> u8
     requires dep_count <= deps.length
     requires cand_count <= cands.length
-    requires idx <= dep_count
-    terminates by dep_count - idx {
-    transition idx >= dep_count {
+    requires index <= dep_count
+    terminates by dep_count - index {
+    transition index >= dep_count {
         true -> FC_OK,
         false -> {
-            let dep: FoldedDep = deps[idx];
-            let order_bad: bool8 = idx > 0u64 && !dep_strictly_less(deps[idx - 1u64], dep);
+            let dep: FoldedDep = deps[index];
+            let order_bad: bool8 = index > 0u64 && !dep_strictly_less(deps[index - 1u64], dep);
             transition order_bad {
                 true -> FC_ERR_ORDER_OR_DUP,
                 false -> {
@@ -223,10 +223,10 @@ machine validate_deps_loop(
                                     };
                                     transition matches != 1u64 {
                                         true -> FC_ERR_BAD_CANDIDATE,
-                                        false -> validate_deps_loop(deps, idx + 1u64, dep_count, req_non_empty, cands, cand_count, cands_sorted)
+                                        false -> validate_deps_loop(deps, index + 1u64, dep_count, req_non_empty, cands, cand_count, cands_sorted)
                                     }
                                 },
-                                false -> validate_deps_loop(deps, idx + 1u64, dep_count, req_non_empty, cands, cand_count, cands_sorted)
+                                false -> validate_deps_loop(deps, index + 1u64, dep_count, req_non_empty, cands, cand_count, cands_sorted)
                             }
                         }
                     }
@@ -269,21 +269,21 @@ public machine validate_folded_constant_closure(
 machine contains_digest_loop(
     lo_buf: @[u64],
     hi_buf: @[u64],
-    idx: u64,
+    index: u64,
     count: u64,
     lo: u64,
     hi: u64
 ) -> bool8
     requires count <= lo_buf.length
     requires count <= hi_buf.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> false,
         false -> {
-            transition lo_buf[idx] == lo && hi_buf[idx] == hi {
+            transition lo_buf[index] == lo && hi_buf[index] == hi {
                 true -> true,
-                false -> contains_digest_loop(lo_buf, hi_buf, idx + 1u64, count, lo, hi)
+                false -> contains_digest_loop(lo_buf, hi_buf, index + 1u64, count, lo, hi)
             }
         }
     }
@@ -296,7 +296,7 @@ data CollectExpectedResult [copy] {
 
 machine collect_expected_digests_loop(
     deps: @[FoldedDep],
-    idx: u64,
+    index: u64,
     dep_count: u64,
     target_id: u64,
     exp_lo: @mutable [u64],
@@ -306,24 +306,24 @@ machine collect_expected_digests_loop(
     requires dep_count <= deps.length
     requires exp_count <= exp_lo.length
     requires exp_count <= exp_hi.length
-    requires idx <= dep_count
-    terminates by dep_count - idx {
-    transition idx >= dep_count {
+    requires index <= dep_count
+    terminates by dep_count - index {
+    transition index >= dep_count {
         true -> CollectExpectedResult { ok: true, count: exp_count },
         false -> {
-            let d: FoldedDep = deps[idx];
-            let dup: bool8 = contains_digest_loop(exp_lo, exp_hi, 0u64, exp_count, d.plan_lo, d.plan_hi);
+            let depth: FoldedDep = deps[index];
+            let dup: bool8 = contains_digest_loop(exp_lo, exp_hi, 0u64, exp_count, depth.plan_lo, depth.plan_hi);
             let elen: u64 = exp_lo.length;
             let hlen: u64 = exp_hi.length;
-            transition d.target_id == target_id && !dup {
-                false -> collect_expected_digests_loop(deps, idx + 1u64, dep_count, target_id, exp_lo, exp_hi, exp_count),
+            transition depth.target_id == target_id && !dup {
+                false -> collect_expected_digests_loop(deps, index + 1u64, dep_count, target_id, exp_lo, exp_hi, exp_count),
                 true -> {
                     transition exp_count < elen && exp_count < hlen {
                         false -> CollectExpectedResult { ok: false, count: 0u64 },
                         true -> {
-                            exp_lo[exp_count] = d.plan_lo;
-                            exp_hi[exp_count] = d.plan_hi;
-                            collect_expected_digests_loop(deps, idx + 1u64, dep_count, target_id, exp_lo, exp_hi, exp_count + 1u64)
+                            exp_lo[exp_count] = depth.plan_lo;
+                            exp_hi[exp_count] = depth.plan_hi;
+                            collect_expected_digests_loop(deps, index + 1u64, dep_count, target_id, exp_lo, exp_hi, exp_count + 1u64)
                         }
                     }
                 }
@@ -335,7 +335,7 @@ machine collect_expected_digests_loop(
 machine check_supplied_unique_and_expected(
     sup_lo: @[u64],
     sup_hi: @[u64],
-    idx: u64,
+    index: u64,
     sup_count: u64,
     exp_lo: @[u64],
     exp_hi: @[u64],
@@ -345,18 +345,18 @@ machine check_supplied_unique_and_expected(
     requires sup_count <= sup_hi.length
     requires exp_count <= exp_lo.length
     requires exp_count <= exp_hi.length
-    requires idx <= sup_count
-    terminates by sup_count - idx {
-    transition idx >= sup_count {
+    requires index <= sup_count
+    terminates by sup_count - index {
+    transition index >= sup_count {
         true -> FC_OK,
         false -> {
-            let lo: u64 = sup_lo[idx];
-            let hi: u64 = sup_hi[idx];
-            let dup_earlier: bool8 = contains_digest_loop(sup_lo, sup_hi, 0u64, idx, lo, hi);
+            let lo: u64 = sup_lo[index];
+            let hi: u64 = sup_hi[index];
+            let dup_earlier: bool8 = contains_digest_loop(sup_lo, sup_hi, 0u64, index, lo, hi);
             let in_expected: bool8 = contains_digest_loop(exp_lo, exp_hi, 0u64, exp_count, lo, hi);
             transition dup_earlier || !in_expected {
                 true -> FC_ERR_COMMITMENT_MISMATCH,
-                false -> check_supplied_unique_and_expected(sup_lo, sup_hi, idx + 1u64, sup_count, exp_lo, exp_hi, exp_count)
+                false -> check_supplied_unique_and_expected(sup_lo, sup_hi, index + 1u64, sup_count, exp_lo, exp_hi, exp_count)
             }
         }
     }

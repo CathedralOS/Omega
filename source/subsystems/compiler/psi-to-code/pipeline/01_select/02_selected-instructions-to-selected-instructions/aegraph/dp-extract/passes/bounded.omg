@@ -782,17 +782,17 @@ machine copy_selection(
 }
 
 machine copy_masks(
-    src: @[Mask128],
-    dst: @mutable [Mask128],
+    source: @[Mask128],
+    destination: @mutable [Mask128],
     count: u64,
     slot_index: u64
 )
-    requires count <= src.length && count <= dst.length && slot_index <= count
+    requires count <= source.length && count <= destination.length && slot_index <= count
     terminates by count - slot_index {
     transition slot_index < count {
         true -> {
-            dst[slot_index] = src[slot_index];
-            copy_masks(src, dst, count, slot_index + 1u64)
+            destination[slot_index] = source[slot_index];
+            copy_masks(source, destination, count, slot_index + 1u64)
         },
         false -> {}
     }
@@ -923,10 +923,10 @@ machine eval_boundary_neighbors(
             match neighbor < 128u64 {
                 true -> {
                     let dom: BoundedDomain = domains[neighbor];
-                    let pos: u64 = assignment[neighbor];
-                    let next_state: BoundaryState = match dom.start <= 1152u64 && pos <= 1152u64 && dom.start + pos < choices.length {
+                    let position: u64 = assignment[neighbor];
+                    let next_state: BoundaryState = match dom.start <= 1152u64 && position <= 1152u64 && dom.start + position < choices.length {
                         true -> {
-                            let choice: BoundedChoice = choices[dom.start + pos];
+                            let choice: BoundedChoice = choices[dom.start + position];
                             let next_needed: bool8 = state.needed || !mask128_is_empty(mask128_and(choice.needs, eliminated_bit));
                             let next_absent: Mask128 = match !choice.has_node {
                                 true -> mask128_or(state.absent, mask128_bit(neighbor)),
@@ -1612,7 +1612,7 @@ machine bounded_extract_alloc_ws(
             let s_survivors: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable b_bufs.survivors);
             let s_backup_has: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable b_bufs.backup_has);
             let s_backup_node: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable b_bufs.backup_node);
-            let res: BoundedOutcome = match s_closure.length != 128u64 || s_domains.length != 129u64 || s_choices.length != 1152u64 || s_links.length != 128u64
+            let outcome: BoundedOutcome = match s_closure.length != 128u64 || s_domains.length != 129u64 || s_choices.length != 1152u64 || s_links.length != 128u64
                     || s_elim_links.length != 128u64 || s_incoming.length != 128u64 || s_assignment.length != 129u64 || s_steps.length != 128u64
                     || s_survivors.length != 128u64 || s_backup_has.length != 128u64 || s_backup_node.length != 128u64 {
                 true -> BoundedOutcome { status: BOUNDED_ERR_CAPACITY, width: 0u8, bytes: 0u64 },
@@ -1646,7 +1646,7 @@ machine bounded_extract_alloc_ws(
                     )
             };
             release_boundeddynbufs(move b_bufs);
-            res
+            outcome
         }
     }
 }
@@ -2334,11 +2334,11 @@ machine bounded_extract_with_entries(
         closure: @[Mask128]
     ) -> u8
         requires class_count <= 128u64 && class_count <= tree_costs.length && closure.length == 128u64 {
-        let c: u64 = child_id as u64;
-        match c >= class_count || !tree_costs[c].ready {
+        let count: u64 = child_id as u64;
+        match count >= class_count || !tree_costs[count].ready {
             true -> BOUNDED_ERR_NO_COVER,
             false ->
-                match mask128_is_empty(closure[c]) {
+                match mask128_is_empty(closure[count]) {
                     true -> BOUNDED_ERR_ORDER,
                     false -> BOUNDED_OK
                 }
@@ -2426,10 +2426,10 @@ machine bounded_extract_with_entries(
         terminates by roots.length - root_index {
         transition root_index < roots.length {
             true -> {
-                let r: u64 = roots[root_index] as u64;
-                match r < class_count && r < 128u64 {
+                let range_value: u64 = roots[root_index] as u64;
+                match range_value < class_count && range_value < 128u64 {
                     true -> {
-                        $required = mask128_or($required, closure[r]);
+                        $required = mask128_or($required, closure[range_value]);
                     },
                     false -> {}
                 };
@@ -2450,12 +2450,12 @@ machine bounded_extract_with_entries(
         terminates by dom_count - pos_index {
         transition pos_index < dom_count {
             true -> {
-                let c: BoundedChoice = choices[dom_start + pos_index];
+                let count: BoundedChoice = choices[dom_start + pos_index];
                 choices[dom_start + pos_index] = BoundedChoice {
-                    has_node: c.has_node,
-                    node_id: c.node_id,
-                    bytes: c.bytes,
-                    needs: mask128_and_not(c.needs, required)
+                    has_node: count.has_node,
+                    node_id: count.node_id,
+                    bytes: count.bytes,
+                    needs: mask128_and_not(count.needs, required)
                 };
                 strip_required_needs(choices, dom_start, dom_count, required, pos_index + 1u64)
             },
@@ -3412,17 +3412,17 @@ machine alloc_bytessolvedynbufs_12(
 }
 
 machine copy_class_costs_loop(
-    src: @[|dp|::ClassCost],
-    dst: @mutable [|dp|::ClassCost],
+    source: @[|dp|::ClassCost],
+    destination: @mutable [|dp|::ClassCost],
     count: u64,
     class_index: u64
 )
-    requires count <= src.length && count <= dst.length && class_index <= count
+    requires count <= source.length && count <= destination.length && class_index <= count
     terminates by count - class_index {
     transition class_index < count {
         true -> {
-            dst[class_index] = src[class_index];
-            copy_class_costs_loop(src, dst, count, class_index + 1u64)
+            destination[class_index] = source[class_index];
+            copy_class_costs_loop(source, destination, count, class_index + 1u64)
         },
         false -> {}
     }
@@ -3433,7 +3433,7 @@ machine count_emittable_in_span(
     span_len: u64,
     can_emit: @[bool8],
     offset: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires offset <= span_len
     terminates by span_len - offset {
@@ -3441,15 +3441,15 @@ machine count_emittable_in_span(
         true ->
             match span_start <= can_emit.length && offset < can_emit.length - span_start {
                 true -> {
-                    let next_acc: u64 = match can_emit[span_start + offset] && acc < 2u64 {
-                        true -> acc + 1u64,
-                        false -> acc
+                    let next_acc: u64 = match can_emit[span_start + offset] && accumulator < 2u64 {
+                        true -> accumulator + 1u64,
+                        false -> accumulator
                     };
                     count_emittable_in_span(span_start, span_len, can_emit, offset + 1u64, next_acc)
                 },
-                false -> acc
+                false -> accumulator
             },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -3788,15 +3788,15 @@ machine bool_flags_to_shared_u64(
 }
 
 machine clear_bool_slice(
-    buf: @mutable [bool8],
-    idx: u64
+    buffer: @mutable [bool8],
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true -> {
-            buf[idx] = false;
-            clear_bool_slice(buf, idx + 1u64)
+            buffer[index] = false;
+            clear_bool_slice(buffer, index + 1u64)
         },
         false -> {}
     }
@@ -4032,7 +4032,7 @@ public machine solve_roots_for_bytes(
             let s_sched: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bs_bufs.sched);
             let s_selected_has: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bs_bufs.selected_has);
             let s_selected_node: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bs_bufs.selected_node);
-            let res: BytesSolveResult = match s_candidate.length != 128u64 || s_tree.length != 128u64 || s_marks.length != 128u64 || s_shared_u64.length != 128u64
+            let outcome: BytesSolveResult = match s_candidate.length != 128u64 || s_tree.length != 128u64 || s_marks.length != 128u64 || s_shared_u64.length != 128u64
                     || s_reachable_bool.length != 128u64 || s_shared_bool.length != 128u64 || s_last_parent.length != 128u64 || s_avail_u64.length != 128u64
                     || s_emitted.length != 128u64 || s_stack.length != 256u64 || s_sched.length != 128u64 || s_selected_has.length != 128u64 || s_selected_node.length != 128u64 {
                 true -> BytesSolveResult {
@@ -4073,7 +4073,7 @@ public machine solve_roots_for_bytes(
                     )
             };
             release_bytessolvedynbufs(move bs_bufs);
-            res
+            outcome
         }
     }
 }

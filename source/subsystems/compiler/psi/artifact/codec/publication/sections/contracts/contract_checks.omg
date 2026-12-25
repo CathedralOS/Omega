@@ -98,7 +98,7 @@ machine narrow_interval_by_prop(
 machine seed_param_intervals(
     input: @|canon|::CanonicalPublishInput,
     spec: |canon|::PublishedMachineSpec,
-    env: @mutable [|ranges|::ScalarInterval; 256],
+    environment: @mutable [|ranges|::ScalarInterval; 256],
     offset: u64
 ) -> bool8
     requires offset <= spec.param_count
@@ -114,7 +114,7 @@ machine seed_param_intervals(
                     let range: |evidence|::CarrierRange = |evidence|::scalar_carrier_range(param.scalar_type);
                     match param.id > 0u64 && param.id < 256u64 && range.valid {
                         true -> {
-                            env[param.id] = |ranges|::ScalarInterval {
+                            environment[param.id] = |ranges|::ScalarInterval {
                                 valid: true,
                                 lo: range.minimum,
                                 hi: range.maximum,
@@ -124,7 +124,7 @@ machine seed_param_intervals(
                         },
                         false -> {}
                     };
-                    seed_param_intervals(input, spec, env, offset + 1u64)
+                    seed_param_intervals(input, spec, environment, offset + 1u64)
                 }
             }
         }
@@ -134,7 +134,7 @@ machine seed_param_intervals(
 machine apply_requires_to_env(
     input: @|canon|::CanonicalPublishInput,
     spec: |canon|::PublishedMachineSpec,
-    env: @mutable [|ranges|::ScalarInterval; 256],
+    environment: @mutable [|ranges|::ScalarInterval; 256],
     count: u64,
     offset: u64
 ) -> bool8
@@ -152,8 +152,8 @@ machine apply_requires_to_env(
                         true -> {
                             match prop.left_value_id > 0u64 && prop.left_value_id < 256u64 {
                                 true -> {
-                                    env[prop.left_value_id] = |ranges|::constrain(
-                                        env[prop.left_value_id],
+                                    environment[prop.left_value_id] = |ranges|::constrain(
+                                        environment[prop.left_value_id],
                                         |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
                                         true,
                                         prop.right_literal
@@ -163,8 +163,8 @@ machine apply_requires_to_env(
                             };
                             match prop.right_value_id > 0u64 && prop.right_value_id < 256u64 {
                                 true -> {
-                                    env[prop.right_value_id] = |ranges|::constrain(
-                                        env[prop.right_value_id],
+                                    environment[prop.right_value_id] = |ranges|::constrain(
+                                        environment[prop.right_value_id],
                                         |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
                                         true,
                                         prop.right_literal / prop.left_literal
@@ -185,14 +185,14 @@ machine apply_requires_to_env(
                     };
                     let ok: bool8 = match target_id > 0u64 && target_id < 256u64 {
                         true -> {
-                            let narrowed: |ranges|::ScalarInterval = narrow_interval_by_prop(env[target_id], target_id, prop);
-                            env[target_id] = narrowed;
+                            let narrowed: |ranges|::ScalarInterval = narrow_interval_by_prop(environment[target_id], target_id, prop);
+                            environment[target_id] = narrowed;
                             narrowed.valid && narrowed.lo <= narrowed.hi
                         },
                         false -> true
                     };
                     transition ok {
-                        true -> apply_requires_to_env(input, spec, env, count, offset + 1u64),
+                        true -> apply_requires_to_env(input, spec, environment, count, offset + 1u64),
                         false -> false
                     }
                 }
@@ -455,7 +455,7 @@ machine call_args_satisfy_callee_requires(
     callee: |canon|::PublishedMachineSpec,
     arg_start: u64,
     arg_count: u64,
-    env: @[|ranges|::ScalarInterval; 256],
+    environment: @[|ranges|::ScalarInterval; 256],
     count: u64,
     offset: u64
 ) -> bool8
@@ -495,7 +495,7 @@ machine call_args_satisfy_callee_requires(
                                 ty: req.carrier,
                                 ..
                             },
-                        left_arg_id > 0u64 && left_arg_id < 256u64 -> env[left_arg_id],
+                        left_arg_id > 0u64 && left_arg_id < 256u64 -> environment[left_arg_id],
                         _ -> |ranges|::ScalarInterval { .. }
                     };
                     let right_iv: |ranges|::ScalarInterval = match {
@@ -506,7 +506,7 @@ machine call_args_satisfy_callee_requires(
                                 ty: req.carrier,
                                 ..
                             },
-                        right_arg_id > 0u64 && right_arg_id < 256u64 -> env[right_arg_id],
+                        right_arg_id > 0u64 && right_arg_id < 256u64 -> environment[right_arg_id],
                         _ -> |ranges|::ScalarInterval { .. }
                     };
                     let same_val: bool8 = left_arg_id != 0u64 && left_arg_id == right_arg_id;
@@ -536,7 +536,7 @@ machine call_args_satisfy_callee_requires(
                             ))
                     };
                     transition ok {
-                        true -> call_args_satisfy_callee_requires(input, caller, callee, arg_start, arg_count, env, count, offset + 1u64),
+                        true -> call_args_satisfy_callee_requires(input, caller, callee, arg_start, arg_count, environment, count, offset + 1u64),
                         false -> false
                     }
                 }
@@ -576,7 +576,7 @@ machine eval_block_ops_intervals(
     spec: |canon|::PublishedMachineSpec,
     first_op: u64,
     op_count: u64,
-    env: @mutable [|ranges|::ScalarInterval; 256],
+    environment: @mutable [|ranges|::ScalarInterval; 256],
     offset: u64
 )
     requires offset <= op_count
@@ -585,9 +585,9 @@ machine eval_block_ops_intervals(
     transition offset == op_count || slot >= input.op_count || slot >= input.ops.length {
         true -> {},
         false -> {
-            let op: |scalar|::ScalarOperation = input.ops[slot];
-            let res_id: u64 = op.result.id;
-            let res_ty: |scalar|::ScalarType = op.result.scalar_type;
+            let operation: |scalar|::ScalarOperation = input.ops[slot];
+            let res_id: u64 = operation.result.id;
+            let res_ty: |scalar|::ScalarType = operation.result.scalar_type;
             let res_range: |evidence|::CarrierRange = |evidence|::scalar_carrier_range(res_ty);
             match res_id > 0u64 && res_id < 256u64 && res_range.valid {
                 true -> {
@@ -598,43 +598,43 @@ machine eval_block_ops_intervals(
                         ty: res_ty,
                         ..
                     };
-                    let left_iv: |ranges|::ScalarInterval = match op.left > 0u64 && op.left < 256u64 {
-                        true -> env[op.left],
+                    let left_iv: |ranges|::ScalarInterval = match operation.left > 0u64 && operation.left < 256u64 {
+                        true -> environment[operation.left],
                         false -> |ranges|::ScalarInterval { .. }
                     };
-                    let right_iv: |ranges|::ScalarInterval = match op.right > 0u64 && op.right < 256u64 {
-                        true -> env[op.right],
+                    let right_iv: |ranges|::ScalarInterval = match operation.right > 0u64 && operation.right < 256u64 {
+                        true -> environment[operation.right],
                         false -> |ranges|::ScalarInterval { .. }
                     };
                     let computed: |ranges|::ScalarInterval = match {
-                        op.kind == |canon|::OP_STRUCTURAL_DISPATCH && op.constant < input.struct_op_count && op.constant < input.struct_ops.length -> {
-                            let sop: |canon|::PublishedStructOp = input.struct_ops[op.constant];
+                        operation.kind == |canon|::OP_STRUCTURAL_DISPATCH && operation.constant < input.struct_op_count && operation.constant < input.struct_ops.length -> {
+                            let sop: |canon|::PublishedStructOp = input.struct_ops[operation.constant];
                             let a_iv: |ranges|::ScalarInterval = match sop.id_a > 0u64 && sop.id_a < 256u64 {
-                                true -> env[sop.id_a],
+                                true -> environment[sop.id_a],
                                 false -> |ranges|::ScalarInterval { .. }
                             };
                             let b_iv: |ranges|::ScalarInterval = match sop.id_b > 0u64 && sop.id_b < 256u64 {
-                                true -> env[sop.id_b],
+                                true -> environment[sop.id_b],
                                 false -> |ranges|::ScalarInterval { .. }
                             };
                             |ranges|::structural(sop.op_tag, sop.sub_tag, a_iv, b_iv, res_ty)
                         },
-                        op.kind == |scalar|::SCALAR_CALL -> {
-                            let callee_idx: u64 = find_machine_index_by_id(input, op.callee, 0u64);
+                        operation.kind == |scalar|::SCALAR_CALL -> {
+                            let callee_idx: u64 = find_machine_index_by_id(input, operation.callee, 0u64);
                             match callee_idx < input.machine_count && callee_idx < |canon|::CANONICAL_MAX_MACHINES {
                                 false -> full,
                                 true -> {
                                     let callee: |canon|::PublishedMachineSpec = input.machines[callee_idx];
-                                    match callee.contract_ensure_count > 0u32 && callee.param_count == op.argument_count && |scalar|::same_type(
+                                    match callee.contract_ensure_count > 0u32 && callee.param_count == operation.argument_count && |scalar|::same_type(
                                             callee.result.scalar_type,
                                             res_ty
                                         ) && call_args_satisfy_callee_requires(
                                             input,
                                             spec,
                                             callee,
-                                            op.argument_start,
-                                            op.argument_count,
-                                            env,
+                                            operation.argument_start,
+                                            operation.argument_count,
+                                            environment,
                                             callee.contract_require_count as u64,
                                             0u64
                                         ) && !call_graph_reaches_machine(input, scratch, callee_idx, m_idx) {
@@ -644,16 +644,16 @@ machine eval_block_ops_intervals(
                                 }
                             }
                         },
-                        _ -> |ranges|::leaf(op, left_iv, right_iv)
+                        _ -> |ranges|::leaf(operation, left_iv, right_iv)
                     };
-                    env[res_id] = match computed.valid {
+                    environment[res_id] = match computed.valid {
                         true -> computed,
                         false -> full
                     };
                 },
                 false -> {}
             };
-            eval_block_ops_intervals(input, scratch, m_idx, spec, first_op, op_count, env, offset + 1u64)
+            eval_block_ops_intervals(input, scratch, m_idx, spec, first_op, op_count, environment, offset + 1u64)
         }
     }
 }
@@ -661,14 +661,14 @@ machine eval_block_ops_intervals(
 machine return_value_proves_prop(
     input: @|canon|::CanonicalPublishInput,
     spec: |canon|::PublishedMachineSpec,
-    env: @[|ranges|::ScalarInterval; 256],
+    environment: @[|ranges|::ScalarInterval; 256],
     ret_val_id: u64,
     prop: |evidence|::ScalarContractProp
 ) -> bool8 {
     transition ret_val_id == 0u64 || ret_val_id >= 256u64 {
         true -> false,
         false -> {
-            let ret_iv: |ranges|::ScalarInterval = env[ret_val_id];
+            let ret_iv: |ranges|::ScalarInterval = environment[ret_val_id];
             let left_is_res: bool8 = prop.left_value_id == spec.result.id;
             let left_id: u64 = match left_is_res {
                 true -> ret_val_id,
@@ -687,7 +687,7 @@ machine return_value_proves_prop(
                         ty: prop.carrier,
                         ..
                     },
-                prop.left_value_id < 256u64 -> env[prop.left_value_id],
+                prop.left_value_id < 256u64 -> environment[prop.left_value_id],
                 _ -> |ranges|::ScalarInterval { .. }
             };
             let right_iv: |ranges|::ScalarInterval = match {
@@ -699,7 +699,7 @@ machine return_value_proves_prop(
                         ty: prop.carrier,
                         ..
                     },
-                prop.right_value_id < 256u64 -> env[prop.right_value_id],
+                prop.right_value_id < 256u64 -> environment[prop.right_value_id],
                 _ -> |ranges|::ScalarInterval { .. }
             };
             let same_val: bool8 = left_id != 0u64 && left_id == right_id;
@@ -740,8 +740,8 @@ machine seed_branch(
     entry_block: u64,
     entry_ops: @[|scalar|::ScalarOperation],
     block: u64,
-    src: @[|ranges|::ScalarInterval; 256],
-    dst: @mutable [|ranges|::ScalarInterval; 256],
+    source: @[|ranges|::ScalarInterval; 256],
+    destination: @mutable [|ranges|::ScalarInterval; 256],
     index: u64
 )
     requires index <= 256u64
@@ -749,7 +749,7 @@ machine seed_branch(
     match index == 256u64 {
         true -> {},
         false -> {
-            dst[index] = |scalar|::guarded_range_span(
+            destination[index] = |scalar|::guarded_range_span(
                 @input.blocks,
                 first_block,
                 block_count,
@@ -758,9 +758,9 @@ machine seed_branch(
                 @input.args[..],
                 block,
                 index,
-                src[index]
+                source[index]
             );
-            seed_branch(input, first_block, block_count, entry_block, entry_ops, block, src, dst, index + 1u64)
+            seed_branch(input, first_block, block_count, entry_block, entry_ops, block, source, destination, index + 1u64)
         }
     }
 }
@@ -876,11 +876,11 @@ machine valid_conditional_guarantee(
             transition entry_slot < input.blocks.rows.length {
                 false -> false,
                 true -> {
-                    mutable env: [|ranges|::ScalarInterval; 256];
-                    let seeded: bool8 = seed_param_intervals(input, spec, @mutable env, 0u64) && apply_requires_to_env(
+                    mutable environment: [|ranges|::ScalarInterval; 256];
+                    let seeded: bool8 = seed_param_intervals(input, spec, @mutable environment, 0u64) && apply_requires_to_env(
                         input,
                         spec,
-                        @mutable env,
+                        @mutable environment,
                         spec.contract_require_count as u64,
                         0u64
                     );
@@ -888,7 +888,7 @@ machine valid_conditional_guarantee(
                         false -> false,
                         true -> {
                             let entry_row: |scalar|::ScalarBlock = input.blocks.rows[entry_slot];
-                            eval_block_ops_intervals(input, scratch, m_idx, spec, entry_row.first_op, entry_row.op_count, @mutable env, 0u64);
+                            eval_block_ops_intervals(input, scratch, m_idx, spec, entry_row.first_op, entry_row.op_count, @mutable environment, 0u64);
                             let op_span: MachineOpSpan = machine_op_span(input, spec.first_block, spec.block_count, 0u64, MachineOpSpan { .. });
                             let start: u64 = op_span.start;
                             let end: u64 = op_span.end;
@@ -897,7 +897,7 @@ machine valid_conditional_guarantee(
                                 scratch,
                                 m_idx,
                                 spec,
-                                @env,
+                                @environment,
                                 @input.ops[start..end],
                                 prop,
                                 0,
@@ -916,8 +916,8 @@ machine check_requires_consistent(
     spec: |canon|::PublishedMachineSpec,
     count: u64
 ) -> bool8 {
-    mutable env: [|ranges|::ScalarInterval; 256];
-    seed_param_intervals(input, spec, @mutable env, 0u64) && apply_requires_to_env(input, spec, @mutable env, count, 0u64)
+    mutable environment: [|ranges|::ScalarInterval; 256];
+    seed_param_intervals(input, spec, @mutable environment, 0u64) && apply_requires_to_env(input, spec, @mutable environment, count, 0u64)
 }
 
 machine validate_requires_slice(

@@ -203,23 +203,23 @@ public machine alpha_encode_entry_stub(
 }
 
 public machine alpha_emit_indirect_dispatch_stub(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     targets: @[|enc|::IndirectDispatchTarget]
 ) -> bool8 {
-    |enc|::emit_indirect_dispatch_stub(t, out, targets)
+    |enc|::emit_indirect_dispatch_stub(table, out, targets)
 }
 
 // 3. frame.omg
 public machine alpha_read_home(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
-    reg: u8,
+    register: u8,
     spill: u16,
-    dst: u8
+    destination: u8
 ) -> bool8 {
-    |fr|::read_home(t, out, func, reg, spill, dst)
+    |fr|::read_home(table, out, func, register, spill, destination)
 }
 
 // 4. operands.omg
@@ -240,19 +240,19 @@ public machine alpha_emit_atomic_fence(
 }
 
 public machine alpha_emit_console_read_byte(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     dst_reg: u8
 ) -> bool8 {
-    |ops|::emit_alpha_console_read_byte(t, out, dst_reg)
+    |ops|::emit_alpha_console_read_byte(table, out, dst_reg)
 }
 
 public machine alpha_emit_console_write_byte(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     src_reg: u8
 ) -> bool8 {
-    |ops|::emit_alpha_console_write_byte(t, out, src_reg)
+    |ops|::emit_alpha_console_write_byte(table, out, src_reg)
 }
 
 public machine alpha_select_core_resident_operation(
@@ -263,9 +263,9 @@ public machine alpha_select_core_resident_operation(
 
 // 6. tape.omg
 public machine alpha_tape_byte(
-    t: @mutable |tape|::Tape,
+    table: @mutable |tape|::Tape,
     out: @mutable [u8],
     value: u8
 ) {
-    |tape|::byte(t, out, value);
+    |tape|::byte(table, out, value);
 }

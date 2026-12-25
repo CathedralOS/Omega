@@ -1399,25 +1399,25 @@ machine valid_declaration_names(
         section: u8,
         names: @mutable [u64],
         identity_count: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= names.length
-        terminates by names.length - i {
+        requires index <= names.length
+        terminates by names.length - index {
         transition {
-            i == names.length -> true,
-            section == SECTION_STRUCTURAL_DOMAINS && i < structural_domains.length -> {
-                let row: |domains|::StructuralDomainRow = structural_domains[i];
-                names[i] = row.identity as u64;
+            index == names.length -> true,
+            section == SECTION_STRUCTURAL_DOMAINS && index < structural_domains.length -> {
+                let row: |domains|::StructuralDomainRow = structural_domains[index];
+                names[index] = row.identity as u64;
                 transition {
-                    names[i] >= identity_count || (row.subject_identity as u64) >= identity_count -> false,
-                    _ -> collect(structural_domains, services, section, names, identity_count, i + 1)
+                    names[index] >= identity_count || (row.subject_identity as u64) >= identity_count -> false,
+                    _ -> collect(structural_domains, services, section, names, identity_count, index + 1)
                 }
             },
-            section == SECTION_POST_DOMAIN_SERVICE_REACH && i < services.length -> {
-                names[i] = services[i].identity as u64;
+            section == SECTION_POST_DOMAIN_SERVICE_REACH && index < services.length -> {
+                names[index] = services[index].identity as u64;
                 transition {
-                    names[i] >= identity_count -> false,
-                    _ -> collect(structural_domains, services, section, names, identity_count, i + 1)
+                    names[index] >= identity_count -> false,
+                    _ -> collect(structural_domains, services, section, names, identity_count, index + 1)
                 }
             },
             _ -> false
@@ -1731,14 +1731,14 @@ public machine retained_machine_index(
     machine find(
         machines: @[MachineEntryRow],
         id: u64,
-        i: u64
+        index: u64
     ) -> u64
-        requires i <= machines.length
-        terminates by machines.length - i {
+        requires index <= machines.length
+        terminates by machines.length - index {
         transition {
-            i == machines.length -> machines.length,
-            machines[i].body.machine_id == id -> i,
-            _ -> find(machines, id, i + 1)
+            index == machines.length -> machines.length,
+            machines[index].body.machine_id == id -> index,
+            _ -> find(machines, id, index + 1)
         }
     }
 }

@@ -111,17 +111,17 @@ public data LookupU64 [copy] {
 // =========================================================================
 
 machine asm_ret_is_sorted(
-    arr: @[AssemblyCallingPlan],
-    i: u64,
-    n: u64
+    array: @[AssemblyCallingPlan],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && arr[i].machine_id < arr[i - 1].machine_id {
+            match index > 0 && array[index].machine_id < array[index - 1].machine_id {
                 true -> false,
-                _ -> asm_ret_is_sorted(arr, i + 1, n)
+                _ -> asm_ret_is_sorted(array, index + 1, count)
             },
         false -> true
     }
@@ -200,61 +200,61 @@ machine asm_ret_heap_extract(
 }
 
 machine sort_asm_ret_heapsort(
-    arr: @mutable [AssemblyCallingPlan],
-    len: u64
+    array: @mutable [AssemblyCallingPlan],
+    byte_length: u64
 )
-    requires len <= arr.length {
-    match len <= 1u64 {
+    requires byte_length <= array.length {
+    match byte_length <= 1u64 {
         true -> {},
         false -> {
-            asm_ret_heap_build(arr, len, len / 2u64);
-            asm_ret_heap_extract(arr, len);
+            asm_ret_heap_build(array, byte_length, byte_length / 2u64);
+            asm_ret_heap_extract(array, byte_length);
         }
     }
 }
 
 machine bsearch_asm_ret(
-    arr: @[AssemblyCallingPlan],
+    array: @[AssemblyCallingPlan],
     lo: u64,
     hi: u64,
     mid_id: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result <= arr.length
+    requires lo <= hi && hi <= array.length
+    ensures result <= array.length
     terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
             match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
                 true ->
-                    match arr[mid].machine_id == mid_id {
+                    match array[mid].machine_id == mid_id {
                         true -> mid,
                         _ ->
-                            match arr[mid].machine_id < mid_id {
-                                true -> bsearch_asm_ret(arr, mid + 1, hi, mid_id),
-                                _ -> bsearch_asm_ret(arr, lo, mid, mid_id)
+                            match array[mid].machine_id < mid_id {
+                                true -> bsearch_asm_ret(array, mid + 1, hi, mid_id),
+                                _ -> bsearch_asm_ret(array, lo, mid, mid_id)
                             }
                     },
-                _ -> arr.length
+                _ -> array.length
             }
         },
-        _ -> arr.length
+        _ -> array.length
     }
 }
 
 // AssemblyHardwareEntryPlan guarded sort + bsearch
 machine asm_hw_is_sorted(
-    arr: @[AssemblyHardwareEntryPlan],
-    i: u64,
-    n: u64
+    array: @[AssemblyHardwareEntryPlan],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && arr[i].machine_id < arr[i - 1].machine_id {
+            match index > 0 && array[index].machine_id < array[index - 1].machine_id {
                 true -> false,
-                _ -> asm_hw_is_sorted(arr, i + 1, n)
+                _ -> asm_hw_is_sorted(array, index + 1, count)
             },
         false -> true
     }
@@ -333,78 +333,78 @@ machine asm_hw_heap_extract(
 }
 
 machine sort_asm_hw_heapsort(
-    arr: @mutable [AssemblyHardwareEntryPlan],
-    len: u64
+    array: @mutable [AssemblyHardwareEntryPlan],
+    byte_length: u64
 )
-    requires len <= arr.length {
-    match len <= 1u64 {
+    requires byte_length <= array.length {
+    match byte_length <= 1u64 {
         true -> {},
         false -> {
-            asm_hw_heap_build(arr, len, len / 2u64);
-            asm_hw_heap_extract(arr, len);
+            asm_hw_heap_build(array, byte_length, byte_length / 2u64);
+            asm_hw_heap_extract(array, byte_length);
         }
     }
 }
 
 machine bsearch_asm_hw(
-    arr: @[AssemblyHardwareEntryPlan],
+    array: @[AssemblyHardwareEntryPlan],
     lo: u64,
     hi: u64,
     mid_id: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result <= arr.length
+    requires lo <= hi && hi <= array.length
+    ensures result <= array.length
     terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
             match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
                 true ->
-                    match arr[mid].machine_id == mid_id {
+                    match array[mid].machine_id == mid_id {
                         true -> mid,
                         _ ->
-                            match arr[mid].machine_id < mid_id {
-                                true -> bsearch_asm_hw(arr, mid + 1, hi, mid_id),
-                                _ -> bsearch_asm_hw(arr, lo, mid, mid_id)
+                            match array[mid].machine_id < mid_id {
+                                true -> bsearch_asm_hw(array, mid + 1, hi, mid_id),
+                                _ -> bsearch_asm_hw(array, lo, mid, mid_id)
                             }
                     },
-                _ -> arr.length
+                _ -> array.length
             }
         },
-        _ -> arr.length
+        _ -> array.length
     }
 }
 
 // PreparedWorkerRow guarded sort + validation + bsearch
 machine workers_is_sorted(
-    arr: @[PreparedWorkerRow],
-    i: u64,
-    n: u64
+    array: @[PreparedWorkerRow],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && arr[i].preparation_boundary < arr[i - 1].preparation_boundary {
+            match index > 0 && array[index].preparation_boundary < array[index - 1].preparation_boundary {
                 true -> false,
-                _ -> workers_is_sorted(arr, i + 1, n)
+                _ -> workers_is_sorted(array, index + 1, count)
             },
         false -> true
     }
 }
 
 machine workers_is_strictly_sorted(
-    arr: @[PreparedWorkerRow],
-    i: u64,
-    n: u64
+    array: @[PreparedWorkerRow],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && arr[i].preparation_boundary <= arr[i - 1].preparation_boundary {
+            match index > 0 && array[index].preparation_boundary <= array[index - 1].preparation_boundary {
                 true -> false,
-                _ -> workers_is_strictly_sorted(arr, i + 1, n)
+                _ -> workers_is_strictly_sorted(array, index + 1, count)
             },
         false -> true
     }
@@ -483,41 +483,41 @@ machine worker_heap_extract(
 }
 
 machine sort_workers_heapsort(
-    arr: @mutable [PreparedWorkerRow],
-    len: u64
+    array: @mutable [PreparedWorkerRow],
+    byte_length: u64
 )
-    requires len <= arr.length {
-    match len <= 1u64 {
+    requires byte_length <= array.length {
+    match byte_length <= 1u64 {
         true -> {},
         false -> {
-            worker_heap_build(arr, len, len / 2u64);
-            worker_heap_extract(arr, len);
+            worker_heap_build(array, byte_length, byte_length / 2u64);
+            worker_heap_extract(array, byte_length);
         }
     }
 }
 
 machine workers_valid_loop(
-    arr: @[PreparedWorkerRow],
-    i: u64,
-    n: u64,
+    array: @[PreparedWorkerRow],
+    index: u64,
+    count: u64,
     artifact_id: u64,
     emitted_b: @[u64],
     emitted_b_n: u64,
     emitted_m: @[u64],
     emitted_m_n: u64
 ) -> bool8
-    requires i <= n && n <= arr.length && emitted_b_n <= emitted_b.length && emitted_m_n <= emitted_m.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length && emitted_b_n <= emitted_b.length && emitted_m_n <= emitted_m.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let w: PreparedWorkerRow = arr[i];
-            match w.artifact_id != artifact_id || !|er|::contains_id(emitted_b, emitted_b_n, w.preparation_boundary) || !|er|::contains_id(
+            let width: PreparedWorkerRow = array[index];
+            match width.artifact_id != artifact_id || !|er|::contains_id(emitted_b, emitted_b_n, width.preparation_boundary) || !|er|::contains_id(
                     emitted_m,
                     emitted_m_n,
-                    w.entry_machine
-                ) || (i > 0 && arr[i].preparation_boundary == arr[i - 1].preparation_boundary) {
+                    width.entry_machine
+                ) || (index > 0 && array[index].preparation_boundary == array[index - 1].preparation_boundary) {
                 true -> false,
-                _ -> workers_valid_loop(arr, i + 1, n, artifact_id, emitted_b, emitted_b_n, emitted_m, emitted_m_n)
+                _ -> workers_valid_loop(array, index + 1, count, artifact_id, emitted_b, emitted_b_n, emitted_m, emitted_m_n)
             }
         },
         false -> true
@@ -525,80 +525,80 @@ machine workers_valid_loop(
 }
 
 machine bsearch_worker(
-    arr: @[PreparedWorkerRow],
+    array: @[PreparedWorkerRow],
     lo: u64,
     hi: u64,
     bid: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result <= arr.length
+    requires lo <= hi && hi <= array.length
+    ensures result <= array.length
     terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
             match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
                 true ->
-                    match arr[mid].preparation_boundary == bid {
+                    match array[mid].preparation_boundary == bid {
                         true -> mid,
                         _ ->
-                            match arr[mid].preparation_boundary < bid {
-                                true -> bsearch_worker(arr, mid + 1, hi, bid),
-                                _ -> bsearch_worker(arr, lo, mid, bid)
+                            match array[mid].preparation_boundary < bid {
+                                true -> bsearch_worker(array, mid + 1, hi, bid),
+                                _ -> bsearch_worker(array, lo, mid, bid)
                             }
                     },
-                _ -> arr.length
+                _ -> array.length
             }
         },
-        _ -> arr.length
+        _ -> array.length
     }
 }
 
 machine u64_is_sorted(
-    arr: @[u64],
-    i: u64,
-    n: u64
+    array: @[u64],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && arr[i] <= arr[i - 1] {
+            match index > 0 && array[index] <= array[index - 1] {
                 true -> false,
-                _ -> u64_is_sorted(arr, i + 1, n)
+                _ -> u64_is_sorted(array, index + 1, count)
             },
         false -> true
     }
 }
 
 machine asm_ret_has_duplicates(
-    arr: @[AssemblyCallingPlan],
-    i: u64,
-    n: u64
+    array: @[AssemblyCallingPlan],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && arr[i].machine_id == arr[i - 1].machine_id {
+            match index > 0 && array[index].machine_id == array[index - 1].machine_id {
                 true -> true,
-                _ -> asm_ret_has_duplicates(arr, i + 1, n)
+                _ -> asm_ret_has_duplicates(array, index + 1, count)
             },
         _ -> false
     }
 }
 
 machine asm_hw_has_duplicates(
-    arr: @[AssemblyHardwareEntryPlan],
-    i: u64,
-    n: u64
+    array: @[AssemblyHardwareEntryPlan],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && arr[i].machine_id == arr[i - 1].machine_id {
+            match index > 0 && array[index].machine_id == array[index - 1].machine_id {
                 true -> true,
-                _ -> asm_hw_has_duplicates(arr, i + 1, n)
+                _ -> asm_hw_has_duplicates(array, index + 1, count)
             },
         _ -> false
     }
@@ -612,15 +612,15 @@ machine asm_hw_has_duplicates(
 machine aligned(
     plan_rows: @[u64],
     execution_rows: @[u64],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= plan_rows.length
-    terminates by plan_rows.length - i {
+    requires index <= plan_rows.length
+    terminates by plan_rows.length - index {
     transition {
         plan_rows.length != execution_rows.length -> false,
-        i == plan_rows.length -> true,
-        plan_rows[i] != execution_rows[i] -> false,
-        _ -> aligned(plan_rows, execution_rows, i + 1)
+        index == plan_rows.length -> true,
+        plan_rows[index] != execution_rows[index] -> false,
+        _ -> aligned(plan_rows, execution_rows, index + 1)
     }
 }
 
@@ -660,49 +660,49 @@ public machine admit_scope_source(
 }
 
 machine find_module_machine(
-    arr: @[ModuleMachineSig],
-    i: u64,
-    n: u64,
+    array: @[ModuleMachineSig],
+    index: u64,
+    count: u64,
     mid: u64,
     found_count: u64,
     found_idx: u64
 ) -> u64
-    requires i <= n && n <= arr.length && found_count <= i && found_idx <= n
-    ensures result <= n
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length && found_count <= index && found_idx <= count
+    ensures result <= count
+    terminates by count - index {
+    transition index < count {
         true ->
-            match arr[i].machine_id == mid {
-                true -> find_module_machine(arr, i + 1, n, mid, found_count + 1, i),
-                _ -> find_module_machine(arr, i + 1, n, mid, found_count, found_idx)
+            match array[index].machine_id == mid {
+                true -> find_module_machine(array, index + 1, count, mid, found_count + 1, index),
+                _ -> find_module_machine(array, index + 1, count, mid, found_count, found_idx)
             },
         _ ->
             match found_count == 1 {
                 true -> found_idx,
-                _ -> n
+                _ -> count
             }
     }
 }
 
 machine validate_cohort_roots_loop(
     roots: @[u64],
-    i: u64,
-    n: u64,
+    index: u64,
+    count: u64,
     machines: @[ModuleMachineSig],
     m_n: u64
 ) -> u64
-    requires i <= n && n <= roots.length && m_n <= machines.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= roots.length && m_n <= machines.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let m_idx: u64 = find_module_machine(machines, 0, m_n, roots[i], 0, m_n);
+            let m_idx: u64 = find_module_machine(machines, 0, m_n, roots[index], 0, m_n);
             match m_idx >= m_n {
                 true -> NES_ERR_COHORT_MACHINE_ABSENT,
                 _ -> {
                     let sig: ModuleMachineSig = machines[m_idx];
                     match sig.scalar_param_count != 0 || sig.structural_param_count != 0 || !sig.is_unit_result {
                         true -> NES_ERR_COHORT_NOT_FREE_UNIT,
-                        _ -> validate_cohort_roots_loop(roots, i + 1, n, machines, m_n)
+                        _ -> validate_cohort_roots_loop(roots, index + 1, count, machines, m_n)
                     }
                 }
             }
@@ -712,68 +712,68 @@ machine validate_cohort_roots_loop(
 }
 
 machine copy_u64_prefix(
-    dst: @mutable [u64],
-    src: @[u64],
-    i: u64,
-    n: u64
+    destination: @mutable [u64],
+    source: @[u64],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= dst.length && n <= src.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= destination.length && count <= source.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = src[i];
-            copy_u64_prefix(dst, src, i + 1, n)
+            destination[index] = source[index];
+            copy_u64_prefix(destination, source, index + 1, count)
         },
         false -> {}
     }
 }
 
 machine copy_asm_ret_prefix(
-    dst: @mutable [AssemblyCallingPlan],
-    src: @[AssemblyCallingPlan],
-    i: u64,
-    n: u64
+    destination: @mutable [AssemblyCallingPlan],
+    source: @[AssemblyCallingPlan],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= dst.length && n <= src.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= destination.length && count <= source.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = src[i];
-            copy_asm_ret_prefix(dst, src, i + 1u64, n)
+            destination[index] = source[index];
+            copy_asm_ret_prefix(destination, source, index + 1u64, count)
         },
         false -> {}
     }
 }
 
 machine copy_asm_hw_prefix(
-    dst: @mutable [AssemblyHardwareEntryPlan],
-    src: @[AssemblyHardwareEntryPlan],
-    i: u64,
-    n: u64
+    destination: @mutable [AssemblyHardwareEntryPlan],
+    source: @[AssemblyHardwareEntryPlan],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= dst.length && n <= src.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= destination.length && count <= source.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = src[i];
-            copy_asm_hw_prefix(dst, src, i + 1u64, n)
+            destination[index] = source[index];
+            copy_asm_hw_prefix(destination, source, index + 1u64, count)
         },
         false -> {}
     }
 }
 
 machine copy_workers_prefix(
-    dst: @mutable [PreparedWorkerRow],
-    src: @[PreparedWorkerRow],
-    i: u64,
-    n: u64
+    destination: @mutable [PreparedWorkerRow],
+    source: @[PreparedWorkerRow],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= dst.length && n <= src.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= destination.length && count <= source.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = src[i];
-            copy_workers_prefix(dst, src, i + 1u64, n)
+            destination[index] = source[index];
+            copy_workers_prefix(destination, source, index + 1u64, count)
         },
         false -> {}
     }
@@ -940,9 +940,9 @@ public machine lookup_prepared_worker(
     transition scope.status == NES_OK && scope.worker_count <= workers.length && workers_is_strictly_sorted(workers, 0u64, scope.worker_count) {
         false -> LookupU64 { found: false, value: 0u64 },
         true -> {
-            let idx: u64 = bsearch_worker(workers, 0u64, scope.worker_count, boundary_id);
-            match idx < scope.worker_count {
-                true -> LookupU64 { found: true, value: workers[idx].worker_id },
+            let index: u64 = bsearch_worker(workers, 0u64, scope.worker_count, boundary_id);
+            match index < scope.worker_count {
+                true -> LookupU64 { found: true, value: workers[index].worker_id },
                 _ -> LookupU64 { found: false, value: 0u64 }
             }
         }
@@ -958,9 +958,9 @@ public machine lookup_assembly_call_plan(
             && !asm_ret_has_duplicates(asm_returns, 0u64, scope.asm_return_count) {
         false -> LookupU64 { found: false, value: 0u64 },
         true -> {
-            let idx: u64 = bsearch_asm_ret(asm_returns, 0u64, scope.asm_return_count, machine_id);
-            match idx < scope.asm_return_count {
-                true -> LookupU64 { found: true, value: asm_returns[idx].call_plan_id },
+            let index: u64 = bsearch_asm_ret(asm_returns, 0u64, scope.asm_return_count, machine_id);
+            match index < scope.asm_return_count {
+                true -> LookupU64 { found: true, value: asm_returns[index].call_plan_id },
                 _ -> LookupU64 { found: false, value: 0u64 }
             }
         }
@@ -976,9 +976,9 @@ public machine lookup_assembly_hardware_entry(
             && !asm_hw_has_duplicates(asm_hw_entries, 0u64, scope.asm_hw_count) {
         false -> LookupU64 { found: false, value: 0u64 },
         true -> {
-            let idx: u64 = bsearch_asm_hw(asm_hw_entries, 0u64, scope.asm_hw_count, machine_id);
-            match idx < scope.asm_hw_count {
-                true -> LookupU64 { found: true, value: asm_hw_entries[idx].entry_kind },
+            let index: u64 = bsearch_asm_hw(asm_hw_entries, 0u64, scope.asm_hw_count, machine_id);
+            match index < scope.asm_hw_count {
+                true -> LookupU64 { found: true, value: asm_hw_entries[index].entry_kind },
                 _ -> LookupU64 { found: false, value: 0u64 }
             }
         }
@@ -1026,12 +1026,10 @@ public machine require_source(
     }
 
     machine same_program(
-        a: @NativeRoot,
-        b: @NativeRoot
+        left: @NativeRoot,
+        right: @NativeRoot
     ) -> bool8 {
-        a.program_artifact_id == b.program_artifact_id && a.has_physical_adapter == b.has_physical_adapter && (!a.has_physical_adapter || |pi|::same_selection(
-            a.physical_adapter_selection_digest,
-            b.physical_adapter_selection_digest
-        ))
+        left.program_artifact_id == right.program_artifact_id && left.has_physical_adapter == right.has_physical_adapter && (!left.has_physical_adapter
+            || |pi|::same_selection(left.physical_adapter_selection_digest, right.physical_adapter_selection_digest))
     }
 }

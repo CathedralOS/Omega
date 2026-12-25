@@ -106,12 +106,12 @@ machine lc_push_inst(
     insts: @mutable [LifecycleInst],
     inst: LifecycleInst
 ) -> u8 {
-    let idx: u64 = st.inst_len;
-    transition idx >= insts.length {
+    let index: u64 = st.inst_len;
+    transition index >= insts.length {
         true -> LC_ERR_CAPACITY,
         false -> {
-            insts[idx] = inst;
-            st.inst_len = idx + 1u64;
+            insts[index] = inst;
+            st.inst_len = index + 1u64;
             LC_OK
         }
     }
@@ -123,12 +123,12 @@ machine lc_push_ptr(
     place: u64,
     vreg: u32
 ) -> u8 {
-    let idx: u64 = st.ptr_len;
-    transition idx >= ptrs.length {
+    let index: u64 = st.ptr_len;
+    transition index >= ptrs.length {
         true -> LC_ERR_CAPACITY,
         false -> {
-            ptrs[idx] = LifecyclePtrEntry { place: place, vreg: vreg };
-            st.ptr_len = idx + 1u64;
+            ptrs[index] = LifecyclePtrEntry { place: place, vreg: vreg };
+            st.ptr_len = index + 1u64;
             LC_OK
         }
     }
@@ -138,31 +138,31 @@ machine lc_const(
     st: @mutable LifecycleEmitState,
     insts: @mutable [LifecycleInst],
     place: u64,
-    val: u64
+    value: u64
 ) -> LcVregRes {
-    let k: u32 = st.keys.materialize_i64;
-    transition k == 0u32 {
+    let key: u32 = st.keys.materialize_i64;
+    transition key == 0u32 {
         true -> LcVregRes { status: LC_ERR_CUSTODY, vreg: 0u32 },
         false -> {
-            let r: u32 = lc_alloc(st);
-            let s: u8 = lc_push_inst(
+            let range_value: u32 = lc_alloc(st);
+            let state: u8 = lc_push_inst(
                 st,
                 insts,
                 LifecycleInst {
                     kind: LifecycleInstKind::MaterializeI64,
-                    constraint_key: k,
+                    constraint_key: key,
                     place: place,
-                    imm_u64: val,
+                    imm_u64: value,
                     byte_offset: 0u32,
                     byte_width: 0u32,
-                    op0: r,
+                    op0: range_value,
                     op1: 0u32,
                     op2: 0u32,
                     op3: 0u32,
                     op4: 0u32
                 }
             );
-            LcVregRes { status: s, vreg: r }
+            LcVregRes { status: state, vreg: range_value }
         }
     }
 }
@@ -175,29 +175,29 @@ machine lc_binary(
     lhs: u32,
     rhs: u32
 ) -> LcVregRes {
-    let k: u32 = st.keys.word_binary;
-    transition k == 0u32 {
+    let key: u32 = st.keys.word_binary;
+    transition key == 0u32 {
         true -> LcVregRes { status: LC_ERR_CUSTODY, vreg: 0u32 },
         false -> {
-            let dst: u32 = lc_alloc(st);
-            let s: u8 = lc_push_inst(
+            let destination: u32 = lc_alloc(st);
+            let state: u8 = lc_push_inst(
                 st,
                 insts,
                 LifecycleInst {
                     kind: kind,
-                    constraint_key: k,
+                    constraint_key: key,
                     place: place,
                     imm_u64: 0u64,
                     byte_offset: 0u32,
                     byte_width: 0u32,
                     op0: lhs,
                     op1: rhs,
-                    op2: dst,
+                    op2: destination,
                     op3: 0u32,
                     op4: 0u32
                 }
             );
-            LcVregRes { status: s, vreg: dst }
+            LcVregRes { status: state, vreg: destination }
         }
     }
 }
@@ -274,8 +274,8 @@ machine lc_write_word(
     width: u32,
     value: u32
 ) -> u8 {
-    let k: u32 = st.keys.write_word;
-    transition k == 0u32 {
+    let key: u32 = st.keys.write_word;
+    transition key == 0u32 {
         true -> LC_ERR_CUSTODY,
         false ->
             lc_push_inst(
@@ -283,7 +283,7 @@ machine lc_write_word(
                 insts,
                 LifecycleInst {
                     kind: LifecycleInstKind::WriteWord,
-                    constraint_key: k,
+                    constraint_key: key,
                     place: place,
                     imm_u64: 0u64,
                     byte_offset: byte_offset,

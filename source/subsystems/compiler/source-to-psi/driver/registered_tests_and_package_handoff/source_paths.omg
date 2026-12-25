@@ -18,28 +18,28 @@ data Ordering [copy] {
 
 machine compare(
     text: @[u8],
-    a: |cu|::TextSpan,
-    b: |cu|::TextSpan
+    first: |cu|::TextSpan,
+    second: |cu|::TextSpan
 ) -> Ordering {
-    bytes(text, a, b, 0)
+    bytes(text, first, second, 0)
 
     machine bytes(
         text: @[u8],
-        a: |cu|::TextSpan,
-        b: |cu|::TextSpan,
+        first: |cu|::TextSpan,
+        second: |cu|::TextSpan,
         at: u64
     ) -> Ordering
-        requires at <= a.len
-        terminates by a.len - at {
-        let left: u64 = a.start +| at;
-        let right: u64 = b.start +| at;
+        requires at <= first.len
+        terminates by first.len - at {
+        let left: u64 = first.start +| at;
+        let right: u64 = second.start +| at;
         transition {
-            at == a.len && at == b.len -> Ordering::Equal,
-            at == a.len || left >= text.length -> Ordering::Less,
-            at == b.len || right >= text.length -> Ordering::Greater,
+            at == first.len && at == second.len -> Ordering::Equal,
+            at == first.len || left >= text.length -> Ordering::Less,
+            at == second.len || right >= text.length -> Ordering::Greater,
             text[left] < text[right] -> Ordering::Less,
             text[left] > text[right] -> Ordering::Greater,
-            _ -> bytes(text, a, b, at + 1)
+            _ -> bytes(text, first, second, at + 1)
         }
     }
 }

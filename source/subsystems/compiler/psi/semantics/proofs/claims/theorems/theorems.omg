@@ -173,21 +173,21 @@ public data LookupResult [copy] {
 
 machine check_scalar_formals_loop(
     params: @[ScalarFormalSpec],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= params.length
-    terminates by params.length - idx {
-    match idx < params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    match index < params.length {
         false -> ERR_OK,
         true -> {
-            let f: ScalarFormalSpec = params[idx];
-            match f.id == idx + 1u64 && f.qualifications == 0u32 {
+            let field_value: ScalarFormalSpec = params[index];
+            match field_value.id == index + 1u64 && field_value.qualifications == 0u32 {
                 false -> ERR_SCALAR_TELESCOPE,
                 true ->
-                    match f.scalar_kind {
-                        0u8 -> check_scalar_formals_loop(params, idx + 1u64),
-                        1u8 -> check_scalar_formals_loop(params, idx + 1u64),
-                        2u8 -> check_scalar_formals_loop(params, idx + 1u64),
+                    match field_value.scalar_kind {
+                        0u8 -> check_scalar_formals_loop(params, index + 1u64),
+                        1u8 -> check_scalar_formals_loop(params, index + 1u64),
+                        2u8 -> check_scalar_formals_loop(params, index + 1u64),
                         _ -> ERR_SCALAR_CARRIER
                     }
             }
@@ -197,16 +197,16 @@ machine check_scalar_formals_loop(
 
 machine check_sum_subjects_loop(
     subjects: @[DataSubjectSpec],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= subjects.length
-    terminates by subjects.length - idx {
-    match idx < subjects.length {
+    requires index <= subjects.length
+    terminates by subjects.length - index {
+    match index < subjects.length {
         false -> ERR_OK,
         true ->
-            match subjects[idx].place == idx + 1u64 {
+            match subjects[index].place == index + 1u64 {
                 false -> ERR_SUM_TELESCOPE,
-                true -> check_sum_subjects_loop(subjects, idx + 1u64)
+                true -> check_sum_subjects_loop(subjects, index + 1u64)
             }
     }
 }
@@ -221,26 +221,28 @@ machine is_valid_sum_place(
 machine check_clauses_loop(
     clauses: @[ClauseSpec],
     sum_count: u64,
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= clauses.length
-    terminates by clauses.length - idx {
-    match idx < clauses.length {
+    requires index <= clauses.length
+    terminates by clauses.length - index {
+    match index < clauses.length {
         false -> ERR_OK,
         true -> {
-            let c: ClauseSpec = clauses[idx];
-            match c.kind {
-                0u8 -> check_clauses_loop(clauses, sum_count, idx + 1u64),
-                3u8 -> check_clauses_loop(clauses, sum_count, idx + 1u64),
+            let count: ClauseSpec = clauses[index];
+            match count.kind {
+                0u8 -> check_clauses_loop(clauses, sum_count, index + 1u64),
+                3u8 -> check_clauses_loop(clauses, sum_count, index + 1u64),
                 1u8 ->
-                    match is_valid_sum_place(c.root_a, sum_count) && c.path_empty_a {
-                        true -> check_clauses_loop(clauses, sum_count, idx + 1u64),
+                    match is_valid_sum_place(count.root_a, sum_count) && count.path_empty_a {
+                        true -> check_clauses_loop(clauses, sum_count, index + 1u64),
                         false -> ERR_CLAUSE_VOCAB
                     },
                 2u8 ->
-                    match c.pair_both_structural_inputs && is_valid_sum_place(c.root_a, sum_count) && c.path_empty_a && is_valid_sum_place(c.root_b, sum_count)
-                            && c.path_empty_b {
-                        true -> check_clauses_loop(clauses, sum_count, idx + 1u64),
+                    match count.pair_both_structural_inputs && is_valid_sum_place(count.root_a, sum_count) && count.path_empty_a && is_valid_sum_place(
+                            count.root_b,
+                            sum_count
+                        ) && count.path_empty_b {
+                        true -> check_clauses_loop(clauses, sum_count, index + 1u64),
                         false -> ERR_CLAUSE_VOCAB
                     },
                 _ -> ERR_CLAUSE_VOCAB
@@ -251,15 +253,15 @@ machine check_clauses_loop(
 
 machine check_nested_proof_params_loop(
     nested_proof_counts: @[u64],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= nested_proof_counts.length
-    terminates by nested_proof_counts.length - idx {
-    match idx < nested_proof_counts.length {
+    requires index <= nested_proof_counts.length
+    terminates by nested_proof_counts.length - index {
+    match index < nested_proof_counts.length {
         false -> ERR_OK,
         true ->
-            match nested_proof_counts[idx] == 0u64 {
-                true -> check_nested_proof_params_loop(nested_proof_counts, idx + 1u64),
+            match nested_proof_counts[index] == 0u64 {
+                true -> check_nested_proof_params_loop(nested_proof_counts, index + 1u64),
                 false -> ERR_NESTED_PROOF_PARAMS
             }
     }
@@ -294,13 +296,13 @@ machine find_param_row_loop(
     rows: @[TheoremParamRow],
     owner: u64,
     position: u32,
-    idx: u64,
+    index: u64,
     found_count: u64,
     found_contract: u32
 ) -> LookupResult
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match idx < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match index < rows.length {
         false ->
             match found_count {
                 0u64 -> LookupResult { status: ERR_PARAM_MISSING, value: 0u64 },
@@ -308,14 +310,14 @@ machine find_param_row_loop(
                 _ -> LookupResult { status: ERR_PARAM_DUPLICATE, value: 0u64 }
             },
         true -> {
-            let r: TheoremParamRow = rows[idx];
-            match r.machine_id == owner && r.proof_position == position {
+            let row: TheoremParamRow = rows[index];
+            match row.machine_id == owner && row.proof_position == position {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_param_row_loop(rows, owner, position, idx + 1u64, 1u64, r.contract_id),
+                        true -> find_param_row_loop(rows, owner, position, index + 1u64, 1u64, row.contract_id),
                         false -> LookupResult { status: ERR_PARAM_DUPLICATE, value: 0u64 }
                     },
-                false -> find_param_row_loop(rows, owner, position, idx + 1u64, found_count, found_contract)
+                false -> find_param_row_loop(rows, owner, position, index + 1u64, found_count, found_contract)
             }
         }
     }
@@ -349,28 +351,28 @@ public machine machine_does_no_work(
     match blocks.length == 1u64 {
         false -> false,
         true -> {
-            let b: BlockSpec = blocks[0u64];
-            b.id == entry && b.op_len == 0u64 && b.term_kind == TERM_RETURN_UNIT && b.cleanup_empty
+            let block: BlockSpec = blocks[0u64];
+            block.id == entry && block.op_len == 0u64 && block.term_kind == TERM_RETURN_UNIT && block.cleanup_empty
         }
     }
 }
 
 machine blocks_strictly_sorted_loop(
     blocks: @[BlockSpec],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <=
+    requires index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    match idx < blocks.length {
+    blocks.length - index {
+    match index < blocks.length {
         false -> true,
         true ->
-            match idx == 0u64 {
-                true -> blocks_strictly_sorted_loop(blocks, idx + 1u64),
+            match index == 0u64 {
+                true -> blocks_strictly_sorted_loop(blocks, index + 1u64),
                 false ->
-                    match blocks[idx - 1u64].id < blocks[idx].id {
-                        true -> blocks_strictly_sorted_loop(blocks, idx + 1u64),
+                    match blocks[index - 1u64].id < blocks[index].id {
+                        true -> blocks_strictly_sorted_loop(blocks, index + 1u64),
                         false -> false
                     }
             }
@@ -396,15 +398,15 @@ machine bsearch_block_position_loop(
                 false -> LookupResult { status: 1u32, value: 0u64 },
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
+                    let remaining: u64 = span - half;
                     let mid_id: u64 = blocks[mid].id;
                     match mid_id == target_id {
                         true -> LookupResult { status: 0u32, value: mid },
                         false ->
                             match mid_id < target_id {
                                 true ->
-                                    match rem >= 1u64 && mid + 1u64 <= blocks.length && rem - 1u64 <= blocks.length - (mid + 1u64) {
-                                        true -> bsearch_block_position_loop(blocks, target_id, mid + 1u64, rem - 1u64),
+                                    match remaining >= 1u64 && mid + 1u64 <= blocks.length && remaining - 1u64 <= blocks.length - (mid + 1u64) {
+                                        true -> bsearch_block_position_loop(blocks, target_id, mid + 1u64, remaining - 1u64),
                                         false -> LookupResult { status: 1u32, value: 0u64 }
                                     },
                                 false -> bsearch_block_position_loop(blocks, target_id, lo, half)
@@ -419,18 +421,18 @@ machine bsearch_block_position_loop(
 machine find_block_position_loop(
     blocks: @[BlockSpec],
     target_id: u64,
-    idx: u64
+    index: u64
 ) -> LookupResult
-    requires idx <=
+    requires index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    match idx < blocks.length {
+    blocks.length - index {
+    match index < blocks.length {
         false -> LookupResult { status: 1u32, value: 0u64 },
         true ->
-            match blocks[idx].id == target_id {
-                true -> LookupResult { status: 0u32, value: idx },
-                false -> find_block_position_loop(blocks, target_id, idx + 1u64)
+            match blocks[index].id == target_id {
+                true -> LookupResult { status: 0u32, value: index },
+                false -> find_block_position_loop(blocks, target_id, index + 1u64)
             }
     }
 }
@@ -461,13 +463,13 @@ machine find_block_position(
 machine ops_allowed_loop(
     ops: @[u8],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     allow_logical_calls: bool8
 ) -> bool8
-    requires offset <= len
-    terminates by len - offset {
-    match offset < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> true,
         true ->
             match start <= ops.length && offset < ops.length - start {
@@ -478,7 +480,7 @@ machine ops_allowed_loop(
                         true -> {
                             let kind: u8 = ops[start + offset];
                             match kind == OP_CALL_UNIT_PURE || kind == OP_SCALAR_LEAF {
-                                true -> ops_allowed_loop(ops, start, len, offset + 1u64, allow_logical_calls),
+                                true -> ops_allowed_loop(ops, start, byte_length, offset + 1u64, allow_logical_calls),
                                 false -> false
                             }
                         }
@@ -492,35 +494,35 @@ machine check_blocks_return_loop(
     ops: @[u8],
     allow_logical_calls: bool8,
     blocks_sorted: bool8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <=
+    requires index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    match idx < blocks.length {
+    blocks.length - index {
+    match index < blocks.length {
         false -> true,
         true -> {
-            let b: BlockSpec = blocks[idx];
-            match ops_allowed_loop(ops, b.op_start, b.op_len, 0u64, allow_logical_calls) {
+            let block: BlockSpec = blocks[index];
+            match ops_allowed_loop(ops, block.op_start, block.op_len, 0u64, allow_logical_calls) {
                 false -> false,
                 true ->
-                    match b.term_kind {
+                    match block.term_kind {
                         0u8 ->
-                            match b.cleanup_invokes_owned {
+                            match block.cleanup_invokes_owned {
                                 true -> false,
                                 false -> {
-                                    let pos: LookupResult = find_block_position(blocks, b.jump_target, blocks_sorted);
-                                    match pos.status == 0u32 && pos.value > idx {
-                                        true -> check_blocks_return_loop(blocks, ops, allow_logical_calls, blocks_sorted, idx + 1u64),
+                                    let position: LookupResult = find_block_position(blocks, block.jump_target, blocks_sorted);
+                                    match position.status == 0u32 && position.value > index {
+                                        true -> check_blocks_return_loop(blocks, ops, allow_logical_calls, blocks_sorted, index + 1u64),
                                         false -> false
                                     }
                                 }
                             },
                         1u8 ->
-                            match b.cleanup_invokes_owned {
+                            match block.cleanup_invokes_owned {
                                 true -> false,
-                                false -> check_blocks_return_loop(blocks, ops, allow_logical_calls, blocks_sorted, idx + 1u64)
+                                false -> check_blocks_return_loop(blocks, ops, allow_logical_calls, blocks_sorted, index + 1u64)
                             },
                         _ -> false
                     }
@@ -549,30 +551,30 @@ public machine machine_returns_with_operations(
 }
 
 public machine validate_named_contract(
-    f: NamedContractFlags
+    field_value: NamedContractFlags
 ) -> u32 {
-    match f.named_machine == f.owner_machine {
+    match field_value.named_machine == field_value.owner_machine {
         true -> ERR_NAMED_SELF,
         false ->
-            match f.result_is_unit {
+            match field_value.result_is_unit {
                 false -> ERR_NAMED_RESULT,
                 true ->
-                    match f.has_structural_params && f.has_erased_scalar_formals {
+                    match field_value.has_structural_params && field_value.has_erased_scalar_formals {
                         true -> ERR_NAMED_RECORD_AND_ERASED,
                         false ->
-                            match f.has_erased_proof_formals {
+                            match field_value.has_erased_proof_formals {
                                 true -> ERR_NAMED_PROOF_FORMALS,
                                 false ->
-                                    match f.has_crash_routes {
+                                    match field_value.has_crash_routes {
                                         true -> ERR_NAMED_CRASH,
                                         false ->
-                                            match f.has_reach_or_suspend_or_block {
+                                            match field_value.has_reach_or_suspend_or_block {
                                                 true -> ERR_NAMED_EFFECTS,
                                                 false ->
-                                                    match f.has_outcome_or_membership_clauses {
+                                                    match field_value.has_outcome_or_membership_clauses {
                                                         true -> ERR_NAMED_OUTCOME,
                                                         false ->
-                                                            match f.does_no_work || (f.has_structural_params && f.returns_without_running) {
+                                                            match field_value.does_no_work || (field_value.has_structural_params && field_value.returns_without_running) {
                                                                 true -> ERR_OK,
                                                                 false -> ERR_NAMED_DOES_WORK
                                                             }
@@ -589,17 +591,17 @@ machine find_place_type_loop(
     places: @[MachinePlaceSpec],
     place: u64,
     want_kind: u8,
-    idx: u64
+    index: u64
 ) -> LookupResult
-    requires idx <= places.length
-    terminates by places.length - idx {
-    match idx < places.length {
+    requires index <= places.length
+    terminates by places.length - index {
+    match index < places.length {
         false -> LookupResult { status: 1u32, value: 0u64 },
         true -> {
-            let p: MachinePlaceSpec = places[idx];
-            match p.place == place && p.kind == want_kind {
-                true -> LookupResult { status: 0u32, value: p.structural_type as u64 },
-                false -> find_place_type_loop(places, place, want_kind, idx + 1u64)
+            let place_id: MachinePlaceSpec = places[index];
+            match place_id.place == place && place_id.kind == want_kind {
+                true -> LookupResult { status: 0u32, value: place_id.structural_type as u64 },
+                false -> find_place_type_loop(places, place, want_kind, index + 1u64)
             }
         }
     }
@@ -612,9 +614,9 @@ machine find_place_type(
 ) -> LookupResult {
     match place > 0u64 && place - 1u64 < places.length {
         true -> {
-            let p: MachinePlaceSpec = places[place - 1u64];
-            match p.place == place && p.kind == want_kind {
-                true -> LookupResult { status: 0u32, value: p.structural_type as u64 },
+            let place_id: MachinePlaceSpec = places[place - 1u64];
+            match place_id.place == place && place_id.kind == want_kind {
+                true -> LookupResult { status: 0u32, value: place_id.structural_type as u64 },
                 false -> find_place_type_loop(places, place, want_kind, 0u64)
             }
         },
@@ -626,23 +628,23 @@ machine check_app_data_args_loop(
     data_args: @[u64],
     data_subjects: @[DataSubjectSpec],
     machine_places: @[MachinePlaceSpec],
-    idx: u64
+    index: u64
 ) -> u32
     requires data_args.length == data_subjects.length
-    requires idx <= data_args.length
-    terminates by data_args.length - idx {
-    match idx < data_args.length {
+    requires index <= data_args.length
+    terminates by data_args.length - index {
+    match index < data_args.length {
         false -> ERR_OK,
         true -> {
-            let place: u64 = data_args[idx];
-            let expected_ty: u64 = data_subjects[idx].structural_type as u64;
+            let place: u64 = data_args[index];
+            let expected_ty: u64 = data_subjects[index].structural_type as u64;
             let formal: LookupResult = find_place_type(machine_places, place, PLACE_PARAM);
             let actual: LookupResult = match formal.status == 0u32 {
                 true -> formal,
                 false -> find_place_type(machine_places, place, PLACE_OP_RESULT)
             };
             match actual.status == 0u32 && actual.value == expected_ty {
-                true -> check_app_data_args_loop(data_args, data_subjects, machine_places, idx + 1u64),
+                true -> check_app_data_args_loop(data_args, data_subjects, machine_places, index + 1u64),
                 false -> ERR_APP_SUM_TYPE
             }
         }
@@ -652,18 +654,18 @@ machine check_app_data_args_loop(
 machine check_app_scalar_args_loop(
     args: @[ScalarArgSpec],
     formals: @[ScalarFormalSpec],
-    idx: u64
+    index: u64
 ) -> u32
     requires args.length == formals.length
-    requires idx <= args.length
-    terminates by args.length - idx {
-    match idx < args.length {
+    requires index <= args.length
+    terminates by args.length - index {
+    match index < args.length {
         false -> ERR_OK,
         true -> {
-            let a: ScalarArgSpec = args[idx];
-            let f: ScalarFormalSpec = formals[idx];
-            match a.kind == ARG_FIXED_SCALAR && a.scalar_type_id == f.scalar_type_id {
-                true -> check_app_scalar_args_loop(args, formals, idx + 1u64),
+            let left: ScalarArgSpec = args[index];
+            let field_value: ScalarFormalSpec = formals[index];
+            match left.kind == ARG_FIXED_SCALAR && left.scalar_type_id == field_value.scalar_type_id {
+                true -> check_app_scalar_args_loop(args, formals, index + 1u64),
                 false -> ERR_APP_SCALAR_ARG
             }
         }
@@ -675,18 +677,18 @@ machine check_app_cfg_loop(
     blocks: @[BlockSpec],
     edge: u64,
     successor: u64,
-    idx: u64,
+    index: u64,
     incoming_count: u64,
     incoming_edge_matches: bool8,
     jump_source_count: u64
 ) -> u32
-    requires idx <=
+    requires index <=
     blocks.length
     requires incoming_count <= 1u64
-    requires jump_source_count <= idx
+    requires jump_source_count <= index
     terminates by
-    blocks.length - idx {
-    match idx < blocks.length {
+    blocks.length - index {
+    match index < blocks.length {
         false ->
             match incoming_count == 1u64 && incoming_edge_matches {
                 false -> ERR_APP_INCOMING_EDGE,
@@ -697,15 +699,15 @@ machine check_app_cfg_loop(
                     }
             },
         true -> {
-            let b: BlockSpec = blocks[idx];
-            let hit1: bool8 = b.term_kind == TERM_JUMP && b.jump_target == successor;
-            let hit2: bool8 = b.extra_target_present && b.extra_target_block == successor;
+            let block: BlockSpec = blocks[index];
+            let hit1: bool8 = block.term_kind == TERM_JUMP && block.jump_target == successor;
+            let hit2: bool8 = block.extra_target_present && block.extra_target_block == successor;
             let inc1: u64 = match hit1 {
                 true -> incoming_count + 1u64,
                 false -> incoming_count
             };
             let match1: bool8 = match hit1 {
-                true -> incoming_edge_matches && (b.jump_edge == edge),
+                true -> incoming_edge_matches && (block.jump_edge == edge),
                 false -> incoming_edge_matches
             };
             let inc2: u64 = match hit2 {
@@ -713,17 +715,17 @@ machine check_app_cfg_loop(
                 false -> inc1
             };
             let match2: bool8 = match hit2 {
-                true -> match1 && (b.extra_target_edge == edge),
+                true -> match1 && (block.extra_target_edge == edge),
                 false -> match1
             };
-            let is_ord_jump: bool8 = b.term_kind == TERM_JUMP && b.jump_edge == edge && b.jump_target == successor && b.jump_args_empty;
+            let is_ord_jump: bool8 = block.term_kind == TERM_JUMP && block.jump_edge == edge && block.jump_target == successor && block.jump_args_empty;
             let next_jumps: u64 = match is_ord_jump {
                 true -> jump_source_count + 1u64,
                 false -> jump_source_count
             };
             match inc2 > 1u64 {
                 true -> ERR_APP_INCOMING_EDGE,
-                false -> check_app_cfg_loop(blocks, edge, successor, idx + 1u64, inc2, match2, next_jumps)
+                false -> check_app_cfg_loop(blocks, edge, successor, index + 1u64, inc2, match2, next_jumps)
             }
         }
     }
@@ -781,13 +783,13 @@ public machine resolve_subject_value(
     match id >= 1u64 {
         false -> LookupResult { status: 1u32, value: 0u64 },
         true -> {
-            let pos: u64 = id - 1u64;
-            match pos < formals.length && pos < actual_types.length {
+            let position: u64 = id - 1u64;
+            match position < formals.length && position < actual_types.length {
                 false -> LookupResult { status: 1u32, value: 0u64 },
                 true -> {
-                    let f: ScalarFormalSpec = formals[pos];
-                    match f.id == id && f.scalar_type_id == scalar_type && actual_types[pos] == f.scalar_type_id {
-                        true -> LookupResult { status: 0u32, value: pos },
+                    let field_value: ScalarFormalSpec = formals[position];
+                    match field_value.id == id && field_value.scalar_type_id == scalar_type && actual_types[position] == field_value.scalar_type_id {
+                        true -> LookupResult { status: 0u32, value: position },
                         false -> LookupResult { status: 1u32, value: 0u64 }
                     }
                 }
@@ -800,16 +802,16 @@ machine resolve_subject_sum_scan_loop(
     data_subjects: @[DataSubjectSpec],
     sums: @[u64],
     root: u64,
-    idx: u64
+    index: u64
 ) -> LookupResult
-    requires idx <= data_subjects.length
-    terminates by data_subjects.length - idx {
-    match idx < data_subjects.length {
+    requires index <= data_subjects.length
+    terminates by data_subjects.length - index {
+    match index < data_subjects.length {
         false -> LookupResult { status: 1u32, value: 0u64 },
         true ->
-            match data_subjects[idx].place == root && idx < sums.length {
-                true -> LookupResult { status: 0u32, value: sums[idx] },
-                false -> resolve_subject_sum_scan_loop(data_subjects, sums, root, idx + 1u64)
+            match data_subjects[index].place == root && index < sums.length {
+                true -> LookupResult { status: 0u32, value: sums[index] },
+                false -> resolve_subject_sum_scan_loop(data_subjects, sums, root, index + 1u64)
             }
     }
 }
@@ -821,9 +823,9 @@ public machine resolve_subject_sum(
 ) -> LookupResult {
     match root >= 1u64 && (root - 1u64) < data_subjects.length && (root - 1u64) < sums.length {
         true -> {
-            let pos: u64 = root - 1u64;
-            match data_subjects[pos].place == root {
-                true -> LookupResult { status: 0u32, value: sums[pos] },
+            let position: u64 = root - 1u64;
+            match data_subjects[position].place == root {
+                true -> LookupResult { status: 0u32, value: sums[position] },
                 false -> resolve_subject_sum_scan_loop(data_subjects, sums, root, 0u64)
             }
         },
@@ -832,22 +834,22 @@ public machine resolve_subject_sum(
 }
 
 public machine validate_citation_header(
-    f: CitationFlags
+    field_value: CitationFlags
 ) -> u32 {
-    match f.returns_after_logical_calls {
+    match field_value.returns_after_logical_calls {
         false -> ERR_CITE_DOES_WORK,
         true ->
-            match f.erased_proof_formal_count == f.supplied_formal_count && f.all_erased_proof_formals_generic {
+            match field_value.erased_proof_formal_count == field_value.supplied_formal_count && field_value.all_erased_proof_formals_generic {
                 false -> ERR_CITE_PROOF_ROSTER,
                 true -> {
-                    let supply_ok: bool8 = match f.expected_proof_param_count == 0u64 {
-                        true -> f.supplied_formal_count == f.instantiated,
-                        false -> f.instantiated == 0u64 && f.formals_match_expected
+                    let supply_ok: bool8 = match field_value.expected_proof_param_count == 0u64 {
+                        true -> field_value.supplied_formal_count == field_value.instantiated,
+                        false -> field_value.instantiated == 0u64 && field_value.formals_match_expected
                     };
                     match supply_ok {
                         false -> ERR_CITE_SUPPLY_COUNT,
                         true ->
-                            match f.result_is_unit && !f.has_disallowed_contract_extras {
+                            match field_value.result_is_unit && !field_value.has_disallowed_contract_extras {
                                 true -> ERR_OK,
                                 false -> ERR_CITE_FIXED_CONTRACT
                             }
@@ -859,16 +861,16 @@ public machine validate_citation_header(
 
 machine validate_derivations_loop(
     derivations: @[DerivationHeader],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= derivations.length
-    terminates by derivations.length - idx {
-    match idx < derivations.length {
+    requires index <= derivations.length
+    terminates by derivations.length - index {
+    match index < derivations.length {
         false -> ERR_OK,
         true -> {
-            let d: DerivationHeader = derivations[idx];
-            match d.identity == idx + 1u64 && d.proof_system_marker == PROOF_SYSTEM_CURRENT {
-                true -> validate_derivations_loop(derivations, idx + 1u64),
+            let depth: DerivationHeader = derivations[index];
+            match depth.identity == index + 1u64 && depth.proof_system_marker == PROOF_SYSTEM_CURRENT {
+                true -> validate_derivations_loop(derivations, index + 1u64),
                 false -> ERR_CITE_DERIVATION_ROLE
             }
         }
@@ -887,19 +889,19 @@ public machine validate_citation_derivations(
 machine weaken_indices_loop(
     indices: @mutable [u64],
     ambient: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= indices.length
-    terminates by indices.length - idx {
-    match idx < indices.length {
+    requires index <= indices.length
+    terminates by indices.length - index {
+    match index < indices.length {
         false -> true,
         true -> {
-            let cur: u64 = indices[idx];
-            match cur <= 18446744073709551615u64 - ambient {
+            let current: u64 = indices[index];
+            match current <= 18446744073709551615u64 - ambient {
                 false -> false,
                 true -> {
-                    indices[idx] = cur + ambient;
-                    weaken_indices_loop(indices, ambient, idx + 1u64)
+                    indices[index] = current + ambient;
+                    weaken_indices_loop(indices, ambient, index + 1u64)
                 }
             }
         }

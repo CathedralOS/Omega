@@ -77,24 +77,24 @@ public data AdmitResult [copy] {
 }
 
 public machine digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8
     reaches none {
-    scan(a, b, 0u64)
+    scan(left_slice, bytes, 0u64)
 
     machine scan(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        i: u64
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32u64
+        requires index <= 32u64
         reaches none
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> scan(a, b, i + 1u64),
+                match left_slice[index] == bytes[index] {
+                    true -> scan(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -146,51 +146,51 @@ public machine template_init_slice(
     }
 
     machine copy_views(
-        dst: @mutable [u32],
-        src: @[u32],
-        i: u64
+        destination: @mutable [u32],
+        source: @[u32],
+        index: u64
     )
-        requires i <= src.length && src.length <= dst.length
+        requires index <= source.length && source.length <= destination.length
         reaches none
-        terminates by src.length - i {
-        transition i < src.length {
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[i] = src[i];
-                copy_views(dst, src, i + 1u64)
+                destination[index] = source[index];
+                copy_views(destination, source, index + 1u64)
             },
             false -> {}
         }
     }
 
     machine copy_bytes(
-        dst: @mutable [u8],
-        src: @[u8],
-        i: u64
+        destination: @mutable [u8],
+        source: @[u8],
+        index: u64
     )
-        requires i <= src.length && src.length <= dst.length
+        requires index <= source.length && source.length <= destination.length
         reaches none
-        terminates by src.length - i {
-        transition i < src.length {
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[i] = src[i];
-                copy_bytes(dst, src, i + 1u64)
+                destination[index] = source[index];
+                copy_bytes(destination, source, index + 1u64)
             },
             false -> {}
         }
     }
 
     machine copy_cbs(
-        dst: @mutable [CallbackFixup],
-        src: @[CallbackFixup],
-        i: u64
+        destination: @mutable [CallbackFixup],
+        source: @[CallbackFixup],
+        index: u64
     )
-        requires i <= src.length && src.length <= dst.length
+        requires index <= source.length && source.length <= destination.length
         reaches none
-        terminates by src.length - i {
-        transition i < src.length {
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[i] = src[i];
-                copy_cbs(dst, src, i + 1u64)
+                destination[index] = source[index];
+                copy_cbs(destination, source, index + 1u64)
             },
             false -> {}
         }
@@ -273,15 +273,15 @@ public machine admit_foreign_call(
         constraints: @[OperandConstraint],
         views: @[u32],
         accesses: @[u8],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= constraints.length && constraints.length == views.length && constraints.length == accesses.length
-        terminates by constraints.length - i {
-        transition i < constraints.length {
+        requires index <= constraints.length && constraints.length == views.length && constraints.length == accesses.length
+        terminates by constraints.length - index {
+        transition index < constraints.length {
             true -> {
-                let c: OperandConstraint = constraints[i];
-                match c.has_fixed_view && c.fixed_view == views[i] && c.access == accesses[i] {
-                    true -> operands_match(constraints, views, accesses, i + 1u64),
+                let count: OperandConstraint = constraints[index];
+                match count.has_fixed_view && count.fixed_view == views[index] && count.access == accesses[index] {
+                    true -> operands_match(constraints, views, accesses, index + 1u64),
                     false -> false
                 }
             },

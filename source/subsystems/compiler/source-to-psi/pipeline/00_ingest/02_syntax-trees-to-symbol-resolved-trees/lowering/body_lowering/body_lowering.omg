@@ -21,9 +21,9 @@ public machine validate_match_arm_pattern_arity(
 }
 
 public machine is_equality_operator(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    |guard_hoisting|::is_equality_operator(op)
+    |guard_hoisting|::is_equality_operator(operation)
 }
 
 public machine binary_hoists_right_operand(

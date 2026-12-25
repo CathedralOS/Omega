@@ -47,18 +47,18 @@ public data ForTargetResult [copy] {
 machine find_record_step(
     records: @[NativeRecordLayout],
     record_index: u64,
-    len: u64,
+    byte_length: u64,
     record_id: u64
 ) -> u64
-    requires record_index <= len
-    requires len <= records.length
-    terminates by len - record_index {
-    transition record_index == len {
+    requires record_index <= byte_length
+    requires byte_length <= records.length
+    terminates by byte_length - record_index {
+    transition record_index == byte_length {
         true -> NOT_FOUND,
         false -> {
             transition records[record_index].record_id == record_id {
                 true -> record_index,
-                false -> find_record_step(records, record_index + 1u64, len, record_id)
+                false -> find_record_step(records, record_index + 1u64, byte_length, record_id)
             }
         }
     }
@@ -66,18 +66,18 @@ machine find_record_step(
 
 public machine find_native_record(
     records: @[NativeRecordLayout],
-    len: u64,
+    byte_length: u64,
     record_id: u64
 ) -> u64
-    requires len <= records.length {
-    find_record_step(records, 0u64, len, record_id)
+    requires byte_length <= records.length {
+    find_record_step(records, 0u64, byte_length, record_id)
 }
 
 machine realization_matches_target(
-    r: NativeLayoutRealization,
+    range_value: NativeLayoutRealization,
     target_tag: u64
 ) -> bool8 {
-    !r.has_target || r.target_tag == target_tag
+    !range_value.has_target || range_value.target_tag == target_tag
 }
 
 machine select_realization_step(
@@ -126,14 +126,14 @@ public machine native_layout_for_target(
     target_tag: u64
 ) -> ForTargetResult {
     let start: u64 = record.realizations_start;
-    let len: u64 = record.realizations_len;
+    let byte_length: u64 = record.realizations_len;
     transition start <= realizations.length {
         false -> ForTargetResult {
                 status: FOR_TARGET_ERR_STALE_SPAN,
                 realization_index: NOT_FOUND
             },
         true -> {
-            transition len <= realizations.length - start {
+            transition byte_length <= realizations.length - start {
                 false -> ForTargetResult {
                         status: FOR_TARGET_ERR_STALE_SPAN,
                         realization_index: NOT_FOUND
@@ -141,7 +141,7 @@ public machine native_layout_for_target(
                 true -> {
                     transition record.policy_identity == ABSENT_ID {
                         true -> {
-                            transition len != 0u64 {
+                            transition byte_length != 0u64 {
                                 true -> ForTargetResult {
                                         status: FOR_TARGET_ERR_NATURAL_HAS_REALIZATIONS,
                                         realization_index: NOT_FOUND
@@ -149,7 +149,7 @@ public machine native_layout_for_target(
                                 false -> ForTargetResult { status: FOR_TARGET_OK_NONE, realization_index: NOT_FOUND }
                             }
                         },
-                        false -> select_realization_step(realizations, start, start + len, target_tag, NOT_FOUND, 0u64)
+                        false -> select_realization_step(realizations, start, start + byte_length, target_tag, NOT_FOUND, 0u64)
                     }
                 }
             }

@@ -53,10 +53,10 @@ public data TerminationGuarantee [copy] {
 }
 
 public machine termination_promises_termination(
-    g: TerminationGuarantee
+    group: TerminationGuarantee
 ) -> bool8
     reaches none {
-    g.kind == TERM_TERMINATES
+    group.kind == TERM_TERMINATES
 }
 
 public const TERM_IFACE_INTERNAL_DERIVED: u8 = 0u8;

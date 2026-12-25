@@ -43,7 +43,7 @@ public machine mp_register_input_count(
 
 // 4. trapping_integer.omg
 public machine mp_trapping_int_is_arith_set(
-    op: |ti|::TrappingIntegerOperation
+    operation: |ti|::TrappingIntegerOperation
 ) -> bool8 {
-    |ti|::trapping_int_is_arith_set(op)
+    |ti|::trapping_int_is_arith_set(operation)
 }

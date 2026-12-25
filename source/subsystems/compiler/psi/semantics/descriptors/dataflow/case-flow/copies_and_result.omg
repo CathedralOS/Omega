@@ -50,44 +50,44 @@ public machine path_empty(
 }
 
 public machine seg_eq(
-    a: PathSeg,
-    b: PathSeg
+    left: PathSeg,
+    right: PathSeg
 ) -> bool8 {
-    a.kind == b.kind && a.id == b.id
+    left.kind == right.kind && left.id == right.id
 }
 
 machine prefix_match_slices_loop(
     write: @[PathSeg],
     subject: @[PathSeg],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= subject.length
+    requires index <= subject.length
     requires subject.length <= write.length
-    terminates by subject.length - idx {
-    transition (idx < subject.length) {
+    terminates by subject.length - index {
+    transition (index < subject.length) {
         false -> true,
         true -> {
-            transition (seg_eq(write [idx], subject[idx])) {
+            transition (seg_eq(write [index], subject[index])) {
                 false -> false,
-                true -> prefix_match_slices_loop(write, subject, idx + 1u64)
+                true -> prefix_match_slices_loop(write, subject, index + 1u64)
             }
         }
     }
 }
 
 machine seg_may_overlap(
-    a: PathSeg,
-    b: PathSeg
+    left: PathSeg,
+    right: PathSeg
 ) -> bool8 {
-    transition (seg_eq(a, b)) {
+    transition (seg_eq(left, right)) {
         true -> true,
         false -> {
-            let a_elem: bool8 = a.kind == 2u64 || a.kind == 3u64 || a.kind == 4u64 || a.kind == 5u64;
-            let b_elem: bool8 = b.kind == 2u64 || b.kind == 3u64 || b.kind == 4u64 || b.kind == 5u64;
+            let a_elem: bool8 = left.kind == 2u64 || left.kind == 3u64 || left.kind == 4u64 || left.kind == 5u64;
+            let b_elem: bool8 = right.kind == 2u64 || right.kind == 3u64 || right.kind == 4u64 || right.kind == 5u64;
             transition (a_elem && b_elem) {
                 false -> false,
                 true -> {
-                    a.kind == 5u64 || b.kind == 5u64 || a.kind == 4u64 || b.kind == 4u64 || a.kind == 3u64 || b.kind == 3u64
+                    left.kind == 5u64 || right.kind == 5u64 || left.kind == 4u64 || right.kind == 4u64 || left.kind == 3u64 || right.kind == 3u64
                 }
             }
         }
@@ -95,35 +95,35 @@ machine seg_may_overlap(
 }
 
 machine paths_overlap_slices_loop(
-    a: @[PathSeg],
-    b: @[PathSeg],
+    left_slice: @[PathSeg],
+    bytes: @[PathSeg],
     limit: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires limit <= a.length
-    requires limit <= b.length
-    requires idx <= limit
-    terminates by limit - idx {
-    transition (idx < limit) {
+    requires limit <= left_slice.length
+    requires limit <= bytes.length
+    requires index <= limit
+    terminates by limit - index {
+    transition (index < limit) {
         false -> true,
         true -> {
-            transition (seg_may_overlap(a[idx], b[idx])) {
+            transition (seg_may_overlap(left_slice[index], bytes[index])) {
                 false -> false,
-                true -> paths_overlap_slices_loop(a, b, limit, idx + 1u64)
+                true -> paths_overlap_slices_loop(left_slice, bytes, limit, index + 1u64)
             }
         }
     }
 }
 
 machine paths_overlap_slices(
-    a: @[PathSeg],
-    b: @[PathSeg]
+    left_slice: @[PathSeg],
+    bytes: @[PathSeg]
 ) -> bool8 {
-    let limit: u64 = match a.length <= b.length {
-        true -> a.length,
-        false -> b.length
+    let limit: u64 = match left_slice.length <= bytes.length {
+        true -> left_slice.length,
+        false -> bytes.length
     };
-    paths_overlap_slices_loop(a, b, limit, 0u64)
+    paths_overlap_slices_loop(left_slice, bytes, limit, 0u64)
 }
 
 // Mirrors `values::path_overwrites_tag` over arbitrary-length segment slices:
@@ -176,19 +176,19 @@ public data CopyPartitionSummary [copy] {
 const COPY_UNSET_LABEL: u64 = 18446744073709551615u64;
 
 machine fill_u64_len(
-    buf: @mutable [u64],
-    len: u64,
-    val: u64,
-    idx: u64
+    buffer: @mutable [u64],
+    byte_length: u64,
+    value: u64,
+    index: u64
 )
-    requires len <= buf.length && idx <= len
+    requires byte_length <= buffer.length && index <= byte_length
     reaches none
-    terminates by len - idx {
-    transition idx < len {
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> {},
         true -> {
-            buf[idx] = val;
-            fill_u64_len(buf, len, val, idx + 1u64)
+            buffer[index] = value;
+            fill_u64_len(buffer, byte_length, value, index + 1u64)
         }
     }
 }
@@ -257,22 +257,22 @@ public machine copies_equal_into(
 public machine copies_normalize_into(
     locs: @mutable [u64],
     labels: @mutable [u64],
-    len: u64,
+    byte_length: u64,
     groups: u64,
     scratch: @mutable [u64]
 ) -> CopyPartitionSummary {
-    transition len <= locs.length && len <= labels.length && groups <= scratch.length {
+    transition byte_length <= locs.length && byte_length <= labels.length && groups <= scratch.length {
         false -> CopyPartitionSummary { valid: false, len: 0u64, groups: 0u64 },
         true -> {
-            transition len == 0u64 || groups == 0u64 {
+            transition byte_length == 0u64 || groups == 0u64 {
                 true -> CopyPartitionSummary { valid: true, len: 0u64, groups: 0u64 },
                 false -> {
                     fill_u64_len(scratch, groups, 0u64, 0u64);
-                    let counted: bool8 = count_sizes(labels, len, groups, scratch, 0u64);
+                    let counted: bool8 = count_sizes(labels, byte_length, groups, scratch, 0u64);
                     transition counted {
                         false -> CopyPartitionSummary { valid: false, len: 0u64, groups: 0u64 },
                         true -> {
-                            let kept: u64 = compact_multi(locs, labels, len, groups, scratch, 0u64, 0u64);
+                            let kept: u64 = compact_multi(locs, labels, byte_length, groups, scratch, 0u64, 0u64);
                             fill_u64_len(scratch, groups, COPY_UNSET_LABEL, 0u64);
                             let next_groups: u64 = relabel_dense(labels, kept, groups, scratch, 0u64, 0u64);
                             CopyPartitionSummary { valid: true, len: kept, groups: next_groups }
@@ -285,27 +285,27 @@ public machine copies_normalize_into(
 
     machine count_sizes(
         labels: @[u64],
-        len: u64,
+        byte_length: u64,
         groups: u64,
         scratch: @mutable [u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires len <= labels.length && groups <= scratch.length && idx <= len
+        requires byte_length <= labels.length && groups <= scratch.length && index <= byte_length
         reaches none
-        terminates by len - idx {
-        transition idx < len {
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true -> {
-                let g: u64 = labels[idx];
-                transition g < groups {
+                let group: u64 = labels[index];
+                transition group < groups {
                     false -> false,
                     true -> {
-                        let cur: u64 = scratch[g];
-                        transition cur < len {
+                        let current: u64 = scratch[group];
+                        transition current < byte_length {
                             false -> false,
                             true -> {
-                                scratch[g] = cur + 1u64;
-                                count_sizes(labels, len, groups, scratch, idx + 1u64)
+                                scratch[group] = current + 1u64;
+                                count_sizes(labels, byte_length, groups, scratch, index + 1u64)
                             }
                         }
                     }
@@ -317,27 +317,27 @@ public machine copies_normalize_into(
     machine compact_multi(
         locs: @mutable [u64],
         labels: @mutable [u64],
-        len: u64,
+        byte_length: u64,
         groups: u64,
         scratch: @[u64],
         read_idx: u64,
         write_idx: u64
     ) -> u64
-        requires len <= locs.length && len <= labels.length && groups <= scratch.length
-        requires write_idx <= read_idx && read_idx <= len
-        ensures result <= len
+        requires byte_length <= locs.length && byte_length <= labels.length && groups <= scratch.length
+        requires write_idx <= read_idx && read_idx <= byte_length
+        ensures result <= byte_length
         reaches none
-        terminates by len - read_idx {
-        transition read_idx < len {
+        terminates by byte_length - read_idx {
+        transition read_idx < byte_length {
             false -> write_idx,
             true -> {
-                let g: u64 = labels[read_idx];
-                transition g < groups && scratch[g] > 1u64 {
-                    false -> compact_multi(locs, labels, len, groups, scratch, read_idx + 1u64, write_idx),
+                let group: u64 = labels[read_idx];
+                transition group < groups && scratch[group] > 1u64 {
+                    false -> compact_multi(locs, labels, byte_length, groups, scratch, read_idx + 1u64, write_idx),
                     true -> {
                         locs[write_idx] = locs[read_idx];
-                        labels[write_idx] = g;
-                        compact_multi(locs, labels, len, groups, scratch, read_idx + 1u64, write_idx + 1u64)
+                        labels[write_idx] = group;
+                        compact_multi(locs, labels, byte_length, groups, scratch, read_idx + 1u64, write_idx + 1u64)
                     }
                 }
             }
@@ -349,29 +349,29 @@ public machine copies_normalize_into(
         kept: u64,
         groups: u64,
         scratch: @mutable [u64],
-        idx: u64,
+        index: u64,
         next_group: u64
     ) -> u64
-        requires kept <= labels.length && groups <= scratch.length && idx <= kept && next_group <= idx
+        requires kept <= labels.length && groups <= scratch.length && index <= kept && next_group <= index
         reaches none
-        terminates by kept - idx {
-        transition idx < kept {
+        terminates by kept - index {
+        transition index < kept {
             false -> next_group,
             true -> {
-                let g: u64 = labels[idx];
-                transition g < groups {
-                    false -> relabel_dense(labels, kept, groups, scratch, idx + 1u64, next_group),
+                let group: u64 = labels[index];
+                transition group < groups {
+                    false -> relabel_dense(labels, kept, groups, scratch, index + 1u64, next_group),
                     true -> {
-                        let mapped: u64 = scratch[g];
+                        let mapped: u64 = scratch[group];
                         transition mapped == COPY_UNSET_LABEL {
                             true -> {
-                                scratch[g] = next_group;
-                                labels[idx] = next_group;
-                                relabel_dense(labels, kept, groups, scratch, idx + 1u64, next_group + 1u64)
+                                scratch[group] = next_group;
+                                labels[index] = next_group;
+                                relabel_dense(labels, kept, groups, scratch, index + 1u64, next_group + 1u64)
                             },
                             false -> {
-                                labels[idx] = mapped;
-                                relabel_dense(labels, kept, groups, scratch, idx + 1u64, next_group)
+                                labels[index] = mapped;
+                                relabel_dense(labels, kept, groups, scratch, index + 1u64, next_group)
                             }
                         }
                     }
@@ -437,18 +437,18 @@ public machine copies_meet_into(
     machine init_match_slots(
         present: @mutable [bool8],
         out_lbl: @mutable [u64],
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     )
-        requires len <= present.length && len <= out_lbl.length && idx <= len
+        requires byte_length <= present.length && byte_length <= out_lbl.length && index <= byte_length
         reaches none
-        terminates by len - idx {
-        transition idx < len {
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> {},
             true -> {
-                present[idx] = false;
-                out_lbl[idx] = 0u64;
-                init_match_slots(present, out_lbl, len, idx + 1u64)
+                present[index] = false;
+                out_lbl[index] = 0u64;
+                init_match_slots(present, out_lbl, byte_length, index + 1u64)
             }
         }
     }
@@ -460,18 +460,18 @@ public machine copies_meet_into(
         limit: u64,
         kl: u64,
         kr: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires limit <= key_l.length && limit <= key_r.length && limit <= present.length && idx <= limit
+        requires limit <= key_l.length && limit <= key_r.length && limit <= present.length && index <= limit
         ensures result <= limit
         reaches none
-        terminates by limit - idx {
-        transition idx < limit {
+        terminates by limit - index {
+        transition index < limit {
             false -> limit,
             true -> {
-                transition present[idx] && key_l[idx] == kl && key_r[idx] == kr {
-                    true -> idx,
-                    false -> find_matching_pair(key_l, key_r, present, limit, kl, kr, idx + 1u64)
+                transition present[index] && key_l[index] == kl && key_r[index] == kr {
+                    true -> index,
+                    false -> find_matching_pair(key_l, key_r, present, limit, kl, kr, index + 1u64)
                 }
             }
         }
@@ -491,7 +491,7 @@ public machine copies_meet_into(
         li: u64,
         ri: u64,
         groups: u64,
-        rem: u64
+        remaining: u64
     ) -> u64
         requires left_locs.length == left_labels.length && right_locs.length == right_labels.length
         requires left_locs.length <= key_l.length && left_locs.length <= key_r.length
@@ -499,8 +499,8 @@ public machine copies_meet_into(
         requires left_locs.length <= 4294967295u64 && right_locs.length <= 4294967295u64
         requires li <= left_locs.length && ri <= right_locs.length && groups <= li
         reaches none
-        terminates by rem {
-        transition li < left_locs.length && ri < right_locs.length && rem > 0u64 {
+        terminates by remaining {
+        transition li < left_locs.length && ri < right_locs.length && remaining > 0u64 {
             false -> groups,
             true -> {
                 let ll: u64 = left_locs[li];
@@ -521,7 +521,7 @@ public machine copies_meet_into(
                             li + 1u64,
                             ri,
                             groups,
-                            rem - 1u64
+                            remaining - 1u64
                         ),
                     false -> {
                         transition ll > rl {
@@ -540,7 +540,7 @@ public machine copies_meet_into(
                                     li,
                                     ri + 1u64,
                                     groups,
-                                    rem - 1u64
+                                    remaining - 1u64
                                 ),
                             false -> {
                                 let kl: u64 = left_labels[li];
@@ -585,7 +585,7 @@ public machine copies_meet_into(
                                             li + 1u64,
                                             ri + 1u64,
                                             next_groups,
-                                            rem - 1u64
+                                            remaining - 1u64
                                         )
                                     }
                                 }
@@ -602,24 +602,24 @@ public machine copies_meet_into(
         out_lbl: @[u64],
         out_locs: @mutable [u64],
         out_labels: @mutable [u64],
-        idx: u64,
+        index: u64,
         written: u64
     ) -> u64
         requires left_locs.length <= out_lbl.length && left_locs.length <= out_locs.length && left_locs.length <= out_labels.length
-        requires written <= idx && idx <= left_locs.length
+        requires written <= index && index <= left_locs.length
         ensures result <= left_locs.length
         reaches none
-        terminates by left_locs.length - idx {
-        transition idx < left_locs.length {
+        terminates by left_locs.length - index {
+        transition index < left_locs.length {
             false -> written,
             true -> {
-                let lbl: u64 = out_lbl[idx];
+                let lbl: u64 = out_lbl[index];
                 transition lbl == 0u64 {
-                    true -> emit_classes(left_locs, out_lbl, out_locs, out_labels, idx + 1u64, written),
+                    true -> emit_classes(left_locs, out_lbl, out_locs, out_labels, index + 1u64, written),
                     false -> {
-                        out_locs[written] = left_locs[idx];
+                        out_locs[written] = left_locs[index];
                         out_labels[written] = lbl - 1u64;
-                        emit_classes(left_locs, out_lbl, out_locs, out_labels, idx + 1u64, written + 1u64)
+                        emit_classes(left_locs, out_lbl, out_locs, out_labels, index + 1u64, written + 1u64)
                     }
                 }
             }

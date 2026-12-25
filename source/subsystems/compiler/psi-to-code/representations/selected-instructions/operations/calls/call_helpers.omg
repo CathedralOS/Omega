@@ -83,13 +83,13 @@ public machine inline_path_is_empty(
 }
 
 machine sat_add_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
     let max_u32: u32 = 4294967295u32;
-    match a > max_u32 - b {
+    match left > max_u32 - right {
         true -> max_u32,
-        false -> a + b
+        false -> left + right
     }
 }
 
@@ -103,9 +103,9 @@ public machine inline_path_len_slices(
     match path.has_root {
         false -> 0u32,
         true -> {
-            let idx: u64 = path.root as u64;
-            match idx < node_count {
-                true -> nodes[idx].len,
+            let index: u64 = path.root as u64;
+            match index < node_count {
+                true -> nodes[index].len,
                 false -> 0u32
             }
         }
@@ -175,7 +175,7 @@ public machine inline_path_flatten_slices(
         nodes: @[ExpansionNode],
         node_count: u64,
         has_cur: bool8,
-        cur: u32,
+        current: u32,
         stack_pending: @mutable [u32],
         stack_depth: u64,
         out_entries: @mutable [InlinePathEntry],
@@ -190,17 +190,17 @@ public machine inline_path_flatten_slices(
             false ->
                 match has_cur {
                     true -> {
-                        let idx: u64 = cur as u64;
-                        match idx < node_count {
+                        let index: u64 = current as u64;
+                        match index < node_count {
                             false -> InlinePathFlattenResult { count: out_count, overflowed: true },
                             true -> {
-                                let node: ExpansionNode = nodes[idx];
+                                let node: ExpansionNode = nodes[index];
                                 match node.has_prefix {
                                     true ->
                                         match stack_depth < stack_pending.length {
                                             false -> InlinePathFlattenResult { count: out_count, overflowed: true },
                                             true -> {
-                                                stack_pending[stack_depth] = cur;
+                                                stack_pending[stack_depth] = current;
                                                 walk(
                                                     nodes,
                                                     node_count,
@@ -296,21 +296,21 @@ public machine inline_path_eq_slices(
     }
 
     machine compare_entries(
-        a: @[InlinePathEntry],
-        b: @[InlinePathEntry],
-        len: u64,
-        idx: u64
+        left_slice: @[InlinePathEntry],
+        bytes: @[InlinePathEntry],
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires len <= a.length && len <= b.length && idx <= len
-        terminates by len - idx {
-        match idx < len {
+        requires byte_length <= left_slice.length && byte_length <= bytes.length && index <= byte_length
+        terminates by byte_length - index {
+        match index < byte_length {
             false -> true,
             true -> {
-                let ea: InlinePathEntry = a[idx];
-                let eb: InlinePathEntry = b[idx];
+                let ea: InlinePathEntry = left_slice[index];
+                let eb: InlinePathEntry = bytes[index];
                 match ea.machine_id == eb.machine_id && ea.operation_id == eb.operation_id {
                     false -> false,
-                    true -> compare_entries(a, b, len, idx + 1u64)
+                    true -> compare_entries(left_slice, bytes, byte_length, index + 1u64)
                 }
             }
         }
@@ -465,8 +465,8 @@ public machine with_owner_effects(
         },
         true -> {
             mutable out: MachineEncodedEffects = base;
-            let pos: u16 = base.read_count as u16;
-            out.external_operand_reads[base.read_count] = pos;
+            let position: u16 = base.read_count as u16;
+            out.external_operand_reads[base.read_count] = position;
             out.read_count = base.read_count + 1u64;
             match shift_writes_up(@mutable out, base.write_count, 0u64) {
                 true -> OptEncodedEffects { some: true, effects: out },
@@ -481,20 +481,20 @@ public machine with_owner_effects(
     machine shift_writes_up(
         eff: @mutable MachineEncodedEffects,
         count: u64,
-        idx: u64
+        index: u64
     ) -> bool8
         requires count <= CALL_MAX_OPERANDS
-        requires idx <= count
-        terminates by count - idx {
-        match idx < count {
+        requires index <= count
+        terminates by count - index {
+        match index < count {
             false -> true,
             true -> {
-                let v: u16 = eff.external_operand_writes[idx];
-                match v < 65535u16 {
+                let value: u16 = eff.external_operand_writes[index];
+                match value < 65535u16 {
                     false -> false,
                     true -> {
-                        eff.external_operand_writes[idx] = v + 1u16;
-                        shift_writes_up(eff, count, idx + 1u64)
+                        eff.external_operand_writes[index] = value + 1u16;
+                        shift_writes_up(eff, count, index + 1u64)
                     }
                 }
             }
@@ -544,15 +544,15 @@ public machine ordinary_operands(
                         effects: effects
                     },
                 true -> {
-                    let pos: u64 = pos_opt.index;
-                    match pos < view_count {
+                    let position: u64 = pos_opt.index;
+                    match position < view_count {
                         false -> {
                             mutable none: OrdinaryOperandsResult;
                             none
                         },
                         true -> {
-                            let dup: OptCallRecordIndex = find_view_in_slice(@views, pos + 1u64, view_count, owner_id);
-                            let last_read_matches: bool8 = effects.read_count == pos + 1u64 && effects.external_operand_reads[pos] == (pos as u16);
+                            let dup: OptCallRecordIndex = find_view_in_slice(@views, position + 1u64, view_count, owner_id);
+                            let last_read_matches: bool8 = effects.read_count == position + 1u64 && effects.external_operand_reads[position] == (position as u16);
                             match !dup.some && last_read_matches {
                                 false -> {
                                     mutable none: OrdinaryOperandsResult;
@@ -562,10 +562,10 @@ public machine ordinary_operands(
                                     mutable out: OrdinaryOperandsResult;
                                     out.some = true;
                                     out.view_count = view_count - 1u64;
-                                    _ = copy_without_pos(@views, view_count, pos, @mutable out.views, 0u64);
+                                    _ = copy_without_pos(@views, view_count, position, @mutable out.views, 0u64);
                                     out.effects = effects;
                                     out.effects.read_count = effects.read_count - 1u64;
-                                    match shift_writes_down(@mutable out.effects, effects.write_count, pos as u16, 0u64) {
+                                    match shift_writes_down(@mutable out.effects, effects.write_count, position as u16, 0u64) {
                                         true -> out,
                                         false -> {
                                             mutable none: OrdinaryOperandsResult;
@@ -582,28 +582,28 @@ public machine ordinary_operands(
     }
 
     machine copy_without_pos(
-        src: @[u16; 16],
+        source: @[u16; 16],
         count: u64,
         skip: u64,
-        dst: @mutable [u16; 16],
-        idx: u64
+        destination: @mutable [u16; 16],
+        index: u64
     ) -> u8
         requires count <= CALL_MAX_OPERANDS
         requires skip < count
-        requires idx <= count
-        terminates by count - idx {
-        match idx < count {
+        requires index <= count
+        terminates by count - index {
+        match index < count {
             false -> 0u8,
             true ->
-                match idx == skip {
-                    true -> copy_without_pos(src, count, skip, dst, idx + 1u64),
+                match index == skip {
+                    true -> copy_without_pos(source, count, skip, destination, index + 1u64),
                     false -> {
-                        let dst_idx: u64 = match idx < skip {
-                            true -> idx,
-                            false -> idx - 1u64
+                        let dst_idx: u64 = match index < skip {
+                            true -> index,
+                            false -> index - 1u64
                         };
-                        dst[dst_idx] = src[idx];
-                        copy_without_pos(src, count, skip, dst, idx + 1u64)
+                        destination[dst_idx] = source[index];
+                        copy_without_pos(source, count, skip, destination, index + 1u64)
                     }
                 }
         }
@@ -613,20 +613,20 @@ public machine ordinary_operands(
         eff: @mutable MachineEncodedEffects,
         count: u64,
         pos_u16: u16,
-        idx: u64
+        index: u64
     ) -> bool8
         requires count <= CALL_MAX_OPERANDS
-        requires idx <= count
-        terminates by count - idx {
-        match idx < count {
+        requires index <= count
+        terminates by count - index {
+        match index < count {
             false -> true,
             true -> {
-                let w: u16 = eff.external_operand_writes[idx];
-                match w > pos_u16 {
+                let width: u16 = eff.external_operand_writes[index];
+                match width > pos_u16 {
                     false -> false,
                     true -> {
-                        eff.external_operand_writes[idx] = w - 1u16;
-                        shift_writes_down(eff, count, pos_u16, idx + 1u64)
+                        eff.external_operand_writes[index] = width - 1u16;
+                        shift_writes_down(eff, count, pos_u16, index + 1u64)
                     }
                 }
             }
@@ -649,20 +649,20 @@ machine lookup_view_mask(
     machine scan(
         physical: @PhysicalModel,
         view_id: u16,
-        idx: u64
+        index: u64
     ) -> OptRegisterView
         requires physical.view_count <= CALL_MAX_VIEWS
-        requires idx <= physical.view_count
-        terminates by physical.view_count - idx {
-        match idx < physical.view_count {
+        requires index <= physical.view_count
+        terminates by physical.view_count - index {
+        match index < physical.view_count {
             false -> {
                 mutable none: OptRegisterView;
                 none
             },
             true ->
-                match physical.views[idx].id == view_id {
-                    true -> OptRegisterView { some: true, view: physical.views[idx] },
-                    false -> scan(physical, view_id, idx + 1u64)
+                match physical.views[index].id == view_id {
+                    true -> OptRegisterView { some: true, view: physical.views[index] },
+                    false -> scan(physical, view_id, index + 1u64)
                 }
         }
     }
@@ -670,17 +670,17 @@ machine lookup_view_mask(
 
 machine leading_use_count(
     constraint: @RegisterInstructionConstraint,
-    idx: u64
+    index: u64
 ) -> u64
     requires constraint.operand_count <= CALL_MAX_OPERANDS
-    requires idx <= constraint.operand_count
-    terminates by constraint.operand_count - idx {
-    match idx < constraint.operand_count {
-        false -> idx,
+    requires index <= constraint.operand_count
+    terminates by constraint.operand_count - index {
+    match index < constraint.operand_count {
+        false -> index,
         true ->
-            match constraint.operands[idx].access == ACCESS_USE {
-                true -> leading_use_count(constraint, idx + 1u64),
-                false -> idx
+            match constraint.operands[index].access == ACCESS_USE {
+                true -> leading_use_count(constraint, index + 1u64),
+                false -> index
             }
     }
 }
@@ -702,17 +702,17 @@ public machine add_private_input(
                     none
                 },
                 true -> {
-                    let pos: u64 = leading_use_count(@base, 0u64);
-                    match pos <= base.operand_count {
+                    let position: u64 = leading_use_count(@base, 0u64);
+                    match position <= base.operand_count {
                         false -> {
                             mutable none: OptConstraint;
                             none
                         },
                         true -> {
-                            let added: u16 = pos as u16;
+                            let added: u16 = position as u16;
                             mutable row: RegisterInstructionConstraint = base;
                             row.operand_count = base.operand_count + 1u64;
-                            match write_shifted_operands(@base, @mutable row, pos, added, view, 0u64) {
+                            match write_shifted_operands(@base, @mutable row, position, added, view, 0u64) {
                                 true -> OptConstraint { some: true, constraint: row },
                                 false -> {
                                     mutable none: OptConstraint;
@@ -729,22 +729,22 @@ public machine add_private_input(
         base: @RegisterInstructionConstraint,
         view: RegisterView,
         physical: @PhysicalModel,
-        idx: u64
+        index: u64
     ) -> bool8
         requires base.operand_count <= CALL_MAX_OPERANDS
-        requires idx <= base.operand_count
-        terminates by base.operand_count - idx {
-        match idx < base.operand_count {
+        requires index <= base.operand_count
+        terminates by base.operand_count - index {
+        match index < base.operand_count {
             false -> true,
             true -> {
-                let op: RegisterOperandConstraint = base.operands[idx];
-                match op.has_fixed_view {
-                    false -> no_overlap(base, view, physical, idx + 1u64),
+                let operation: RegisterOperandConstraint = base.operands[index];
+                match operation.has_fixed_view {
+                    false -> no_overlap(base, view, physical, index + 1u64),
                     true -> {
-                        let found: OptRegisterView = lookup_view_mask(physical, op.fixed_view);
+                        let found: OptRegisterView = lookup_view_mask(physical, operation.fixed_view);
                         match found.some && (found.view.unit_mask & view.unit_mask) == 0u64 {
                             false -> false,
-                            true -> no_overlap(base, view, physical, idx + 1u64)
+                            true -> no_overlap(base, view, physical, index + 1u64)
                         }
                     }
                 }
@@ -755,22 +755,22 @@ public machine add_private_input(
     machine write_shifted_operands(
         base: @RegisterInstructionConstraint,
         row: @mutable RegisterInstructionConstraint,
-        pos: u64,
+        position: u64,
         added: u16,
         view: RegisterView,
-        idx: u64
+        index: u64
     ) -> bool8
         requires base.operand_count < CALL_MAX_OPERANDS
-        requires pos <= base.operand_count
-        requires idx <= base.operand_count + 1u64
-        terminates by base.operand_count + 1u64 - idx {
-        match idx < base.operand_count + 1u64 {
+        requires position <= base.operand_count
+        requires index <= base.operand_count + 1u64
+        terminates by base.operand_count + 1u64 - index {
+        match index < base.operand_count + 1u64 {
             false -> true,
             true ->
-                match idx == pos {
+                match index == position {
                     true -> {
-                        row.operands[idx] = RegisterOperandConstraint {
-                            operand: idx as u16,
+                        row.operands[index] = RegisterOperandConstraint {
+                            operand: index as u16,
                             access: ACCESS_USE,
                             class: view.class,
                             has_fixed_view: true,
@@ -779,28 +779,28 @@ public machine add_private_input(
                             tied_to: 0u16,
                             early_clobber: false
                         };
-                        write_shifted_operands(base, row, pos, added, view, idx + 1u64)
+                        write_shifted_operands(base, row, position, added, view, index + 1u64)
                     },
                     false -> {
-                        let src_idx: u64 = match idx < pos {
-                            true -> idx,
-                            false -> idx - 1u64
+                        let src_idx: u64 = match index < position {
+                            true -> index,
+                            false -> index - 1u64
                         };
-                        mutable op: RegisterOperandConstraint = base.operands[src_idx];
-                        op.operand = idx as u16;
-                        match op.has_tied_to && op.tied_to >= added {
+                        mutable operation: RegisterOperandConstraint = base.operands[src_idx];
+                        operation.operand = index as u16;
+                        match operation.has_tied_to && operation.tied_to >= added {
                             true ->
-                                match op.tied_to < 65535u16 {
+                                match operation.tied_to < 65535u16 {
                                     false -> false,
                                     true -> {
-                                        op.tied_to = op.tied_to + 1u16;
-                                        row.operands[idx] = op;
-                                        write_shifted_operands(base, row, pos, added, view, idx + 1u64)
+                                        operation.tied_to = operation.tied_to + 1u16;
+                                        row.operands[index] = operation;
+                                        write_shifted_operands(base, row, position, added, view, index + 1u64)
                                     }
                                 },
                             false -> {
-                                row.operands[idx] = op;
-                                write_shifted_operands(base, row, pos, added, view, idx + 1u64)
+                                row.operands[index] = operation;
+                                write_shifted_operands(base, row, position, added, view, index + 1u64)
                             }
                         }
                     }
@@ -829,19 +829,19 @@ public machine dynamic_call_record(
         instruction_id: u32,
         expected_target_kind: u8,
         expected_target_id: u32,
-        idx: u64,
+        entry_index: u64,
         found: bool8,
         found_idx: u64
     ) -> OptCallRecordIndex
         requires call_count <= CALL_MAX_RECORDS
-        requires idx <= call_count
-        terminates by call_count - idx {
-        match idx < call_count {
+        requires entry_index <= call_count
+        terminates by call_count - entry_index {
+        match entry_index < call_count {
             false ->
                 match found && found_idx < call_count {
                     true -> {
-                        let rec: SelectedCallContract = calls[found_idx];
-                        match rec.target_kind == expected_target_kind && rec.target_id == expected_target_id {
+                        let record: SelectedCallContract = calls[found_idx];
+                        match record.target_kind == expected_target_kind && record.target_id == expected_target_id {
                             true -> OptCallRecordIndex { some: true, index: found_idx },
                             false -> OptCallRecordIndex { some: false, index: 0u64 }
                         }
@@ -849,13 +849,13 @@ public machine dynamic_call_record(
                     false -> OptCallRecordIndex { some: false, index: 0u64 }
                 },
             true ->
-                match calls[idx].instruction == instruction_id {
+                match calls[entry_index].instruction == instruction_id {
                     true ->
                         match found {
                             true -> OptCallRecordIndex { some: false, index: 0u64 },
-                            false -> scan(calls, call_count, instruction_id, expected_target_kind, expected_target_id, idx + 1u64, true, idx)
+                            false -> scan(calls, call_count, instruction_id, expected_target_kind, expected_target_id, entry_index + 1u64, true, entry_index)
                         },
-                    false -> scan(calls, call_count, instruction_id, expected_target_kind, expected_target_id, idx + 1u64, found, found_idx)
+                    false -> scan(calls, call_count, instruction_id, expected_target_kind, expected_target_id, entry_index + 1u64, found, found_idx)
                 }
         }
     }
@@ -962,22 +962,22 @@ public machine dynamic_instantiate_declaration(
         count: u64,
         exact_bytes: u32,
         arch: u8,
-        idx: u64
+        index: u64
     ) -> bool8
         requires count <= CALL_MAX_ALTS
-        requires idx <= count
-        terminates by count - idx {
-        match idx < count {
+        requires index <= count
+        terminates by count - index {
+        match index < count {
             false -> true,
             true -> {
-                let enc: OptEncodedEffects = dynamic_encoded_effects(decl.alternatives[idx].encoded, arch);
+                let enc: OptEncodedEffects = dynamic_encoded_effects(decl.alternatives[index].encoded, arch);
                 match enc.some {
                     false -> false,
                     true -> {
-                        decl.alternatives[idx].variant = 1u16;
-                        decl.alternatives[idx].exact_bytes = exact_bytes;
-                        decl.alternatives[idx].encoded = enc.effects;
-                        map_alts(decl, count, exact_bytes, arch, idx + 1u64)
+                        decl.alternatives[index].variant = 1u16;
+                        decl.alternatives[index].exact_bytes = exact_bytes;
+                        decl.alternatives[index].encoded = enc.effects;
+                        map_alts(decl, count, exact_bytes, arch, index + 1u64)
                     }
                 }
             }
@@ -998,37 +998,37 @@ machine unit_in_mask(
 }
 
 machine strip_units_from_list(
-    src: @[u16; 16],
+    source: @[u16; 16],
     count: u64,
     strip_mask: u64,
-    dst: @mutable [u16; 16]
+    destination: @mutable [u16; 16]
 ) -> u64 {
     match count <= CALL_MAX_UNITS {
         false -> 0u64,
-        true -> loop (src, count, strip_mask, dst, 0u64, 0u64)
+        true -> loop (source, count, strip_mask, destination, 0u64, 0u64)
     }
 
     machine loop(
-        src: @[u16; 16],
+        source: @[u16; 16],
         count: u64,
         strip_mask: u64,
-        dst: @mutable [u16; 16],
-        idx: u64,
+        destination: @mutable [u16; 16],
+        index: u64,
         out_len: u64
     ) -> u64
         requires count <= CALL_MAX_UNITS
-        requires idx <= count
-        requires out_len <= idx
-        terminates by count - idx {
-        match idx < count {
+        requires index <= count
+        requires out_len <= index
+        terminates by count - index {
+        match index < count {
             false -> out_len,
             true -> {
-                let u: u16 = src[idx];
-                match unit_in_mask(u, strip_mask) {
-                    true -> loop (src, count, strip_mask, dst, idx + 1u64, out_len),
+                let unit_value: u16 = source[index];
+                match unit_in_mask(unit_value, strip_mask) {
+                    true -> loop (source, count, strip_mask, destination, index + 1u64, out_len),
                     false -> {
-                        dst[out_len] = u;
-                        loop (src, count, strip_mask, dst, idx + 1u64, out_len + 1u64)
+                        destination[out_len] = unit_value;
+                        loop (source, count, strip_mask, destination, index + 1u64, out_len + 1u64)
                     }
                 }
             }
@@ -1078,18 +1078,18 @@ public machine tail_call_instantiate_constraint(
 
     machine all_fixed_uses(
         base: @RegisterInstructionConstraint,
-        idx: u64
+        index: u64
     ) -> bool8
         requires base.operand_count <= CALL_MAX_OPERANDS
-        requires idx <= base.operand_count
-        terminates by base.operand_count - idx {
-        match idx < base.operand_count {
+        requires index <= base.operand_count
+        terminates by base.operand_count - index {
+        match index < base.operand_count {
             false -> true,
             true -> {
-                let op: RegisterOperandConstraint = base.operands[idx];
-                match op.access == ACCESS_USE && op.has_fixed_view {
+                let operation: RegisterOperandConstraint = base.operands[index];
+                match operation.access == ACCESS_USE && operation.has_fixed_view {
                     false -> false,
-                    true -> all_fixed_uses(base, idx + 1u64)
+                    true -> all_fixed_uses(base, index + 1u64)
                 }
             }
         }
@@ -1112,29 +1112,29 @@ machine collect_operand_reads_and_writes(
     machine loop(
         constraint: @RegisterInstructionConstraint,
         eff: @mutable MachineEncodedEffects,
-        idx: u64
+        index: u64
     ) -> u8
         requires constraint.operand_count <= CALL_MAX_OPERANDS
-        requires idx <= constraint.operand_count
-        requires eff.read_count <= idx
-        requires eff.write_count <= idx
-        terminates by constraint.operand_count - idx {
-        match idx < constraint.operand_count {
+        requires index <= constraint.operand_count
+        requires eff.read_count <= index
+        requires eff.write_count <= index
+        terminates by constraint.operand_count - index {
+        match index < constraint.operand_count {
             false -> 0u8,
             true -> {
-                let op: RegisterOperandConstraint = constraint.operands[idx];
-                match op.access == ACCESS_USE {
+                let operation: RegisterOperandConstraint = constraint.operands[index];
+                match operation.access == ACCESS_USE {
                     true -> {
                         let rc: u64 = eff.read_count;
-                        eff.external_operand_reads[rc] = op.operand;
+                        eff.external_operand_reads[rc] = operation.operand;
                         eff.read_count = rc + 1u64;
-                        loop (constraint, eff, idx + 1u64)
+                        loop (constraint, eff, index + 1u64)
                     },
                     false -> {
                         let wc: u64 = eff.write_count;
-                        eff.external_operand_writes[wc] = op.operand;
+                        eff.external_operand_writes[wc] = operation.operand;
                         eff.write_count = wc + 1u64;
-                        loop (constraint, eff, idx + 1u64)
+                        loop (constraint, eff, index + 1u64)
                     }
                 }
             }
@@ -1172,29 +1172,29 @@ public machine tail_call_instantiate_declaration(
         count: u64,
         byte_count: u32,
         constraint: @RegisterInstructionConstraint,
-        idx: u64
+        index: u64
     ) -> u8
         requires count <= CALL_MAX_ALTS
-        requires idx <= count
-        terminates by count - idx {
-        match idx < count {
+        requires index <= count
+        terminates by count - index {
+        match index < count {
             false -> 0u8,
             true -> {
-                decl.alternatives[idx].family = FAMILY_TAIL_CALL;
-                decl.alternatives[idx].variant = 0u16;
-                decl.alternatives[idx].exact_bytes = byte_count;
-                collect_operand_reads_and_writes(constraint, @mutable decl.alternatives[idx].encoded);
-                decl.alternatives[idx].encoded.implicit_unit_uses = constraint.implicit_uses;
-                decl.alternatives[idx].encoded.implicit_use_count = constraint.implicit_use_count;
-                decl.alternatives[idx].encoded.implicit_unit_defs = constraint.implicit_defs;
-                decl.alternatives[idx].encoded.implicit_def_count = constraint.implicit_def_count;
-                decl.alternatives[idx].encoded.implicit_unit_clobbers = constraint.clobbers;
-                decl.alternatives[idx].encoded.implicit_clobber_count = constraint.clobber_count;
-                decl.alternatives[idx].encoded.memory_tag = MEM_NONE_V1;
-                decl.alternatives[idx].encoded.stack_tag = STACK_UNCHANGED_V1;
-                decl.alternatives[idx].encoded.trap_tag = TRAP_MAY_ARCHITECTURAL_FAULT_V1;
-                decl.alternatives[idx].encoded.control_tag = CTRL_DIRECT_RELATIVE_TAIL_CALL_V1;
-                map_alts(decl, count, byte_count, constraint, idx + 1u64)
+                decl.alternatives[index].family = FAMILY_TAIL_CALL;
+                decl.alternatives[index].variant = 0u16;
+                decl.alternatives[index].exact_bytes = byte_count;
+                collect_operand_reads_and_writes(constraint, @mutable decl.alternatives[index].encoded);
+                decl.alternatives[index].encoded.implicit_unit_uses = constraint.implicit_uses;
+                decl.alternatives[index].encoded.implicit_use_count = constraint.implicit_use_count;
+                decl.alternatives[index].encoded.implicit_unit_defs = constraint.implicit_defs;
+                decl.alternatives[index].encoded.implicit_def_count = constraint.implicit_def_count;
+                decl.alternatives[index].encoded.implicit_unit_clobbers = constraint.clobbers;
+                decl.alternatives[index].encoded.implicit_clobber_count = constraint.clobber_count;
+                decl.alternatives[index].encoded.memory_tag = MEM_NONE_V1;
+                decl.alternatives[index].encoded.stack_tag = STACK_UNCHANGED_V1;
+                decl.alternatives[index].encoded.trap_tag = TRAP_MAY_ARCHITECTURAL_FAULT_V1;
+                decl.alternatives[index].encoded.control_tag = CTRL_DIRECT_RELATIVE_TAIL_CALL_V1;
+                map_alts(decl, count, byte_count, constraint, index + 1u64)
             }
         }
     }

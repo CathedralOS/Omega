@@ -169,24 +169,24 @@ machine same_type_arguments_loop(
     right: @[ValueTypeTag],
     rigid_count: u64,
     records: @[RecordShapeTag],
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= left.length
+    requires position <= left.length
     requires left.length == right.length
-    terminates by left.length - pos {
-    match pos >= left.length {
+    terminates by left.length - position {
+    match position >= left.length {
         true -> true,
         false -> {
-            let l: ValueTypeTag = left[pos];
-            let r: ValueTypeTag = right[pos];
-            let exact: bool8 = l.kind == r.kind && l.id == r.id && l.qual_is_none == r.qual_is_none;
+            let left_bound: ValueTypeTag = left[position];
+            let range_value: ValueTypeTag = right[position];
+            let exact: bool8 = left_bound.kind == range_value.kind && left_bound.id == range_value.id && left_bound.qual_is_none == range_value.qual_is_none;
             match exact {
-                true -> same_type_arguments_loop(left, right, rigid_count, records, pos + 1u64),
+                true -> same_type_arguments_loop(left, right, rigid_count, records, position + 1u64),
                 false -> {
-                    let lp: LogicalParamLookup = logical_parameter_of(l, rigid_count, records);
-                    let rp: LogicalParamLookup = logical_parameter_of(r, rigid_count, records);
+                    let lp: LogicalParamLookup = logical_parameter_of(left_bound, rigid_count, records);
+                    let rp: LogicalParamLookup = logical_parameter_of(range_value, rigid_count, records);
                     match lp.rigid_ordinal != NO_RIGID && lp.rigid_ordinal == rp.rigid_ordinal {
-                        true -> same_type_arguments_loop(left, right, rigid_count, records, pos + 1u64),
+                        true -> same_type_arguments_loop(left, right, rigid_count, records, position + 1u64),
                         false -> false
                     }
                 }
@@ -212,22 +212,22 @@ public machine same_type_arguments(
 machine verify_storage_bindings_loop(
     slots: @[ParameterStorageSlot],
     records: @[RecordShapeTag],
-    pos: u64,
+    position: u64,
     emitted: u64
 ) -> u64
-    requires pos <= slots.length
-    requires emitted <= pos
-    terminates by slots.length - pos {
-    match pos >= slots.length {
+    requires position <= slots.length
+    requires emitted <= position
+    terminates by slots.length - position {
+    match position >= slots.length {
         true -> STATUS_OK,
         false -> {
-            let s: ParameterStorageSlot = slots[pos];
-            match !s.occupied {
-                true -> verify_storage_bindings_loop(slots, records, pos + 1u64, emitted),
+            let slot: ParameterStorageSlot = slots[position];
+            match !slot.occupied {
+                true -> verify_storage_bindings_loop(slots, records, position + 1u64, emitted),
                 false ->
-                    match s.storage_id < records.length && records[s.storage_id].stored_identity_tag == s.identity_tag {
+                    match slot.storage_id < records.length && records[slot.storage_id].stored_identity_tag == slot.identity_tag {
                         false -> STATUS_FOREIGN_IDENTITY,
-                        true -> verify_storage_bindings_loop(slots, records, pos + 1u64, emitted + 1u64)
+                        true -> verify_storage_bindings_loop(slots, records, position + 1u64, emitted + 1u64)
                     }
             }
         }

@@ -74,22 +74,22 @@ public data VcFrame [copy] {
 }
 
 machine plan_key_lt(
-    a: PlanOrderKey,
-    b: PlanOrderKey
+    left: PlanOrderKey,
+    right: PlanOrderKey
 ) -> bool8 {
-    transition a.boundary < b.boundary {
+    transition left.boundary < right.boundary {
         true -> true,
         false -> {
-            transition a.boundary > b.boundary {
+            transition left.boundary > right.boundary {
                 true -> false,
                 false -> {
-                    transition !a.has_target && b.has_target {
+                    transition !left.has_target && right.has_target {
                         true -> true,
                         false -> {
-                            transition a.has_target && !b.has_target {
+                            transition left.has_target && !right.has_target {
                                 true -> false,
                                 false -> {
-                                    a.has_target && a.target_rank < b.target_rank
+                                    left.has_target && left.target_rank < right.target_rank
                                 }
                             }
                         }
@@ -102,16 +102,16 @@ machine plan_key_lt(
 
 machine plan_ordering_step(
     keys: @[PlanOrderKey],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx < keys.length
-    terminates by keys.length - idx {
-    transition idx + 1u64 == keys.length {
+    requires index < keys.length
+    terminates by keys.length - index {
+    transition index + 1u64 == keys.length {
         true -> true,
         false -> {
-            transition plan_key_lt(keys[idx], keys[idx + 1u64]) {
+            transition plan_key_lt(keys[index], keys[index + 1u64]) {
                 false -> false,
-                true -> plan_ordering_step(keys, idx + 1u64)
+                true -> plan_ordering_step(keys, index + 1u64)
             }
         }
     }
@@ -136,14 +136,14 @@ public machine is_reading_borrow(
 // Mirrors parameter count and access mode checks for `View` in `validate_access_lifecycle_plans`.
 // Retired legacy ops (`Initialize`, `MoveOut`, `Relocate`) and unknown tags fail closed.
 public machine validate_operation_signature(
-    op: u8,
+    operation: u8,
     has_profile: bool8,
     param_count: u64,
     p0_access: u8,
     p1_access: u8,
     profile_matches: bool8
 ) -> bool8 {
-    match op {
+    match operation {
         0u8 -> param_count == 2u64 && is_reading_borrow(p0_access) && p1_access == ACCESS_SHARED_BORROW && has_profile && profile_matches,
         _ -> false
     }
@@ -164,7 +164,7 @@ machine bsearch_vc_type(
                 false -> types.length,
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
+                    let remaining: u64 = span - half;
                     transition mid < types.length {
                         false -> types.length,
                         true -> {
@@ -174,8 +174,8 @@ machine bsearch_vc_type(
                                 false -> {
                                     transition mid_id < type_id {
                                         true -> {
-                                            transition rem >= 1u64 {
-                                                true -> bsearch_vc_type(types, mid + 1u64, rem - 1u64, type_id),
+                                            transition remaining >= 1u64 {
+                                                true -> bsearch_vc_type(types, mid + 1u64, remaining - 1u64, type_id),
                                                 false -> types.length
                                             }
                                         },
@@ -199,37 +199,37 @@ const MAX_VC_BUDGET_COMPONENT: u64 = 0x0FFF_FFFF_FFFF_FFFFu64;
 machine clear_vc_marks(
     marks: @mutable [u8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= marks.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= marks.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            marks[idx] = VC_MARK_WHITE;
-            clear_vc_marks(marks, count, idx + 1u64)
+            marks[index] = VC_MARK_WHITE;
+            clear_vc_marks(marks, count, index + 1u64)
         }
     }
 }
 
 machine sum_vc_record_fields(
     types: @[ViewContentTypeRow],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= types.length && acc <= MAX_VC_BUDGET_COMPONENT
+    requires index <= types.length && accumulator <= MAX_VC_BUDGET_COMPONENT
     ensures result <= MAX_VC_BUDGET_COMPONENT
-    terminates by types.length - idx {
-    transition idx < types.length {
-        false -> acc,
+    terminates by types.length - index {
+    transition index < types.length {
+        false -> accumulator,
         true -> {
-            let row: ViewContentTypeRow = types[idx];
+            let row: ViewContentTypeRow = types[index];
             let add: u64 = match row.shape == VC_SHAPE_RECORD {
                 true -> row.fields_len,
                 false -> 0u64
             };
-            transition add <= MAX_VC_BUDGET_COMPONENT - acc {
-                true -> sum_vc_record_fields(types, idx + 1u64, acc + add),
+            transition add <= MAX_VC_BUDGET_COMPONENT - accumulator {
+                true -> sum_vc_record_fields(types, index + 1u64, accumulator + add),
                 false -> MAX_VC_BUDGET_COMPONENT
             }
         }
@@ -256,25 +256,25 @@ machine view_content_loop_3color(
         false -> {
             transition has_pending {
                 true -> {
-                    let pos: u64 = bsearch_vc_type(types, 0u64, types.length, pending_id);
-                    transition pos < types.length {
+                    let position: u64 = bsearch_vc_type(types, 0u64, types.length, pending_id);
+                    transition position < types.length {
                         false -> VC_ERR_MISSING,
                         true -> {
-                            let color: u8 = marks[pos];
+                            let color: u8 = marks[position];
                             transition color == VC_MARK_GRAY {
                                 true -> VC_ERR_CYCLE,
                                 false -> {
                                     transition color == VC_MARK_BLACK {
                                         true -> view_content_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64),
                                         false -> {
-                                            let row: ViewContentTypeRow = types[pos];
+                                            let row: ViewContentTypeRow = types[position];
                                             let invalid_custody: bool8 = row.is_linear || row.owns_linear_claim || row.has_quotient_carrier || row.has_scalar_restriction;
                                             transition invalid_custody {
                                                 true -> VC_ERR_CUSTODY,
                                                 false -> {
                                                     transition row.shape {
                                                         0u8 -> {
-                                                            marks[pos] = VC_MARK_BLACK;
+                                                            marks[position] = VC_MARK_BLACK;
                                                             view_content_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64)
                                                         },
                                                         1u8 -> VC_ERR_SCALAR,
@@ -282,8 +282,8 @@ machine view_content_loop_3color(
                                                             transition sp < stack.length {
                                                                 false -> VC_ERR_SCRATCH,
                                                                 true -> {
-                                                                    marks[pos] = VC_MARK_GRAY;
-                                                                    stack[sp] = VcFrame { node_pos: pos, idx: 0u64, end: 0u64 };
+                                                                    marks[position] = VC_MARK_GRAY;
+                                                                    stack[sp] = VcFrame { node_pos: position, idx: 0u64, end: 0u64 };
                                                                     view_content_loop_3color(
                                                                         types,
                                                                         fields,
@@ -306,7 +306,7 @@ machine view_content_loop_3color(
                                                                         true -> {
                                                                             transition row.fields_len == 0u64 {
                                                                                 true -> {
-                                                                                    marks[pos] = VC_MARK_BLACK;
+                                                                                    marks[position] = VC_MARK_BLACK;
                                                                                     view_content_loop_3color(
                                                                                         types,
                                                                                         fields,
@@ -322,9 +322,9 @@ machine view_content_loop_3color(
                                                                                     transition sp < stack.length {
                                                                                         false -> VC_ERR_SCRATCH,
                                                                                         true -> {
-                                                                                            marks[pos] = VC_MARK_GRAY;
+                                                                                            marks[position] = VC_MARK_GRAY;
                                                                                             stack[sp] = VcFrame {
-                                                                                                node_pos: pos,
+                                                                                                node_pos: position,
                                                                                                 idx: row.fields_start,
                                                                                                 end: row.fields_start + row.fields_len
                                                                                             };
@@ -375,15 +375,15 @@ machine view_content_loop_3color(
                                     view_content_loop_3color(types, fields, stack, marks, top, false, 0u32, budget - 1u64)
                                 },
                                 true -> {
-                                    let f: ViewContentFieldRow = fields[fr.idx];
+                                    let field: ViewContentFieldRow = fields[fr.idx];
                                     stack[top] = VcFrame { node_pos: fr.node_pos, idx: fr.idx + 1u64, end: fr.end };
-                                    transition f.is_erased {
+                                    transition field.is_erased {
                                         true -> view_content_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64),
                                         false -> {
-                                            transition f.field_kind {
+                                            transition field.field_kind {
                                                 0u8 -> view_content_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64),
                                                 1u8 -> view_content_loop_3color(types, fields, stack, marks, sp, false, 0u32, budget - 1u64),
-                                                2u8 -> view_content_loop_3color(types, fields, stack, marks, sp, true, f.nested_type, budget - 1u64),
+                                                2u8 -> view_content_loop_3color(types, fields, stack, marks, sp, true, field.nested_type, budget - 1u64),
                                                 _ -> VC_ERR_FIELD
                                             }
                                         }
@@ -400,18 +400,18 @@ machine view_content_loop_3color(
 
 machine vc_types_strictly_sorted_loop(
     types: @[ViewContentTypeRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= types.length
-    terminates by types.length - idx {
-    transition idx >= types.length {
+    requires index <= types.length
+    terminates by types.length - index {
+    transition index >= types.length {
         true -> true,
         false -> {
-            let next_idx: u64 = idx + 1u64;
+            let next_idx: u64 = index + 1u64;
             transition next_idx >= types.length {
                 true -> true,
                 false -> {
-                    transition types[idx].type_id < types[next_idx].type_id {
+                    transition types[index].type_id < types[next_idx].type_id {
                         true -> vc_types_strictly_sorted_loop(types, next_idx),
                         false -> false
                     }
@@ -448,23 +448,23 @@ public machine validate_access_view_content(
 
 machine domain_exists_unique_step(
     domains: @[DomainDeclRow],
-    idx: u64,
+    index: u64,
     domain_id: u32,
     carrier: u32,
     found_count: u64,
     carrier_ok: bool8
 ) -> bool8
-    requires idx <= domains.length
-    terminates by domains.length - idx {
-    transition idx == domains.length {
+    requires index <= domains.length
+    terminates by domains.length - index {
+    transition index == domains.length {
         true -> found_count == 1u64 && carrier_ok,
         false -> {
-            let d: DomainDeclRow = domains[idx];
-            transition d.domain_id == domain_id {
-                false -> domain_exists_unique_step(domains, idx + 1u64, domain_id, carrier, found_count, carrier_ok),
+            let declaration: DomainDeclRow = domains[index];
+            transition declaration.domain_id == domain_id {
+                false -> domain_exists_unique_step(domains, index + 1u64, domain_id, carrier, found_count, carrier_ok),
                 true -> {
                     transition found_count == 0u64 {
-                        true -> domain_exists_unique_step(domains, idx + 1u64, domain_id, carrier, 1u64, d.carrier == carrier),
+                        true -> domain_exists_unique_step(domains, index + 1u64, domain_id, carrier, 1u64, declaration.carrier == carrier),
                         false -> false
                     }
                 }
@@ -475,14 +475,14 @@ machine domain_exists_unique_step(
 
 machine domain_exists_step(
     domains: @[DomainDeclRow],
-    idx: u64,
+    index: u64,
     domain_id: u32,
     carrier: u32
 ) -> bool8
-    requires idx <= domains.length {
+    requires index <= domains.length {
     transition domain_id == 0u32 {
         true -> false,
-        false -> domain_exists_unique_step(domains, idx, domain_id, carrier, 0u64, false)
+        false -> domain_exists_unique_step(domains, index, domain_id, carrier, 0u64, false)
     }
 }
 
@@ -490,14 +490,14 @@ machine domain_exists_step(
 // only `OP_VIEW` is valid; when `has_region_field` is true (`BackedRange`),
 // `granted` belongs to `region_carrier` rather than `storage_carrier`.
 public machine validate_storage_roles(
-    op: u8,
+    operation: u8,
     granted: u32,
     storage_carrier: u32,
     has_region_field: bool8,
     region_carrier: u32,
     domains: @[DomainDeclRow]
 ) -> bool8 {
-    match op {
+    match operation {
         0u8 -> {
             let expected_carrier: u32 = match has_region_field {
                 true -> region_carrier,
@@ -599,7 +599,7 @@ public machine validate_storage_backing_qualification(
 
 machine find_target_realization_unique_step(
     rows: @[TargetRealizationRow],
-    idx: u64,
+    index: u64,
     target_id: u32,
     pointer_size: u64,
     pointer_alignment: u64,
@@ -609,9 +609,9 @@ machine find_target_realization_unique_step(
     found_count: u64,
     first_idx: u64
 ) -> u64
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition idx == rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index == rows.length {
         true -> {
             transition found_count == 1u64 {
                 true -> first_idx,
@@ -619,14 +619,14 @@ machine find_target_realization_unique_step(
             }
         },
         false -> {
-            let r: TargetRealizationRow = rows[idx];
-            let matched: bool8 = r.target_id == target_id && r.pointer_size == pointer_size && r.pointer_alignment == pointer_alignment && r.case_tag_size == case_tag_size
-                && r.case_tag_alignment == case_tag_alignment && r.little_endian == little_endian;
+            let row: TargetRealizationRow = rows[index];
+            let matched: bool8 = row.target_id == target_id && row.pointer_size == pointer_size && row.pointer_alignment == pointer_alignment
+                && row.case_tag_size == case_tag_size && row.case_tag_alignment == case_tag_alignment && row.little_endian == little_endian;
             transition matched {
                 false ->
                     find_target_realization_unique_step(
                         rows,
-                        idx + 1u64,
+                        index + 1u64,
                         target_id,
                         pointer_size,
                         pointer_alignment,
@@ -641,7 +641,7 @@ machine find_target_realization_unique_step(
                         true ->
                             find_target_realization_unique_step(
                                 rows,
-                                idx + 1u64,
+                                index + 1u64,
                                 target_id,
                                 pointer_size,
                                 pointer_alignment,
@@ -649,7 +649,7 @@ machine find_target_realization_unique_step(
                                 case_tag_alignment,
                                 little_endian,
                                 1u64,
-                                idx
+                                index
                             ),
                         false -> rows.length
                     }
@@ -661,7 +661,7 @@ machine find_target_realization_unique_step(
 
 machine find_target_realization_step(
     rows: @[TargetRealizationRow],
-    idx: u64,
+    index: u64,
     target_id: u32,
     pointer_size: u64,
     pointer_alignment: u64,
@@ -669,10 +669,10 @@ machine find_target_realization_step(
     case_tag_alignment: u64,
     little_endian: bool8
 ) -> u64
-    requires idx <= rows.length {
+    requires index <= rows.length {
     find_target_realization_unique_step(
         rows,
-        idx,
+        index,
         target_id,
         pointer_size,
         pointer_alignment,
@@ -686,19 +686,19 @@ machine find_target_realization_step(
 
 machine all_realizations_agree_step(
     rows: @[TargetRealizationRow],
-    idx: u64,
+    index: u64,
     byte_size: u64,
     byte_alignment: u64
 ) -> bool8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition idx == rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index == rows.length {
         true -> true,
         false -> {
-            let r: TargetRealizationRow = rows[idx];
-            transition r.byte_size == byte_size && r.byte_alignment == byte_alignment {
+            let row: TargetRealizationRow = rows[index];
+            transition row.byte_size == byte_size && row.byte_alignment == byte_alignment {
                 false -> false,
-                true -> all_realizations_agree_step(rows, idx + 1u64, byte_size, byte_alignment)
+                true -> all_realizations_agree_step(rows, index + 1u64, byte_size, byte_alignment)
             }
         }
     }

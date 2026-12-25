@@ -62,18 +62,18 @@ machine init_dom_slices_loop(
 machine validate_and_count_block_succs(
     block_count: u64,
     max_pred_edges: u64,
-    blk: DomBlockSuccs,
+    block: DomBlockSuccs,
     pred_offsets: @mutable [u32]
 ) -> bool8
     requires block_count < pred_offsets.length && max_pred_edges <= 2147483647u64 {
     let edge_cap: u32 = max_pred_edges as u32;
-    match blk.succ_count > 2u8 {
+    match block.succ_count > 2u8 {
         true -> false,
         false -> {
-            let ok0: bool8 = match blk.succ_count >= 1u8 {
+            let ok0: bool8 = match block.succ_count >= 1u8 {
                 false -> true,
                 true -> {
-                    let s0: u64 = blk.succ0 as u64;
+                    let s0: u64 = block.succ0 as u64;
                     match s0 < block_count && pred_offsets[s0 + 1u64] < edge_cap {
                         true -> {
                             pred_offsets[s0 + 1u64] = pred_offsets[s0 + 1u64] + 1u32;
@@ -86,10 +86,10 @@ machine validate_and_count_block_succs(
             match !ok0 {
                 true -> false,
                 false ->
-                    match blk.succ_count >= 2u8 {
+                    match block.succ_count >= 2u8 {
                         false -> true,
                         true -> {
-                            let s1: u64 = blk.succ1 as u64;
+                            let s1: u64 = block.succ1 as u64;
                             match s1 < block_count && pred_offsets[s1 + 1u64] < edge_cap {
                                 true -> {
                                     pred_offsets[s1 + 1u64] = pred_offsets[s1 + 1u64] + 1u32;
@@ -129,18 +129,18 @@ machine dfs_postorder_loop(
     transition steps_left > 0u64 && $walk_len > 0u64 && $walk_len <= block_count {
         true -> {
             let top_pos: u64 = $walk_len - 1u64;
-            let b: u64 = walk_block[top_pos] as u64;
+            let right: u64 = walk_block[top_pos] as u64;
             let next_slot: u32 = walk_cursor[top_pos];
-            match b < block_count {
+            match right < block_count {
                 false -> false,
                 true -> {
-                    let blk: DomBlockSuccs = blocks[b];
-                    let has_succ: bool8 = (next_slot == 0u32 && blk.succ_count >= 1u8) || (next_slot == 1u32 && blk.succ_count >= 2u8);
+                    let block: DomBlockSuccs = blocks[right];
+                    let has_succ: bool8 = (next_slot == 0u32 && block.succ_count >= 1u8) || (next_slot == 1u32 && block.succ_count >= 2u8);
                     match has_succ {
                         true -> {
                             let succ_u32: u32 = match next_slot == 0u32 {
-                                true -> blk.succ0,
-                                false -> blk.succ1
+                                true -> block.succ0,
+                                false -> block.succ1
                             };
                             walk_cursor[top_pos] = next_slot + 1u32;
                             let succ_u64: u64 = succ_u32 as u64;
@@ -194,7 +194,7 @@ machine dfs_postorder_loop(
                             match $postorder_len < block_count {
                                 false -> false,
                                 true -> {
-                                    postorder[$postorder_len] = b as u32;
+                                    postorder[$postorder_len] = right as u32;
                                     $postorder_len = $postorder_len + 1u64;
                                     $walk_len = $walk_len - 1u64;
                                     dfs_postorder_loop(
@@ -238,10 +238,10 @@ machine assign_rpo_ranks_loop(
     transition order < post_len {
         true -> {
             let rev_pos: u64 = post_len - 1u64 - order;
-            let b: u64 = postorder[rev_pos] as u64;
-            match b < block_count {
+            let right: u64 = postorder[rev_pos] as u64;
+            match right < block_count {
                 true -> {
-                    rank[b] = order as u32;
+                    rank[right] = order as u32;
                 },
                 false -> {}
             };
@@ -262,10 +262,10 @@ machine prefix_sum_preds_loop(
     transition block_index < block_count {
         true -> {
             let prev: u64 = pred_offsets[block_index] as u64;
-            let cur: u64 = pred_offsets[block_index + 1u64] as u64;
-            match prev <= max_pred_edges && cur <= max_pred_edges - prev {
+            let current: u64 = pred_offsets[block_index + 1u64] as u64;
+            match prev <= max_pred_edges && current <= max_pred_edges - prev {
                 true -> {
-                    let sum: u64 = prev + cur;
+                    let sum: u64 = prev + current;
                     match sum <= 2147483647u64 {
                         true -> {
                             pred_offsets[block_index + 1u64] = sum as u32;
@@ -289,14 +289,14 @@ machine scatter_pred_edge(
     pred_edges: @mutable [u32]
 )
     requires block_count < pred_offsets.length {
-    let dst: u64 = dst_u32 as u64;
-    match dst < block_count {
+    let destination: u64 = dst_u32 as u64;
+    match destination < block_count {
         true -> {
-            let pos: u64 = pred_offsets[dst] as u64;
-            match pos < pred_edges.length && pos < 2147483647u64 {
+            let position: u64 = pred_offsets[destination] as u64;
+            match position < pred_edges.length && position < 2147483647u64 {
                 true -> {
-                    pred_edges[pos] = src_u32;
-                    pred_offsets[dst] = (pos + 1u64) as u32;
+                    pred_edges[position] = src_u32;
+                    pred_offsets[destination] = (position + 1u64) as u32;
                 },
                 false -> {}
             };
@@ -320,19 +320,19 @@ machine scatter_preds_loop(
     transition post_index < post_len {
         true -> {
             let src_u32: u32 = postorder[post_index];
-            let src: u64 = src_u32 as u64;
-            match src < block_count && src < blocks.length {
+            let source: u64 = src_u32 as u64;
+            match source < block_count && source < blocks.length {
                 true -> {
-                    let blk: DomBlockSuccs = blocks[src];
-                    match blk.succ_count >= 1u8 {
+                    let block: DomBlockSuccs = blocks[source];
+                    match block.succ_count >= 1u8 {
                         true -> {
-                            scatter_pred_edge(block_count, src_u32, blk.succ0, pred_offsets, pred_edges);
+                            scatter_pred_edge(block_count, src_u32, block.succ0, pred_offsets, pred_edges);
                         },
                         false -> {}
                     };
-                    match blk.succ_count >= 2u8 {
+                    match block.succ_count >= 2u8 {
                         true -> {
-                            scatter_pred_edge(block_count, src_u32, blk.succ1, pred_offsets, pred_edges);
+                            scatter_pred_edge(block_count, src_u32, block.succ1, pred_offsets, pred_edges);
                         },
                         false -> {}
                     };
@@ -399,18 +399,18 @@ machine merge_block_preds_loop(
     immediate: @[u32],
     pred_edges: @[u32],
     end_pos: u64,
-    pos: u64,
+    position: u64,
     chosen: u32
 ) -> u32
     requires block_count <= DOM_MAX_UNBOUNDED_BLOCKS
         && block_count <= rank.length
         && block_count <= immediate.length
         && end_pos <= pred_edges.length
-        && pos <= end_pos
-    terminates by end_pos - pos {
-    transition pos < end_pos {
+        && position <= end_pos
+    terminates by end_pos - position {
+    transition position < end_pos {
         true -> {
-            let pred_u32: u32 = pred_edges[pos];
+            let pred_u32: u32 = pred_edges[position];
             let pred_u64: u64 = pred_u32 as u64;
             let next_chosen: u32 = match pred_u64 < block_count && immediate[pred_u64] != DOM_NO_BLOCK {
                 true ->
@@ -420,7 +420,7 @@ machine merge_block_preds_loop(
                     },
                 false -> chosen
             };
-            merge_block_preds_loop(block_count, rank, immediate, pred_edges, end_pos, pos + 1u64, next_chosen)
+            merge_block_preds_loop(block_count, rank, immediate, pred_edges, end_pos, position + 1u64, next_chosen)
         },
         false -> chosen
     }
@@ -449,17 +449,17 @@ machine idom_rpo_pass_loop(
     transition order < post_len {
         true -> {
             let rev_pos: u64 = post_len - 1u64 - order;
-            let b: u64 = postorder[rev_pos] as u64;
-            match b < block_count && b != entry_block && b + 1u64 < pred_offsets.length {
+            let right: u64 = postorder[rev_pos] as u64;
+            match right < block_count && right != entry_block && right + 1u64 < pred_offsets.length {
                 true -> {
-                    let start: u64 = pred_offsets[b] as u64;
-                    let end: u64 = pred_offsets[b + 1u64] as u64;
+                    let start: u64 = pred_offsets[right] as u64;
+                    let end: u64 = pred_offsets[right + 1u64] as u64;
                     match start <= end && end <= pred_edges.length {
                         true -> {
                             let chosen: u32 = merge_block_preds_loop(block_count, rank, @immediate[..], pred_edges, end, start, DOM_NO_BLOCK);
-                            match chosen != immediate[b] {
+                            match chosen != immediate[right] {
                                 true -> {
-                                    immediate[b] = chosen;
+                                    immediate[right] = chosen;
                                     $changed = true;
                                 },
                                 false -> {}
@@ -527,13 +527,13 @@ machine build_dom_children_loop(
     transition post_index < post_len {
         true -> {
             let block_u32: u32 = postorder[post_index];
-            let b: u64 = block_u32 as u64;
-            match b < block_count && b != entry_block {
+            let right: u64 = block_u32 as u64;
+            match right < block_count && right != entry_block {
                 true -> {
-                    let parent: u64 = immediate[b] as u64;
+                    let parent: u64 = immediate[right] as u64;
                     match parent < block_count {
                         true -> {
-                            next_sibling[b] = first_child[parent];
+                            next_sibling[right] = first_child[parent];
                             first_child[parent] = block_u32;
                         },
                         false -> {}
@@ -570,7 +570,7 @@ machine euler_number_dom_tree_loop(
     transition steps_left > 0u64 && $walk_len > 0u64 && $walk_len <= block_count {
         true -> {
             let top_pos: u64 = $walk_len - 1u64;
-            let b: u64 = walk_block[top_pos] as u64;
+            let right: u64 = walk_block[top_pos] as u64;
             let next_child_u32: u32 = walk_cursor[top_pos];
             match next_child_u32 != DOM_NO_BLOCK {
                 true -> {
@@ -600,10 +600,10 @@ machine euler_number_dom_tree_loop(
                     }
                 },
                 false -> {
-                    match b < block_count && $counter < 4294967294u32 {
+                    match right < block_count && $counter < 4294967294u32 {
                         true -> {
                             $counter = $counter + 1u32;
-                            exit[b] = $counter;
+                            exit[right] = $counter;
                             $walk_len = $walk_len - 1u64;
                             euler_number_dom_tree_loop(
                                 block_count,
@@ -809,13 +809,13 @@ machine check_dominated_uses_slices_loop(
     terminates by use_blocks.length - use_index {
     transition use_index < use_blocks.length {
         true -> {
-            let blk: u64 = use_blocks[use_index];
-            match blk >= block_count || (dominance_is_reachable_from(block_count, enter, blk) && !dominance_dominates_from(
+            let block: u64 = use_blocks[use_index];
+            match block >= block_count || (dominance_is_reachable_from(block_count, enter, block) && !dominance_dominates_from(
                     block_count,
                     enter,
                     exit,
                     anchor_block,
-                    blk
+                    block
                 )) {
                 true -> DOM_STATUS_UNSUPPORTED_USE,
                 false -> check_dominated_uses_slices_loop(block_count, enter, exit, anchor_block, use_blocks, use_index + 1u64)

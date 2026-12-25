@@ -256,20 +256,20 @@ public machine find_scalar_set_idx(
 machine slice_contains_u64_loop(
     members: @[u64],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     target: u64
 ) -> bool8
     requires start <= members.length
-    requires len <= members.length - start
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires byte_length <= members.length - start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> false,
         false ->
             match members[start + offset] == target {
                 true -> true,
-                false -> slice_contains_u64_loop(members, start, len, offset + 1u64, target)
+                false -> slice_contains_u64_loop(members, start, byte_length, offset + 1u64, target)
             }
     }
 }
@@ -278,17 +278,17 @@ machine find_issuer_route_loop(
     issuers: @[IssuerBinding],
     machine_id: u64,
     domain_id: u64,
-    pos: u64
+    position: u64
 ) -> FoundIdx
-    requires pos <= issuers.length
-    terminates by issuers.length - pos {
-    match pos == issuers.length {
+    requires position <= issuers.length
+    terminates by issuers.length - position {
+    match position == issuers.length {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
-            let row: IssuerBinding = issuers[pos];
+            let row: IssuerBinding = issuers[position];
             match row.machine_id == machine_id && row.domain_id == domain_id {
                 true -> FoundIdx { found: true, index: row.route_ordinal },
-                false -> find_issuer_route_loop(issuers, machine_id, domain_id, pos + 1u64)
+                false -> find_issuer_route_loop(issuers, machine_id, domain_id, position + 1u64)
             }
         }
     }
@@ -418,11 +418,11 @@ machine resolve_set_slice(
     match set_id == 0u64 {
         true -> SetSliceLookup { found: true, start: 0u64, len: 0u64 },
         false -> {
-            let idx: FoundIdx = find_scalar_set_idx(sets, set_id);
-            match idx.found {
+            let entry_index: FoundIdx = find_scalar_set_idx(sets, set_id);
+            match entry_index.found {
                 false -> SetSliceLookup { found: false, start: 0u64, len: 0u64 },
                 true -> {
-                    let row: ScalarSetRow = sets[idx.index];
+                    let row: ScalarSetRow = sets[entry_index.index];
                     match row.start <= set_members.length && row.len <= set_members.length - row.start {
                         false -> SetSliceLookup { found: false, start: 0u64, len: 0u64 },
                         true -> SetSliceLookup { found: true, start: row.start, len: row.len }
@@ -436,7 +436,7 @@ machine resolve_set_slice(
 machine process_coercions_loop(
     machine_id: u64,
     coercions: @[CoercionRow],
-    pos: u64,
+    position: u64,
     domains: @[ScalarDomainRow],
     sets: @[ScalarSetRow],
     set_members: @[u64],
@@ -444,25 +444,25 @@ machine process_coercions_loop(
     out_rows: @mutable [ReturnQualificationOut],
     out_len: u64
 ) -> CompleteOutcome
-    requires pos <= coercions.length
+    requires position <= coercions.length
     requires out_len <= out_rows.length
     ensures result.emitted_count <= out_rows.length
-    terminates by coercions.length - pos {
-    match pos == coercions.length {
+    terminates by coercions.length - position {
+    match position == coercions.length {
         true -> CompleteOutcome { status: QUAL_OK, emitted_count: out_len },
         false -> {
-            let c: CoercionRow = coercions[pos];
-            match c.machine_id == machine_id {
+            let count: CoercionRow = coercions[position];
+            match count.machine_id == machine_id {
                 false -> CompleteOutcome { status: QUAL_ERR_WRONG_MACHINE, emitted_count: out_len },
                 true -> {
-                    let before: SetSliceLookup = resolve_set_slice(sets, set_members, c.source_set_id);
-                    let after: SetSliceLookup = resolve_set_slice(sets, set_members, c.destination_set_id);
+                    let before: SetSliceLookup = resolve_set_slice(sets, set_members, count.source_set_id);
+                    let after: SetSliceLookup = resolve_set_slice(sets, set_members, count.destination_set_id);
                     match before.found && after.found {
                         false -> CompleteOutcome { status: QUAL_ERR_MISSING_SET, emitted_count: out_len },
                         true -> {
                             let step: CompleteOutcome = emit_coercion_domains_loop(
                                 machine_id,
-                                c,
+                                count,
                                 domains,
                                 issuers,
                                 set_members,
@@ -477,7 +477,17 @@ machine process_coercions_loop(
                             match step.status == QUAL_OK {
                                 false -> step,
                                 true ->
-                                    process_coercions_loop(machine_id, coercions, pos + 1u64, domains, sets, set_members, issuers, out_rows, step.emitted_count)
+                                    process_coercions_loop(
+                                        machine_id,
+                                        coercions,
+                                        position + 1u64,
+                                        domains,
+                                        sets,
+                                        set_members,
+                                        issuers,
+                                        out_rows,
+                                        step.emitted_count
+                                    )
                             }
                         }
                     }
@@ -530,19 +540,19 @@ machine emit_normal_exit_domains_loop(
     domains: @[ScalarDomainRow],
     set_members: @[u64],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     return_edges: @[ReturnEdgeRow],
     out_rows: @mutable [ReturnQualificationOut],
     out_len: u64
 ) -> CompleteOutcome
     requires start <= set_members.length
-    requires len <= set_members.length - start
-    requires offset <= len
+    requires byte_length <= set_members.length - start
+    requires offset <= byte_length
     requires out_len <= out_rows.length
     ensures result.emitted_count <= out_rows.length
-    terminates by len - offset {
-    match offset == len {
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> CompleteOutcome { status: QUAL_OK, emitted_count: out_len },
         false -> {
             let dom_id: u64 = set_members[start + offset];
@@ -553,7 +563,18 @@ machine emit_normal_exit_domains_loop(
             };
             match is_routed {
                 false ->
-                    emit_normal_exit_domains_loop(machine_id, result_val_id, domains, set_members, start, len, offset + 1u64, return_edges, out_rows, out_len),
+                    emit_normal_exit_domains_loop(
+                        machine_id,
+                        result_val_id,
+                        domains,
+                        set_members,
+                        start,
+                        byte_length,
+                        offset + 1u64,
+                        return_edges,
+                        out_rows,
+                        out_len
+                    ),
                 true -> {
                     let step: CompleteOutcome = emit_normal_exits_for_domain_loop(machine_id, result_val_id, dom_id, return_edges, 0u64, out_rows, out_len);
                     match step.status == QUAL_OK {
@@ -565,7 +586,7 @@ machine emit_normal_exit_domains_loop(
                                 domains,
                                 set_members,
                                 start,
-                                len,
+                                byte_length,
                                 offset + 1u64,
                                 return_edges,
                                 out_rows,
@@ -629,40 +650,48 @@ public machine complete_machine_qualifications(
 machine resolve_establishments_loop(
     machine_id: u64,
     added: @[u64],
-    pos: u64,
+    position: u64,
     structural_domains: @[StructuralDomainRow],
     structural_issuers: @[IssuerBinding],
     out_rows: @mutable [StructuralEstablishmentOut],
     out_len: u64
 ) -> EstablishmentsOutcome
-    requires pos <= added.length
+    requires position <= added.length
     requires out_len <= out_rows.length
     ensures result.emitted_count <= out_rows.length
-    terminates by added.length - pos {
-    match pos == added.length {
+    terminates by added.length - position {
+    match position == added.length {
         true -> EstablishmentsOutcome { status: QUAL_OK, emitted_count: out_len },
         false -> {
-            let dom_id: u64 = added[pos];
+            let dom_id: u64 = added[position];
             let d_lookup: FoundIdx = find_structural_domain_idx(structural_domains, dom_id);
             let can_issue: bool8 = match d_lookup.found {
                 false -> false,
                 true -> {
-                    let d: StructuralDomainRow = structural_domains[d_lookup.index];
-                    d.has_establishment_routes && !d.has_content_projection
+                    let depth: StructuralDomainRow = structural_domains[d_lookup.index];
+                    depth.has_establishment_routes && !depth.has_content_projection
                 }
             };
             match can_issue {
-                false -> resolve_establishments_loop(machine_id, added, pos + 1u64, structural_domains, structural_issuers, out_rows, out_len),
+                false -> resolve_establishments_loop(machine_id, added, position + 1u64, structural_domains, structural_issuers, out_rows, out_len),
                 true -> {
                     let issuer: FoundIdx = find_issuer_route_loop(structural_issuers, machine_id, dom_id, 0u64);
                     match issuer.found {
-                        false -> resolve_establishments_loop(machine_id, added, pos + 1u64, structural_domains, structural_issuers, out_rows, out_len),
+                        false -> resolve_establishments_loop(machine_id, added, position + 1u64, structural_domains, structural_issuers, out_rows, out_len),
                         true ->
                             match out_len < out_rows.length {
                                 false -> EstablishmentsOutcome { status: QUAL_ERR_CAPACITY, emitted_count: out_len },
                                 true -> {
                                     out_rows[out_len] = StructuralEstablishmentOut { domain_id: dom_id, route_ordinal: issuer.index };
-                                    resolve_establishments_loop(machine_id, added, pos + 1u64, structural_domains, structural_issuers, out_rows, out_len + 1u64)
+                                    resolve_establishments_loop(
+                                        machine_id,
+                                        added,
+                                        position + 1u64,
+                                        structural_domains,
+                                        structural_issuers,
+                                        out_rows,
+                                        out_len + 1u64
+                                    )
                                 }
                             }
                     }
@@ -688,11 +717,11 @@ public machine structural_establishments(
 }
 
 machine sift_down_u64(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     heap_length: u64,
     root_index: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     requires root_index < heap_length
     terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
@@ -704,20 +733,20 @@ machine sift_down_u64(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_length - (tail_count - 1u64);
-                    match buf[left_child] < buf[right_child] {
+                    match buffer[left_child] < buffer[right_child] {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_length - largest_child < heap_length - root_index && buf[root_index] < buf[largest_child] {
+            transition heap_length - largest_child < heap_length - root_index && buffer[root_index] < buffer[largest_child] {
                 false -> {},
                 true -> {
-                    let saved_root: u64 = buf[root_index];
-                    buf[root_index] = buf[largest_child];
-                    buf[largest_child] = saved_root;
-                    sift_down_u64(buf, heap_length, largest_child)
+                    let saved_root: u64 = buffer[root_index];
+                    buffer[root_index] = buffer[largest_child];
+                    buffer[largest_child] = saved_root;
+                    sift_down_u64(buffer, heap_length, largest_child)
                 }
             }
         }
@@ -725,52 +754,52 @@ machine sift_down_u64(
 }
 
 machine build_u64_heap(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     heap_length: u64,
     next_root: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     requires next_root <= heap_length
     terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_u64(buf, heap_length, root_index);
-            build_u64_heap(buf, heap_length, root_index)
+            sift_down_u64(buffer, heap_length, root_index);
+            build_u64_heap(buffer, heap_length, root_index)
         }
     }
 }
 
 machine extract_u64_heap(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     heap_length: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
             let last_index: u64 = heap_length - 1u64;
-            let top_value: u64 = buf[0u64];
-            buf[0u64] = buf[last_index];
-            buf[last_index] = top_value;
-            sift_down_u64(buf, last_index, 0u64);
-            extract_u64_heap(buf, last_index)
+            let top_value: u64 = buffer[0u64];
+            buffer[0u64] = buffer[last_index];
+            buffer[last_index] = top_value;
+            sift_down_u64(buffer, last_index, 0u64);
+            extract_u64_heap(buffer, last_index)
         }
     }
 }
 
 machine sort_u64_heapsort(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= buf.length {
+    requires value_count <= buffer.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
-            build_u64_heap(buf, value_count, value_count / 2u64);
-            extract_u64_heap(buf, value_count);
+            build_u64_heap(buffer, value_count, value_count / 2u64);
+            extract_u64_heap(buffer, value_count);
         }
     }
 }
@@ -779,20 +808,20 @@ machine slices_equal_loop(
     left: @[u64],
     right: @[u64],
     right_start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64
 ) -> bool8
-    requires len <= left.length
+    requires byte_length <= left.length
     requires right_start <= right.length
-    requires len <= right.length - right_start
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires byte_length <= right.length - right_start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> true,
         false ->
             match left[offset] == right[right_start + offset] {
                 false -> false,
-                true -> slices_equal_loop(left, right, right_start, len, offset + 1u64)
+                true -> slices_equal_loop(left, right, right_start, byte_length, offset + 1u64)
             }
     }
 }
@@ -803,22 +832,22 @@ machine find_existing_set_loop(
     sets: @[ScalarSetRow],
     set_count: u64,
     set_members: @[u64],
-    pos: u64
+    position: u64
 ) -> FoundIdx
     requires cand_len <= candidate.length
     requires set_count <= sets.length
-    requires pos <= set_count
-    terminates by set_count - pos {
-    match pos == set_count {
+    requires position <= set_count
+    terminates by set_count - position {
+    match position == set_count {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
-            let row: ScalarSetRow = sets[pos];
+            let row: ScalarSetRow = sets[position];
             match row.len == cand_len && row.start <= set_members.length && row.len <= set_members.length - row.start {
-                false -> find_existing_set_loop(candidate, cand_len, sets, set_count, set_members, pos + 1u64),
+                false -> find_existing_set_loop(candidate, cand_len, sets, set_count, set_members, position + 1u64),
                 true ->
                     match slices_equal_loop(candidate, set_members, row.start, cand_len, 0u64) {
                         true -> FoundIdx { found: true, index: row.id },
-                        false -> find_existing_set_loop(candidate, cand_len, sets, set_count, set_members, pos + 1u64)
+                        false -> find_existing_set_loop(candidate, cand_len, sets, set_count, set_members, position + 1u64)
                     }
             }
         }
@@ -826,22 +855,22 @@ machine find_existing_set_loop(
 }
 
 machine is_sorted_u64_loop(
-    buf: @[u64],
+    buffer: @[u64],
     count: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires count <= buf.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos >= count {
+    requires count <= buffer.length
+    requires position <= count
+    terminates by count - position {
+    match position >= count {
         true -> true,
         false ->
-            match pos == 0u64 {
-                true -> is_sorted_u64_loop(buf, count, 1u64),
+            match position == 0u64 {
+                true -> is_sorted_u64_loop(buffer, count, 1u64),
                 false ->
-                    match buf[pos - 1u64] <= buf[pos] {
+                    match buffer[position - 1u64] <= buffer[position] {
                         false -> false,
-                        true -> is_sorted_u64_loop(buf, count, pos + 1u64)
+                        true -> is_sorted_u64_loop(buffer, count, position + 1u64)
                     }
             }
     }
@@ -905,16 +934,16 @@ public data ScalarSetsDifferOutcome [copy] {
 machine find_bound_scalar_domain_loop(
     bindings: @[ScalarDomainBinding],
     symbol_id: u64,
-    pos: u64
+    position: u64
 ) -> FoundIdx
-    requires pos <= bindings.length
-    terminates by bindings.length - pos {
-    match pos == bindings.length {
+    requires position <= bindings.length
+    terminates by bindings.length - position {
+    match position == bindings.length {
         true -> FoundIdx { found: false, index: 0u64 },
         false ->
-            match bindings[pos].symbol_id == symbol_id {
-                true -> FoundIdx { found: true, index: bindings[pos].domain_id },
-                false -> find_bound_scalar_domain_loop(bindings, symbol_id, pos + 1u64)
+            match bindings[position].symbol_id == symbol_id {
+                true -> FoundIdx { found: true, index: bindings[position].domain_id },
+                false -> find_bound_scalar_domain_loop(bindings, symbol_id, position + 1u64)
             }
     }
 }
@@ -925,17 +954,17 @@ machine resolve_scalar_domains_loop(
     count: u64,
     bindings: @[ScalarDomainBinding],
     domains: @[ScalarDomainRow],
-    pos: u64,
+    position: u64,
     out_ids: @mutable [u64]
 ) -> u64
     requires count <= symbols.length
     requires count <= out_ids.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos == count {
+    requires position <= count
+    terminates by count - position {
+    match position == count {
         true -> QUAL_OK,
         false -> {
-            let bound: FoundIdx = find_bound_scalar_domain_loop(bindings, symbols[pos], 0u64);
+            let bound: FoundIdx = find_bound_scalar_domain_loop(bindings, symbols[position], 0u64);
             match bound.found {
                 false -> QUAL_ERR_MISSING_DOMAIN,
                 true -> {
@@ -946,8 +975,8 @@ machine resolve_scalar_domains_loop(
                             match domains[row_idx.index].carrier == carrier {
                                 false -> QUAL_ERR_MISSING_DOMAIN,
                                 true -> {
-                                    out_ids[pos] = bound.index;
-                                    resolve_scalar_domains_loop(carrier, symbols, count, bindings, domains, pos + 1u64, out_ids)
+                                    out_ids[position] = bound.index;
+                                    resolve_scalar_domains_loop(carrier, symbols, count, bindings, domains, position + 1u64, out_ids)
                                 }
                             }
                     }

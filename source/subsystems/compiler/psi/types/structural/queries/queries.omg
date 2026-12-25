@@ -96,23 +96,23 @@ machine field_by_identity_step(
 public machine field_by_identity(
     fields: @[|f|::StructuralFieldDecl],
     start: u64,
-    len: u64,
+    byte_length: u64,
     identity: u32
 ) -> u64
     requires start <= fields.length
-    requires len <= fields.length - start {
-    field_by_identity_step(fields, start, start + len, identity, false)
+    requires byte_length <= fields.length - start {
+    field_by_identity_step(fields, start, start + byte_length, identity, false)
 }
 
 public machine live_field_by_identity(
     fields: @[|f|::StructuralFieldDecl],
     start: u64,
-    len: u64,
+    byte_length: u64,
     identity: u32
 ) -> u64
     requires start <= fields.length
-    requires len <= fields.length - start {
-    field_by_identity_step(fields, start, start + len, identity, true)
+    requires byte_length <= fields.length - start {
+    field_by_identity_step(fields, start, start + byte_length, identity, true)
 }
 
 machine count_field_id_capped_step(
@@ -171,12 +171,12 @@ machine live_field_in_range(
 public machine live_field(
     fields: @[|f|::StructuralFieldDecl],
     start: u64,
-    len: u64,
+    byte_length: u64,
     identity: u32
 ) -> u64
     requires start <= fields.length
-    requires len <= fields.length - start {
-    live_field_in_range(fields, start, start + len, identity)
+    requires byte_length <= fields.length - start {
+    live_field_in_range(fields, start, start + byte_length, identity)
 }
 
 machine contains_u64_step(
@@ -247,13 +247,13 @@ machine find_case_step(
 public machine find_structural_case(
     cases: @[|f|::StructuralCaseDecl],
     start: u64,
-    len: u64,
+    byte_length: u64,
     id: u64
 ) -> u64
     requires start <= cases.length
-    requires len <= cases.length - start {
-    let end: u64 = start + len;
-    transition len > 0u64 && start < cases.length {
+    requires byte_length <= cases.length - start {
+    let end: u64 = start + byte_length;
+    transition byte_length > 0u64 && start < cases.length {
         false -> NOT_FOUND,
         true -> {
             let first_id: u64 = cases[start].id;
@@ -261,7 +261,7 @@ public machine find_structural_case(
                 false -> find_case_step(cases, start, end, id),
                 true -> {
                     let delta: u64 = id - first_id;
-                    transition delta < len && delta < cases.length - start {
+                    transition delta < byte_length && delta < cases.length - start {
                         false -> find_case_step(cases, start, end, id),
                         true -> {
                             let slot: u64 = start + delta;
@@ -323,13 +323,13 @@ machine live_field_by_id_step(
 public machine live_field_by_id(
     fields: @[|f|::StructuralFieldDecl],
     start: u64,
-    len: u64,
+    byte_length: u64,
     id: u64
 ) -> u64
     requires start <= fields.length
-    requires len <= fields.length - start {
-    let end: u64 = start + len;
-    transition len > 0u64 && start < fields.length {
+    requires byte_length <= fields.length - start {
+    let end: u64 = start + byte_length;
+    transition byte_length > 0u64 && start < fields.length {
         false -> NOT_FOUND,
         true -> {
             let first_id: u64 = fields[start].id;
@@ -337,7 +337,7 @@ public machine live_field_by_id(
                 false -> live_field_by_id_step(fields, start, end, id),
                 true -> {
                     let delta: u64 = id - first_id;
-                    transition delta < len && delta < fields.length - start {
+                    transition delta < byte_length && delta < fields.length - start {
                         false -> live_field_by_id_step(fields, start, end, id),
                         true -> {
                             let slot: u64 = start + delta;
@@ -781,11 +781,11 @@ public machine write_targets_sum(
                     start > fields.length || count > fields.length - start || path[index] == 0 -> false,
                     count_field_id_capped_step(fields, start, start + count, path[index], 0) != 1 -> false,
                     _ -> {
-                        let pos: u64 = live_field_by_id(fields, start, count, path[index]);
+                        let position: u64 = live_field_by_id(fields, start, count, path[index]);
                         transition {
-                            pos >= fields.length -> false,
-                            fields[pos].field_type.kind != |f|::FIELD_STRUCTURAL -> false,
-                            _ -> follow(types, fields, fields[pos].field_type.structural_id, path, index + 1)
+                            position >= fields.length -> false,
+                            fields[position].field_type.kind != |f|::FIELD_STRUCTURAL -> false,
+                            _ -> follow(types, fields, fields[position].field_type.structural_id, path, index + 1)
                         }
                     }
                 }

@@ -53,11 +53,11 @@ machine scan_tail_segments(
     transition (cursor >= bytes.length) {
         true -> segment_valid(@bytes[seg_start..cursor]),
         false -> {
-            let b: u8 = bytes[cursor];
-            transition (b == 0u8 || b == 92u8) {
+            let byte: u8 = bytes[cursor];
+            transition (byte == 0u8 || byte == 92u8) {
                 true -> false,
                 false -> {
-                    transition (b == 47u8) {
+                    transition (byte == 47u8) {
                         true -> {
                             transition (segment_valid(@bytes[seg_start..cursor])) {
                                 false -> false,
@@ -118,15 +118,15 @@ public data RemapResult [copy] {
 }
 
 machine bytes_eq_loop(
-    a: @[u8],
-    b: @[u8],
+    left_slice: @[u8],
+    bytes: @[u8],
     byte_index: u64
 ) -> bool8
-    requires byte_index <= a.length && byte_index <= b.length
-    terminates by a.length - byte_index {
-    transition a.length != b.length {
+    requires byte_index <= left_slice.length && byte_index <= bytes.length
+    terminates by left_slice.length - byte_index {
+    transition left_slice.length != bytes.length {
         true -> false,
-        false -> word_eq(a, b, byte_index)
+        false -> word_eq(left_slice, bytes, byte_index)
     }
 
     machine word_eq(
@@ -162,14 +162,14 @@ machine bytes_eq_loop(
 }
 
 machine copy_bytes_loop(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_offset: u64,
-    src: @[u8],
+    source: @[u8],
     byte_index: u64
 )
-    requires byte_index <= src.length && dst_offset <= dst.length && src.length <= dst.length - dst_offset
-    terminates by src.length - byte_index {
-    copy_words(@mutable dst[dst_offset..dst_offset + src.length], src, byte_index)
+    requires byte_index <= source.length && dst_offset <= destination.length && source.length <= destination.length - dst_offset
+    terminates by source.length - byte_index {
+    copy_words(@mutable destination[dst_offset..dst_offset + source.length], source, byte_index)
 
     machine copy_words(
         out: @mutable [u8],
@@ -422,18 +422,18 @@ public data TableMutation [copy] {
 }
 
 machine cmp_bytes(
-    a: @[u8],
-    b: @[u8],
+    left_slice: @[u8],
+    bytes: @[u8],
     byte_index: u64
 ) -> i32
-    requires byte_index <= a.length && byte_index <= b.length
-    terminates by a.length - byte_index {
-    transition (byte_index == a.length || byte_index == b.length) {
+    requires byte_index <= left_slice.length && byte_index <= bytes.length
+    terminates by left_slice.length - byte_index {
+    transition (byte_index == left_slice.length || byte_index == bytes.length) {
         true -> {
-            transition (a.length < b.length) {
+            transition (left_slice.length < bytes.length) {
                 true -> -1i32,
                 false -> {
-                    transition (a.length > b.length) {
+                    transition (left_slice.length > bytes.length) {
                         true -> 1i32,
                         false -> 0i32
                     }
@@ -441,14 +441,14 @@ machine cmp_bytes(
             }
         },
         false -> {
-            let ca: u8 = a[byte_index];
-            let cb: u8 = b[byte_index];
+            let ca: u8 = left_slice[byte_index];
+            let cb: u8 = bytes[byte_index];
             transition (ca < cb) {
                 true -> -1i32,
                 false -> {
                     transition (ca > cb) {
                         true -> 1i32,
-                        false -> cmp_bytes(a, b, byte_index + 1u64)
+                        false -> cmp_bytes(left_slice, bytes, byte_index + 1u64)
                     }
                 }
             }
@@ -580,28 +580,28 @@ machine grants_table_valid(
     count: u64,
     pool: @[u8],
     pool_limit: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= rows.length && pool_limit <= pool.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= rows.length && pool_limit <= pool.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true -> {
-            let cur: LaunchGrantRow = rows[idx];
-            transition (cur.path_start <= cur.path_end && cur.path_end <= pool_limit) {
+            let current: LaunchGrantRow = rows[index];
+            transition (current.path_start <= current.path_end && current.path_end <= pool_limit) {
                 false -> false,
                 true -> {
-                    transition (idx == 0u64) {
-                        true -> grants_table_valid(rows, count, pool, pool_limit, idx + 1u64),
+                    transition (index == 0u64) {
+                        true -> grants_table_valid(rows, count, pool, pool_limit, index + 1u64),
                         false -> {
-                            let prev: LaunchGrantRow = rows[idx - 1u64];
+                            let prev: LaunchGrantRow = rows[index - 1u64];
                             transition (prev.path_start <= prev.path_end && prev.path_end <= pool_limit) {
                                 false -> false,
                                 true -> {
-                                    let ord: i32 = cmp_bytes(@pool[prev.path_start..prev.path_end], @pool[cur.path_start..cur.path_end], 0u64);
+                                    let ord: i32 = cmp_bytes(@pool[prev.path_start..prev.path_end], @pool[current.path_start..current.path_end], 0u64);
                                     transition (ord < 0i32) {
                                         false -> false,
-                                        true -> grants_table_valid(rows, count, pool, pool_limit, idx + 1u64)
+                                        true -> grants_table_valid(rows, count, pool, pool_limit, index + 1u64)
                                     }
                                 }
                             }
@@ -691,14 +691,14 @@ machine same_grants_loop(
     transition (grant_index == count) {
         true -> true,
         false -> {
-            let l: LaunchGrantRow = left[grant_index];
-            let r: LaunchGrantRow = right[grant_index];
-            transition (l.digest_tag == r.digest_tag && l.timeout_ms == r.timeout_ms && l.path_start <= l.path_end && l.path_end <= left_pool.length
-                    && r.path_start <= r.path_end && r.path_end <= right_pool.length) {
+            let left_bound: LaunchGrantRow = left[grant_index];
+            let row: LaunchGrantRow = right[grant_index];
+            transition (left_bound.digest_tag == row.digest_tag && left_bound.timeout_ms == row.timeout_ms && left_bound.path_start <= left_bound.path_end
+                    && left_bound.path_end <= left_pool.length && row.path_start <= row.path_end && row.path_end <= right_pool.length) {
                 false -> false,
                 true -> {
-                    let lp: @[u8] = @left_pool[l.path_start..l.path_end];
-                    let rp: @[u8] = @right_pool[r.path_start..r.path_end];
+                    let lp: @[u8] = @left_pool[left_bound.path_start..left_bound.path_end];
+                    let rp: @[u8] = @right_pool[row.path_start..row.path_end];
                     transition (bytes_eq_loop(lp, rp, 0u64)) {
                         false -> false,
                         true -> same_grants_loop(left, left_pool, right, right_pool, grant_index + 1u64, count)

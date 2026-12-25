@@ -127,19 +127,19 @@ public data FieldStorageDecoded [copy] {
 // --- Low-level LE helpers ---
 
 machine read_u32_le(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> DecodeU32 {
-    match buf.length < 4u64 {
+    match buffer.length < 4u64 {
         true -> DecodeU32 { code: ERR_UNEXPECTED_END, value: 0u32, offset: offset },
         false ->
-            match offset > buf.length - 4u64 {
+            match offset > buffer.length - 4u64 {
                 true -> DecodeU32 { code: ERR_UNEXPECTED_END, value: 0u32, offset: offset },
                 false -> {
-                    let b0: u32 = buf[offset] as u32;
-                    let b1: u32 = (buf[offset + 1u64] as u32) << 8u32;
-                    let b2: u32 = (buf[offset + 2u64] as u32) << 16u32;
-                    let b3: u32 = (buf[offset + 3u64] as u32) << 24u32;
+                    let b0: u32 = buffer[offset] as u32;
+                    let b1: u32 = (buffer[offset + 1u64] as u32) << 8u32;
+                    let b2: u32 = (buffer[offset + 2u64] as u32) << 16u32;
+                    let b3: u32 = (buffer[offset + 3u64] as u32) << 24u32;
                     DecodeU32 { code: OK, value: b0 | b1 | b2 | b3, offset: offset + 4u64 }
                 }
             }
@@ -147,20 +147,20 @@ machine read_u32_le(
 }
 
 machine read_u64_le(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> DecodeU64 {
-    let r0: DecodeU32 = read_u32_le(buf, offset);
-    match r0.code == OK {
-        false -> DecodeU64 { code: r0.code, value: 0u64, offset: offset },
+    let first_value: DecodeU32 = read_u32_le(buffer, offset);
+    match first_value.code == OK {
+        false -> DecodeU64 { code: first_value.code, value: 0u64, offset: offset },
         true -> {
-            let r1: DecodeU32 = read_u32_le(buf, r0.offset);
-            match r1.code == OK {
-                false -> DecodeU64 { code: r1.code, value: 0u64, offset: offset },
+            let second_value: DecodeU32 = read_u32_le(buffer, first_value.offset);
+            match second_value.code == OK {
+                false -> DecodeU64 { code: second_value.code, value: 0u64, offset: offset },
                 true -> DecodeU64 {
                         code: OK,
-                        value: (r0.value as u64) | ((r1.value as u64) << 32u64),
-                        offset: r1.offset
+                        value: (first_value.value as u64) | ((second_value.value as u64) << 32u64),
+                        offset: second_value.offset
                     }
             }
         }
@@ -259,56 +259,56 @@ public machine validate_encodable_shape(
 // Keep the first refusal and publish the header only after its shape tag
 // has been checked. Payload and requires tables follow separately.
 public machine decode_declaration_header(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64,
     out: @mutable DeclarationHeader
 ) -> u32 {
-    mutable pos: WireCursor = WireCursor { code: OK, offset: offset };
-    let quotient: u64 = match flag(buf, @mutable pos) {
-        true -> id(buf, @mutable pos),
+    mutable cursor: WireCursor = WireCursor { code: OK, offset: offset };
+    let quotient: u64 = match flag(buffer, @mutable cursor) {
+        true -> id(buffer, @mutable cursor),
         false -> 0u64
     };
-    let type_id: u64 = id(buf, @mutable pos);
-    let identity: u32 = index(buf, @mutable pos);
-    let declaration: u32 = index(buf, @mutable pos);
-    let linear: bool8 = flag(buf, @mutable pos);
-    let affine: bool8 = flag(buf, @mutable pos);
-    let descriptor: bool8 = flag(buf, @mutable pos);
-    let erased: bool8 = flag(buf, @mutable pos);
-    let multiplicity: u8 = byte(buf, @mutable pos);
+    let type_id: u64 = id(buffer, @mutable cursor);
+    let identity: u32 = index(buffer, @mutable cursor);
+    let declaration: u32 = index(buffer, @mutable cursor);
+    let linear: bool8 = flag(buffer, @mutable cursor);
+    let affine: bool8 = flag(buffer, @mutable cursor);
+    let descriptor: bool8 = flag(buffer, @mutable cursor);
+    let erased: bool8 = flag(buffer, @mutable cursor);
+    let multiplicity: u8 = byte(buffer, @mutable cursor);
     transition {
-        pos.code != OK -> pos.code,
+        cursor.code != OK -> cursor.code,
         validate_multiplicity_tag(multiplicity) != OK -> ERR_INVALID_MULTIPLICITY_TAG,
         _ -> {
-            let has_cleanup: bool8 = flag(buf, @mutable pos);
+            let has_cleanup: bool8 = flag(buffer, @mutable cursor);
             let cleanup_declaration: u32 = match has_cleanup {
-                true -> index(buf, @mutable pos),
+                true -> index(buffer, @mutable cursor),
                 false -> 0u32
             };
             let has_cleanup_machine: bool8 = match has_cleanup {
-                true -> flag(buf, @mutable pos),
+                true -> flag(buffer, @mutable cursor),
                 false -> false
             };
             let cleanup_machine: u64 = match has_cleanup && has_cleanup_machine {
-                true -> id(buf, @mutable pos),
+                true -> id(buffer, @mutable cursor),
                 false -> 0u64
             };
             let consumer_count: u64 = match has_cleanup {
-                true -> (index(buf, @mutable pos) as u64),
+                true -> (index(buffer, @mutable cursor) as u64),
                 false -> 0u64
             };
             let consumers_offset: u64 = match has_cleanup && consumer_count > 0u64 {
-                true -> pos.offset,
+                true -> cursor.offset,
                 false -> 0u64
             };
             match has_cleanup {
-                true -> validate_consumer_ids(buf, @mutable pos, consumer_count),
+                true -> validate_consumer_ids(buffer, @mutable cursor, consumer_count),
                 false -> {}
             };
-            match pos.code != OK {
-                true -> pos.code,
+            match cursor.code != OK {
+                true -> cursor.code,
                 false -> {
-                    let shape: ShapeHeaderDecoded = decode_shape_header(buf, pos.offset);
+                    let shape: ShapeHeaderDecoded = decode_shape_header(buffer, cursor.offset);
                     match shape.code == OK {
                         true -> {
                             out.quotient_carrier = quotient;
@@ -337,47 +337,47 @@ public machine decode_declaration_header(
 
     machine validate_consumer_ids(
         bytes: @[u8],
-        r: @mutable WireCursor,
+        range_value: @mutable WireCursor,
         consumer_count: u64
     ) {
         transition {
-            r.code != OK -> {},
+            range_value.code != OK -> {},
             consumer_count == 0u64 -> {},
-            r.offset > bytes.length || consumer_count > bytes.length - r.offset -> {
-                r.code = ERR_UNEXPECTED_END;
+            range_value.offset > bytes.length || consumer_count > bytes.length - range_value.offset -> {
+                range_value.code = ERR_UNEXPECTED_END;
             },
-            _ -> read_consumer_ids(bytes, r, consumer_count)
+            _ -> read_consumer_ids(bytes, range_value, consumer_count)
         }
     }
 
     machine read_consumer_ids(
         bytes: @[u8],
-        r: @mutable WireCursor,
+        range_value: @mutable WireCursor,
         remaining_consumers: u64
     )
         terminates by remaining_consumers {
         transition {
-            r.code != OK || remaining_consumers == 0u64 -> {},
+            range_value.code != OK || remaining_consumers == 0u64 -> {},
             _ -> {
-                _ = id(bytes, r);
-                read_consumer_ids(bytes, r, remaining_consumers - 1u64)
+                _ = id(bytes, range_value);
+                read_consumer_ids(bytes, range_value, remaining_consumers - 1u64)
             }
         }
     }
 
     machine byte(
         bytes: @[u8],
-        r: @mutable WireCursor
+        range_value: @mutable WireCursor
     ) -> u8 {
-        let start: u64 = r.offset;
+        let start: u64 = range_value.offset;
         transition {
-            r.code != OK -> 0u8,
+            range_value.code != OK -> 0u8,
             start >= bytes.length -> {
-                r.code = ERR_UNEXPECTED_END;
+                range_value.code = ERR_UNEXPECTED_END;
                 0u8
             },
             _ -> {
-                r.offset = start + 1;
+                range_value.offset = start + 1;
                 bytes[start]
             }
         }
@@ -385,12 +385,12 @@ public machine decode_declaration_header(
 
     machine flag(
         bytes: @[u8],
-        r: @mutable WireCursor
+        range_value: @mutable WireCursor
     ) -> bool8 {
-        let value: u8 = byte(bytes, r);
+        let value: u8 = byte(bytes, range_value);
         match value > 1 {
             true -> {
-                r.code = ERR_INVALID_BOOLEAN;
+                range_value.code = ERR_INVALID_BOOLEAN;
                 false
             },
             false -> value == 1
@@ -399,14 +399,14 @@ public machine decode_declaration_header(
 
     machine index(
         bytes: @[u8],
-        r: @mutable WireCursor
+        range_value: @mutable WireCursor
     ) -> u32 {
-        match r.code == OK {
+        match range_value.code == OK {
             false -> 0u32,
             true -> {
-                let value: DecodeU32 = read_u32_le(bytes, r.offset);
-                r.code = value.code;
-                r.offset = value.offset;
+                let value: DecodeU32 = read_u32_le(bytes, range_value.offset);
+                range_value.code = value.code;
+                range_value.offset = value.offset;
                 value.value
             }
         }
@@ -414,17 +414,17 @@ public machine decode_declaration_header(
 
     machine id(
         bytes: @[u8],
-        r: @mutable WireCursor
+        range_value: @mutable WireCursor
     ) -> u64 {
-        match r.code == OK {
+        match range_value.code == OK {
             false -> 0u64,
             true -> {
-                let value: DecodeU64 = read_u64_le(bytes, r.offset);
-                r.code = match value.code == OK && value.value == 0 {
+                let value: DecodeU64 = read_u64_le(bytes, range_value.offset);
+                range_value.code = match value.code == OK && value.value == 0 {
                     true -> ERR_ZERO_IDENTITY,
                     false -> value.code
                 };
-                r.offset = value.offset;
+                range_value.offset = value.offset;
                 value.value
             }
         }
@@ -432,10 +432,10 @@ public machine decode_declaration_header(
 }
 
 public machine decode_shape_header(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> ShapeHeaderDecoded {
-    match offset >= buf.length {
+    match offset >= buffer.length {
         true -> ShapeHeaderDecoded {
                 code: ERR_UNEXPECTED_END,
                 shape_tag: 0u8,
@@ -443,12 +443,12 @@ public machine decode_shape_header(
                 offset: offset
             },
         false -> {
-            let tag: u8 = buf[offset];
+            let tag: u8 = buffer[offset];
             let next: u64 = offset + 1u64;
             let declares_requires: bool8 = tag == TAG_RECORD_WITH_REQUIRES || tag == TAG_SUM_WITH_REQUIRES || tag == TAG_TARGET_SUM_WITH_REQUIRES;
             match tag == TAG_RECORD_WITH_REQUIRES {
                 true ->
-                    match next >= buf.length {
+                    match next >= buffer.length {
                         true -> ShapeHeaderDecoded {
                                 code: ERR_UNEXPECTED_END,
                                 shape_tag: 0u8,
@@ -456,7 +456,7 @@ public machine decode_shape_header(
                                 offset: offset
                             },
                         false -> {
-                            let inner: u8 = buf[next];
+                            let inner: u8 = buffer[next];
                             match is_ordinary_record_storage_tag(inner) {
                                 false -> ShapeHeaderDecoded {
                                         code: ERR_RECORD_WRAPPER_INNER,
@@ -521,7 +521,7 @@ public machine validate_borrowing_opaque_lifetimes(
 
 public machine encode_authored_field_storage(
     writer: @mutable |wire|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     tag: u8,
     byte_offset: u64,
     element_stride: u64,
@@ -531,20 +531,20 @@ public machine encode_authored_field_storage(
     transition {
         tag != FIELD_STORAGE_FRAGMENTED && tag > FIELD_STORAGE_DIRECT -> |codec|::CODEC_ERR_INVALID_TAG,
         tag == FIELD_STORAGE_FRAGMENTED && frags.length == 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        |wire|::write_u8(writer, buf, tag) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        |wire|::write_u8(writer, buffer, tag) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
         tag == FIELD_STORAGE_NONE -> |codec|::CODEC_OK,
         tag == FIELD_STORAGE_FRAGMENTED -> {
-            let status: u8 = |wire|::write_len(writer, buf, frags.length);
+            let status: u8 = |wire|::write_len(writer, buffer, frags.length);
             transition status == |codec|::CODEC_OK {
-                true -> encode_fragments(writer, buf, frags, 0),
+                true -> encode_fragments(writer, buffer, frags, 0),
                 false -> status
             }
         },
-        |wire|::write_u64(writer, buf, byte_offset) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
-        tag == FIELD_STORAGE_REPEATED -> |wire|::write_u64(writer, buf, element_stride),
+        |wire|::write_u64(writer, buffer, byte_offset) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        tag == FIELD_STORAGE_REPEATED -> |wire|::write_u64(writer, buffer, element_stride),
         _ -> {
             transition tag == FIELD_STORAGE_SCALAR_STORED {
-                true -> |places|::encode_scalar_type_wire(writer, buf, stored_scalar),
+                true -> |places|::encode_scalar_type_wire(writer, buffer, stored_scalar),
                 false -> |codec|::CODEC_OK
             }
         }
@@ -553,7 +553,7 @@ public machine encode_authored_field_storage(
 
 machine encode_fragments(
     writer: @mutable |wire|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     frags: @[BitFragmentRec],
     index: u64
 ) -> u8
@@ -562,11 +562,17 @@ machine encode_fragments(
     transition index < frags.length {
         false -> |codec|::CODEC_OK,
         true -> {
-            let f: BitFragmentRec = frags[index];
-            transition |wire|::write_u64(writer, buf, f.container_byte_offset) == |codec|::CODEC_OK && |wire|::write_u64(writer, buf, f.container_width_bits) == |codec|::CODEC_OK
-                    && |wire|::write_u64(writer, buf, f.destination_lsb) == |codec|::CODEC_OK && |wire|::write_u64(writer, buf, f.source_lsb) == |codec|::CODEC_OK
-                    && |wire|::write_u64(writer, buf, f.width) == |codec|::CODEC_OK {
-                true -> encode_fragments(writer, buf, frags, index + 1),
+            let field_value: BitFragmentRec = frags[index];
+            transition |wire|::write_u64(writer, buffer, field_value.container_byte_offset) == |codec|::CODEC_OK && |wire|::write_u64(
+                    writer,
+                    buffer,
+                    field_value.container_width_bits
+                ) == |codec|::CODEC_OK && |wire|::write_u64(writer, buffer, field_value.destination_lsb) == |codec|::CODEC_OK && |wire|::write_u64(
+                    writer,
+                    buffer,
+                    field_value.source_lsb
+                ) == |codec|::CODEC_OK && |wire|::write_u64(writer, buffer, field_value.width) == |codec|::CODEC_OK {
+                true -> encode_fragments(writer, buffer, frags, index + 1),
                 false -> |codec|::CODEC_ERR_UNEXPECTED_END
             }
         }
@@ -576,12 +582,12 @@ machine encode_fragments(
 // Read just one storage entry. Publish neither a partial descriptor nor a
 // new offset on failure. Fragments are five u64s each, with no inner tags.
 public machine decode_authored_field_storage(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> FieldStorageDecoded {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     mutable result: FieldStorageDecoded;
-    let status: u8 = read_storage(@mutable reader, buf, @mutable result);
+    let status: u8 = read_storage(@mutable reader, buffer, @mutable result);
     match status == |codec|::CODEC_OK {
         true -> {
             result.status = |codec|::CODEC_OK;
@@ -599,39 +605,39 @@ public machine decode_authored_field_storage(
 
 machine read_storage(
     reader: @mutable |wire|::WireReader,
-    buf: @[u8],
+    buffer: @[u8],
     out: @mutable FieldStorageDecoded
 ) -> u8 {
-    let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, buf);
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, buffer);
     out.tag = tag.value;
     transition {
         tag.status != |codec|::CODEC_OK -> tag.status,
         tag.value == FIELD_STORAGE_NONE -> |codec|::CODEC_OK,
-        tag.value == FIELD_STORAGE_FRAGMENTED -> read_fragments(reader, buf, out),
+        tag.value == FIELD_STORAGE_FRAGMENTED -> read_fragments(reader, buffer, out),
         tag.value > FIELD_STORAGE_DIRECT -> |codec|::CODEC_ERR_INVALID_TAG,
-        _ -> read_offset_storage(reader, buf, tag.value, out)
+        _ -> read_offset_storage(reader, buffer, tag.value, out)
     }
 }
 
 machine read_offset_storage(
     reader: @mutable |wire|::WireReader,
-    buf: @[u8],
+    buffer: @[u8],
     tag: u8,
     out: @mutable FieldStorageDecoded
 ) -> u8 {
-    let at: |wire|::ReadU64Result = |wire|::read_u64(reader, buf);
+    let at: |wire|::ReadU64Result = |wire|::read_u64(reader, buffer);
     out.byte_offset = at.value;
     transition {
         at.status != |codec|::CODEC_OK -> at.status,
         tag == FIELD_STORAGE_SCALAR_STORED -> {
-            let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, buf);
+            let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, buffer);
             out.stored_scalar = scalar.value;
             scalar.status
         },
         _ -> {
             transition tag == FIELD_STORAGE_REPEATED {
                 true -> {
-                    let stride: |wire|::ReadU64Result = |wire|::read_u64(reader, buf);
+                    let stride: |wire|::ReadU64Result = |wire|::read_u64(reader, buffer);
                     out.element_stride = stride.value;
                     stride.status
                 },
@@ -643,25 +649,25 @@ machine read_offset_storage(
 
 machine read_fragments(
     reader: @mutable |wire|::WireReader,
-    buf: @[u8],
+    buffer: @[u8],
     out: @mutable FieldStorageDecoded
 ) -> u8 {
-    let count: |wire|::ReadU32Result = |wire|::read_u32(reader, buf);
+    let count: |wire|::ReadU32Result = |wire|::read_u32(reader, buffer);
     transition count.status == |codec|::CODEC_OK && count.value != 0 {
         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         true -> {
             out.fragment_count = count.value as u64;
-            take_recipe(reader, buf, (count.value as u64) * 40)
+            take_recipe(reader, buffer, (count.value as u64) * 40)
         }
     }
 
     machine take_recipe(
         reader: @mutable |wire|::WireReader,
-        buf: @[u8],
+        buffer: @[u8],
         size: u64
     ) -> u8 {
         let start: u64 = reader.offset;
-        transition start <= buf.length && size <= buf.length - start {
+        transition start <= buffer.length && size <= buffer.length - start {
             false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
             true -> {
                 reader.offset = start + size;
@@ -674,7 +680,7 @@ machine read_fragments(
 // Reads the validated authorized consumer MachineId at `consumer_index` from a
 // decoded header. Rejects out-of-range indices, truncation, or zero identities.
 public machine read_authorized_consumer(
-    buf: @[u8],
+    buffer: @[u8],
     header: @DeclarationHeader,
     consumer_index: u64
 ) -> DecodeU64 {
@@ -682,19 +688,19 @@ public machine read_authorized_consumer(
     transition {
         !header.has_nominal_cleanup || consumer_index >= header.authorized_consumer_count || consumer_index >= 1073741824u64 ->
             DecodeU64 { code: ERR_UNEXPECTED_END, value: 0u64, offset: base_offset },
-        _ -> read_at(buf, base_offset, consumer_index * 8u64)
+        _ -> read_at(buffer, base_offset, consumer_index * 8u64)
     }
 
     machine read_at(
-        buf: @[u8],
+        buffer: @[u8],
         base_offset: u64,
         byte_offset: u64
     ) -> DecodeU64 {
-        transition base_offset <= buf.length && byte_offset <= buf.length - base_offset {
+        transition base_offset <= buffer.length && byte_offset <= buffer.length - base_offset {
             false -> DecodeU64 { code: ERR_UNEXPECTED_END, value: 0u64, offset: base_offset },
             true -> {
                 let entry_offset: u64 = base_offset + byte_offset;
-                let decoded: DecodeU64 = read_u64_le(buf, entry_offset);
+                let decoded: DecodeU64 = read_u64_le(buffer, entry_offset);
                 match decoded.code == OK && decoded.value == 0u64 {
                     true -> DecodeU64 { code: ERR_ZERO_IDENTITY, value: 0u64, offset: entry_offset },
                     false -> decoded

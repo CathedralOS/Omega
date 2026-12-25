@@ -406,7 +406,7 @@ machine hash_byte_span_slice(
     }
 
     machine scan(
-        acc: u64,
+        accumulator: u64,
         bytes: @[u8],
         position: u64,
         end: u64
@@ -414,8 +414,8 @@ machine hash_byte_span_slice(
         requires position <= end && end <= bytes.length
         terminates by end - position {
         match position < end {
-            false -> acc,
-            true -> scan(|expression_ops|::hash_mix_u8(acc, bytes[position]), bytes, position + 1u64, end)
+            false -> accumulator,
+            true -> scan(|expression_ops|::hash_mix_u8(accumulator, bytes[position]), bytes, position + 1u64, end)
         }
     }
 }
@@ -1312,11 +1312,11 @@ public machine proof_term_visit_value_ids_into(
             true -> stack_len,
             false -> {
                 let offset: u64 = remaining - 1u64;
-                let pos: u64 = start + offset;
-                match pos < elements.length {
+                let position: u64 = start + offset;
+                match position < elements.length {
                     false -> stack_len,
                     true -> {
-                        let next_len: u64 = push_proof_idx_slice(index_stack, overflowed, stack_len, elements[pos]);
+                        let next_len: u64 = push_proof_idx_slice(index_stack, overflowed, stack_len, elements[position]);
                         push_elems_rev(elements, start, offset, index_stack, overflowed, next_len)
                     }
                 }
@@ -1339,11 +1339,11 @@ public machine proof_term_visit_value_ids_into(
             true -> stack_len,
             false -> {
                 let offset: u64 = remaining - 1u64;
-                let pos: u64 = start + offset;
-                match pos < fields.length {
+                let position: u64 = start + offset;
+                match position < fields.length {
                     false -> stack_len,
                     true -> {
-                        let next_len: u64 = push_proof_idx_slice(index_stack, overflowed, stack_len, fields[pos].term_index);
+                        let next_len: u64 = push_proof_idx_slice(index_stack, overflowed, stack_len, fields[position].term_index);
                         push_fields_rev(fields, start, offset, index_stack, overflowed, next_len)
                     }
                 }
@@ -3027,7 +3027,7 @@ public machine proof_term_hash_into(
     }
 
     machine scan_args(
-        acc: u64,
+        accumulator: u64,
         arguments: @[MathArgumentEntry],
         bytes: @[u8],
         scalar_nodes: @[|scalar_terms|::FullScalarNode],
@@ -3044,10 +3044,10 @@ public machine proof_term_hash_into(
         requires position <= end && end <= arguments.length
         terminates by end - position {
         match position < end {
-            false -> acc,
+            false -> accumulator,
             true -> {
                 let arg: MathArgumentEntry = arguments[position];
-                let with_kind: u64 = |expression_ops|::hash_mix_u8(acc, arg.kind);
+                let with_kind: u64 = |expression_ops|::hash_mix_u8(accumulator, arg.kind);
                 let next_acc: u64 = match arg.kind == MATH_ARG_FORMAL {
                     true -> |expression_ops|::hash_mix_u64(with_kind, arg.formal_position as u64),
                     false ->
@@ -3097,7 +3097,7 @@ public machine proof_term_hash_into(
     }
 
     machine scan_names(
-        acc: u64,
+        accumulator: u64,
         fields: @[ProofTermFieldEntry],
         bytes: @[u8],
         position: u64,
@@ -3106,8 +3106,8 @@ public machine proof_term_hash_into(
         requires position <= end && end <= fields.length
         terminates by end - position {
         match position < end {
-            false -> acc,
-            true -> scan_names(hash_byte_span_slice(acc, bytes, fields[position].field_id), fields, bytes, position + 1u64, end)
+            false -> accumulator,
+            true -> scan_names(hash_byte_span_slice(accumulator, bytes, fields[position].field_id), fields, bytes, position + 1u64, end)
         }
     }
 
@@ -3126,7 +3126,7 @@ public machine proof_term_hash_into(
     }
 
     machine scan_proj(
-        acc: u64,
+        accumulator: u64,
         proj_fields: @[ByteSliceSpan],
         bytes: @[u8],
         position: u64,
@@ -3135,8 +3135,8 @@ public machine proof_term_hash_into(
         requires position <= end && end <= proj_fields.length
         terminates by end - position {
         match position < end {
-            false -> acc,
-            true -> scan_proj(hash_byte_span_slice(acc, bytes, proj_fields[position]), proj_fields, bytes, position + 1u64, end)
+            false -> accumulator,
+            true -> scan_proj(hash_byte_span_slice(accumulator, bytes, proj_fields[position]), proj_fields, bytes, position + 1u64, end)
         }
     }
 
@@ -3155,11 +3155,11 @@ public machine proof_term_hash_into(
             true -> stack_len,
             false -> {
                 let offset: u64 = remaining - 1u64;
-                let pos: u64 = start + offset;
-                match pos < elements.length {
+                let position: u64 = start + offset;
+                match position < elements.length {
                     false -> stack_len,
                     true -> {
-                        let next_len: u64 = push_proof_idx_slice(index_stack, overflowed, stack_len, elements[pos]);
+                        let next_len: u64 = push_proof_idx_slice(index_stack, overflowed, stack_len, elements[position]);
                         push_elems_rev(elements, start, offset, index_stack, overflowed, next_len)
                     }
                 }
@@ -3182,11 +3182,11 @@ public machine proof_term_hash_into(
             true -> stack_len,
             false -> {
                 let offset: u64 = remaining - 1u64;
-                let pos: u64 = start + offset;
-                match pos < fields.length {
+                let position: u64 = start + offset;
+                match position < fields.length {
                     false -> stack_len,
                     true -> {
-                        let next_len: u64 = push_proof_idx_slice(index_stack, overflowed, stack_len, fields[pos].term_index);
+                        let next_len: u64 = push_proof_idx_slice(index_stack, overflowed, stack_len, fields[position].term_index);
                         push_fields_rev(fields, start, offset, index_stack, overflowed, next_len)
                     }
                 }
@@ -3237,18 +3237,18 @@ public machine proof_term_clone_into(
     }
 
     machine copy_entries(
-        src: @[ProofTermEntry],
-        dst: @mutable [ProofTermEntry],
+        source: @[ProofTermEntry],
+        destination: @mutable [ProofTermEntry],
         index: u64,
         count: u64
     )
-        requires index <= count && count <= src.length && count <= dst.length
+        requires index <= count && count <= source.length && count <= destination.length
         terminates by count - index {
         match index < count {
             false -> done(),
             true -> {
-                dst[index] = src[index];
-                copy_entries(src, dst, index + 1u64, count)
+                destination[index] = source[index];
+                copy_entries(source, destination, index + 1u64, count)
             }
         }
 
@@ -3257,18 +3257,18 @@ public machine proof_term_clone_into(
     }
 
     machine copy_elements(
-        src: @[u16],
-        dst: @mutable [u16],
+        source: @[u16],
+        destination: @mutable [u16],
         index: u64,
         count: u64
     )
-        requires index <= count && count <= src.length && count <= dst.length
+        requires index <= count && count <= source.length && count <= destination.length
         terminates by count - index {
         match index < count {
             false -> done(),
             true -> {
-                dst[index] = src[index];
-                copy_elements(src, dst, index + 1u64, count)
+                destination[index] = source[index];
+                copy_elements(source, destination, index + 1u64, count)
             }
         }
 
@@ -3277,18 +3277,18 @@ public machine proof_term_clone_into(
     }
 
     machine copy_fields(
-        src: @[ProofTermFieldEntry],
-        dst: @mutable [ProofTermFieldEntry],
+        source: @[ProofTermFieldEntry],
+        destination: @mutable [ProofTermFieldEntry],
         index: u64,
         count: u64
     )
-        requires index <= count && count <= src.length && count <= dst.length
+        requires index <= count && count <= source.length && count <= destination.length
         terminates by count - index {
         match index < count {
             false -> done(),
             true -> {
-                dst[index] = src[index];
-                copy_fields(src, dst, index + 1u64, count)
+                destination[index] = source[index];
+                copy_fields(source, destination, index + 1u64, count)
             }
         }
 
@@ -3297,18 +3297,18 @@ public machine proof_term_clone_into(
     }
 
     machine copy_args(
-        src: @[MathArgumentEntry],
-        dst: @mutable [MathArgumentEntry],
+        source: @[MathArgumentEntry],
+        destination: @mutable [MathArgumentEntry],
         index: u64,
         count: u64
     )
-        requires index <= count && count <= src.length && count <= dst.length
+        requires index <= count && count <= source.length && count <= destination.length
         terminates by count - index {
         match index < count {
             false -> done(),
             true -> {
-                dst[index] = src[index];
-                copy_args(src, dst, index + 1u64, count)
+                destination[index] = source[index];
+                copy_args(source, destination, index + 1u64, count)
             }
         }
 
@@ -3317,18 +3317,18 @@ public machine proof_term_clone_into(
     }
 
     machine copy_proj(
-        src: @[ByteSliceSpan],
-        dst: @mutable [ByteSliceSpan],
+        source: @[ByteSliceSpan],
+        destination: @mutable [ByteSliceSpan],
         index: u64,
         count: u64
     )
-        requires index <= count && count <= src.length && count <= dst.length
+        requires index <= count && count <= source.length && count <= destination.length
         terminates by count - index {
         match index < count {
             false -> done(),
             true -> {
-                dst[index] = src[index];
-                copy_proj(src, dst, index + 1u64, count)
+                destination[index] = source[index];
+                copy_proj(source, destination, index + 1u64, count)
             }
         }
 
@@ -3337,18 +3337,18 @@ public machine proof_term_clone_into(
     }
 
     machine copy_bytes(
-        src: @[u8],
-        dst: @mutable [u8],
+        source: @[u8],
+        destination: @mutable [u8],
         index: u64,
         count: u64
     )
-        requires index <= count && count <= src.length && count <= dst.length
+        requires index <= count && count <= source.length && count <= destination.length
         terminates by count - index {
         match index < count {
             false -> done(),
             true -> {
-                dst[index] = src[index];
-                copy_bytes(src, dst, index + 1u64, count)
+                destination[index] = source[index];
+                copy_bytes(source, destination, index + 1u64, count)
             }
         }
 

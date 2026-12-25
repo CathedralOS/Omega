@@ -179,101 +179,101 @@ public data OptionalAccessDecoded [copy] {
 }
 
 public machine write_u8(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u8
 ) -> WireCursor {
-    match offset >= buf.length {
+    match offset >= buffer.length {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false -> {
-            buf[offset] = value;
+            buffer[offset] = value;
             WireCursor { code: OK, offset: offset + 1u64 }
         }
     }
 }
 
 public machine write_u32_le(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u32
 ) -> WireCursor {
-    match offset <= buf.length && 4u64 <= buf.length - offset {
+    match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
-            |byte_obs|::store_u32_le(buf, offset, value);
+            |byte_obs|::store_u32_le(buffer, offset, value);
             WireCursor { code: OK, offset: offset + 4u64 }
         }
     }
 }
 
 public machine write_u64_le(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u64
 ) -> WireCursor {
-    match offset <= buf.length && 8u64 <= buf.length - offset {
+    match offset <= buffer.length && 8u64 <= buffer.length - offset {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
-            |byte_obs|::store_u64_le(buf, offset, value);
+            |byte_obs|::store_u64_le(buffer, offset, value);
             WireCursor { code: OK, offset: offset + 8u64 }
         }
     }
 }
 
 public machine read_u8(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> ReadU8 {
-    match offset >= buf.length {
+    match offset >= buffer.length {
         true -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
-        false -> ReadU8 { code: OK, offset: offset + 1u64, value: buf[offset] }
+        false -> ReadU8 { code: OK, offset: offset + 1u64, value: buffer[offset] }
     }
 }
 
 public machine read_u32_le(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> ReadU32 {
-    match offset <= buf.length && 4u64 <= buf.length - offset {
+    match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
         true -> ReadU32 {
                 code: OK,
                 offset: offset + 4u64,
-                value: |byte_obs|::load_u32_le(buf, offset)
+                value: |byte_obs|::load_u32_le(buffer, offset)
             }
     }
 }
 
 public machine read_u64_le(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> ReadU64 {
-    match offset <= buf.length && 8u64 <= buf.length - offset {
+    match offset <= buffer.length && 8u64 <= buffer.length - offset {
         false -> ReadU64 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u64 },
         true -> ReadU64 {
                 code: OK,
                 offset: offset + 8u64,
-                value: |byte_obs|::load_u64_le(buf, offset)
+                value: |byte_obs|::load_u64_le(buffer, offset)
             }
     }
 }
 
 public machine is_valid_activation_op(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op == TAG_ACT_PARK || (op >= TAG_ACT_PREPARE && op <= TAG_ACT_STEP_SPLIT_PROGRESS)
+    operation == TAG_ACT_PARK || (operation >= TAG_ACT_PREPARE && operation <= TAG_ACT_STEP_SPLIT_PROGRESS)
 }
 
 public machine is_valid_core_resident_op(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op <= TAG_CORE_RESIDENT_RELOCATE
+    operation <= TAG_CORE_RESIDENT_RELOCATE
 }
 
 public machine is_valid_core_each_op(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op <= TAG_CORE_EACH_SPARSE_BORROW_ONE_MUT
+    operation <= TAG_CORE_EACH_SPARSE_BORROW_ONE_MUT
 }
 
 public machine is_unit_execution_tag(
@@ -320,76 +320,76 @@ public machine validate_execution_for_encode(
 }
 
 public machine encode_execution(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     exec: ExecutionRecord
 ) -> WireCursor {
     let check: u32 = validate_execution_for_encode(exec);
     match {
         check != OK -> WireCursor { code: check, offset: offset },
-        is_unit_execution_tag(exec.tag) -> write_u8(buf, offset, exec.tag),
+        is_unit_execution_tag(exec.tag) -> write_u8(buffer, offset, exec.tag),
         exec.tag == TAG_EXEC_HOSTED_PRIMITIVE -> {
-            let r0: WireCursor = write_u8(buf, offset, exec.tag);
-            match r0.code == OK {
-                false -> r0,
+            let first_value: WireCursor = write_u8(buffer, offset, exec.tag);
+            match first_value.code == OK {
+                false -> first_value,
                 true -> {
-                    let r1: WireCursor = write_u8(buf, r0.offset, exec.sub_op);
-                    match r1.code == OK {
-                        false -> r1,
-                        true -> write_u64_le(buf, r1.offset, exec.id_payload)
+                    let second_value: WireCursor = write_u8(buffer, first_value.offset, exec.sub_op);
+                    match second_value.code == OK {
+                        false -> second_value,
+                        true -> write_u64_le(buffer, second_value.offset, exec.id_payload)
                     }
                 }
             }
         },
         exec.tag == TAG_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT -> {
-            let r0: WireCursor = write_u8(buf, offset, exec.tag);
-            match r0.code == OK {
-                false -> r0,
+            let low_word: WireCursor = write_u8(buffer, offset, exec.tag);
+            match low_word.code == OK {
+                false -> low_word,
                 true -> {
-                    let r1: WireCursor = write_u64_le(buf, r0.offset, exec.id_payload);
-                    match r1.code == OK {
-                        false -> r1,
-                        true -> write_u64_le(buf, r1.offset, exec.secondary_id)
+                    let high_word: WireCursor = write_u64_le(buffer, low_word.offset, exec.id_payload);
+                    match high_word.code == OK {
+                        false -> high_word,
+                        true -> write_u64_le(buffer, high_word.offset, exec.secondary_id)
                     }
                 }
             }
         },
         _ -> {
-            let r0: WireCursor = write_u8(buf, offset, exec.tag);
-            match r0.code == OK {
-                false -> r0,
-                true -> write_u8(buf, r0.offset, exec.sub_op)
+            let left_value: WireCursor = write_u8(buffer, offset, exec.tag);
+            match left_value.code == OK {
+                false -> left_value,
+                true -> write_u8(buffer, left_value.offset, exec.sub_op)
             }
         }
     }
 }
 
 public machine decode_execution(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> DecodeExecution {
     let fallback: ExecutionRecord = ExecutionRecord { tag: 0u8, sub_op: 0u8, id_payload: 0u64, secondary_id: 0u64 };
-    let r0: ReadU8 = read_u8(buf, offset);
+    let first_value: ReadU8 = read_u8(buffer, offset);
     match {
-        r0.code != OK -> DecodeExecution { code: r0.code, offset: offset, value: fallback },
-        is_unit_execution_tag(r0.value) ->
+        first_value.code != OK -> DecodeExecution { code: first_value.code, offset: offset, value: fallback },
+        is_unit_execution_tag(first_value.value) ->
             DecodeExecution {
                 code: OK,
-                offset: r0.offset,
+                offset: first_value.offset,
                 value: ExecutionRecord {
-                    tag: r0.value,
+                    tag: first_value.value,
                     sub_op: 0u8,
                     id_payload: 0u64,
                     secondary_id: 0u64
                 }
             },
-        r0.value == TAG_EXEC_HOSTED_PRIMITIVE -> {
-            let r1: ReadU8 = read_u8(buf, r0.offset);
+        first_value.value == TAG_EXEC_HOSTED_PRIMITIVE -> {
+            let second_value: ReadU8 = read_u8(buffer, first_value.offset);
             match {
-                r1.code != OK -> DecodeExecution { code: r1.code, offset: offset, value: fallback },
-                r1.value != TAG_HOSTED_OP_PROCESS_EXIT -> DecodeExecution { code: ERR_INVALID_TAG, offset: offset, value: fallback },
+                second_value.code != OK -> DecodeExecution { code: second_value.code, offset: offset, value: fallback },
+                second_value.value != TAG_HOSTED_OP_PROCESS_EXIT -> DecodeExecution { code: ERR_INVALID_TAG, offset: offset, value: fallback },
                 _ -> {
-                    let r2: ReadU64 = read_u64_le(buf, r1.offset);
+                    let r2: ReadU64 = read_u64_le(buffer, second_value.offset);
                     match {
                         r2.code != OK -> DecodeExecution { code: r2.code, offset: offset, value: fallback },
                         r2.value == 0u64 -> DecodeExecution { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
@@ -398,8 +398,8 @@ public machine decode_execution(
                                 code: OK,
                                 offset: r2.offset,
                                 value: ExecutionRecord {
-                                    tag: r0.value,
-                                    sub_op: r1.value,
+                                    tag: first_value.value,
+                                    sub_op: second_value.value,
                                     id_payload: r2.value,
                                     secondary_id: 0u64
                                 }
@@ -408,13 +408,13 @@ public machine decode_execution(
                 }
             }
         },
-        r0.value == TAG_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT -> {
-            let r1: ReadU64 = read_u64_le(buf, r0.offset);
+        first_value.value == TAG_EXEC_CORE_RESIDENT_PINNED_FIELD_MUT -> {
+            let high_word: ReadU64 = read_u64_le(buffer, first_value.offset);
             match {
-                r1.code != OK -> DecodeExecution { code: r1.code, offset: offset, value: fallback },
-                r1.value == 0u64 -> DecodeExecution { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                high_word.code != OK -> DecodeExecution { code: high_word.code, offset: offset, value: fallback },
+                high_word.value == 0u64 -> DecodeExecution { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
                 _ -> {
-                    let r2: ReadU64 = read_u64_le(buf, r1.offset);
+                    let r2: ReadU64 = read_u64_le(buffer, high_word.offset);
                     match {
                         r2.code != OK -> DecodeExecution { code: r2.code, offset: offset, value: fallback },
                         r2.value == 0u64 -> DecodeExecution { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
@@ -423,9 +423,9 @@ public machine decode_execution(
                                 code: OK,
                                 offset: r2.offset,
                                 value: ExecutionRecord {
-                                    tag: r0.value,
+                                    tag: first_value.value,
                                     sub_op: 0u8,
-                                    id_payload: r1.value,
+                                    id_payload: high_word.value,
                                     secondary_id: r2.value
                                 }
                             }
@@ -433,19 +433,19 @@ public machine decode_execution(
                 }
             }
         },
-        r0.value == TAG_EXEC_OWNED_ACTIVATION || r0.value == TAG_EXEC_CORE_RESIDENT || r0.value == TAG_EXEC_CORE_EACH -> {
-            let r1: ReadU8 = read_u8(buf, r0.offset);
-            match r1.code == OK {
-                false -> DecodeExecution { code: r1.code, offset: offset, value: fallback },
+        first_value.value == TAG_EXEC_OWNED_ACTIVATION || first_value.value == TAG_EXEC_CORE_RESIDENT || first_value.value == TAG_EXEC_CORE_EACH -> {
+            let right_value: ReadU8 = read_u8(buffer, first_value.offset);
+            match right_value.code == OK {
+                false -> DecodeExecution { code: right_value.code, offset: offset, value: fallback },
                 true -> {
                     let cand: ExecutionRecord = ExecutionRecord {
-                        tag: r0.value,
-                        sub_op: r1.value,
+                        tag: first_value.value,
+                        sub_op: right_value.value,
                         id_payload: 0u64,
                         secondary_id: 0u64
                     };
                     match validate_execution_for_encode(cand) == OK {
-                        true -> DecodeExecution { code: OK, offset: r1.offset, value: cand },
+                        true -> DecodeExecution { code: OK, offset: right_value.offset, value: cand },
                         false -> DecodeExecution { code: ERR_INVALID_TAG, offset: offset, value: fallback }
                     }
                 }
@@ -456,58 +456,58 @@ public machine decode_execution(
 }
 
 public machine encode_completion(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     tag: u8
 ) -> WireCursor {
     match tag == TAG_COMPLETION_NORMAL_RETURN || tag == TAG_COMPLETION_PROCESS_EXIT {
-        true -> write_u8(buf, offset, tag),
+        true -> write_u8(buffer, offset, tag),
         false -> WireCursor { code: ERR_INVALID_TAG, offset: offset }
     }
 }
 
 public machine decode_completion(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> ReadU8 {
-    let r: ReadU8 = read_u8(buf, offset);
-    match r.code == OK {
-        false -> r,
+    let range_value: ReadU8 = read_u8(buffer, offset);
+    match range_value.code == OK {
+        false -> range_value,
         true ->
-            match r.value == TAG_COMPLETION_NORMAL_RETURN || r.value == TAG_COMPLETION_PROCESS_EXIT {
-                true -> r,
+            match range_value.value == TAG_COMPLETION_NORMAL_RETURN || range_value.value == TAG_COMPLETION_PROCESS_EXIT {
+                true -> range_value,
                 false -> ReadU8 { code: ERR_INVALID_TAG, offset: offset, value: 0u8 }
             }
     }
 }
 
 public machine decode_optional_structural_access(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> OptionalAccessDecoded {
-    let r: ReadU8 = read_u8(buf, offset);
-    match r.code == OK {
+    let range_value: ReadU8 = read_u8(buffer, offset);
+    match range_value.code == OK {
         false -> OptionalAccessDecoded {
-                code: r.code,
+                code: range_value.code,
                 offset: offset,
                 has_access: false,
                 access_tag: 0u8
             },
         true ->
-            match r.value == TAG_ACCESS_NONE {
+            match range_value.value == TAG_ACCESS_NONE {
                 true -> OptionalAccessDecoded {
                         code: OK,
-                        offset: r.offset,
+                        offset: range_value.offset,
                         has_access: false,
                         access_tag: 0u8
                     },
                 false ->
-                    match r.value >= TAG_ACCESS_OWNED && r.value <= TAG_ACCESS_WRITE_ONLY_BORROW {
+                    match range_value.value >= TAG_ACCESS_OWNED && range_value.value <= TAG_ACCESS_WRITE_ONLY_BORROW {
                         true -> OptionalAccessDecoded {
                                 code: OK,
-                                offset: r.offset,
+                                offset: range_value.offset,
                                 has_access: true,
-                                access_tag: r.value
+                                access_tag: range_value.value
                             },
                         false -> OptionalAccessDecoded {
                                 code: ERR_INVALID_TAG,
@@ -521,24 +521,24 @@ public machine decode_optional_structural_access(
 }
 
 public machine encode_origin_root(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     root: OriginRootRecord
 ) -> WireCursor {
     match root.tag == TAG_ORIGIN_ROOT_RESULT {
-        true -> write_u8(buf, offset, TAG_ORIGIN_ROOT_RESULT),
+        true -> write_u8(buffer, offset, TAG_ORIGIN_ROOT_RESULT),
         false ->
             match root.tag == TAG_ORIGIN_ROOT_PARAMETER {
                 false -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
                 true -> {
-                    let r0: WireCursor = write_u8(buf, offset, TAG_ORIGIN_ROOT_PARAMETER);
-                    match r0.code == OK {
-                        false -> r0,
+                    let first_value: WireCursor = write_u8(buffer, offset, TAG_ORIGIN_ROOT_PARAMETER);
+                    match first_value.code == OK {
+                        false -> first_value,
                         true -> {
-                            let r1: WireCursor = write_u32_le(buf, r0.offset, root.position);
-                            match r1.code == OK {
-                                false -> r1,
-                                true -> write_u32_le(buf, r1.offset, root.identity)
+                            let second_value: WireCursor = write_u32_le(buffer, first_value.offset, root.position);
+                            match second_value.code == OK {
+                                false -> second_value,
+                                true -> write_u32_le(buffer, second_value.offset, root.identity)
                             }
                         }
                     }
@@ -548,30 +548,30 @@ public machine encode_origin_root(
 }
 
 public machine decode_origin_root(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> DecodeOriginRoot {
     let fallback: OriginRootRecord = OriginRootRecord { tag: TAG_ORIGIN_ROOT_RESULT, position: 0u32, identity: 0u32 };
-    let r0: ReadU8 = read_u8(buf, offset);
-    match r0.code == OK {
-        false -> DecodeOriginRoot { code: r0.code, offset: offset, value: fallback },
+    let first_value: ReadU8 = read_u8(buffer, offset);
+    match first_value.code == OK {
+        false -> DecodeOriginRoot { code: first_value.code, offset: offset, value: fallback },
         true ->
-            match r0.value == TAG_ORIGIN_ROOT_RESULT {
+            match first_value.value == TAG_ORIGIN_ROOT_RESULT {
                 true ->
                     DecodeOriginRoot {
                         code: OK,
-                        offset: r0.offset,
+                        offset: first_value.offset,
                         value: OriginRootRecord { tag: TAG_ORIGIN_ROOT_RESULT, position: 0u32, identity: 0u32 }
                     },
                 false ->
-                    match r0.value == TAG_ORIGIN_ROOT_PARAMETER {
+                    match first_value.value == TAG_ORIGIN_ROOT_PARAMETER {
                         false -> DecodeOriginRoot { code: ERR_INVALID_TAG, offset: offset, value: fallback },
                         true -> {
-                            let r1: ReadU32 = read_u32_le(buf, r0.offset);
-                            match r1.code == OK {
-                                false -> DecodeOriginRoot { code: r1.code, offset: offset, value: fallback },
+                            let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
+                            match second_value.code == OK {
+                                false -> DecodeOriginRoot { code: second_value.code, offset: offset, value: fallback },
                                 true -> {
-                                    let r2: ReadU32 = read_u32_le(buf, r1.offset);
+                                    let r2: ReadU32 = read_u32_le(buffer, second_value.offset);
                                     match r2.code == OK {
                                         false -> DecodeOriginRoot { code: r2.code, offset: offset, value: fallback },
                                         true ->
@@ -580,7 +580,7 @@ public machine decode_origin_root(
                                                 offset: r2.offset,
                                                 value: OriginRootRecord {
                                                     tag: TAG_ORIGIN_ROOT_PARAMETER,
-                                                    position: r1.value,
+                                                    position: second_value.value,
                                                     identity: r2.value
                                                 }
                                             }
@@ -596,17 +596,17 @@ public machine decode_origin_root(
 // Fail-fast zero-write guard mirroring Rust `NumericIntrinsic::write`:
 // checks encoding validity BEFORE emitting the presence boolean byte.
 public machine encode_optional_numeric_intrinsic_flag(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     has_meaning: bool8,
     encoding_supported: bool8
 ) -> WireCursor {
     match has_meaning {
-        false -> write_u8(buf, offset, 0u8),
+        false -> write_u8(buffer, offset, 0u8),
         true ->
             match encoding_supported {
                 false -> WireCursor { code: ERR_UNSUPPORTED_NUMERIC_INTRINSIC, offset: offset },
-                true -> write_u8(buf, offset, 1u8)
+                true -> write_u8(buffer, offset, 1u8)
             }
     }
 }

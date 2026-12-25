@@ -31,9 +31,9 @@ public machine ssb_emit_constant(
 // 3. packed_f32x8_lowering.omg
 public machine ssb_is_f32x8_op(
     family: u8,
-    op: u8
+    operation: u8
 ) -> bool8 {
-    |pf8|::is_f32x8_op(family, op)
+    |pf8|::is_f32x8_op(family, operation)
 }
 
 // 4. packed_int256_lowering.omg

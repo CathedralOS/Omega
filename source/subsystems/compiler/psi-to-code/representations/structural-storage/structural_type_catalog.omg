@@ -70,16 +70,16 @@ public data AccessParameterDemandResult [copy] {
 }
 
 machine witnesses_strictly_ascending_step(
-    arr: @[u64],
-    n: u64,
-    i: u64
+    array: @[u64],
+    count: u64,
+    index: u64
 ) -> bool8
-    requires 1u64 <= i && i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires 1u64 <= index && index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match arr[i - 1u64] < arr[i] {
-                true -> witnesses_strictly_ascending_step(arr, n, i + 1u64),
+            match array[index - 1u64] < array[index] {
+                true -> witnesses_strictly_ascending_step(array, count, index + 1u64),
                 false -> false
             },
         false -> true
@@ -87,22 +87,22 @@ machine witnesses_strictly_ascending_step(
 }
 
 machine witnesses_strictly_ascending(
-    arr: @[u64],
-    n: u64
+    array: @[u64],
+    count: u64
 ) -> bool8
-    requires n <= arr.length {
-    match n <= 1u64 {
+    requires count <= array.length {
+    match count <= 1u64 {
         true -> true,
-        false -> witnesses_strictly_ascending_step(arr, n, 1u64)
+        false -> witnesses_strictly_ascending_step(array, count, 1u64)
     }
 }
 
 machine sift_down_u64(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     root: u64,
     heap_len: u64
 )
-    requires heap_len <= arr.length && root < heap_len
+    requires heap_len <= array.length && root < heap_len
     terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
@@ -112,19 +112,19 @@ machine sift_down_u64(
             let largest: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right: u64 = heap_len - (rem_after_left - 1u64);
-                    match arr[right] > arr[left] {
+                    match array[right] > array[left] {
                         true -> right,
                         false -> left
                     }
                 },
                 false -> left
             };
-            transition largest > root && heap_len - largest < heap_len - root && arr[largest] > arr[root] {
+            transition largest > root && heap_len - largest < heap_len - root && array[largest] > array[root] {
                 true -> {
-                    let tmp: u64 = arr[root];
-                    arr[root] = arr[largest];
-                    arr[largest] = tmp;
-                    sift_down_u64(arr, largest, heap_len)
+                    let temporary: u64 = array[root];
+                    array[root] = array[largest];
+                    array[largest] = temporary;
+                    sift_down_u64(array, largest, heap_len)
                 },
                 false -> {}
             }
@@ -134,58 +134,58 @@ machine sift_down_u64(
 }
 
 machine build_u64_heap(
-    arr: @mutable [u64],
-    n: u64,
-    rem: u64
+    array: @mutable [u64],
+    count: u64,
+    remaining: u64
 )
-    requires n <= arr.length && rem <= n
-    terminates by rem {
-    transition rem > 0u64 {
+    requires count <= array.length && remaining <= count
+    terminates by remaining {
+    transition remaining > 0u64 {
         true -> {
-            let parent: u64 = rem - 1u64;
-            sift_down_u64(arr, parent, n);
-            build_u64_heap(arr, n, parent)
+            let parent: u64 = remaining - 1u64;
+            sift_down_u64(array, parent, count);
+            build_u64_heap(array, count, parent)
         },
         false -> {}
     }
 }
 
 machine drain_u64_heap(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     end: u64
 )
-    requires end <= arr.length
+    requires end <= array.length
     terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: u64 = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = tmp;
-            sift_down_u64(arr, 0u64, last);
-            drain_u64_heap(arr, last)
+            let temporary: u64 = array[0u64];
+            array[0u64] = array[last];
+            array[last] = temporary;
+            sift_down_u64(array, 0u64, last);
+            drain_u64_heap(array, last)
         },
         false -> {}
     }
 }
 
 machine dedup_sorted_u64_loop(
-    arr: @mutable [u64],
-    n: u64,
+    array: @mutable [u64],
+    count: u64,
     read: u64,
     write: u64
 ) -> u64
-    requires n <= arr.length && read <= n && write <= read
-    ensures result <= n
-    terminates by n - read {
-    transition read < n {
+    requires count <= array.length && read <= count && write <= read
+    ensures result <= count
+    terminates by count - read {
+    transition read < count {
         true -> {
-            let v: u64 = arr[read];
-            match write > 0u64 && arr[write - 1u64] == v {
-                true -> dedup_sorted_u64_loop(arr, n, read + 1u64, write),
+            let value: u64 = array[read];
+            match write > 0u64 && array[write - 1u64] == value {
+                true -> dedup_sorted_u64_loop(array, count, read + 1u64, write),
                 false -> {
-                    arr[write] = v;
-                    dedup_sorted_u64_loop(arr, n, read + 1u64, write + 1u64)
+                    array[write] = value;
+                    dedup_sorted_u64_loop(array, count, read + 1u64, write + 1u64)
                 }
             }
         },
@@ -216,34 +216,34 @@ public machine sort_and_dedup_package_witnesses_slice(
 }
 
 machine lower_bound(
-    arr: @[u64],
-    n: u64,
+    array: @[u64],
+    count: u64,
     target: u64
 ) -> u64
-    requires n <= arr.length
-    ensures result <= n {
-    search(arr, 0u64, n, n, target)
+    requires count <= array.length
+    ensures result <= count {
+    search(array, 0u64, count, count, target)
 
     machine search(
-        arr: @[u64],
+        array: @[u64],
         lo: u64,
         span: u64,
-        n: u64,
+        count: u64,
         target: u64
     ) -> u64
-        requires lo <= n && span <= n - lo && n <= arr.length
-        ensures result <= n
+        requires lo <= count && span <= count - lo && count <= array.length
+        ensures result <= count
         terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                transition half <= span_m1 && half < n - lo {
+                transition half <= span_m1 && half < count - lo {
                     true -> {
                         let mid: u64 = lo + half;
-                        match arr[mid] < target {
-                            true -> search(arr, mid + 1u64, span_m1 - half, n, target),
-                            false -> search(arr, lo, half, n, target)
+                        match array[mid] < target {
+                            true -> search(array, mid + 1u64, span_m1 - half, count, target),
+                            false -> search(array, lo, half, count, target)
                         }
                     },
                     false -> lo
@@ -259,12 +259,12 @@ public machine is_package_witness_slice(
     witnesses: @[u64],
     id: u64
 ) -> bool8 {
-    let n: u64 = witnesses.length;
-    match witnesses_strictly_ascending(witnesses, n) {
+    let count: u64 = witnesses.length;
+    match witnesses_strictly_ascending(witnesses, count) {
         false -> false,
         true -> {
-            let pos: u64 = lower_bound(witnesses, n, id);
-            pos < n && witnesses[pos] == id
+            let position: u64 = lower_bound(witnesses, count, id);
+            position < count && witnesses[position] == id
         }
     }
 }
@@ -279,21 +279,21 @@ public machine owned_sequence_bound_slice(
     machine scan(
         rows: @[OwnedSequenceBound],
         id: u64,
-        i: u64,
+        index: u64,
         seen: bool8,
         found_bound: u64
     ) -> OwnedSequenceBoundResult
-        requires i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true ->
-                match rows[i].structural_type == id {
+                match rows[index].structural_type == id {
                     true ->
                         match seen {
                             true -> OwnedSequenceBoundResult { found: false, bound: 0u64 },
-                            false -> scan(rows, id, i + 1u64, true, rows[i].bound)
+                            false -> scan(rows, id, index + 1u64, true, rows[index].bound)
                         },
-                    false -> scan(rows, id, i + 1u64, seen, found_bound)
+                    false -> scan(rows, id, index + 1u64, seen, found_bound)
                 },
             false -> OwnedSequenceBoundResult { found: seen, bound: found_bound }
         }
@@ -310,21 +310,21 @@ public machine unique_structural_type(
     machine scan(
         decls: @[StructuralTypeDeclaration],
         id: u64,
-        i: u64,
+        entry_index: u64,
         seen: bool8,
         found_idx: u64
     ) -> UniqueIndexResult
-        requires i <= decls.length
-        terminates by decls.length - i {
-        transition i < decls.length {
+        requires entry_index <= decls.length
+        terminates by decls.length - entry_index {
+        transition entry_index < decls.length {
             true ->
-                match decls[i].id == id {
+                match decls[entry_index].id == id {
                     true ->
                         match seen {
                             true -> UniqueIndexResult { found: false, index: 0u64 },
-                            false -> scan(decls, id, i + 1u64, true, i)
+                            false -> scan(decls, id, entry_index + 1u64, true, entry_index)
                         },
-                    false -> scan(decls, id, i + 1u64, seen, found_idx)
+                    false -> scan(decls, id, entry_index + 1u64, seen, found_idx)
                 },
             false -> UniqueIndexResult { found: seen, index: found_idx }
         }
@@ -332,22 +332,22 @@ public machine unique_structural_type(
 }
 
 machine digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    scan(a, b, 0u64)
+    scan(left_slice, bytes, 0u64)
 
     machine scan(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        i: u64
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> scan(a, b, i + 1u64),
+                match left_slice[index] == bytes[index] {
+                    true -> scan(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -367,22 +367,22 @@ machine unique_access_input_slice(
         rows: @[TerminalAccessViewInput],
         machine_id: u64,
         runtime_position: u32,
-        i: u64,
+        entry_index: u64,
         seen: bool8,
         found_idx: u64
     ) -> UniqueIndexResult
-        requires i <= rows.length && (!seen || found_idx < rows.length)
+        requires entry_index <= rows.length && (!seen || found_idx < rows.length)
         ensures !result.found || result.index < rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        terminates by rows.length - entry_index {
+        transition entry_index < rows.length {
             true ->
-                match rows[i].machine_id == machine_id && rows[i].runtime_position == runtime_position {
+                match rows[entry_index].machine_id == machine_id && rows[entry_index].runtime_position == runtime_position {
                     true ->
                         match seen {
                             true -> UniqueIndexResult { found: false, index: 0u64 },
-                            false -> scan(rows, machine_id, runtime_position, i + 1u64, true, i)
+                            false -> scan(rows, machine_id, runtime_position, entry_index + 1u64, true, entry_index)
                         },
-                    false -> scan(rows, machine_id, runtime_position, i + 1u64, seen, found_idx)
+                    false -> scan(rows, machine_id, runtime_position, entry_index + 1u64, seen, found_idx)
                 },
             false -> UniqueIndexResult { found: seen, index: found_idx }
         }
@@ -399,22 +399,22 @@ machine unique_access_plan_slice(
     machine scan(
         rows: @[TerminalAccessViewPlan],
         carrier_id: u64,
-        i: u64,
+        entry_index: u64,
         seen: bool8,
         found_idx: u64
     ) -> UniqueIndexResult
-        requires i <= rows.length && (!seen || found_idx < rows.length)
+        requires entry_index <= rows.length && (!seen || found_idx < rows.length)
         ensures !result.found || result.index < rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        terminates by rows.length - entry_index {
+        transition entry_index < rows.length {
             true ->
-                match rows[i].carrier == carrier_id {
+                match rows[entry_index].carrier == carrier_id {
                     true ->
                         match seen {
                             true -> UniqueIndexResult { found: false, index: 0u64 },
-                            false -> scan(rows, carrier_id, i + 1u64, true, i)
+                            false -> scan(rows, carrier_id, entry_index + 1u64, true, entry_index)
                         },
-                    false -> scan(rows, carrier_id, i + 1u64, seen, found_idx)
+                    false -> scan(rows, carrier_id, entry_index + 1u64, seen, found_idx)
                 },
             false -> UniqueIndexResult { found: seen, index: found_idx }
         }
@@ -490,14 +490,14 @@ public machine catalog_eq_declarations_slices(
     machine eq_decls(
         left: @[StructuralTypeDeclaration],
         right: @[StructuralTypeDeclaration],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= left.length && left.length == right.length
-        terminates by left.length - i {
-        transition i < left.length {
+        requires index <= left.length && left.length == right.length
+        terminates by left.length - index {
+        transition index < left.length {
             true ->
-                match left[i].id == right[i].id && left[i].identity == right[i].identity {
-                    true -> eq_decls(left, right, i + 1u64),
+                match left[index].id == right[index].id && left[index].identity == right[index].identity {
+                    true -> eq_decls(left, right, index + 1u64),
                     false -> false
                 },
             false -> true

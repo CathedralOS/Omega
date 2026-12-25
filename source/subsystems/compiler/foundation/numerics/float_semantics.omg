@@ -148,12 +148,12 @@ public machine float_format_binary64(
 }
 
 public machine float_format_eq(
-    a: FloatFormat,
-    b: FloatFormat
+    left: FloatFormat,
+    right: FloatFormat
 ) -> bool8 {
-    a.radix == b.radix && a.precision == b.precision && a.minimum_normal_exponent == b.minimum_normal_exponent && a.maximum_normal_exponent == b.maximum_normal_exponent
-        && a.minimum_subnormal_exponent == b.minimum_subnormal_exponent && a.specials.signed_zero == b.specials.signed_zero && a.specials.subnormals == b.specials.subnormals
-        && a.specials.infinity == b.specials.infinity && a.specials.nan == b.specials.nan && a.rounds_to_nearest_ties_to_even == b.rounds_to_nearest_ties_to_even
+    left.radix == right.radix && left.precision == right.precision && left.minimum_normal_exponent == right.minimum_normal_exponent && left.maximum_normal_exponent == right.maximum_normal_exponent
+        && left.minimum_subnormal_exponent == right.minimum_subnormal_exponent && left.specials.signed_zero == right.specials.signed_zero && left.specials.subnormals == right.specials.subnormals
+        && left.specials.infinity == right.specials.infinity && left.specials.nan == right.specials.nan && left.rounds_to_nearest_ties_to_even == right.rounds_to_nearest_ties_to_even
 }
 
 public machine value_kind_simple(
@@ -169,14 +169,14 @@ public machine value_kind_integer(
 }
 
 public machine value_kind_eq(
-    a: FloatSemanticValueKind,
-    b: FloatSemanticValueKind
+    left: FloatSemanticValueKind,
+    right: FloatSemanticValueKind
 ) -> bool8 {
-    match a.tag == b.tag {
+    match left.tag == right.tag {
         false -> false,
         true ->
-            match a.tag == VALUE_KIND_INTEGER {
-                true -> |ic|::fixed_int_eq(a.carrier, b.carrier),
+            match left.tag == VALUE_KIND_INTEGER {
+                true -> |ic|::fixed_int_eq(left.carrier, right.carrier),
                 false -> true
             }
     }
@@ -309,26 +309,26 @@ public machine predicate_ordered_interval(
 }
 
 machine bytes_eq_slice(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length == b.length {
+    match left_slice.length == bytes.length {
         false -> false,
-        true -> eq_loop(a, b, 0u64)
+        true -> eq_loop(left_slice, bytes, 0u64)
     }
 
     machine eq_loop(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         byte_index: u64
     ) -> bool8
-        requires byte_index <= a.length && a.length == b.length
-        terminates by a.length - byte_index {
-        match byte_index < a.length {
+        requires byte_index <= left_slice.length && left_slice.length == bytes.length
+        terminates by left_slice.length - byte_index {
+        match byte_index < left_slice.length {
             false -> true,
             true ->
-                match a[byte_index] == b[byte_index] {
-                    true -> eq_loop(a, b, byte_index + 1u64),
+                match left_slice[byte_index] == bytes[byte_index] {
+                    true -> eq_loop(left_slice, bytes, byte_index + 1u64),
                     false -> false
                 }
         }
@@ -374,7 +374,7 @@ public machine fixed_operation_signature(
     let fmt: FloatSemanticValueKind = value_kind_simple(VALUE_KIND_FORMAT);
     let mean: FloatSemanticValueKind = value_kind_simple(VALUE_KIND_MEANING);
     let cls: FloatSemanticValueKind = value_kind_simple(VALUE_KIND_CLASS);
-    let b: FloatSemanticValueKind = value_kind_simple(VALUE_KIND_BOOL);
+    let right: FloatSemanticValueKind = value_kind_simple(VALUE_KIND_BOOL);
     // Binary (Format, Meaning, Meaning) -> Meaning: rows 0..3, 23..34
     match row <= 3u8 || (row >= 23u8 && row <= 34u8) {
         true -> FloatSemanticSignature {
@@ -427,7 +427,7 @@ public machine fixed_operation_signature(
                                                 p1: mean,
                                                 p2: mean,
                                                 p3: mean,
-                                                result: b
+                                                result: right
                                             },
                                         false ->
                                             // Classify (Format, Meaning) -> Class: row 17
@@ -443,13 +443,14 @@ public machine fixed_operation_signature(
                                                 false ->
                                                     // SinglePredicate (Meaning) -> Bool: rows 18..20
                                                     match row >= 18u8 && row <= 20u8 {
-                                                        true -> FloatSemanticSignature {
+                                                        true ->
+                                                            FloatSemanticSignature {
                                                                 param_count: 1u8,
                                                                 p0: mean,
                                                                 p1: mean,
                                                                 p2: mean,
                                                                 p3: mean,
-                                                                result: b
+                                                                result: right
                                                             },
                                                         false ->
                                                             // UnaryBool (Format, Meaning) -> Bool: rows 21..22
@@ -459,7 +460,7 @@ public machine fixed_operation_signature(
                                                                 p1: mean,
                                                                 p2: mean,
                                                                 p3: mean,
-                                                                result: b
+                                                                result: right
                                                             }
                                                     }
                                             }
@@ -471,13 +472,13 @@ public machine fixed_operation_signature(
 }
 
 public machine float_semantic_op_is_valid(
-    op: FloatSemanticOpIdentity
+    operation: FloatSemanticOpIdentity
 ) -> bool8 {
-    match op.tag {
-        0u8 -> op.fixed_row < FLOAT_SEMANTIC_FIXED_OP_COUNT,
-        1u8 -> (op.carrier.sign == |ic|::SIGN_SIGNED || op.carrier.sign == |ic|::SIGN_UNSIGNED) && op.carrier.width > 0u64,
-        2u8 -> (op.carrier.sign == |ic|::SIGN_SIGNED || op.carrier.sign == |ic|::SIGN_UNSIGNED) && op.carrier.width > 0u64,
-        3u8 -> (op.carrier.sign == |ic|::SIGN_SIGNED || op.carrier.sign == |ic|::SIGN_UNSIGNED) && op.carrier.width > 0u64,
+    match operation.tag {
+        0u8 -> operation.fixed_row < FLOAT_SEMANTIC_FIXED_OP_COUNT,
+        1u8 -> (operation.carrier.sign == |ic|::SIGN_SIGNED || operation.carrier.sign == |ic|::SIGN_UNSIGNED) && operation.carrier.width > 0u64,
+        2u8 -> (operation.carrier.sign == |ic|::SIGN_SIGNED || operation.carrier.sign == |ic|::SIGN_UNSIGNED) && operation.carrier.width > 0u64,
+        3u8 -> (operation.carrier.sign == |ic|::SIGN_SIGNED || operation.carrier.sign == |ic|::SIGN_UNSIGNED) && operation.carrier.width > 0u64,
         _ -> false
     }
 }
@@ -539,7 +540,7 @@ public machine operation_signature(
 machine write_fixed_op_name_part1(
     row: u8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> |cb|::WriteResult {
     let n0: [u8; 3] = "add";
     let n1: [u8; 8] = "subtract";
@@ -565,37 +566,37 @@ machine write_fixed_op_name_part1(
     let n21: [u8; 9] = "is_normal";
     let n22: [u8; 12] = "is_subnormal";
     match row {
-        0u8 -> |cb|::write_bytes(out, pos, @n0[..]),
-        1u8 -> |cb|::write_bytes(out, pos, @n1[..]),
-        2u8 -> |cb|::write_bytes(out, pos, @n2[..]),
-        3u8 -> |cb|::write_bytes(out, pos, @n3[..]),
-        4u8 -> |cb|::write_bytes(out, pos, @n4[..]),
-        5u8 -> |cb|::write_bytes(out, pos, @n5[..]),
-        6u8 -> |cb|::write_bytes(out, pos, @n6[..]),
-        7u8 -> |cb|::write_bytes(out, pos, @n7[..]),
-        8u8 -> |cb|::write_bytes(out, pos, @n8[..]),
-        9u8 -> |cb|::write_bytes(out, pos, @n9[..]),
-        10u8 -> |cb|::write_bytes(out, pos, @n10[..]),
-        11u8 -> |cb|::write_bytes(out, pos, @n11[..]),
-        12u8 -> |cb|::write_bytes(out, pos, @n12[..]),
-        13u8 -> |cb|::write_bytes(out, pos, @n13[..]),
-        14u8 -> |cb|::write_bytes(out, pos, @n14[..]),
-        15u8 -> |cb|::write_bytes(out, pos, @n15[..]),
-        16u8 -> |cb|::write_bytes(out, pos, @n16[..]),
-        17u8 -> |cb|::write_bytes(out, pos, @n17[..]),
-        18u8 -> |cb|::write_bytes(out, pos, @n18[..]),
-        19u8 -> |cb|::write_bytes(out, pos, @n19[..]),
-        20u8 -> |cb|::write_bytes(out, pos, @n20[..]),
-        21u8 -> |cb|::write_bytes(out, pos, @n21[..]),
-        22u8 -> |cb|::write_bytes(out, pos, @n22[..]),
-        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+        0u8 -> |cb|::write_bytes(out, position, @n0[..]),
+        1u8 -> |cb|::write_bytes(out, position, @n1[..]),
+        2u8 -> |cb|::write_bytes(out, position, @n2[..]),
+        3u8 -> |cb|::write_bytes(out, position, @n3[..]),
+        4u8 -> |cb|::write_bytes(out, position, @n4[..]),
+        5u8 -> |cb|::write_bytes(out, position, @n5[..]),
+        6u8 -> |cb|::write_bytes(out, position, @n6[..]),
+        7u8 -> |cb|::write_bytes(out, position, @n7[..]),
+        8u8 -> |cb|::write_bytes(out, position, @n8[..]),
+        9u8 -> |cb|::write_bytes(out, position, @n9[..]),
+        10u8 -> |cb|::write_bytes(out, position, @n10[..]),
+        11u8 -> |cb|::write_bytes(out, position, @n11[..]),
+        12u8 -> |cb|::write_bytes(out, position, @n12[..]),
+        13u8 -> |cb|::write_bytes(out, position, @n13[..]),
+        14u8 -> |cb|::write_bytes(out, position, @n14[..]),
+        15u8 -> |cb|::write_bytes(out, position, @n15[..]),
+        16u8 -> |cb|::write_bytes(out, position, @n16[..]),
+        17u8 -> |cb|::write_bytes(out, position, @n17[..]),
+        18u8 -> |cb|::write_bytes(out, position, @n18[..]),
+        19u8 -> |cb|::write_bytes(out, position, @n19[..]),
+        20u8 -> |cb|::write_bytes(out, position, @n20[..]),
+        21u8 -> |cb|::write_bytes(out, position, @n21[..]),
+        22u8 -> |cb|::write_bytes(out, position, @n22[..]),
+        _ -> |cb|::WriteResult { ok: false, next_pos: position }
     }
 }
 
 machine write_fixed_op_name_part2(
     row: u8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> |cb|::WriteResult {
     let n23: [u8; 15] = "add_toward_zero";
     let n24: [u8; 19] = "add_toward_positive";
@@ -616,36 +617,36 @@ machine write_fixed_op_name_part2(
     let n39: [u8; 34] = "fused_multiply_add_toward_positive";
     let n40: [u8; 34] = "fused_multiply_add_toward_negative";
     match row {
-        23u8 -> |cb|::write_bytes(out, pos, @n23[..]),
-        24u8 -> |cb|::write_bytes(out, pos, @n24[..]),
-        25u8 -> |cb|::write_bytes(out, pos, @n25[..]),
-        26u8 -> |cb|::write_bytes(out, pos, @n26[..]),
-        27u8 -> |cb|::write_bytes(out, pos, @n27[..]),
-        28u8 -> |cb|::write_bytes(out, pos, @n28[..]),
-        29u8 -> |cb|::write_bytes(out, pos, @n29[..]),
-        30u8 -> |cb|::write_bytes(out, pos, @n30[..]),
-        31u8 -> |cb|::write_bytes(out, pos, @n31[..]),
-        32u8 -> |cb|::write_bytes(out, pos, @n32[..]),
-        33u8 -> |cb|::write_bytes(out, pos, @n33[..]),
-        34u8 -> |cb|::write_bytes(out, pos, @n34[..]),
-        35u8 -> |cb|::write_bytes(out, pos, @n35[..]),
-        36u8 -> |cb|::write_bytes(out, pos, @n36[..]),
-        37u8 -> |cb|::write_bytes(out, pos, @n37[..]),
-        38u8 -> |cb|::write_bytes(out, pos, @n38[..]),
-        39u8 -> |cb|::write_bytes(out, pos, @n39[..]),
-        40u8 -> |cb|::write_bytes(out, pos, @n40[..]),
-        _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+        23u8 -> |cb|::write_bytes(out, position, @n23[..]),
+        24u8 -> |cb|::write_bytes(out, position, @n24[..]),
+        25u8 -> |cb|::write_bytes(out, position, @n25[..]),
+        26u8 -> |cb|::write_bytes(out, position, @n26[..]),
+        27u8 -> |cb|::write_bytes(out, position, @n27[..]),
+        28u8 -> |cb|::write_bytes(out, position, @n28[..]),
+        29u8 -> |cb|::write_bytes(out, position, @n29[..]),
+        30u8 -> |cb|::write_bytes(out, position, @n30[..]),
+        31u8 -> |cb|::write_bytes(out, position, @n31[..]),
+        32u8 -> |cb|::write_bytes(out, position, @n32[..]),
+        33u8 -> |cb|::write_bytes(out, position, @n33[..]),
+        34u8 -> |cb|::write_bytes(out, position, @n34[..]),
+        35u8 -> |cb|::write_bytes(out, position, @n35[..]),
+        36u8 -> |cb|::write_bytes(out, position, @n36[..]),
+        37u8 -> |cb|::write_bytes(out, position, @n37[..]),
+        38u8 -> |cb|::write_bytes(out, position, @n38[..]),
+        39u8 -> |cb|::write_bytes(out, position, @n39[..]),
+        40u8 -> |cb|::write_bytes(out, position, @n40[..]),
+        _ -> |cb|::WriteResult { ok: false, next_pos: position }
     }
 }
 
 public machine fixed_op_write_name(
     row: u8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> |cb|::WriteResult {
     match row <= 22u8 {
-        true -> write_fixed_op_name_part1(row, out, pos),
-        false -> write_fixed_op_name_part2(row, out, pos)
+        true -> write_fixed_op_name_part1(row, out, position),
+        false -> write_fixed_op_name_part2(row, out, position)
     }
 }
 
@@ -951,7 +952,7 @@ machine hash_value_kind(
 // Bit-exact port of `FloatSemanticOperation::contract_identity` (SHA-256 domain commitment).
 public machine float_semantic_contract_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
-    op: FloatSemanticOpIdentity
+    op_entry: FloatSemanticOpIdentity
 ) -> FloatSemanticContractIdentity {
     let domain: [u8; 29] = [
         112u8, 115u8, 105u8, 45u8, 102u8, 108u8, 111u8, 97u8, 116u8, 45u8, 115u8, 101u8, 109u8, 97u8, 110u8, 116u8, 105u8, 99u8, 115u8, 45u8, 99u8, 111u8,
@@ -967,10 +968,10 @@ public machine float_semantic_contract_identity(
     |dde|::dde_u16(enc, FLOAT_SEMANTICS_CATALOG_VERSION);
     |dde|::dde_raw(enc, @prefix[..]);
 
-    match op.tag {
+    match op_entry.tag {
         0u8 -> {
             mutable name_buf: [u8; 40];
-            let wr: |cb|::WriteResult = fixed_op_write_name(op.fixed_row, @mutable name_buf[..], 0u64);
+            let wr: |cb|::WriteResult = fixed_op_write_name(op_entry.fixed_row, @mutable name_buf[..], 0u64);
             match wr.ok && wr.next_pos <= 40u64 {
                 true -> |dde|::dde_raw(enc, @name_buf[..wr.next_pos]),
                 false -> {}
@@ -982,7 +983,7 @@ public machine float_semantic_contract_identity(
         2u8 -> {
             |dde|::dde_raw(enc, @to_pfx[..]);
             mutable c_buf: [u8; 32];
-            let wr: |cb|::WriteResult = |ic|::fixed_int_format(op.carrier, @mutable c_buf[..]);
+            let wr: |cb|::WriteResult = |ic|::fixed_int_format(op_entry.carrier, @mutable c_buf[..]);
             match wr.ok && wr.next_pos <= 32u64 {
                 true -> |dde|::dde_raw(enc, @c_buf[..wr.next_pos]),
                 false -> {}
@@ -991,7 +992,7 @@ public machine float_semantic_contract_identity(
         3u8 -> {
             |dde|::dde_raw(enc, @to_pfx[..]);
             mutable c_buf: [u8; 32];
-            let wr: |cb|::WriteResult = |ic|::fixed_int_format(op.carrier, @mutable c_buf[..]);
+            let wr: |cb|::WriteResult = |ic|::fixed_int_format(op_entry.carrier, @mutable c_buf[..]);
             match wr.ok && wr.next_pos <= 32u64 {
                 true -> |dde|::dde_raw(enc, @c_buf[..wr.next_pos]),
                 false -> {}
@@ -1004,7 +1005,7 @@ public machine float_semantic_contract_identity(
     };
     |dde|::dde_byte(enc, 0u8);
 
-    let sig: FloatSemanticSignature = operation_signature(op);
+    let sig: FloatSemanticSignature = operation_signature(op_entry);
     match sig.param_count >= 1u8 {
         true -> {
             hash_value_kind(enc, sig.p0);
@@ -1037,7 +1038,7 @@ public machine float_semantic_contract_identity(
     hash_value_kind(enc, sig.result);
 
     FloatSemanticContractIdentity {
-        operation: op,
+        operation: op_entry,
         catalog_version: FLOAT_SEMANTICS_CATALOG_VERSION,
         commitment: |dde|::dde_finish(enc)
     }

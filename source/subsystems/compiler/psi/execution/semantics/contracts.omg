@@ -87,39 +87,39 @@ machine bsearch_decl_contract_step(
 // Mirrors `Psi::declaration_contract` (returns `len` when not found).
 public machine find_declaration_contract(
     contracts: @[DeclarationContractRow],
-    len: u64,
+    byte_length: u64,
     target_id: u64
 ) -> u64
-    requires len <= contracts.length {
-    match len == 0u64 {
+    requires byte_length <= contracts.length {
+    match byte_length == 0u64 {
         true -> 0u64,
         false -> {
             let first_id: u64 = contracts[0u64].id;
             match target_id < first_id {
-                true -> len,
+                true -> byte_length,
                 false ->
                     match target_id == first_id {
                         true -> 0u64,
                         false -> {
-                            let last_pos: u64 = len - 1u64;
+                            let last_pos: u64 = byte_length - 1u64;
                             let last_id: u64 = contracts[last_pos].id;
                             match target_id > last_id {
-                                true -> len,
+                                true -> byte_length,
                                 false ->
                                     match target_id == last_id {
                                         true -> last_pos,
                                         false ->
                                             match last_pos <= 1u64 {
-                                                true -> len,
+                                                true -> byte_length,
                                                 false -> {
                                                     let probe: u64 = target_id - 1u64;
-                                                    transition probe < len {
+                                                    transition probe < byte_length {
                                                         true ->
                                                             match contracts[probe].id == target_id {
                                                                 true -> probe,
-                                                                false -> bsearch_decl_contract_step(contracts, 1u64, last_pos - 1u64, target_id, len)
+                                                                false -> bsearch_decl_contract_step(contracts, 1u64, last_pos - 1u64, target_id, byte_length)
                                                             },
-                                                        false -> bsearch_decl_contract_step(contracts, 1u64, last_pos - 1u64, target_id, len)
+                                                        false -> bsearch_decl_contract_step(contracts, 1u64, last_pos - 1u64, target_id, byte_length)
                                                     }
                                                 }
                                             }
@@ -161,12 +161,12 @@ machine find_machine_summary(
     transition {
         machines_count == 0u64 -> 0u64,
         machines[0u64].machine_id == target_id -> 0u64,
-        target_id > 1u64 && target_id <= machines_count && machines[target_id - 1u64].machine_id == target_id
-            && machines[target_id - 2u64].machine_id < target_id -> target_id - 1u64,
+        target_id > 1u64 && target_id <= machines_count && machines[target_id - 1u64].machine_id == target_id && machines[target_id - 2u64].machine_id < target_id ->
+            target_id - 1u64,
         _ -> {
-            let pos: u64 = lower_bound(machines, target_id, 0u64, machines_count);
-            transition pos < machines_count && machines[pos].machine_id == target_id {
-                true -> pos,
+            let position: u64 = lower_bound(machines, target_id, 0u64, machines_count);
+            transition position < machines_count && machines[position].machine_id == target_id {
+                true -> position,
                 false -> find_machine_summary_step(machines, 0u64, machines_count, target_id)
             }
         }
@@ -223,12 +223,12 @@ machine find_boundary_summary(
     transition {
         boundaries_count == 0u64 -> 0u64,
         boundaries[0u64].boundary_id == target_id -> 0u64,
-        target_id > 1u64 && target_id <= boundaries_count && boundaries[target_id - 1u64].boundary_id == target_id
-            && boundaries[target_id - 2u64].boundary_id < target_id -> target_id - 1u64,
+        target_id > 1u64 && target_id <= boundaries_count && boundaries[target_id - 1u64].boundary_id == target_id && boundaries[target_id - 2u64].boundary_id < target_id ->
+            target_id - 1u64,
         _ -> {
-            let pos: u64 = lower_bound(boundaries, target_id, 0u64, boundaries_count);
-            transition pos < boundaries_count && boundaries[pos].boundary_id == target_id {
-                true -> pos,
+            let position: u64 = lower_bound(boundaries, target_id, 0u64, boundaries_count);
+            transition position < boundaries_count && boundaries[position].boundary_id == target_id {
+                true -> position,
                 false -> find_boundary_summary_step(boundaries, 0u64, boundaries_count, target_id)
             }
         }

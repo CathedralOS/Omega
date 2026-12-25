@@ -93,23 +93,23 @@ data WaveState [copy] {
 // ---------------------------------------------------------------------------
 
 public machine fnv1a_mix_u64(
-    h: u64,
-    v: u64
+    handle: u64,
+    value: u64
 ) -> u64
     reaches none {
-    (h ^ v) *% FNV1A_PRIME
+    (handle ^ value) *% FNV1A_PRIME
 }
 
 public machine fnv1a_token(
-    h: u64,
+    handle: u64,
     kind: u8,
     start: u32,
-    len: u32
+    length: u32
 ) -> u64
     reaches none {
-    let h1: u64 = (h ^ (kind as u64)) *% FNV1A_PRIME;
+    let h1: u64 = (handle ^ (kind as u64)) *% FNV1A_PRIME;
     let h2: u64 = (h1 ^ (start as u64)) *% FNV1A_PRIME;
-    (h2 ^ (len as u64)) *% FNV1A_PRIME
+    (h2 ^ (length as u64)) *% FNV1A_PRIME
 }
 
 public machine fnv1a_soa_range(
@@ -128,16 +128,16 @@ public machine fnv1a_soa_range(
         kinds: @[u8],
         starts: @[u32],
         lens: @[u32],
-        i: u64,
+        index: u64,
         end: u64,
-        h: u64
+        handle: u64
     ) -> u64
-        requires i <= end, end <= kinds.length, end <= starts.length, end <= lens.length
+        requires index <= end, end <= kinds.length, end <= starts.length, end <= lens.length
         reaches none
-        terminates by end - i {
-        match i < end {
-            true -> walk(kinds, starts, lens, i + 1u64, end, fnv1a_token(h, kinds[i], starts[i], lens[i])),
-            _ -> h
+        terminates by end - index {
+        match index < end {
+            true -> walk(kinds, starts, lens, index + 1u64, end, fnv1a_token(handle, kinds[index], starts[index], lens[index])),
+            _ -> handle
         }
     }
 }
@@ -157,23 +157,23 @@ public machine fnv1a_packed_range(
     machine walk(
         kinds: @[u8],
         packed_spans: @[u8],
-        i: u64,
+        index: u64,
         end: u64,
-        off: u64,
-        h: u64
+        offset: u64,
+        handle: u64
     ) -> u64
-        requires i <= end, end <= kinds.length
+        requires index <= end, end <= kinds.length
         reaches none
-        terminates by end - i {
-        match i < end && packed_spans.length >= 8u64 && off <= packed_spans.length - 8u64 {
+        terminates by end - index {
+        match index < end && packed_spans.length >= 8u64 && offset <= packed_spans.length - 8u64 {
             true -> {
-                let sp: u64 = |bytes|::load_u64_le(packed_spans, off);
+                let sp: u64 = |bytes|::load_u64_le(packed_spans, offset);
                 let st: u32 = (sp % 4294967296u64) as u32;
                 let ln: u32 = ((sp >> 32u64) % 4294967296u64) as u32;
-                let nh: u64 = fnv1a_token(h, kinds[i], st, ln);
-                walk(kinds, packed_spans, i + 1u64, end, off + 8u64, nh)
+                let nh: u64 = fnv1a_token(handle, kinds[index], st, ln);
+                walk(kinds, packed_spans, index + 1u64, end, offset + 8u64, nh)
             },
-            _ -> h
+            _ -> handle
         }
     }
 }
@@ -183,76 +183,76 @@ public machine fnv1a_packed_range(
 // ---------------------------------------------------------------------------
 
 public machine copy_bytes_simd(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_off: u64,
-    src: @[u8],
+    source: @[u8],
     src_off: u64,
-    n: u64
+    count: u64
 )
-    requires dst_off <= dst.length, n <= dst.length - dst_off, src_off <= src.length, n <= src.length - src_off
+    requires dst_off <= destination.length, count <= destination.length - dst_off, src_off <= source.length, count <= source.length - src_off
     reaches none {
-    loop64(dst, src, dst_off, src_off, n)
+    loop64(destination, source, dst_off, src_off, count)
 
     machine loop64(
-        dst: @mutable [u8],
-        src: @[u8],
+        destination: @mutable [u8],
+        source: @[u8],
         doff: u64,
         soff: u64,
-        rem: u64
+        remaining: u64
     )
-        requires doff <= dst.length, rem <= dst.length - doff, soff <= src.length, rem <= src.length - soff
+        requires doff <= destination.length, remaining <= destination.length - doff, soff <= source.length, remaining <= source.length - soff
         reaches none
-        terminates by rem {
-        match rem >= 64u64 && dst.length >= 64u64 && doff <= dst.length - 64u64 && src.length >= 64u64 && soff <= src.length - 64u64 {
+        terminates by remaining {
+        match remaining >= 64u64 && destination.length >= 64u64 && doff <= destination.length - 64u64 && source.length >= 64u64 && soff <= source.length - 64u64 {
             true -> {
-                let v0: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, soff);
-                let v1: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, soff + 16u64);
-                let v2: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, soff + 32u64);
-                let v3: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, soff + 48u64);
-                |u8x16|::store_slice(dst, doff, @v0);
-                |u8x16|::store_slice(dst, doff + 16u64, @v1);
-                |u8x16|::store_slice(dst, doff + 32u64, @v2);
-                |u8x16|::store_slice(dst, doff + 48u64, @v3);
-                loop64(dst, src, doff + 64u64, soff + 64u64, rem - 64u64)
+                let first_value: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, soff);
+                let second_value: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, soff + 16u64);
+                let third_value: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, soff + 32u64);
+                let v3: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, soff + 48u64);
+                |u8x16|::store_slice(destination, doff, @first_value);
+                |u8x16|::store_slice(destination, doff + 16u64, @second_value);
+                |u8x16|::store_slice(destination, doff + 32u64, @third_value);
+                |u8x16|::store_slice(destination, doff + 48u64, @v3);
+                loop64(destination, source, doff + 64u64, soff + 64u64, remaining - 64u64)
             },
-            _ -> loop16(dst, src, doff, soff, rem)
+            _ -> loop16(destination, source, doff, soff, remaining)
         }
     }
 
     machine loop16(
-        dst: @mutable [u8],
-        src: @[u8],
+        destination: @mutable [u8],
+        source: @[u8],
         doff: u64,
         soff: u64,
-        rem: u64
+        remaining: u64
     )
-        requires doff <= dst.length, rem <= dst.length - doff, soff <= src.length, rem <= src.length - soff
+        requires doff <= destination.length, remaining <= destination.length - doff, soff <= source.length, remaining <= source.length - soff
         reaches none
-        terminates by rem {
-        match rem >= 16u64 && dst.length >= 16u64 && doff <= dst.length - 16u64 && src.length >= 16u64 && soff <= src.length - 16u64 {
+        terminates by remaining {
+        match remaining >= 16u64 && destination.length >= 16u64 && doff <= destination.length - 16u64 && source.length >= 16u64 && soff <= source.length - 16u64 {
             true -> {
-                let v: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, soff);
-                |u8x16|::store_slice(dst, doff, @v);
-                loop16(dst, src, doff + 16u64, soff + 16u64, rem - 16u64)
+                let value: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(source, soff);
+                |u8x16|::store_slice(destination, doff, @value);
+                loop16(destination, source, doff + 16u64, soff + 16u64, remaining - 16u64)
             },
-            _ -> tail1(dst, src, doff, soff, rem)
+            _ -> tail1(destination, source, doff, soff, remaining)
         }
     }
 
     machine tail1(
-        dst: @mutable [u8],
-        src: @[u8],
+        destination: @mutable [u8],
+        source: @[u8],
         doff: u64,
         soff: u64,
-        rem: u64
+        remaining: u64
     )
-        requires doff <= dst.length, rem <= dst.length - doff, soff <= src.length, rem <= src.length - soff
+        requires doff <= destination.length, remaining <= destination.length - doff, soff <= source.length, remaining <= source.length - soff
         reaches none
-        terminates by rem {
-        match rem > 0u64 && doff < dst.length && soff < src.length {
+        terminates by remaining {
+        match remaining > 0u64 && doff < destination.length && soff < source.length {
             true -> {
-                dst[doff] = src[soff];
-                tail1(dst, src, doff + 1u64, soff + 1u64, rem - 1u64)
+                destination[doff] = source[soff];
+                tail1(destination, source, doff + 1u64, soff + 1u64, remaining - 1u64)
             },
             _ -> noop()
         }
@@ -289,44 +289,44 @@ public machine execute_lex_slot(
     machine run_drain_files(
         slot: @mutable |strip_state|::StripWorkerSlot,
         file_count: u64,
-        f: u64,
+        field_value: u64,
         total_toks: u64
     )
-        requires file_count <= MAX_FILES_PER_SLOT, f <= file_count
+        requires file_count <= MAX_FILES_PER_SLOT, field_value <= file_count
         reaches none
-        terminates by file_count - f {
-        match f < file_count {
+        terminates by file_count - field_value {
+        match field_value < file_count {
             true -> {
-                let entry: u64 = |bytes|::load_u64_le(@slot.scr_buf[..], FILE_TABLE_BASE + f * 8u64);
+                let entry: u64 = |bytes|::load_u64_le(@slot.scr_buf[..], FILE_TABLE_BASE + field_value * 8u64);
                 let lstart: u64 = entry % 4294967296u64;
                 let flen: u64 = (entry >> 32u64) % 4294967296u64;
-                let res_off: u64 = FILE_RESULT_BASE + f * 24u64;
+                let res_off: u64 = FILE_RESULT_BASE + field_value * 24u64;
                 transition lstart <= SLOT_IN_CAP && flen <= SLOT_IN_CAP - lstart {
                     true -> {
-                        let c: |ing|::TokenCursor = |cur00|::cursor_drain_count(@slot.in_buf[..], lstart, lstart + flen);
-                        let cnt: u64 = c.tokens_yielded as u64;
-                        let rel_err: u64 = match c.err && c.err_pos >= lstart {
-                            true -> c.err_pos - lstart,
+                        let cursor: |ing|::TokenCursor = |cur00|::cursor_drain_count(@slot.in_buf[..], lstart, lstart + flen);
+                        let count: u64 = cursor.tokens_yielded as u64;
+                        let rel_err: u64 = match cursor.err && cursor.err_pos >= lstart {
+                            true -> cursor.err_pos - lstart,
                             _ -> 0u64
                         };
-                        let flag: u64 = match c.err {
+                        let flag: u64 = match cursor.err {
                             true -> 1u64,
                             _ -> 0u64
                         };
                         let scr: @mutable [u8] = @mutable slot.scr_buf[..];
-                        |bytes|::store_u64_le(scr, res_off, cnt);
+                        |bytes|::store_u64_le(scr, res_off, count);
                         |bytes|::store_u64_le(scr, res_off + 8u64, rel_err);
                         |bytes|::store_u64_le(scr, res_off + 16u64, flag);
-                        record_err(slot, flag, f, rel_err);
-                        run_drain_files(slot, file_count, f + 1u64, total_toks +% cnt)
+                        record_err(slot, flag, field_value, rel_err);
+                        run_drain_files(slot, file_count, field_value + 1u64, total_toks +% count)
                     },
                     _ -> {
                         let scr: @mutable [u8] = @mutable slot.scr_buf[..];
                         |bytes|::store_u64_le(scr, res_off, 0u64);
                         |bytes|::store_u64_le(scr, res_off + 8u64, 0u64);
                         |bytes|::store_u64_le(scr, res_off + 16u64, 1u64);
-                        record_err(slot, 1u64, f, 0u64);
-                        run_drain_files(slot, file_count, f + 1u64, total_toks)
+                        record_err(slot, 1u64, field_value, 0u64);
+                        run_drain_files(slot, file_count, field_value + 1u64, total_toks)
                     }
                 }
             },
@@ -338,30 +338,30 @@ public machine execute_lex_slot(
         slot: @mutable |strip_state|::StripWorkerSlot,
         file_count: u64,
         compute_hash: bool8,
-        f: u64,
+        field_value: u64,
         tok_off: u64
     )
-        requires file_count <= MAX_FILES_PER_SLOT, f <= file_count, tok_off <= SLOT_SOA_TOK_CAP
+        requires file_count <= MAX_FILES_PER_SLOT, field_value <= file_count, tok_off <= SLOT_SOA_TOK_CAP
         reaches none
-        terminates by file_count - f {
-        match f < file_count {
+        terminates by file_count - field_value {
+        match field_value < file_count {
             true -> {
-                let entry: u64 = |bytes|::load_u64_le(@slot.scr_buf[..], FILE_TABLE_BASE + f * 8u64);
+                let entry: u64 = |bytes|::load_u64_le(@slot.scr_buf[..], FILE_TABLE_BASE + field_value * 8u64);
                 let lstart: u64 = entry % 4294967296u64;
                 let flen: u64 = (entry >> 32u64) % 4294967296u64;
-                let res_off: u64 = FILE_RESULT_BASE + f * 24u64;
+                let res_off: u64 = FILE_RESULT_BASE + field_value * 24u64;
                 let next_tok_off: u64 = match lstart <= SLOT_IN_CAP && flen <= SLOT_IN_CAP - lstart {
-                    true -> lex_one_soa(slot, compute_hash, f, tok_off, lstart, flen, res_off),
+                    true -> lex_one_soa(slot, compute_hash, field_value, tok_off, lstart, flen, res_off),
                     _ -> {
                         let scr: @mutable [u8] = @mutable slot.scr_buf[..];
                         |bytes|::store_u64_le(scr, res_off, 0u64);
                         |bytes|::store_u64_le(scr, res_off + 8u64, 0u64);
                         |bytes|::store_u64_le(scr, res_off + 16u64, 1u64);
-                        record_err(slot, 1u64, f, 0u64);
+                        record_err(slot, 1u64, field_value, 0u64);
                         tok_off
                     }
                 };
-                run_soa_files(slot, file_count, compute_hash, f + 1u64, next_tok_off)
+                run_soa_files(slot, file_count, compute_hash, field_value + 1u64, next_tok_off)
             },
             _ -> finish_slot(slot, tok_off)
         }
@@ -370,7 +370,7 @@ public machine execute_lex_slot(
     machine lex_one_soa(
         slot: @mutable |strip_state|::StripWorkerSlot,
         compute_hash: bool8,
-        f: u64,
+        field_value: u64,
         tok_off: u64,
         lstart: u64,
         flen: u64,
@@ -380,30 +380,30 @@ public machine execute_lex_slot(
         ensures result <= SLOT_SOA_TOK_CAP
         reaches none {
         let span_byte_off: u64 = tok_off * 8u64;
-        let r: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(
+        let range_value: |cur00|::CompactLexResult = |cur00|::lex_compact_soa_packed(
             @slot.in_buf[lstart..(lstart + flen)],
             0u64,
             flen,
             @mutable slot.scr_buf[tok_off..SLOT_SOA_TOK_CAP],
             @mutable slot.out_buf[span_byte_off..SLOT_IN_CAP]
         );
-        let safe_cnt: u64 = match r.count <= SLOT_SOA_TOK_CAP - tok_off {
-            true -> r.count,
+        let safe_cnt: u64 = match range_value.count <= SLOT_SOA_TOK_CAP - tok_off {
+            true -> range_value.count,
             _ -> SLOT_SOA_TOK_CAP - tok_off
         };
         let scr_ro: @[u8] = @slot.scr_buf[..];
-        let fhash: u64 = match r.ok && compute_hash && tok_off <= scr_ro.length && safe_cnt <= scr_ro.length - tok_off {
+        let fhash: u64 = match range_value.ok && compute_hash && tok_off <= scr_ro.length && safe_cnt <= scr_ro.length - tok_off {
             true -> fnv1a_packed_range(scr_ro, @slot.out_buf[..], tok_off, safe_cnt, FNV1A_OFFSET_BASIS),
             _ ->
-                match r.ok {
+                match range_value.ok {
                     true -> FNV1A_OFFSET_BASIS,
-                    _ -> r.err_pos
+                    _ -> range_value.err_pos
                 }
         };
-        let flag: u64 = match r.ok {
+        let flag: u64 = match range_value.ok {
             true -> 0u64,
             _ ->
-                match r.overflow {
+                match range_value.overflow {
                     true -> 2u64,
                     _ -> 1u64
                 }
@@ -412,21 +412,21 @@ public machine execute_lex_slot(
         |bytes|::store_u64_le(scr, res_off, safe_cnt);
         |bytes|::store_u64_le(scr, res_off + 8u64, fhash);
         |bytes|::store_u64_le(scr, res_off + 16u64, flag);
-        record_err(slot, flag, f, r.err_pos);
+        record_err(slot, flag, field_value, range_value.err_pos);
         tok_off + safe_cnt
     }
 
     machine record_err(
         slot: @mutable |strip_state|::StripWorkerSlot,
         flag: u64,
-        f: u64,
+        field_value: u64,
         err_pos: u64
     )
         reaches none {
         transition flag != 0u64 && slot.status == 0u64 {
             true -> {
                 slot.status = flag;
-                slot.params[2u64] = f;
+                slot.params[2u64] = field_value;
                 slot.params[3u64] = err_pos;
             },
             _ -> noop()
@@ -500,8 +500,8 @@ public machine create_pool(
     reaches |vmem|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let r0: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
-    let r1: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let first_value: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
+    let second_value: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
     let r2: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
     let r3: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
     let r4: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
@@ -517,8 +517,8 @@ public machine create_pool(
     let r14: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
     let r15: |pages|::PageBuffer<|strip_state|::StripWorkerSlot> = alloc_slot();
     ParallelLexPool {
-        s0: move r0,
-        s1: move r1,
+        s0: move first_value,
+        s1: move second_value,
         s2: move r2,
         s3: move r3,
         s4: move r4,
@@ -630,20 +630,20 @@ public machine pack_files_into_slot(
         file_starts: @[u64],
         file_lens: @[u64],
         file_count: u64,
-        idx: u64,
+        index: u64,
         packed_files: u64,
         used_bytes: u64,
         byte_budget: u64,
         max_slot_bytes: u64
     ) -> u64
-        requires file_count <= file_starts.length, file_count <= file_lens.length, idx <= file_count, packed_files <= MAX_FILES_PER_SLOT, used_bytes <= max_slot_bytes, max_slot_bytes <= SLOT_IN_CAP
-        ensures result >= idx && result <= file_count
+        requires file_count <= file_starts.length, file_count <= file_lens.length, index <= file_count, packed_files <= MAX_FILES_PER_SLOT, used_bytes <= max_slot_bytes, max_slot_bytes <= SLOT_IN_CAP
+        ensures result >= index && result <= file_count
         reaches none
-        terminates by file_count - idx {
-        match idx < file_count && packed_files < MAX_FILES_PER_SLOT {
+        terminates by file_count - index {
+        match index < file_count && packed_files < MAX_FILES_PER_SLOT {
             true -> {
-                let fstart: u64 = file_starts[idx];
-                let flen: u64 = file_lens[idx];
+                let fstart: u64 = file_starts[index];
+                let flen: u64 = file_lens[index];
                 let fits_cap: bool8 = flen <= max_slot_bytes - used_bytes && flen <= SLOT_IN_CAP - used_bytes && fstart <= corpus.length && flen <= corpus.length - fstart;
                 let fits_budget: bool8 = packed_files == 0u64 || (used_bytes <= byte_budget && flen <= byte_budget - used_bytes);
                 transition fits_cap && fits_budget {
@@ -658,31 +658,31 @@ public machine pack_files_into_slot(
                             file_starts,
                             file_lens,
                             file_count,
-                            idx + 1u64,
+                            index + 1u64,
                             packed_files + 1u64,
                             used_bytes + flen,
                             byte_budget,
                             max_slot_bytes
                         )
                     },
-                    _ -> finish_pack(slot, idx, packed_files, used_bytes)
+                    _ -> finish_pack(slot, index, packed_files, used_bytes)
                 }
             },
-            _ -> finish_pack(slot, idx, packed_files, used_bytes)
+            _ -> finish_pack(slot, index, packed_files, used_bytes)
         }
     }
 
     machine finish_pack(
         slot: @mutable |strip_state|::StripWorkerSlot,
-        idx: u64,
+        index: u64,
         packed_files: u64,
         used_bytes: u64
     ) -> u64
-        ensures result == idx
+        ensures result == index
         reaches none {
         slot.params[0u64] = packed_files;
         slot.in_len = used_bytes;
-        idx
+        index
     }
 }
 
@@ -712,19 +712,19 @@ machine wave_byte_budget(
     machine sum_rem(
         file_lens: @[u64],
         file_count: u64,
-        i: u64,
-        acc: u64,
+        index: u64,
+        accumulator: u64,
         cap_total: u64
     ) -> u64
-        requires file_count <= file_lens.length, i <= file_count
+        requires file_count <= file_lens.length, index <= file_count
         reaches none
-        terminates by file_count - i {
-        transition i < file_count && acc < cap_total {
-            true -> sum_rem(file_lens, file_count, i + 1u64, acc +% file_lens[i], cap_total),
+        terminates by file_count - index {
+        transition index < file_count && accumulator < cap_total {
+            true -> sum_rem(file_lens, file_count, index + 1u64, accumulator +% file_lens[index], cap_total),
             _ ->
-                match acc > cap_total {
+                match accumulator > cap_total {
                     true -> cap_total,
-                    _ -> acc
+                    _ -> accumulator
                 }
         }
     }
@@ -743,7 +743,7 @@ public machine dispatch_staged_wave(
     crashes? Trap
     crashes? Abort {
     let _qos: bool8 = |thread|::set_current_thread_high_priority();
-    let w: u64 = match active_workers > MAX_PARALLEL_WORKERS {
+    let width: u64 = match active_workers > MAX_PARALLEL_WORKERS {
         true -> MAX_PARALLEL_WORKERS,
         _ -> active_workers
     };
@@ -764,24 +764,24 @@ public machine dispatch_staged_wave(
     let sl14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
     let sl15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
 
-    let h1: u64 = maybe_spawn(sl1, 1u64, w);
-    let h2: u64 = maybe_spawn(sl2, 2u64, w);
-    let h3: u64 = maybe_spawn(sl3, 3u64, w);
-    let h4: u64 = maybe_spawn(sl4, 4u64, w);
-    let h5: u64 = maybe_spawn(sl5, 5u64, w);
-    let h6: u64 = maybe_spawn(sl6, 6u64, w);
-    let h7: u64 = maybe_spawn(sl7, 7u64, w);
-    let h8: u64 = maybe_spawn(sl8, 8u64, w);
-    let h9: u64 = maybe_spawn(sl9, 9u64, w);
-    let h10: u64 = maybe_spawn(sl10, 10u64, w);
-    let h11: u64 = maybe_spawn(sl11, 11u64, w);
-    let h12: u64 = maybe_spawn(sl12, 12u64, w);
-    let h13: u64 = maybe_spawn(sl13, 13u64, w);
-    let h14: u64 = maybe_spawn(sl14, 14u64, w);
-    let h15: u64 = maybe_spawn(sl15, 15u64, w);
+    let h1: u64 = maybe_spawn(sl1, 1u64, width);
+    let h2: u64 = maybe_spawn(sl2, 2u64, width);
+    let h3: u64 = maybe_spawn(sl3, 3u64, width);
+    let h4: u64 = maybe_spawn(sl4, 4u64, width);
+    let h5: u64 = maybe_spawn(sl5, 5u64, width);
+    let h6: u64 = maybe_spawn(sl6, 6u64, width);
+    let h7: u64 = maybe_spawn(sl7, 7u64, width);
+    let h8: u64 = maybe_spawn(sl8, 8u64, width);
+    let h9: u64 = maybe_spawn(sl9, 9u64, width);
+    let h10: u64 = maybe_spawn(sl10, 10u64, width);
+    let h11: u64 = maybe_spawn(sl11, 11u64, width);
+    let h12: u64 = maybe_spawn(sl12, 12u64, width);
+    let h13: u64 = maybe_spawn(sl13, 13u64, width);
+    let h14: u64 = maybe_spawn(sl14, 14u64, width);
+    let h15: u64 = maybe_spawn(sl15, 15u64, width);
 
     // Run worker 0 inline on the calling thread.
-    run_inline_slot(sl0, 0u64, w);
+    run_inline_slot(sl0, 0u64, width);
 
     // Join all spawned worker threads before returning.
     blocks? |thread|::ThreadHost::join_worker(h1);
@@ -831,10 +831,10 @@ public machine dispatch_staged_wave(
             reaches |core_wait|::WaitWake
             crashes? Trap
             crashes? Abort {
-            let h: u64 = |thread|::StripThreadHost::spawn_strip_worker(slot);
-            transition h == 0u64 {
+            let handle: u64 = |thread|::StripThreadHost::spawn_strip_worker(slot);
+            transition handle == 0u64 {
                 true -> run_fallback(slot),
-                _ -> h
+                _ -> handle
             }
         }
 
@@ -1003,7 +1003,7 @@ public machine lex_corpus_drain_parallel(
         workers: u64,
         out_counts: @mutable [u64],
         cur_file: u64,
-        acc: ParallelLexSummary
+        accumulator: ParallelLexSummary
     ) -> WaveState
         requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
         blocks?
@@ -1030,21 +1030,21 @@ public machine lex_corpus_drain_parallel(
 
         blocks? dispatch_staged_wave(pool, workers);
 
-        mutable total_toks: u64 = acc.total_tokens;
-        mutable ok: bool8 = acc.ok;
-        mutable err_file: u64 = acc.err_file;
-        mutable err_pos: u64 = acc.err_pos;
+        mutable total_toks: u64 = accumulator.total_tokens;
+        mutable ok: bool8 = accumulator.ok;
+        mutable err_file: u64 = accumulator.err_file;
+        mutable err_pos: u64 = accumulator.err_pos;
         gather_drain_all(pool, workers, @w_starts, file_count, out_counts, @mutable total_toks, @mutable ok, @mutable err_file, @mutable err_pos);
         let next_acc: ParallelLexSummary = ParallelLexSummary {
             ok: ok,
             total_tokens: total_toks,
-            files_processed: acc.files_processed,
-            waves: acc.waves +% 1u64,
-            workers_used: acc.workers_used,
-            fnv1a_fingerprint: acc.fnv1a_fingerprint,
+            files_processed: accumulator.files_processed,
+            waves: accumulator.waves +% 1u64,
+            workers_used: accumulator.workers_used,
+            fnv1a_fingerprint: accumulator.fnv1a_fingerprint,
             err_file: err_file,
             err_pos: err_pos,
-            overflow: acc.overflow
+            overflow: accumulator.overflow
         };
         let adv: u64 = match next_f > cur_file {
             true -> next_f,
@@ -1455,7 +1455,7 @@ public machine lex_corpus_soa_parallel(
         out_lens: @mutable [u32],
         tok_cap: u64,
         cur_file: u64,
-        acc: ParallelLexSummary
+        accumulator: ParallelLexSummary
     ) -> WaveState
         requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length, tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length, cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
         blocks?
@@ -1483,7 +1483,7 @@ public machine lex_corpus_soa_parallel(
                     cur_file,
                     fstart0,
                     flen0,
-                    acc
+                    accumulator
                 ),
             _ ->
                 blocks? dispatch_wave_soa(
@@ -1501,7 +1501,7 @@ public machine lex_corpus_soa_parallel(
                     out_lens,
                     tok_cap,
                     cur_file,
-                    acc
+                    accumulator
                 )
         }
     }
@@ -1523,18 +1523,18 @@ public machine lex_corpus_soa_parallel(
         cur_file: u64,
         fstart0: u64,
         flen0: u64,
-        acc: ParallelLexSummary
+        accumulator: ParallelLexSummary
     ) -> WaveState
         requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length, tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length, cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
         blocks?
         reaches |core_wait|::WaitWake
         crashes? Trap
         crashes? Abort {
-        mutable total_toks: u64 = acc.total_tokens;
-        mutable ok: bool8 = acc.ok;
-        mutable overflow: bool8 = acc.overflow;
-        mutable err_file: u64 = acc.err_file;
-        mutable err_pos: u64 = acc.err_pos;
+        mutable total_toks: u64 = accumulator.total_tokens;
+        mutable ok: bool8 = accumulator.ok;
+        mutable overflow: bool8 = accumulator.overflow;
+        mutable err_file: u64 = accumulator.err_file;
+        mutable err_pos: u64 = accumulator.err_pos;
         run_oversized_soa_once(
             corpus,
             compute_hash,
@@ -1556,10 +1556,10 @@ public machine lex_corpus_soa_parallel(
         let next_acc: ParallelLexSummary = ParallelLexSummary {
             ok: ok,
             total_tokens: total_toks,
-            files_processed: acc.files_processed,
-            waves: acc.waves +% 1u64,
-            workers_used: acc.workers_used,
-            fnv1a_fingerprint: acc.fnv1a_fingerprint,
+            files_processed: accumulator.files_processed,
+            waves: accumulator.waves +% 1u64,
+            workers_used: accumulator.workers_used,
+            fnv1a_fingerprint: accumulator.fnv1a_fingerprint,
             err_file: err_file,
             err_pos: err_pos,
             overflow: overflow
@@ -1632,7 +1632,7 @@ public machine lex_corpus_soa_parallel(
             )
                 requires cur_file < out_counts.length, cur_file < out_hashes.length, tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length, fstart0 <= corpus.length, flen0 <= corpus.length - fstart0, cur_t <= tok_cap
                 reaches none {
-                let r: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(
+                let range_value: |cur00|::CompactLexResult = |cur00|::lex_compact_soa(
                     @corpus[fstart0..(fstart0 + flen0)],
                     0u64,
                     flen0,
@@ -1640,27 +1640,27 @@ public machine lex_corpus_soa_parallel(
                     @mutable out_starts[cur_t..tok_cap],
                     @mutable out_lens[cur_t..tok_cap]
                 );
-                out_counts[cur_file] = r.count;
-                let fits_out: bool8 = r.ok && cur_t <= out_kinds.length && r.count <= out_kinds.length - cur_t && cur_t <= out_starts.length && r.count <= out_starts.length - cur_t
-                    && cur_t <= out_lens.length && r.count <= out_lens.length - cur_t;
+                out_counts[cur_file] = range_value.count;
+                let fits_out: bool8 = range_value.ok && cur_t <= out_kinds.length && range_value.count <= out_kinds.length - cur_t && cur_t <= out_starts.length
+                    && range_value.count <= out_starts.length - cur_t && cur_t <= out_lens.length && range_value.count <= out_lens.length - cur_t;
                 transition fits_out {
                     true -> {
                         let kh: @[u8] = @out_kinds[..];
                         let sh: @[u32] = @out_starts[..];
                         let lh: @[u32] = @out_lens[..];
-                        out_hashes[cur_file] = match compute_hash && cur_t <= kh.length && r.count <= kh.length - cur_t && cur_t <= sh.length
-                                && r.count <= sh.length - cur_t && cur_t <= lh.length && r.count <= lh.length - cur_t {
-                            true -> fnv1a_soa_range(kh, sh, lh, cur_t, r.count, FNV1A_OFFSET_BASIS),
+                        out_hashes[cur_file] = match compute_hash && cur_t <= kh.length && range_value.count <= kh.length - cur_t && cur_t <= sh.length
+                                && range_value.count <= sh.length - cur_t && cur_t <= lh.length && range_value.count <= lh.length - cur_t {
+                            true -> fnv1a_soa_range(kh, sh, lh, cur_t, range_value.count, FNV1A_OFFSET_BASIS),
                             _ -> FNV1A_OFFSET_BASIS
                         };
-                        $total_toks = cur_t + r.count;
+                        $total_toks = cur_t + range_value.count;
                     },
                     _ -> {
                         out_hashes[cur_file] = FNV1A_OFFSET_BASIS;
                         $ok = false;
-                        $overflow = r.overflow;
+                        $overflow = range_value.overflow;
                         $err_file = cur_file;
-                        $err_pos = r.err_pos;
+                        $err_pos = range_value.err_pos;
                     }
                 }
             }
@@ -1699,7 +1699,7 @@ public machine lex_corpus_soa_parallel(
         out_lens: @mutable [u32],
         tok_cap: u64,
         cur_file: u64,
-        acc: ParallelLexSummary
+        accumulator: ParallelLexSummary
     ) -> WaveState
         requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length, tok_cap <= out_kinds.length, tok_cap <= out_starts.length, tok_cap <= out_lens.length, cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
         blocks?
@@ -1726,11 +1726,11 @@ public machine lex_corpus_soa_parallel(
 
         blocks? dispatch_staged_wave(pool, workers);
 
-        mutable total_toks: u64 = acc.total_tokens;
-        mutable ok: bool8 = acc.ok;
-        mutable overflow: bool8 = acc.overflow;
-        mutable err_file: u64 = acc.err_file;
-        mutable err_pos: u64 = acc.err_pos;
+        mutable total_toks: u64 = accumulator.total_tokens;
+        mutable ok: bool8 = accumulator.ok;
+        mutable overflow: bool8 = accumulator.overflow;
+        mutable err_file: u64 = accumulator.err_file;
+        mutable err_pos: u64 = accumulator.err_pos;
         gather_soa_all(
             pool,
             workers,
@@ -1751,10 +1751,10 @@ public machine lex_corpus_soa_parallel(
         let next_acc: ParallelLexSummary = ParallelLexSummary {
             ok: ok,
             total_tokens: total_toks,
-            files_processed: acc.files_processed,
-            waves: acc.waves +% 1u64,
-            workers_used: acc.workers_used,
-            fnv1a_fingerprint: acc.fnv1a_fingerprint,
+            files_processed: accumulator.files_processed,
+            waves: accumulator.waves +% 1u64,
+            workers_used: accumulator.workers_used,
+            fnv1a_fingerprint: accumulator.fnv1a_fingerprint,
             err_file: err_file,
             err_pos: err_pos,
             overflow: overflow
@@ -1996,16 +1996,16 @@ machine gather_drain_slot(
         file_count: u64,
         out_counts: @mutable [u64],
         nf: u64,
-        f: u64
+        field_value: u64
     )
-        requires file_count <= out_counts.length, nf <= MAX_FILES_PER_SLOT, f <= nf
+        requires file_count <= out_counts.length, nf <= MAX_FILES_PER_SLOT, field_value <= nf
         reaches none
-        terminates by nf - f {
-        transition f < nf && base_file <= file_count && f < file_count - base_file {
+        terminates by nf - field_value {
+        transition field_value < nf && base_file <= file_count && field_value < file_count - base_file {
             true -> {
-                let cnt: u64 = |bytes|::load_u64_le(@slot.scr_buf[..], FILE_RESULT_BASE + f * 24u64);
-                out_counts[base_file + f] = cnt;
-                copy_counts(slot, base_file, file_count, out_counts, nf, f + 1u64)
+                let count: u64 = |bytes|::load_u64_le(@slot.scr_buf[..], FILE_RESULT_BASE + field_value * 24u64);
+                out_counts[base_file + field_value] = count;
+                copy_counts(slot, base_file, file_count, out_counts, nf, field_value + 1u64)
             },
             _ -> noop()
         }
@@ -2205,17 +2205,17 @@ machine gather_soa_slot(
         out_counts: @mutable [u64],
         out_hashes: @mutable [u64],
         nf: u64,
-        f: u64
+        field_value: u64
     )
-        requires file_count <= out_counts.length, file_count <= out_hashes.length, nf <= MAX_FILES_PER_SLOT, f <= nf
+        requires file_count <= out_counts.length, file_count <= out_hashes.length, nf <= MAX_FILES_PER_SLOT, field_value <= nf
         reaches none
-        terminates by nf - f {
-        transition f < nf && base_file <= file_count && f < file_count - base_file {
+        terminates by nf - field_value {
+        transition field_value < nf && base_file <= file_count && field_value < file_count - base_file {
             true -> {
-                let res_off: u64 = FILE_RESULT_BASE + f * 24u64;
-                out_counts[base_file + f] = |bytes|::load_u64_le(@slot.scr_buf[..], res_off);
-                out_hashes[base_file + f] = |bytes|::load_u64_le(@slot.scr_buf[..], res_off + 8u64);
-                copy_meta(slot, base_file, file_count, out_counts, out_hashes, nf, f + 1u64)
+                let res_off: u64 = FILE_RESULT_BASE + field_value * 24u64;
+                out_counts[base_file + field_value] = |bytes|::load_u64_le(@slot.scr_buf[..], res_off);
+                out_hashes[base_file + field_value] = |bytes|::load_u64_le(@slot.scr_buf[..], res_off + 8u64);
+                copy_meta(slot, base_file, file_count, out_counts, out_hashes, nf, field_value + 1u64)
             },
             _ -> noop()
         }
@@ -2226,19 +2226,19 @@ machine gather_soa_slot(
         out_starts: @mutable [u32],
         out_lens: @mutable [u32],
         dst_off: u64,
-        n: u64,
-        i: u64,
+        count: u64,
+        index: u64,
         byte_off: u64
     )
-        requires dst_off <= out_starts.length, n <= out_starts.length - dst_off, dst_off <= out_lens.length, n <= out_lens.length - dst_off, i <= n
+        requires dst_off <= out_starts.length, count <= out_starts.length - dst_off, dst_off <= out_lens.length, count <= out_lens.length - dst_off, index <= count
         reaches none
-        terminates by n - i {
-        transition i < n && packed.length >= 8u64 && byte_off <= packed.length - 8u64 {
+        terminates by count - index {
+        transition index < count && packed.length >= 8u64 && byte_off <= packed.length - 8u64 {
             true -> {
                 let sp: u64 = |bytes|::load_u64_le(packed, byte_off);
-                out_starts[dst_off + i] = (sp % 4294967296u64) as u32;
-                out_lens[dst_off + i] = ((sp >> 32u64) % 4294967296u64) as u32;
-                unpack_spans(packed, out_starts, out_lens, dst_off, n, i + 1u64, byte_off + 8u64)
+                out_starts[dst_off + index] = (sp % 4294967296u64) as u32;
+                out_lens[dst_off + index] = ((sp >> 32u64) % 4294967296u64) as u32;
+                unpack_spans(packed, out_starts, out_lens, dst_off, count, index + 1u64, byte_off + 8u64)
             },
             _ -> noop()
         }
@@ -2871,7 +2871,7 @@ public machine lex_corpus_soa_packed_parallel(
         out_kinds: @mutable [u8],
         out_packed_spans: @mutable [u8],
         cur_file: u64,
-        acc: ParallelLexSummary
+        accumulator: ParallelLexSummary
     ) -> WaveState
         requires file_count <= file_starts.length, file_count <= file_lens.length, file_count <= out_counts.length, file_count <= out_hashes.length, cur_file < file_count, workers >= 1u64, workers <= MAX_PARALLEL_WORKERS
         blocks?
@@ -2898,11 +2898,11 @@ public machine lex_corpus_soa_packed_parallel(
 
         blocks? dispatch_staged_wave(pool, workers);
 
-        mutable total_toks: u64 = acc.total_tokens;
-        mutable ok: bool8 = acc.ok;
-        mutable overflow: bool8 = acc.overflow;
-        mutable err_file: u64 = acc.err_file;
-        mutable err_pos: u64 = acc.err_pos;
+        mutable total_toks: u64 = accumulator.total_tokens;
+        mutable ok: bool8 = accumulator.ok;
+        mutable overflow: bool8 = accumulator.overflow;
+        mutable err_file: u64 = accumulator.err_file;
+        mutable err_pos: u64 = accumulator.err_pos;
         gather_packed_all(
             pool,
             workers,
@@ -2921,10 +2921,10 @@ public machine lex_corpus_soa_packed_parallel(
         let next_acc: ParallelLexSummary = ParallelLexSummary {
             ok: ok,
             total_tokens: total_toks,
-            files_processed: acc.files_processed,
-            waves: acc.waves +% 1u64,
-            workers_used: acc.workers_used,
-            fnv1a_fingerprint: acc.fnv1a_fingerprint,
+            files_processed: accumulator.files_processed,
+            waves: accumulator.waves +% 1u64,
+            workers_used: accumulator.workers_used,
+            fnv1a_fingerprint: accumulator.fnv1a_fingerprint,
             err_file: err_file,
             err_pos: err_pos,
             overflow: overflow
@@ -3009,17 +3009,17 @@ machine gather_packed_slot(
         out_counts: @mutable [u64],
         out_hashes: @mutable [u64],
         nf: u64,
-        f: u64
+        field_value: u64
     )
-        requires file_count <= out_counts.length, file_count <= out_hashes.length, nf <= MAX_FILES_PER_SLOT, f <= nf
+        requires file_count <= out_counts.length, file_count <= out_hashes.length, nf <= MAX_FILES_PER_SLOT, field_value <= nf
         reaches none
-        terminates by nf - f {
-        transition f < nf && base_file <= file_count && f < file_count - base_file {
+        terminates by nf - field_value {
+        transition field_value < nf && base_file <= file_count && field_value < file_count - base_file {
             true -> {
-                let res_off: u64 = FILE_RESULT_BASE + f * 24u64;
-                out_counts[base_file + f] = |bytes|::load_u64_le(@slot.scr_buf[..], res_off);
-                out_hashes[base_file + f] = |bytes|::load_u64_le(@slot.scr_buf[..], res_off + 8u64);
-                copy_meta(slot, base_file, file_count, out_counts, out_hashes, nf, f + 1u64)
+                let res_off: u64 = FILE_RESULT_BASE + field_value * 24u64;
+                out_counts[base_file + field_value] = |bytes|::load_u64_le(@slot.scr_buf[..], res_off);
+                out_hashes[base_file + field_value] = |bytes|::load_u64_le(@slot.scr_buf[..], res_off + 8u64);
+                copy_meta(slot, base_file, file_count, out_counts, out_hashes, nf, field_value + 1u64)
             },
             _ -> noop()
         }
@@ -3390,7 +3390,7 @@ public machine stage_wave_from_corpus(
     };
     let budget: u64 = wave_byte_budget(file_lens, file_count, cur_file, workers, max_bytes);
     mutable w_starts: [u64; 16];
-    let res: u64 = stage_all_workers(
+    let outcome: u64 = stage_all_workers(
         pool,
         0u64,
         workers,
@@ -3405,8 +3405,8 @@ public machine stage_wave_from_corpus(
         compute_hash,
         @mutable w_starts
     );
-    match res >= cur_file {
-        true -> res,
+    match outcome >= cur_file {
+        true -> outcome,
         _ -> cur_file
     }
 }
@@ -3417,8 +3417,8 @@ public machine sum_staged_wave_tokens(
     requested_workers: u64
 ) -> u64
     reaches none {
-    let w: u64 = clamp_workers(requested_workers);
-    mutable acc: u64 = 0u64;
+    let width: u64 = clamp_workers(requested_workers);
+    mutable accumulator: u64 = 0u64;
     let sl0: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s0);
     let sl1: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s1);
     let sl2: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s2);
@@ -3435,35 +3435,35 @@ public machine sum_staged_wave_tokens(
     let sl13: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s13);
     let sl14: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s14);
     let sl15: @mutable [|strip_state|::StripWorkerSlot] = |pages|::as_mut_slice::<|strip_state|::StripWorkerSlot>(@mutable pool.s15);
-    add_slot(sl0, 0u64, w, @mutable acc);
-    add_slot(sl1, 1u64, w, @mutable acc);
-    add_slot(sl2, 2u64, w, @mutable acc);
-    add_slot(sl3, 3u64, w, @mutable acc);
-    add_slot(sl4, 4u64, w, @mutable acc);
-    add_slot(sl5, 5u64, w, @mutable acc);
-    add_slot(sl6, 6u64, w, @mutable acc);
-    add_slot(sl7, 7u64, w, @mutable acc);
-    add_slot(sl8, 8u64, w, @mutable acc);
-    add_slot(sl9, 9u64, w, @mutable acc);
-    add_slot(sl10, 10u64, w, @mutable acc);
-    add_slot(sl11, 11u64, w, @mutable acc);
-    add_slot(sl12, 12u64, w, @mutable acc);
-    add_slot(sl13, 13u64, w, @mutable acc);
-    add_slot(sl14, 14u64, w, @mutable acc);
-    add_slot(sl15, 15u64, w, @mutable acc);
-    acc
+    add_slot(sl0, 0u64, width, @mutable accumulator);
+    add_slot(sl1, 1u64, width, @mutable accumulator);
+    add_slot(sl2, 2u64, width, @mutable accumulator);
+    add_slot(sl3, 3u64, width, @mutable accumulator);
+    add_slot(sl4, 4u64, width, @mutable accumulator);
+    add_slot(sl5, 5u64, width, @mutable accumulator);
+    add_slot(sl6, 6u64, width, @mutable accumulator);
+    add_slot(sl7, 7u64, width, @mutable accumulator);
+    add_slot(sl8, 8u64, width, @mutable accumulator);
+    add_slot(sl9, 9u64, width, @mutable accumulator);
+    add_slot(sl10, 10u64, width, @mutable accumulator);
+    add_slot(sl11, 11u64, width, @mutable accumulator);
+    add_slot(sl12, 12u64, width, @mutable accumulator);
+    add_slot(sl13, 13u64, width, @mutable accumulator);
+    add_slot(sl14, 14u64, width, @mutable accumulator);
+    add_slot(sl15, 15u64, width, @mutable accumulator);
+    accumulator
 
     machine add_slot(
         sl: @mutable [|strip_state|::StripWorkerSlot],
         wid: u64,
-        w: u64,
-        acc: @mutable u64
+        width: u64,
+        accumulator: @mutable u64
     )
         reaches none {
-        transition wid < w && sl.length > 0u64 {
+        transition wid < width && sl.length > 0u64 {
             true -> {
-                let prev_acc: u64 = $acc;
-                $acc = prev_acc +% sl[0u64].result_len;
+                let prev_acc: u64 = $accumulator;
+                $accumulator = prev_acc +% sl[0u64].result_len;
             },
             _ -> noop()
         }

@@ -1120,16 +1120,16 @@ machine read_digest32(
     bytes: @[u8]
 ) -> DecodeDigestResult {
     let target_read: |wire_cursor|::TakeRangeResult = |wire_cursor|::cursor_take(bytes, cursor_pos, 32u64);
-    mutable d: [u8; 32];
+    mutable depth: [u8; 32];
     match target_read.ok && target_read.start <= target_read.end && target_read.end <= bytes.length {
-        false -> DecodeDigestResult { error: |records_mod|::DEC_ERR_CORRUPT, digest: d },
+        false -> DecodeDigestResult { error: |records_mod|::DEC_ERR_CORRUPT, digest: depth },
         true -> {
             let slice: @[u8] = @bytes[target_read.start..target_read.end];
             match slice.length == 32u64 {
-                false -> DecodeDigestResult { error: |records_mod|::DEC_ERR_CORRUPT, digest: d },
+                false -> DecodeDigestResult { error: |records_mod|::DEC_ERR_CORRUPT, digest: depth },
                 true -> {
-                    copy_digest32_bytes(@mutable d[..], slice, 0u64);
-                    DecodeDigestResult { error: |records_mod|::DEC_OK, digest: d }
+                    copy_digest32_bytes(@mutable depth[..], slice, 0u64);
+                    DecodeDigestResult { error: |records_mod|::DEC_OK, digest: depth }
                 }
             }
         }

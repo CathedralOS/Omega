@@ -939,16 +939,16 @@ machine runtime_value_binder_count(
         base: u64,
         total: u64,
         offset: u64,
-        acc: u32
+        accumulator: u32
     ) -> u32
         requires offset <= total
         terminates by total - offset {
         transition offset >= total {
-            true -> acc,
+            true -> accumulator,
             false -> {
                 let next_acc: u32 = match is_runtime_value_binder(resolved, typed, prepared, machine_sym, base +| offset) {
-                    true -> acc +| 1u32,
-                    false -> acc
+                    true -> accumulator +| 1u32,
+                    false -> accumulator
                 };
                 count_loop(resolved, typed, prepared, machine_sym, base, total, offset + 1u64, next_acc)
             }
@@ -1158,11 +1158,11 @@ machine append_mixed_value_arguments(
     ) -> u32 {
         match argument {
             |exprs|::StaticMachineArgument::ConstLiteral { value,.. } -> {
-                let op: u8 = match |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, carrier) == 1u32 {
+                let operation: u8 = match |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, carrier) == 1u32 {
                     true -> |lpir|::OP_CONST_INT,
                     false -> |lpir|::OP_CONST_UINT
                 };
-                |lpir|::append_inst(program, block, op, carrier, 0u32, 0u32, value.magnitude)
+                |lpir|::append_inst(program, block, operation, carrier, 0u32, 0u32, value.magnitude)
             },
             |exprs|::StaticMachineArgument::Name { .. } -> load_mixed(resolved, typed, prepared, slot, false, carrier, block, local_start, program),
             |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> load_mixed(resolved, typed, prepared, slot, true, carrier, block, local_start, program),
@@ -1258,11 +1258,11 @@ machine append_value_arguments(
                 let argument: |exprs|::StaticMachineArgument = arguments[offset];
                 let operand: u32 = match argument {
                     |exprs|::StaticMachineArgument::ConstLiteral { value,.. } -> {
-                        let op: u8 = match |tside|::type_data_a(@typed.pool, carrier) == 1 {
+                        let operation: u8 = match |tside|::type_data_a(@typed.pool, carrier) == 1 {
                             true -> |lpir|::OP_CONST_INT,
                             false -> |lpir|::OP_CONST_UINT
                         };
-                        |lpir|::append_inst(program, block, op, carrier, 0, 0, value.magnitude)
+                        |lpir|::append_inst(program, block, operation, carrier, 0, 0, value.magnitude)
                     },
                     |exprs|::StaticMachineArgument::Name { .. } -> load(resolved, typed, prepared, slot, false, carrier, block, local_start, program),
                     |exprs|::StaticMachineArgument::EvidenceProjection { .. } ->
@@ -1875,23 +1875,23 @@ machine scalar_bit(
         true -> 1,
         false -> 0
     };
-    let op: u8 = match {
+    let operation: u8 = match {
         |tside|::is_boolean_type(@typed.pool, ty) -> |lpir|::OP_CONST_BOOL,
         |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> |lpir|::OP_NONE,
         |tside|::type_data_b(@typed.pool, ty) == 128 -> |lpir|::OP_CONST_INTEGER128,
         |tside|::type_data_a(@typed.pool, ty) == 1 -> |lpir|::OP_CONST_INT,
         _ -> |lpir|::OP_CONST_UINT
     };
-    match op == |lpir|::OP_NONE {
+    match operation == |lpir|::OP_NONE {
         true -> |lpir|::VALUE_NONE,
-        false -> |lpir|::append_inst(program, block, op, ty, 0, 0, bit)
+        false -> |lpir|::append_inst(program, block, operation, ty, 0, 0, bit)
     }
 }
 
 machine parse_signed_float_bits(
     bytes: @[u8],
     start: u64,
-    len: u64,
+    byte_length: u64,
     want_f64: bool8
 ) -> |source_lexer|::ParsedFloat {
     let invalid: |source_lexer|::ParsedFloat = |source_lexer|::ParsedFloat {
@@ -1900,7 +1900,7 @@ machine parse_signed_float_bits(
         suf_kind: |source_lexer|::FLT_SUF_NONE,
         ok: false
     };
-    transition len > 0u64 && start < bytes.length && len <= bytes.length - start {
+    transition byte_length > 0u64 && start < bytes.length && byte_length <= bytes.length - start {
         false -> invalid,
         true -> {
             let negative: bool8 = bytes[start] == 45u8;
@@ -1909,8 +1909,8 @@ machine parse_signed_float_bits(
                 false -> start
             };
             let body_len: u64 = match negative {
-                true -> len - 1u64,
-                false -> len
+                true -> byte_length - 1u64,
+                false -> byte_length
             };
             transition body_len == 0u64 {
                 true -> invalid,
@@ -2098,10 +2098,10 @@ machine ordering_literal_code(
     match members.count == 0u32 {
         true -> match_ordering_ident(source, arena, name),
         false -> {
-            let idx: u64 = members.start.arena_index as u64;
-            transition members.count == 1u32 && idx > 0u64 && idx <= (tables.expressions.path_count as u64) && idx <= tables.expressions.path_members.length {
+            let index: u64 = members.start.arena_index as u64;
+            transition members.count == 1u32 && index > 0u64 && index <= (tables.expressions.path_count as u64) && index <= tables.expressions.path_members.length {
                 false -> 0u8,
-                true -> match_ordering_ident(source, arena, tables.expressions.path_members[idx - 1u64])
+                true -> match_ordering_ident(source, arena, tables.expressions.path_members[index - 1u64])
             }
         }
     }
@@ -2141,11 +2141,11 @@ machine atomic_op_code(
     callee: |rel|::PageHandle,
     arg_count: u32
 ) -> u32 {
-    let idx: u64 = callee.arena_index as u64;
-    transition idx > 0u64 && idx <= tables.expressions.count && idx <= tables.expressions.nodes.length {
+    let index: u64 = callee.arena_index as u64;
+    transition index > 0u64 && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
         false -> 0u32,
         true ->
-            match tables.expressions.nodes[idx - 1u64] {
+            match tables.expressions.nodes[index - 1u64] {
                 |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
                     let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
                     let raw_recv: u32 = get_expr_type(typed, value.receiver);
@@ -2182,11 +2182,11 @@ machine atomic_call_receiver(
     tables: @|trees|::SyntaxTreeTables,
     callee: |rel|::PageHandle
 ) -> |rel|::PageHandle {
-    let idx: u64 = callee.arena_index as u64;
-    transition idx > 0u64 && idx <= tables.expressions.count && idx <= tables.expressions.nodes.length {
+    let index: u64 = callee.arena_index as u64;
+    transition index > 0u64 && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
         false -> |rel|::PageHandle { .. },
         true ->
-            match tables.expressions.nodes[idx - 1u64] {
+            match tables.expressions.nodes[index - 1u64] {
                 |exprs|::ExpressionNode::Member { slot as member_slot } -> |exprs|::member_at(@tables.expressions, member_slot).receiver,
                 _ -> |rel|::PageHandle { .. }
             }
@@ -2372,7 +2372,7 @@ machine emit_observation(
     val_map: @ExprValueMap,
     program: @mutable |lpir|::LoweredProgram,
     block_id: u32,
-    op: u8,
+    operation: u8,
     expr_ty: u32,
     detail: u32,
     span_start: u64,
@@ -2387,7 +2387,7 @@ machine emit_observation(
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, 0);
             |lpir|::VALUE_NONE
         },
-        false -> |lpir|::append_inst(program, block_id, op, expr_ty, subject, detail, 0)
+        false -> |lpir|::append_inst(program, block_id, operation, expr_ty, subject, detail, 0)
     }
 }
 
@@ -2416,11 +2416,11 @@ machine emit_layout_query(
         },
         false -> {
             let queried: u32 = instance_type(@val_map.substitutions, subject, program);
-            let op: u8 = match alignment {
+            let operation: u8 = match alignment {
                 true -> |lpir|::OP_ALIGN_OF,
                 false -> |lpir|::OP_SIZE_OF
             };
-            |lpir|::append_inst(program, block_id, op, result_type, queried, 0, 0)
+            |lpir|::append_inst(program, block_id, operation, result_type, queried, 0, 0)
         }
     }
 }
@@ -2570,15 +2570,15 @@ machine finish_authored_assembly(
     val_map: @ExprValueMap,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    let idx: u64 = handle.arena_index as u64;
-    transition idx == 0u64 || idx >(tables.statements.assembly.used.graphs as u64) || idx > tables.statements.assembly.graphs.length {
+    let index: u64 = handle.arena_index as u64;
+    transition index == 0u64 || index >(tables.statements.assembly.used.graphs as u64) || index > tables.statements.assembly.graphs.length {
         true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
         false -> {
-            let graph_blocks: |rel|::PageHandleSpan = tables.statements.assembly.graphs[idx - 1u64].blocks;
+            let graph_blocks: |rel|::PageHandleSpan = tables.statements.assembly.graphs[index - 1u64].blocks;
             |assembly_operands|::validate(tables, graph_blocks, handle.generation, program);
-            let regs: |rel|::PageHandleSpan = tables.statements.assembly.graphs[idx - 1u64].registers;
-            let start: u64 = regs.start.arena_index as u64;
-            let count: u64 = regs.count as u64;
+            let register_list: |rel|::PageHandleSpan = tables.statements.assembly.graphs[index - 1u64].registers;
+            let start: u64 = register_list.start.arena_index as u64;
+            let count: u64 = register_list.count as u64;
             let args_start: u32 = program.arg_count;
             let appended: u64 = match count == 0u64 {
                 true -> 0u64,
@@ -3592,13 +3592,13 @@ machine finish_lower_expr(
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_CASE_INIT, expr_ty, next_arg, 0, constructor as u64),
                                         imported_aggregate(sym_const, resolved.active_module) -> get_expr_val(val_map, handle),
                                         sym_const.kind == |pside|::CONST_AGGREGATE && sym_const.u64_val == 0 && |lpir|::find_const_string_bytes(program, sym_const.source_module, sym_const.source_expression).source_expression != 0u32 -> {
-                                            let rec: |lpir|::ConstStringLiteral = |lpir|::find_const_string_bytes(
+                                            let record: |lpir|::ConstStringLiteral = |lpir|::find_const_string_bytes(
                                                 program,
                                                 sym_const.source_module,
                                                 sym_const.source_expression
                                             );
-                                            match |tside|::accepts_byte_literal(@typed.pool, expr_ty, rec.byte_len as u64) {
-                                                true -> |lpir|::append_recorded_bytes(program, block_id, expr_ty, rec.byte_start, rec.byte_len),
+                                            match |tside|::accepts_byte_literal(@typed.pool, expr_ty, record.byte_len as u64) {
+                                                true -> |lpir|::append_recorded_bytes(program, block_id, expr_ty, record.byte_start, record.byte_len),
                                                 false -> {
                                                     |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, sym);
                                                     |lpir|::VALUE_NONE
@@ -3730,7 +3730,7 @@ machine finish_lower_expr(
                                 |exprs|::ExpressionNode::Binary { expression } -> {
                                     let lhs_val: u32 = get_expr_val(val_map, expression.left);
                                     let rhs_val: u32 = get_expr_val(val_map, expression.right);
-                                    let op: u8 = |binary|::opcode(expression.operator);
+                                    let op_entry: u8 = |binary|::opcode(expression.operator);
                                     let policy_tag: u64 = binary_policy_tag(expression.operator);
                                     let strict_op: u64 = |s5_policy|::suffixed_op(policy_tag);
                                     let suffix: u64 = |binary|::written_suffix(expression.policy);
@@ -3747,14 +3747,14 @@ machine finish_lower_expr(
                                             let parent_slot: u64 = (target_parent as u64) -| 1u64;
                                             let is_policy_module: bool8 = target_parent > 0u32 && parent_slot < typed.numeric_policy_modules.length
                                                 && typed.numeric_policy_modules[parent_slot];
-                                            let inline_policy_div_rem: bool8 = is_policy_module && (op == |lpir|::OP_DIV || op == |lpir|::OP_MOD)
+                                            let inline_policy_div_rem: bool8 = is_policy_module && (op_entry == |lpir|::OP_DIV || op_entry == |lpir|::OP_MOD)
                                                 && (runtime.policy == 1u8 || runtime.policy == 2u8) && |tside|::type_kind(@typed.pool, expr_ty) == |tside|::TY_KIND_INT
                                                 && |tside|::type_data_b(@typed.pool, expr_ty) != 0u32;
                                             match inline_policy_div_rem {
                                                 true -> {
                                                     _ = land_integer_destination(tables, typed, prepared, expression.left, lhs_val, expr_ty, program);
                                                     _ = land_integer_destination(tables, typed, prepared, expression.right, rhs_val, expr_ty, program);
-                                                    |lpir|::append_inst(program, block_id, op, expr_ty, lhs_val, rhs_val, runtime.policy as u64)
+                                                    |lpir|::append_inst(program, block_id, op_entry, expr_ty, lhs_val, rhs_val, runtime.policy as u64)
                                                 },
                                                 false -> {
                                                     let spec: u32 = |pside|::machine_spec(prepared.calls[slot]);
@@ -3806,7 +3806,7 @@ machine finish_lower_expr(
                                                 false -> expr_ty
                                             };
                                             _ = land_integer_destination(tables, typed, prepared, expression.left, lhs_val, operand_type, program);
-                                            match op != |lpir|::OP_SHL && op != |lpir|::OP_SHR {
+                                            match op_entry != |lpir|::OP_SHL && op_entry != |lpir|::OP_SHR {
                                                 true -> {
                                                     _ = land_integer_destination(tables, typed, prepared, expression.right, rhs_val, operand_type, program);
                                                 },
@@ -3818,7 +3818,7 @@ machine finish_lower_expr(
                                                 strict_op != 0u64 && !comparison -> runtime.policy as u64,
                                                 _ -> 0u64
                                             };
-                                            let is_float_negation: bool8 = expression.negation && op == |lpir|::OP_SUB && (expr_ty == |tside|::TYPE_F32
+                                            let is_float_negation: bool8 = expression.negation && op_entry == |lpir|::OP_SUB && (expr_ty == |tside|::TYPE_F32
                                                 || expr_ty == |tside|::TYPE_F64);
                                             let rhs_id: u64 = rhs_val as u64;
                                             let fold_float_neg: bool8 = is_float_negation && rhs_id > 0u64 && rhs_id <= program.insts.length && program.insts[rhs_id - 1u64].op == |lpir|::OP_CONST_FLOAT;
@@ -3836,12 +3836,12 @@ machine finish_lower_expr(
                                                     let flipped: u64 = program.insts[rhs_id - 1u64].imm_u64 ^ sign_bit;
                                                     |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_FLOAT, expr_ty, width_flag, 0u32, flipped)
                                                 },
-                                                effective_suffix == 2 && op == |lpir|::OP_SHL ->
+                                                effective_suffix == 2 && op_entry == |lpir|::OP_SHL ->
                                                     |saturating_shifts|::emit_left(typed, program, block_id, expr_ty, lhs_val, rhs_val),
                                                 // Saturation never changes the right shift result. Its count still needs an exact proof.
-                                                effective_suffix == 2 && op == |lpir|::OP_SHR ->
-                                                    |lpir|::append_inst(program, block_id, op, expr_ty, lhs_val, rhs_val, 0),
-                                                _ -> |lpir|::append_inst(program, block_id, op, expr_ty, lhs_val, rhs_val, effective_suffix)
+                                                effective_suffix == 2 && op_entry == |lpir|::OP_SHR ->
+                                                    |lpir|::append_inst(program, block_id, op_entry, expr_ty, lhs_val, rhs_val, 0),
+                                                _ -> |lpir|::append_inst(program, block_id, op_entry, expr_ty, lhs_val, rhs_val, effective_suffix)
                                             }
                                         }
                                     }
@@ -3972,11 +3972,22 @@ machine finish_lower_expr(
                                         |pside|::CallTarget::Layout { type_argument, alignment } ->
                                             emit_layout_query(typed, type_argument, alignment, expr_ty, val_map, block_id, span_start, span_end, program),
                                         |pside|::CallTarget::StorageLocation { address_query } -> {
-                                            let op: u8 = match address_query {
+                                            let current_operation: u8 = match address_query {
                                                 true -> |lpir|::OP_STORAGE_ADDRESS,
                                                 false -> |lpir|::OP_STORAGE_ALIGNMENT
                                             };
-                                            emit_observation(tables, value.arguments, val_map, program, block_id, op, expr_ty, 0, span_start, span_end)
+                                            emit_observation(
+                                                tables,
+                                                value.arguments,
+                                                val_map,
+                                                program,
+                                                block_id,
+                                                current_operation,
+                                                expr_ty,
+                                                0,
+                                                span_start,
+                                                span_end
+                                            )
                                         },
                                         |pside|::CallTarget::Selection { request } ->
                                             emit_selection(tables, typed, prepared, block_id, request, expr_ty, val_map, program),
@@ -6041,9 +6052,9 @@ machine drain_lower_worklist(
                                                     match exit {
                                                         |flow|::TransitionExit::Crash { cause } -> {
                                                             // Stage 01 assigns Trap = 1, Abort = 2. Stage 07 consumes the same tags.
-                                                            let t: u64 = target_index as u64;
-                                                            match (cause == 1 || cause == 2) && t > 0 && t <= tables.statements.target_count as u64
-                                                                    && t <= tables.statements.targets.length && tables.statements.targets[t - 1] in |flow|::TransitionTargetNode::Terminal {
+                                                            let tag: u64 = target_index as u64;
+                                                            match (cause == 1 || cause == 2) && tag > 0 && tag <= tables.statements.target_count as u64
+                                                                    && tag <= tables.statements.targets.length && tables.statements.targets[tag - 1] in |flow|::TransitionTargetNode::Terminal {
                                                                 true -> |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_CRASH, cause, 0, 0, 0),
                                                                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, 0, 0, 0)
                                                             };

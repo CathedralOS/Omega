@@ -46,7 +46,7 @@ public data WitnessCheckOutcome [copy] {
 
 public machine empty_witness(
 ) -> ArrivalWitnessSpec {
-    let np: NominalPremiseRow = NominalPremiseRow {
+    let param_count: NominalPremiseRow = NominalPremiseRow {
         path_root: 0u64,
         occ_symbol: 0u64,
         occ_ordinal: 0u64,
@@ -62,7 +62,7 @@ public machine empty_witness(
     };
     ArrivalWitnessSpec {
         input_err: false,
-        nominal_premises: [np, np, np, np],
+        nominal_premises: [param_count, param_count, param_count, param_count],
         nominal_count: 0u64,
         required_input_symbols: [0u64, 0u64, 0u64, 0u64],
         required_input_count: 0u64,
@@ -73,21 +73,21 @@ public machine empty_witness(
 }
 
 machine verify_nominals_loop(
-    w: @ArrivalWitnessSpec,
-    idx: u64
+    width: @ArrivalWitnessSpec,
+    index: u64
 ) -> bool8
-    requires idx <= 4u64
-    terminates by 4u64 - idx {
-    match (idx < w.nominal_count) && (idx < 4u64) {
+    requires index <= 4u64
+    terminates by 4u64 - index {
+    match (index < width.nominal_count) && (index < 4u64) {
         false -> true,
         true -> {
-            let n: NominalPremiseRow = w.nominal_premises[idx];
-            let ord_ok: bool8 = (n.occ_ordinal < w.required_input_count) && (n.occ_ordinal < 4u64) && (w.required_input_symbols[n.occ_ordinal] == n.occ_symbol);
-            match (n.path_root == n.occ_symbol) && n.member_span_valid && ord_ok {
+            let count: NominalPremiseRow = width.nominal_premises[index];
+            let ord_ok: bool8 = (count.occ_ordinal < width.required_input_count) && (count.occ_ordinal < 4u64) && (width.required_input_symbols[count.occ_ordinal] == count.occ_symbol);
+            match (count.path_root == count.occ_symbol) && count.member_span_valid && ord_ok {
                 false -> false,
                 true ->
-                    match idx < 3u64 {
-                        true -> verify_nominals_loop(w, idx + 1u64),
+                    match index < 3u64 {
+                        true -> verify_nominals_loop(width, index + 1u64),
                         false -> true
                     }
             }
@@ -96,48 +96,48 @@ machine verify_nominals_loop(
 }
 
 machine saturating_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a <= 18446744073709551615u64 - b {
-        true -> a + b,
+    match left <= 18446744073709551615u64 - right {
+        true -> left + right,
         false -> 18446744073709551615u64
     }
 }
 
 machine aggregate_machines_loop(
-    w: @ArrivalWitnessSpec,
-    idx: u64,
+    width: @ArrivalWitnessSpec,
+    index: u64,
     acc_unproved: u64
 ) -> WitnessCheckOutcome
-    requires idx <= 4u64
-    terminates by 4u64 - idx {
-    match (idx < w.machine_count) && (idx < 4u64) {
+    requires index <= 4u64
+    terminates by 4u64 - index {
+    match (index < width.machine_count) && (index < 4u64) {
         false -> WitnessCheckOutcome { status: 0u64, unproved_total: acc_unproved },
         true -> {
-            let m: DischargedMachineRow = w.machines[idx];
-            match m.is_requirement {
+            let machine_entry: DischargedMachineRow = width.machines[index];
+            match machine_entry.is_requirement {
                 true ->
-                    match idx < 3u64 {
-                        true -> aggregate_machines_loop(w, idx + 1u64, acc_unproved),
+                    match index < 3u64 {
+                        true -> aggregate_machines_loop(width, index + 1u64, acc_unproved),
                         false -> WitnessCheckOutcome { status: 0u64, unproved_total: acc_unproved }
                     },
                 false ->
-                    match m.has_other_verdict_err {
+                    match machine_entry.has_other_verdict_err {
                         true -> WitnessCheckOutcome { status: 4u64, unproved_total: 0u64 },
                         false ->
-                            match m.has_use_err {
+                            match machine_entry.has_use_err {
                                 true -> WitnessCheckOutcome { status: 5u64, unproved_total: 0u64 },
                                 false ->
-                                    match m.has_window_err {
+                                    match machine_entry.has_window_err {
                                         true -> WitnessCheckOutcome { status: 6u64, unproved_total: 0u64 },
                                         false ->
-                                            match m.conflict_count > 0u64 {
+                                            match machine_entry.conflict_count > 0u64 {
                                                 true -> WitnessCheckOutcome { status: 7u64, unproved_total: 0u64 },
                                                 false -> {
-                                                    let next_acc: u64 = saturating_add_u64(acc_unproved, m.unproved_count);
-                                                    match idx < 3u64 {
-                                                        true -> aggregate_machines_loop(w, idx + 1u64, next_acc),
+                                                    let next_acc: u64 = saturating_add_u64(acc_unproved, machine_entry.unproved_count);
+                                                    match index < 3u64 {
+                                                        true -> aggregate_machines_loop(width, index + 1u64, next_acc),
                                                         false -> WitnessCheckOutcome { status: 0u64, unproved_total: next_acc }
                                                     }
                                                 }
@@ -151,20 +151,20 @@ machine aggregate_machines_loop(
 }
 
 public machine check_witness(
-    w: @ArrivalWitnessSpec
+    width: @ArrivalWitnessSpec
 ) -> WitnessCheckOutcome {
-    match w.input_err {
+    match width.input_err {
         true -> WitnessCheckOutcome { status: 1u64, unproved_total: 0u64 },
         false ->
-            match w.nominal_count > 4u64 || w.required_input_count > 4u64 || !verify_nominals_loop(w, 0u64) {
+            match width.nominal_count > 4u64 || width.required_input_count > 4u64 || !verify_nominals_loop(width, 0u64) {
                 true -> WitnessCheckOutcome { status: 2u64, unproved_total: 0u64 },
                 false ->
-                    match w.discharge_err {
+                    match width.discharge_err {
                         true -> WitnessCheckOutcome { status: 3u64, unproved_total: 0u64 },
                         false ->
-                            match w.machine_count > 4u64 {
+                            match width.machine_count > 4u64 {
                                 true -> WitnessCheckOutcome { status: 4u64, unproved_total: 0u64 },
-                                false -> aggregate_machines_loop(w, 0u64, 0u64)
+                                false -> aggregate_machines_loop(width, 0u64, 0u64)
                             }
                     }
             }
@@ -174,30 +174,30 @@ public machine check_witness(
 machine check_all_loop(
     witnesses: @[ArrivalWitnessSpec],
     count: u64,
-    idx: u64,
+    index: u64,
     acc_unproved: u64,
     first_err: u64
 ) -> WitnessCheckOutcome
-    requires idx <= witnesses.length
-    terminates by witnesses.length - idx {
-    match (idx < count) && (idx < witnesses.length) {
+    requires index <= witnesses.length
+    terminates by witnesses.length - index {
+    match (index < count) && (index < witnesses.length) {
         false ->
             match first_err != 0u64 {
                 true -> WitnessCheckOutcome { status: first_err, unproved_total: 0u64 },
                 false -> WitnessCheckOutcome { status: 0u64, unproved_total: acc_unproved }
             },
         true -> {
-            let w: ArrivalWitnessSpec = witnesses[idx];
-            let res: WitnessCheckOutcome = check_witness(@w);
-            let next_err: u64 = match (first_err == 0u64) && (res.status != 0u64) {
-                true -> res.status,
+            let width: ArrivalWitnessSpec = witnesses[index];
+            let outcome: WitnessCheckOutcome = check_witness(@width);
+            let next_err: u64 = match (first_err == 0u64) && (outcome.status != 0u64) {
+                true -> outcome.status,
                 false -> first_err
             };
-            let next_acc: u64 = match res.status == 0u64 {
-                true -> saturating_add_u64(acc_unproved, res.unproved_total),
+            let next_acc: u64 = match outcome.status == 0u64 {
+                true -> saturating_add_u64(acc_unproved, outcome.unproved_total),
                 false -> acc_unproved
             };
-            check_all_loop(witnesses, count, idx + 1u64, next_acc, next_err)
+            check_all_loop(witnesses, count, index + 1u64, next_acc, next_err)
         }
     }
 }

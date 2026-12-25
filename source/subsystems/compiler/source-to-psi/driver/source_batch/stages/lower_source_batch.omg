@@ -323,13 +323,13 @@ machine emit(
                         |parser|::Root::Mathematical { .. } -> {},
                         |parser|::Root::Constant { .. } -> {
                             let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONSTANT);
-                            let val: |pside|::ConstValue = match symbol != |rside|::SYMBOL_NONE {
+                            let value: |pside|::ConstValue = match symbol != |rside|::SYMBOL_NONE {
                                 true -> |pside|::get_sym_const(prepared, symbol),
                                 false -> |pside|::const_none()
                             };
-                            let expr_idx: u64 = val.source_expression as u64;
-                            match val.kind == |pside|::CONST_AGGREGATE && val.source_module == resolved.active_module && val.u64_val == 0 && expr_idx > 0
-                                    && expr_idx <= roots.tables.expressions.count && expr_idx <= roots.tables.expressions.nodes.length {
+                            let expr_idx: u64 = value.source_expression as u64;
+                            match value.kind == |pside|::CONST_AGGREGATE && value.source_module == resolved.active_module && value.u64_val == 0
+                                    && expr_idx > 0 && expr_idx <= roots.tables.expressions.count && expr_idx <= roots.tables.expressions.nodes.length {
                                 false -> {},
                                 true ->
                                     match roots.tables.expressions.nodes[expr_idx - 1u64] {
@@ -339,14 +339,19 @@ machine emit(
                                             match {
                                                 b_start == b_end -> {
                                                     let empty_bytes: [u8; 0] = [];
-                                                    _ = |lpir|::record_const_string_bytes(program, val.source_module, val.source_expression, @empty_bytes[..]);
+                                                    _ = |lpir|::record_const_string_bytes(
+                                                        program,
+                                                        value.source_module,
+                                                        value.source_expression,
+                                                        @empty_bytes[..]
+                                                    );
                                                 },
                                                 decoded.length == 0 -> {},
                                                 b_start <= b_end && b_end <= decoded.length -> {
                                                     _ = |lpir|::record_const_string_bytes(
                                                         program,
-                                                        val.source_module,
-                                                        val.source_expression,
+                                                        value.source_module,
+                                                        value.source_expression,
                                                         @decoded[b_start..b_end]
                                                     );
                                                 },
@@ -473,30 +478,30 @@ machine emit(
         machine collect_clause_crash_mask(
             roots: @|parser|::ParsedRootItems,
             clauses: |rel|::PageHandleSpan,
-            idx: u32,
-            acc: u8
+            index: u32,
+            accumulator: u8
         ) -> u8
-            requires idx <= clauses.count
-            terminates by clauses.count - idx {
-            let pos: u64 = (clauses.start.arena_index as u64) + (idx as u64);
+            requires index <= clauses.count
+            terminates by clauses.count - index {
+            let position: u64 = (clauses.start.arena_index as u64) + (index as u64);
             transition {
-                idx == clauses.count || clauses.start.arena_index == 0u32 || pos == 0u64 || pos >(roots.clauses.used as u64) -> acc,
+                index == clauses.count || clauses.start.arena_index == 0u32 || position == 0u64 || position >(roots.clauses.used as u64) -> accumulator,
                 _ -> {
-                    let cslot: u64 = pos - 1u64;
+                    let cslot: u64 = position - 1u64;
                     let next: u8 = match cslot < roots.clauses.items.length {
                         true ->
                             match roots.clauses.items[cslot].kind {
                                 |machine_decl|::ClauseKind::Crashes { cause,.. } ->
                                     match cause {
-                                        1u32 -> acc | |tside|::BOUNDARY_CRASH_TRAP,
-                                        2u32 -> acc | |tside|::BOUNDARY_CRASH_ABORT,
-                                        _ -> acc
+                                        1u32 -> accumulator | |tside|::BOUNDARY_CRASH_TRAP,
+                                        2u32 -> accumulator | |tside|::BOUNDARY_CRASH_ABORT,
+                                        _ -> accumulator
                                     },
-                                _ -> acc
+                                _ -> accumulator
                             },
-                        false -> acc
+                        false -> accumulator
                     };
-                    collect_clause_crash_mask(roots, clauses, idx + 1u32, next)
+                    collect_clause_crash_mask(roots, clauses, index + 1u32, next)
                 }
             }
         }
@@ -593,17 +598,17 @@ machine emit(
             ret_ty: u32,
             parameters: |rel|::PageHandleSpan,
             clauses: |rel|::PageHandleSpan,
-            idx: u32,
+            index: u32,
             program: @mutable |lpir|::LoweredProgram
         )
-            requires idx <= clauses.count
-            terminates by clauses.count - idx {
-            let pos: u64 = (clauses.start.arena_index as u64) + (idx as u64);
+            requires index <= clauses.count
+            terminates by clauses.count - index {
+            let cursor_position: u64 = (clauses.start.arena_index as u64) + (index as u64);
             transition {
-                idx == clauses.count || !|lpir|::is_ok(program) -> {},
-                clauses.start.arena_index == 0u32 || pos == 0u64 || pos >(roots.clauses.used as u64) -> {},
+                index == clauses.count || !|lpir|::is_ok(program) -> {},
+                clauses.start.arena_index == 0u32 || cursor_position == 0u64 || cursor_position >(roots.clauses.used as u64) -> {},
                 _ -> {
-                    let cslot: u64 = pos - 1u64;
+                    let cslot: u64 = cursor_position - 1u64;
                     match (cslot >= roots.clauses.items.length) {
                         true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
                         false ->
@@ -655,7 +660,7 @@ machine emit(
                                     }
                             }
                     };
-                    lower_boundary_clauses(roots, resolved, typed, prepared, member, ret_ty, parameters, clauses, idx + 1u32, program)
+                    lower_boundary_clauses(roots, resolved, typed, prepared, member, ret_ty, parameters, clauses, index + 1u32, program)
                 }
             }
         }
@@ -670,15 +675,15 @@ machine emit(
         ret_ty: u32,
         parameters: |rel|::PageHandleSpan,
         clauses: |rel|::PageHandleSpan,
-        idx: u32,
+        index: u32,
         program: @mutable |lpir|::LoweredProgram
     )
-        requires idx <= clauses.count
-        terminates by clauses.count - idx {
+        requires index <= clauses.count
+        terminates by clauses.count - index {
         let first: u64 = clauses.start.arena_index as u64;
-        let cslot: u64 = (first + (idx as u64)) -| 1u64;
+        let cslot: u64 = (first + (index as u64)) -| 1u64;
         transition {
-            idx == clauses.count || !|lpir|::is_ok(program) -> {},
+            index == clauses.count || !|lpir|::is_ok(program) -> {},
             first == 0u64 || clauses.start.generation != roots.tables.text.sources[0].generation || cslot >= (roots.clauses.used as u64) || cslot >= roots.clauses.items.length ->
                 |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
             _ -> {
@@ -696,7 +701,7 @@ machine emit(
                         ),
                     false -> {}
                 };
-                lower_standalone_boundary_clauses(roots, resolved, typed, prepared, member, ret_ty, parameters, clauses, idx + 1u32, program)
+                lower_standalone_boundary_clauses(roots, resolved, typed, prepared, member, ret_ty, parameters, clauses, index + 1u32, program)
             }
         }
     }
@@ -1388,11 +1393,11 @@ machine run_pass(
             false -> {
                 let id: u64 = |packed|::source_file(additional, index).source_id.index;
                 let start: u64 = |packed|::source_file(additional, index).source.start;
-                let len: u64 = |packed|::source_file(additional, index).source.len;
-                let end: u64 = start +| len;
+                let byte_length: u64 = |packed|::source_file(additional, index).source.len;
+                let end: u64 = start +| byte_length;
                 let previous: |typing|::PageIdentity = |typing|::identity(pages, index);
                 transition {
-                    !|packed|::read(additional, index, restored) || id != bindings[index].source_id || !previous.present || id <= previous.source_id || bindings[index].generation <= previous.generation || start > end || end > bytes.length || len != end - start ->
+                    !|packed|::read(additional, index, restored) || id != bindings[index].source_id || !previous.present || id <= previous.source_id || bindings[index].generation <= previous.generation || start > end || end > bytes.length || byte_length != end - start ->
                         ModuleResult::InvalidPage { source_id: id },
                     _ -> {
                         let next: u64 = index + 1;

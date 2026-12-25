@@ -122,21 +122,21 @@ public machine precheck_rejoined_build_slice(
 
     machine count_bad_reads(
         rs: @[ConstantReadRow],
-        idx: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires idx <= rs.length && acc <= idx
-        terminates by rs.length - idx {
-        transition idx < rs.length {
+        requires index <= rs.length && accumulator <= index
+        terminates by rs.length - index {
+        transition index < rs.length {
             true -> {
-                let r: ConstantReadRow = rs[idx];
-                let next_acc: u64 = match !r.has_declaration || !r.has_value {
-                    true -> acc + 1u64,
-                    false -> acc
+                let row: ConstantReadRow = rs[index];
+                let next_acc: u64 = match !row.has_declaration || !row.has_value {
+                    true -> accumulator + 1u64,
+                    false -> accumulator
                 };
-                count_bad_reads(rs, idx + 1u64, next_acc)
+                count_bad_reads(rs, index + 1u64, next_acc)
             },
-            false -> acc
+            false -> accumulator
         }
     }
 }
@@ -189,17 +189,17 @@ machine partition_family(
             let half: u64 = span / 2u64;
             match half < span {
                 true -> {
-                    let rem: u64 = span - half;
-                    match rem > 0u64 && half <= family.length - lo {
+                    let remaining: u64 = span - half;
+                    match remaining > 0u64 && half <= family.length - lo {
                         true -> {
                             let mid: u64 = lo + half;
-                            let c: i8 = family_key_cmp(family[mid], path_key, span_start, span_end);
+                            let count: i8 = family_key_cmp(family[mid], path_key, span_start, span_end);
                             let go_right: bool8 = match strict {
-                                true -> c < 0i8,
-                                false -> c <= 0i8
+                                true -> count < 0i8,
+                                false -> count <= 0i8
                             };
                             match go_right {
-                                true -> partition_family(family, path_key, span_start, span_end, strict, mid + 1u64, rem - 1u64),
+                                true -> partition_family(family, path_key, span_start, span_end, strict, mid + 1u64, remaining - 1u64),
                                 false -> partition_family(family, path_key, span_start, span_end, strict, lo, half)
                             }
                         },
@@ -214,21 +214,21 @@ machine partition_family(
 }
 
 machine resolved_key_less(
-    a: ResolvedConstantValue,
-    b: ResolvedConstantValue
+    left: ResolvedConstantValue,
+    right: ResolvedConstantValue
 ) -> bool8 {
-    match a.symbol_index < b.symbol_index {
+    match left.symbol_index < right.symbol_index {
         true -> true,
         false ->
-            match a.symbol_index > b.symbol_index {
+            match left.symbol_index > right.symbol_index {
                 true -> false,
                 false ->
-                    match a.symbol_gen < b.symbol_gen {
+                    match left.symbol_gen < right.symbol_gen {
                         true -> true,
                         false ->
-                            match a.symbol_gen > b.symbol_gen {
+                            match left.symbol_gen > right.symbol_gen {
                                 true -> false,
-                                false -> a.value_hash < b.value_hash
+                                false -> left.value_hash < right.value_hash
                             }
                     }
             }
@@ -236,10 +236,10 @@ machine resolved_key_less(
 }
 
 machine resolved_eq(
-    a: ResolvedConstantValue,
-    b: ResolvedConstantValue
+    left: ResolvedConstantValue,
+    right: ResolvedConstantValue
 ) -> bool8 {
-    a.symbol_index == b.symbol_index && a.symbol_gen == b.symbol_gen && a.value_hash == b.value_hash
+    left.symbol_index == right.symbol_index && left.symbol_gen == right.symbol_gen && left.value_hash == right.value_hash
 }
 
 machine sort_resolved(
@@ -328,28 +328,28 @@ machine sort_resolved(
 
 machine dedup_resolved(
     rows: @mutable [ResolvedConstantValue],
-    n: u64,
+    count: u64,
     read_idx: u64,
     write_len: u64
 ) -> u64
-    requires n <= rows.length && read_idx <= n && write_len <= read_idx
+    requires count <= rows.length && read_idx <= count && write_len <= read_idx
     ensures result <= rows.length
-    terminates by n - read_idx {
-    transition read_idx < n {
+    terminates by count - read_idx {
+    transition read_idx < count {
         true -> {
-            let cur: ResolvedConstantValue = rows[read_idx];
+            let current: ResolvedConstantValue = rows[read_idx];
             match write_len == 0u64 {
                 true -> {
-                    rows[0u64] = cur;
-                    dedup_resolved(rows, n, read_idx + 1u64, 1u64)
+                    rows[0u64] = current;
+                    dedup_resolved(rows, count, read_idx + 1u64, 1u64)
                 },
                 false -> {
                     let prev_idx: u64 = write_len - 1u64;
-                    match resolved_eq(rows[prev_idx], cur) {
-                        true -> dedup_resolved(rows, n, read_idx + 1u64, write_len),
+                    match resolved_eq(rows[prev_idx], current) {
+                        true -> dedup_resolved(rows, count, read_idx + 1u64, write_len),
                         false -> {
-                            rows[write_len] = cur;
-                            dedup_resolved(rows, n, read_idx + 1u64, write_len + 1u64)
+                            rows[write_len] = current;
+                            dedup_resolved(rows, count, read_idx + 1u64, write_len + 1u64)
                         }
                     }
                 }
@@ -388,16 +388,16 @@ machine resolve_reads_slice(
 
     machine family_is_sorted(
         fam: @[ConstDeclFamilyRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= fam.length
-        terminates by fam.length - idx {
-        transition fam.length > 1u64 && idx < fam.length - 1u64 {
+        requires index <= fam.length
+        terminates by fam.length - index {
+        transition fam.length > 1u64 && index < fam.length - 1u64 {
             false -> true,
             true -> {
-                let next: ConstDeclFamilyRow = fam[idx + 1u64];
-                match family_key_cmp(fam[idx], next.path_key, next.span_start, next.span_end) <= 0i8 {
-                    true -> family_is_sorted(fam, idx + 1u64),
+                let next: ConstDeclFamilyRow = fam[index + 1u64];
+                match family_key_cmp(fam[index], next.path_key, next.span_start, next.span_end) <= 0i8 {
+                    true -> family_is_sorted(fam, index + 1u64),
                     false -> false
                 }
             }
@@ -409,22 +409,22 @@ machine resolve_reads_slice(
         path_key: u64,
         span_start: u64,
         span_end: u64,
-        idx: u64,
+        index: u64,
         found_idx: u64
     ) -> u64
-        requires idx <= fam.length && found_idx <= fam.length
+        requires index <= fam.length && found_idx <= fam.length
         ensures result <= fam.length
-        terminates by fam.length - idx {
-        transition idx < fam.length {
+        terminates by fam.length - index {
+        transition index < fam.length {
             false -> found_idx,
             true ->
-                match family_key_cmp(fam[idx], path_key, span_start, span_end) == 0i8 {
+                match family_key_cmp(fam[index], path_key, span_start, span_end) == 0i8 {
                     true ->
                         match found_idx < fam.length {
                             true -> fam.length,
-                            false -> find_unique_family_linear(fam, path_key, span_start, span_end, idx + 1u64, idx)
+                            false -> find_unique_family_linear(fam, path_key, span_start, span_end, index + 1u64, index)
                         },
-                    false -> find_unique_family_linear(fam, path_key, span_start, span_end, idx + 1u64, found_idx)
+                    false -> find_unique_family_linear(fam, path_key, span_start, span_end, index + 1u64, found_idx)
                 }
         }
     }
@@ -433,40 +433,40 @@ machine resolve_reads_slice(
         fam: @[ConstDeclFamilyRow],
         fam_sorted: bool8,
         rs: @[ConstantReadRow],
-        dst: @mutable [ResolvedConstantValue],
-        idx: u64
+        destination: @mutable [ResolvedConstantValue],
+        index: u64
     ) -> u8
-        requires idx <= rs.length && rs.length <= dst.length
-        terminates by rs.length - idx {
-        transition idx < rs.length {
+        requires index <= rs.length && rs.length <= destination.length
+        terminates by rs.length - index {
+        transition index < rs.length {
             true -> {
-                let r: ConstantReadRow = rs[idx];
-                match !r.has_declaration {
+                let row: ConstantReadRow = rs[index];
+                match !row.has_declaration {
                     true -> CHECK_ERR_MISSING_DECL,
                     false -> {
                         let hit_idx: u64 = match fam_sorted {
                             true -> {
-                                let start: u64 = partition_family(fam, r.path_key, r.span_start, r.span_end, true, 0u64, fam.length);
-                                let end: u64 = partition_family(fam, r.path_key, r.span_start, r.span_end, false, 0u64, fam.length);
+                                let start: u64 = partition_family(fam, row.path_key, row.span_start, row.span_end, true, 0u64, fam.length);
+                                let end: u64 = partition_family(fam, row.path_key, row.span_start, row.span_end, false, 0u64, fam.length);
                                 match start < fam.length && end > start && (end - start) == 1u64 {
                                     true -> start,
                                     false -> fam.length
                                 }
                             },
-                            false -> find_unique_family_linear(fam, r.path_key, r.span_start, r.span_end, 0u64, fam.length)
+                            false -> find_unique_family_linear(fam, row.path_key, row.span_start, row.span_end, 0u64, fam.length)
                         };
                         match hit_idx < fam.length {
                             true ->
-                                match !r.has_value {
+                                match !row.has_value {
                                     true -> CHECK_ERR_MISSING_VALUE,
                                     false -> {
                                         let hit: ConstDeclFamilyRow = fam[hit_idx];
-                                        dst[idx] = ResolvedConstantValue {
+                                        destination[index] = ResolvedConstantValue {
                                             symbol_index: hit.symbol_index,
                                             symbol_gen: hit.symbol_gen,
-                                            value_hash: r.value_hash
+                                            value_hash: row.value_hash
                                         };
-                                        walk(fam, fam_sorted, rs, dst, idx + 1u64)
+                                        walk(fam, fam_sorted, rs, destination, index + 1u64)
                                     }
                                 },
                             false -> CHECK_ERR_REJOIN_FAILED
@@ -480,17 +480,17 @@ machine resolve_reads_slice(
 }
 
 machine resolved_slices_equal(
-    a: @[ResolvedConstantValue],
-    b: @[ResolvedConstantValue],
-    n: u64,
-    idx: u64
+    left_slice: @[ResolvedConstantValue],
+    bytes: @[ResolvedConstantValue],
+    count: u64,
+    index: u64
 ) -> bool8
-    requires idx <= n && n <= a.length && n <= b.length
-    terminates by n - idx {
-    transition idx < n {
+    requires index <= count && count <= left_slice.length && count <= bytes.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match resolved_eq(a[idx], b[idx]) {
-                true -> resolved_slices_equal(a, b, n, idx + 1u64),
+            match resolved_eq(left_slice[index], bytes[index]) {
+                true -> resolved_slices_equal(left_slice, bytes, count, index + 1u64),
                 false -> false
             },
         false -> true
@@ -507,18 +507,18 @@ public machine compare_rejoined_constants(
     orig_scratch: @mutable [ResolvedConstantValue],
     curr_scratch: @mutable [ResolvedConstantValue]
 ) -> u8 {
-    let r1: ResolveSliceOutcome = resolve_reads_slice(family, original_reads, orig_scratch);
-    match r1.status != CHECK_OK {
-        true -> r1.status,
+    let second_value: ResolveSliceOutcome = resolve_reads_slice(family, original_reads, orig_scratch);
+    match second_value.status != CHECK_OK {
+        true -> second_value.status,
         false -> {
             let r2: ResolveSliceOutcome = resolve_reads_slice(family, current_reads, curr_scratch);
             match r2.status != CHECK_OK {
                 true -> r2.status,
                 false ->
-                    match r1.count != r2.count {
+                    match second_value.count != r2.count {
                         true -> CHECK_ERR_CONSTANT_DIFFERS,
                         false ->
-                            match resolved_slices_equal(@orig_scratch[..], @curr_scratch[..], r1.count, 0u64) {
+                            match resolved_slices_equal(@orig_scratch[..], @curr_scratch[..], second_value.count, 0u64) {
                                 true -> CHECK_OK,
                                 false -> CHECK_ERR_CONSTANT_DIFFERS
                             }
@@ -552,15 +552,15 @@ data RejoinLookup [copy] {
 machine find_rejoined_original(
     rejoins: @[SourceRejoinEdge],
     selected_id: u32,
-    idx: u64
+    index: u64
 ) -> RejoinLookup
-    requires idx <= rejoins.length
-    terminates by rejoins.length - idx {
-    transition idx < rejoins.length {
+    requires index <= rejoins.length
+    terminates by rejoins.length - index {
+    transition index < rejoins.length {
         true ->
-            match rejoins[idx].selected_id == selected_id {
-                true -> RejoinLookup { found: true, original_id: rejoins[idx].original_id },
-                false -> find_rejoined_original(rejoins, selected_id, idx + 1u64)
+            match rejoins[index].selected_id == selected_id {
+                true -> RejoinLookup { found: true, original_id: rejoins[index].original_id },
+                false -> find_rejoined_original(rejoins, selected_id, index + 1u64)
             },
         false -> RejoinLookup { found: false, original_id: 0u32 }
     }
@@ -569,15 +569,15 @@ machine find_rejoined_original(
 machine find_source_row(
     sources: @[SourceIdentityRow],
     source_id: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= sources.length
-    terminates by sources.length - idx {
-    transition idx < sources.length {
+    requires index <= sources.length
+    terminates by sources.length - index {
+    transition index < sources.length {
         true ->
-            match sources[idx].source_id == source_id {
-                true -> idx,
-                false -> find_source_row(sources, source_id, idx + 1u64)
+            match sources[index].source_id == source_id {
+                true -> index,
+                false -> find_source_row(sources, source_id, index + 1u64)
             },
         false -> sources.length
     }
@@ -749,24 +749,24 @@ machine bytes_match_literal(
     bytes: @[u8],
     offset: u64,
     lit: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires offset <= bytes.length && lit.length <= bytes.length - offset && idx <= lit.length
-    terminates by lit.length - idx {
-    transition idx >= lit.length {
+    requires offset <= bytes.length && lit.length <= bytes.length - offset && index <= lit.length
+    terminates by lit.length - index {
+    transition index >= lit.length {
         true -> true,
         false ->
-            match bytes[offset + idx] == lit[idx] {
+            match bytes[offset + index] == lit[index] {
                 false -> false,
-                true -> bytes_match_literal(bytes, offset, lit, idx + 1u64)
+                true -> bytes_match_literal(bytes, offset, lit, index + 1u64)
             }
     }
 }
 
 machine is_ascii_ident_byte(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8
+    (byte >= 48u8 && byte <= 57u8) || (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8) || byte == 95u8
 }
 
 // Mirrors `source_admission::source_identity::is_build_prelude_path`:
@@ -812,17 +812,17 @@ public machine is_build_prelude_source_path(
 
     machine all_ident_bytes(
         path: @[u8],
-        pos: u64,
+        position: u64,
         end: u64
     ) -> bool8
-        requires pos <= end && end <= path.length
-        terminates by end - pos {
-        transition pos >= end {
+        requires position <= end && end <= path.length
+        terminates by end - position {
+        transition position >= end {
             true -> true,
             false ->
-                match is_ascii_ident_byte(path[pos]) {
+                match is_ascii_ident_byte(path[position]) {
                     false -> false,
-                    true -> all_ident_bytes(path, pos + 1u64, end)
+                    true -> all_ident_bytes(path, position + 1u64, end)
                 }
         }
     }
@@ -893,17 +893,17 @@ public machine validate_side_table_build_receiver(
 machine source_is_toolchain_build_prelude(
     sources: @[BuildReceiverSourceRow],
     source_id: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= sources.length
-    terminates by sources.length - idx {
-    transition idx >= sources.length {
+    requires index <= sources.length
+    terminates by sources.length - index {
+    transition index >= sources.length {
         true -> false,
         false -> {
-            let row: BuildReceiverSourceRow = sources[idx];
+            let row: BuildReceiverSourceRow = sources[index];
             match row.source_id == source_id {
                 true -> row.is_toolchain_origin && row.is_build_prelude_path,
-                false -> source_is_toolchain_build_prelude(sources, source_id, idx + 1u64)
+                false -> source_is_toolchain_build_prelude(sources, source_id, index + 1u64)
             }
         }
     }

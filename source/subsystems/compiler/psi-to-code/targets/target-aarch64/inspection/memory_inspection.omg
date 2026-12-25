@@ -375,9 +375,9 @@ machine sort_store_byte_ranges(
         terminates by remaining {
         transition remaining > 0u64 {
             true -> {
-                let idx: u64 = remaining - 1u64;
-                sift_down_ranges(entries, idx, count);
-                heapify_ranges(entries, count, idx)
+                let index: u64 = remaining - 1u64;
+                sift_down_ranges(entries, index, count);
+                heapify_ranges(entries, count, index)
             },
             false -> {}
         }

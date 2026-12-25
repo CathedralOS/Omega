@@ -103,10 +103,10 @@ public data AdapterEffects [copy] {
 }
 
 public machine reg_bit(
-    reg: u8
+    register: u8
 ) -> u64 {
-    match reg < 64u8 {
-        true -> 1u64 << (reg as u64),
+    match register < 64u8 {
+        true -> 1u64 << (register as u64),
         false -> 0u64
     }
 }
@@ -122,58 +122,58 @@ public machine effects_empty(
 }
 
 public machine effects_union(
-    a: AdapterEffects,
-    b: AdapterEffects
+    left: AdapterEffects,
+    right: AdapterEffects
 ) -> AdapterEffects {
     AdapterEffects {
-        reads_mask: a.reads_mask | b.reads_mask,
-        writes_mask: a.writes_mask | b.writes_mask,
-        used_state_mask: a.used_state_mask | b.used_state_mask,
-        clobbered_state_mask: a.clobbered_state_mask | b.clobbered_state_mask
+        reads_mask: left.reads_mask | right.reads_mask,
+        writes_mask: left.writes_mask | right.writes_mask,
+        used_state_mask: left.used_state_mask | right.used_state_mask,
+        clobbered_state_mask: left.clobbered_state_mask | right.clobbered_state_mask
     }
 }
 
 machine eff_read(
-    e: @mutable AdapterEffects,
-    reg: u8
+    entry: @mutable AdapterEffects,
+    register: u8
 ) {
-    e.reads_mask = e.reads_mask | reg_bit(reg);
-    match reg == REG_X86_RSP {
+    entry.reads_mask = entry.reads_mask | reg_bit(register);
+    match register == REG_X86_RSP {
         true -> {
-            e.used_state_mask = e.used_state_mask | STATE_BIT_STACK_POINTER;
+            entry.used_state_mask = entry.used_state_mask | STATE_BIT_STACK_POINTER;
         },
         false -> {}
     };
 }
 
 machine eff_write(
-    e: @mutable AdapterEffects,
-    reg: u8
+    entry: @mutable AdapterEffects,
+    register: u8
 ) {
-    e.writes_mask = e.writes_mask | reg_bit(reg);
-    match reg == REG_X86_RSP {
+    entry.writes_mask = entry.writes_mask | reg_bit(register);
+    match register == REG_X86_RSP {
         true -> {
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_STACK_POINTER;
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_STACK_POINTER;
         },
         false -> {}
     };
 }
 
 machine eff_stack(
-    e: @mutable AdapterEffects,
+    entry: @mutable AdapterEffects,
     arch: u8,
     write: bool8
 ) {
-    e.used_state_mask = e.used_state_mask | STATE_BIT_STACK_POINTER;
+    entry.used_state_mask = entry.used_state_mask | STATE_BIT_STACK_POINTER;
     match arch == |tp|::ARCH_X86_64 {
-        true -> eff_read(e, REG_X86_RSP),
+        true -> eff_read(entry, REG_X86_RSP),
         false -> {}
     };
     match write {
         true -> {
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_STACK_POINTER;
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_STACK_POINTER;
             match arch == |tp|::ARCH_X86_64 {
-                true -> eff_write(e, REG_X86_RSP),
+                true -> eff_write(entry, REG_X86_RSP),
                 false -> {}
             };
         },
@@ -182,12 +182,12 @@ machine eff_stack(
 }
 
 machine eff_fail_closed(
-    e: @mutable AdapterEffects
+    entry: @mutable AdapterEffects
 ) {
-    e.reads_mask = 0xFFFFFFFFFFFFFFFFu64;
-    e.writes_mask = 0xFFFFFFFFFFFFFFFFu64;
-    e.used_state_mask = STATE_BIT_ALL;
-    e.clobbered_state_mask = STATE_BIT_ALL;
+    entry.reads_mask = 0xFFFFFFFFFFFFFFFFu64;
+    entry.writes_mask = 0xFFFFFFFFFFFFFFFFu64;
+    entry.used_state_mask = STATE_BIT_ALL;
+    entry.clobbered_state_mask = STATE_BIT_ALL;
 }
 
 // Mirrors `adapters::needs_address_register`.
@@ -198,8 +198,8 @@ public machine needs_address_register(
 ) -> bool8 {
     match arch == |tp|::ARCH_AARCH64 && size > 0u8 {
         true -> {
-            let s: u32 = size as u32;
-            (offset % s != 0u32) || (offset > 4095u32 * s)
+            let state: u32 = size as u32;
+            (offset % state != 0u32) || (offset > 4095u32 * state)
         },
         false -> false
     }
@@ -256,172 +256,172 @@ public machine aarch64_constant_needs_movk(
 
 machine record_template_effects(
     tmpl: u8,
-    e: @mutable AdapterEffects
+    entry: @mutable AdapterEffects
 ) {
     match tmpl {
         0u8 -> { // TMPL_ALIGN_STACK
-            eff_stack(e, |tp|::ARCH_X86_64, true);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_stack(entry, |tp|::ARCH_X86_64, true);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         1u8 -> { // TMPL_MASK_AND_TEST_IST
-            eff_read(e, REG_X86_RAX);
-            eff_write(e, REG_X86_RAX);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, REG_X86_RAX);
+            eff_write(entry, REG_X86_RAX);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         2u8 -> { // TMPL_SHIFT_HIGH_GATE_ADDRESS
-            eff_read(e, REG_X86_RAX);
-            eff_write(e, REG_X86_RAX);
-            eff_write(e, REG_X86_RCX);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, REG_X86_RAX);
+            eff_write(entry, REG_X86_RAX);
+            eff_write(entry, REG_X86_RCX);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         11u8 -> { // TMPL_HIGH_DESCRIPTOR_BASE
-            eff_read(e, REG_X86_RAX);
-            eff_write(e, REG_X86_RAX);
-            eff_write(e, REG_X86_RCX);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, REG_X86_RAX);
+            eff_write(entry, REG_X86_RAX);
+            eff_write(entry, REG_X86_RCX);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         8u8 -> { // TMPL_SELECTOR_LIMIT
-            eff_read(e, REG_X86_RAX);
-            eff_write(e, REG_X86_RAX);
-            eff_write(e, REG_X86_RCX);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, REG_X86_RAX);
+            eff_write(entry, REG_X86_RAX);
+            eff_write(entry, REG_X86_RCX);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         3u8 -> { // TMPL_MERGE_MIDDLE_GATE_ADDRESS
-            eff_read(e, REG_X86_RAX);
-            eff_read(e, REG_X86_RCX);
-            eff_write(e, REG_X86_RAX);
-            eff_write(e, REG_X86_RCX);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, REG_X86_RAX);
+            eff_read(entry, REG_X86_RCX);
+            eff_write(entry, REG_X86_RAX);
+            eff_write(entry, REG_X86_RCX);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         4u8 -> { // TMPL_MERGE_LOW_GATE_ADDRESS
-            eff_read(e, REG_X86_RAX);
-            eff_read(e, REG_X86_RCX);
-            eff_write(e, REG_X86_RAX);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, REG_X86_RAX);
+            eff_read(entry, REG_X86_RCX);
+            eff_write(entry, REG_X86_RAX);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         5u8 -> { // TMPL_READ_TASK_SELECTOR
-            e.used_state_mask = e.used_state_mask | STATE_BIT_CONTROL_STATE;
-            eff_write(e, REG_X86_RAX);
-            eff_read(e, REG_X86_RAX);
+            entry.used_state_mask = entry.used_state_mask | STATE_BIT_CONTROL_STATE;
+            eff_write(entry, REG_X86_RAX);
+            eff_read(entry, REG_X86_RAX);
         },
         6u8 -> { // TMPL_TEST_SELECTOR_ALIGNMENT
-            eff_read(e, REG_X86_RAX);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, REG_X86_RAX);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         7u8 -> { // TMPL_TEST_SELECTOR_NONZERO
-            eff_read(e, REG_X86_RAX);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, REG_X86_RAX);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         16u8 -> { // TMPL_COMPARE_ACTIVE_ROOT
-            eff_read(e, REG_X86_RAX);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, REG_X86_RAX);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         9u8 -> { // TMPL_COMPARE_DESCRIPTOR_LIMIT
-            eff_read(e, REG_X86_RAX);
-            eff_read(e, REG_X86_RDX);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, REG_X86_RAX);
+            eff_read(entry, REG_X86_RDX);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         10u8 -> { // TMPL_ADD_DESCRIPTOR_BASE
-            eff_read(e, REG_X86_RCX);
-            eff_read(e, REG_X86_RDX);
-            eff_write(e, REG_X86_RDX);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, REG_X86_RCX);
+            eff_read(entry, REG_X86_RDX);
+            eff_write(entry, REG_X86_RDX);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         12u8 -> { // TMPL_MERGE_DESCRIPTOR_BASE
-            eff_read(e, REG_X86_RAX);
-            eff_read(e, REG_X86_RCX);
-            eff_write(e, REG_X86_RCX);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, REG_X86_RAX);
+            eff_read(entry, REG_X86_RCX);
+            eff_write(entry, REG_X86_RCX);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         13u8 -> { // TMPL_FINISH_DESCRIPTOR_BASE
-            eff_read(e, REG_X86_RAX);
-            eff_read(e, REG_X86_RCX);
-            eff_write(e, REG_X86_RAX);
-            eff_write(e, REG_X86_RDX);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, REG_X86_RAX);
+            eff_read(entry, REG_X86_RCX);
+            eff_write(entry, REG_X86_RAX);
+            eff_write(entry, REG_X86_RDX);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         14u8 -> { // TMPL_LOAD_IST_TOP
-            eff_read(e, REG_X86_RDX);
-            eff_read(e, REG_X86_RCX);
-            eff_write(e, REG_X86_RDX);
+            eff_read(entry, REG_X86_RDX);
+            eff_read(entry, REG_X86_RCX);
+            eff_write(entry, REG_X86_RDX);
         },
         15u8 -> { // TMPL_LOAD_IST_ROOT
-            eff_read(e, REG_X86_RDX);
-            eff_write(e, REG_X86_RDX);
+            eff_read(entry, REG_X86_RDX);
+            eff_write(entry, REG_X86_RDX);
         },
         17u8 -> { // TMPL_COMPARE_PROVIDER
-            eff_read(e, REG_X86_RAX);
-            eff_read(e, REG_X86_RCX);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, REG_X86_RAX);
+            eff_read(entry, REG_X86_RCX);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
-        _ -> eff_fail_closed(e)
+        _ -> eff_fail_closed(entry)
     };
 }
 
 machine record_scalar32_effects(
-    op: AdapterOperation,
-    e: @mutable AdapterEffects
+    operation: AdapterOperation,
+    entry: @mutable AdapterEffects
 ) {
-    match op.sub_kind {
+    match operation.sub_kind {
         0u8 -> { // SCALAR32_MOVE
-            eff_read(e, op.reg_b);
-            eff_write(e, op.reg_a);
+            eff_read(entry, operation.reg_b);
+            eff_write(entry, operation.reg_a);
         },
         1u8 -> { // SCALAR32_OR
-            eff_read(e, op.reg_b);
-            eff_read(e, op.reg_a);
-            eff_write(e, op.reg_a);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, operation.reg_b);
+            eff_read(entry, operation.reg_a);
+            eff_write(entry, operation.reg_a);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         2u8 -> { // SCALAR32_AND
-            eff_read(e, op.reg_a);
-            eff_write(e, op.reg_a);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, operation.reg_a);
+            eff_write(entry, operation.reg_a);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         3u8 -> { // SCALAR32_SHIFT_LEFT
-            eff_read(e, op.reg_a);
-            eff_write(e, op.reg_a);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, operation.reg_a);
+            eff_write(entry, operation.reg_a);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         4u8 -> { // SCALAR32_COMPARE
-            eff_read(e, op.reg_a);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, operation.reg_a);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         5u8 -> { // SCALAR32_TEST
-            eff_read(e, op.reg_a);
-            e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+            eff_read(entry, operation.reg_a);
+            entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
         },
         6u8 -> { // SCALAR32_BYTE_SWAP
-            eff_read(e, op.reg_a);
-            eff_write(e, op.reg_a);
+            eff_read(entry, operation.reg_a);
+            eff_write(entry, operation.reg_a);
         },
-        _ -> eff_fail_closed(e)
+        _ -> eff_fail_closed(entry)
     };
 }
 
 public machine adapter_operation_record_effects(
-    op: AdapterOperation,
+    operation: AdapterOperation,
     arch: u8,
-    e: @mutable AdapterEffects
+    entry: @mutable AdapterEffects
 ) {
     match arch != |tp|::ARCH_X86_64 && arch != |tp|::ARCH_AARCH64 {
-        true -> eff_fail_closed(e),
-        false -> record_known_arch_effects(op, arch, e)
+        true -> eff_fail_closed(entry),
+        false -> record_known_arch_effects(operation, arch, entry)
     }
 
     machine record_known_arch_effects(
-        op: AdapterOperation,
+        operation: AdapterOperation,
         arch: u8,
-        e: @mutable AdapterEffects
+        entry: @mutable AdapterEffects
     ) {
-        match op.kind {
+        match operation.kind {
             0u8 -> // ADAPTER_FRAME
-                match op.offset != 0u32 {
+                match operation.offset != 0u32 {
                     true -> {
-                        eff_stack(e, arch, true);
+                        eff_stack(entry, arch, true);
                         match arch == |tp|::ARCH_X86_64 {
                             true -> {
-                                e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+                                entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
                             },
                             false -> {}
                         };
@@ -429,128 +429,128 @@ public machine adapter_operation_record_effects(
                     false -> {}
                 },
             1u8 -> { // ADAPTER_FRAME_MEMORY
-                eff_stack(e, arch, false);
-                match needs_address_register(arch, op.offset, op.size) {
+                eff_stack(entry, arch, false);
+                match needs_address_register(arch, operation.offset, operation.size) {
                     true -> {
-                        eff_write(e, op.scratch);
-                        eff_read(e, op.scratch);
+                        eff_write(entry, operation.scratch);
+                        eff_read(entry, operation.scratch);
                     },
                     false -> {}
                 };
-                match op.flag {
-                    true -> eff_write(e, op.reg_a),
-                    false -> eff_read(e, op.reg_a)
+                match operation.flag {
+                    true -> eff_write(entry, operation.reg_a),
+                    false -> eff_read(entry, operation.reg_a)
                 };
             },
             2u8 -> { // ADAPTER_POINTER_MEMORY
-                eff_read(e, op.reg_b);
-                match needs_address_register(arch, op.offset, op.size) {
-                    true -> eff_write(e, op.reg_b),
+                eff_read(entry, operation.reg_b);
+                match needs_address_register(arch, operation.offset, operation.size) {
+                    true -> eff_write(entry, operation.reg_b),
                     false -> {}
                 };
-                match op.flag {
-                    true -> eff_write(e, op.reg_a),
-                    false -> eff_read(e, op.reg_a)
+                match operation.flag {
+                    true -> eff_write(entry, operation.reg_a),
+                    false -> eff_read(entry, operation.reg_a)
                 };
             },
             3u8 -> { // ADAPTER_FRAME_ADDRESS
-                eff_stack(e, arch, false);
-                eff_write(e, op.reg_a);
-                match arch == |tp|::ARCH_AARCH64 && (((op.offset >> 12u32) > 4095u32) || (op.offset >= 4096u32 && (op.offset & 4095u32) != 0u32)) {
-                    true -> eff_read(e, op.reg_a),
+                eff_stack(entry, arch, false);
+                eff_write(entry, operation.reg_a);
+                match arch == |tp|::ARCH_AARCH64 && (((operation.offset >> 12u32) > 4095u32) || (operation.offset >= 4096u32 && (operation.offset & 4095u32) != 0u32)) {
+                    true -> eff_read(entry, operation.reg_a),
                     false -> {}
                 };
             },
             4u8 -> { // ADAPTER_ALIGNED_FRAME_ADDRESS
-                eff_stack(e, arch, false);
-                eff_write(e, op.reg_a);
-                eff_read(e, op.reg_a);
+                eff_stack(entry, arch, false);
+                eff_write(entry, operation.reg_a);
+                eff_read(entry, operation.reg_a);
                 match arch == |tp|::ARCH_X86_64 {
                     true -> {
-                        e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+                        entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
                     },
                     false -> {}
                 };
             },
             5u8 -> { // ADAPTER_CONSTANT
-                eff_write(e, op.reg_a);
-                match arch == |tp|::ARCH_AARCH64 && aarch64_constant_needs_movk(op.value) {
-                    true -> eff_read(e, op.reg_a),
+                eff_write(entry, operation.reg_a);
+                match arch == |tp|::ARCH_AARCH64 && aarch64_constant_needs_movk(operation.value) {
+                    true -> eff_read(entry, operation.reg_a),
                     false -> {}
                 };
             },
             6u8 -> { // ADAPTER_SIGN_EXTEND
-                eff_read(e, op.reg_a);
-                eff_write(e, op.reg_a);
+                eff_read(entry, operation.reg_a);
+                eff_write(entry, operation.reg_a);
             },
             7u8 -> { // ADAPTER_CALL
                 match arch == |tp|::ARCH_X86_64 {
-                    true -> eff_stack(e, arch, true),
-                    false -> eff_write(e, REG_AARCH64_X30)
+                    true -> eff_stack(entry, arch, true),
+                    false -> eff_write(entry, REG_AARCH64_X30)
                 };
-                e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_INSTRUCTION_POINTER;
+                entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_INSTRUCTION_POINTER;
             },
             8u8 -> { // ADAPTER_RETURN
                 match arch == |tp|::ARCH_X86_64 {
-                    true -> eff_stack(e, arch, true),
-                    false -> eff_read(e, REG_AARCH64_X30)
+                    true -> eff_stack(entry, arch, true),
+                    false -> eff_read(entry, REG_AARCH64_X30)
                 };
-                e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_INSTRUCTION_POINTER;
+                entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_INSTRUCTION_POINTER;
             },
             9u8 -> { // ADAPTER_INTERRUPT_RETURN
-                e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS | STATE_BIT_INSTRUCTION_POINTER | STATE_BIT_STACK_POINTER | STATE_BIT_SEGMENT_STATE;
+                entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS | STATE_BIT_INSTRUCTION_POINTER | STATE_BIT_STACK_POINTER | STATE_BIT_SEGMENT_STATE;
             },
             10u8 -> { // ADAPTER_CLEAR_DIRECTION
-                e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+                entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
             },
             11u8 -> { // ADAPTER_X86_PUSH_POP
-                eff_stack(e, arch, true);
-                match op.flag {
-                    true -> eff_write(e, op.reg_a),
-                    false -> eff_read(e, op.reg_a)
+                eff_stack(entry, arch, true);
+                match operation.flag {
+                    true -> eff_write(entry, operation.reg_a),
+                    false -> eff_read(entry, operation.reg_a)
                 };
             },
             12u8 -> { // ADAPTER_X86_ADJUST_STACK
-                eff_stack(e, arch, true);
-                e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+                eff_stack(entry, arch, true);
+                entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
             },
             13u8 -> { // ADAPTER_X86_REQUIRE_EQUAL
-                eff_read(e, op.reg_a);
-                e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS | STATE_BIT_INSTRUCTION_POINTER;
+                eff_read(entry, operation.reg_a);
+                entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS | STATE_BIT_INSTRUCTION_POINTER;
             },
             14u8 -> { // ADAPTER_X86_INCREMENT_CHECKED
-                eff_read(e, op.reg_a);
-                eff_write(e, op.reg_a);
-                e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS | STATE_BIT_INSTRUCTION_POINTER;
+                eff_read(entry, operation.reg_a);
+                eff_write(entry, operation.reg_a);
+                entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS | STATE_BIT_INSTRUCTION_POINTER;
             },
             15u8 -> { // ADAPTER_X86_DESCRIPTOR_STORE
-                eff_stack(e, arch, false);
-                e.used_state_mask = e.used_state_mask | STATE_BIT_CONTROL_STATE;
+                eff_stack(entry, arch, false);
+                entry.used_state_mask = entry.used_state_mask | STATE_BIT_CONTROL_STATE;
             },
             16u8 -> { // ADAPTER_X86_COMPARE_EAX
-                eff_read(e, REG_X86_RAX);
-                e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS;
+                eff_read(entry, REG_X86_RAX);
+                entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS;
             },
             17u8 -> { // ADAPTER_X86_REQUIRE
-                e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS | STATE_BIT_INSTRUCTION_POINTER;
+                entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS | STATE_BIT_INSTRUCTION_POINTER;
             },
             18u8 -> { // ADAPTER_X86_STOP
-                e.clobbered_state_mask = e.clobbered_state_mask | STATE_BIT_FLAGS | STATE_BIT_INSTRUCTION_POINTER;
+                entry.clobbered_state_mask = entry.clobbered_state_mask | STATE_BIT_FLAGS | STATE_BIT_INSTRUCTION_POINTER;
             },
-            19u8 -> record_template_effects(op.sub_kind, e), // ADAPTER_X86_FIXED
-            20u8 -> record_scalar32_effects(op, e), // ADAPTER_X86_SCALAR32
-            _ -> eff_fail_closed(e)
+            19u8 -> record_template_effects(operation.sub_kind, entry), // ADAPTER_X86_FIXED
+            20u8 -> record_scalar32_effects(operation, entry), // ADAPTER_X86_SCALAR32
+            _ -> eff_fail_closed(entry)
         };
     }
 }
 
 public machine adapter_operation_effects(
-    op: AdapterOperation,
+    operation: AdapterOperation,
     arch: u8
 ) -> AdapterEffects {
-    mutable e: AdapterEffects = effects_empty();
-    adapter_operation_record_effects(op, arch, @mutable e);
-    e
+    mutable entry: AdapterEffects = effects_empty();
+    adapter_operation_record_effects(operation, arch, @mutable entry);
+    entry
 }
 
 // Single-pass O(N) effect accumulation over an entire adapter sequence.
@@ -558,22 +558,22 @@ public machine adapter_instructions_effects(
     arch: u8,
     ops: @[AdapterOperation]
 ) -> AdapterEffects {
-    mutable e: AdapterEffects = effects_empty();
-    walk(arch, ops, @mutable e, 0u64);
-    e
+    mutable entry: AdapterEffects = effects_empty();
+    walk(arch, ops, @mutable entry, 0u64);
+    entry
 
     machine walk(
         arch: u8,
         ops: @[AdapterOperation],
-        e: @mutable AdapterEffects,
-        i: u64
+        entry: @mutable AdapterEffects,
+        index: u64
     )
-        requires i <= ops.length
-        terminates by ops.length - i {
-        match i < ops.length {
+        requires index <= ops.length
+        terminates by ops.length - index {
+        match index < ops.length {
             true -> {
-                adapter_operation_record_effects(ops[i], arch, e);
-                walk(arch, ops, e, i + 1u64)
+                adapter_operation_record_effects(ops[index], arch, entry);
+                walk(arch, ops, entry, index + 1u64)
             },
             false -> {}
         }

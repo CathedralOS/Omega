@@ -46,14 +46,14 @@ public data InstanceSynthesisPlan [copy] {
 
 machine has_blocked_param_step(
     params: @[DataParamKind],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= params.length
-    terminates by params.length - idx {
-    match idx >= params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    match index >= params.length {
         true -> false,
         false -> {
-            let kind: DataParamKind = params[idx];
+            let kind: DataParamKind = params[index];
             let blocked: bool8 = match kind {
                 DataParamKind::SomeTypeParam -> true,
                 DataParamKind::MachineParam -> true,
@@ -61,7 +61,7 @@ machine has_blocked_param_step(
             };
             match blocked {
                 true -> true,
-                false -> has_blocked_param_step(params, idx + 1u64)
+                false -> has_blocked_param_step(params, index + 1u64)
             }
         }
     }
@@ -69,14 +69,14 @@ machine has_blocked_param_step(
 
 machine has_const_or_value_param_step(
     params: @[DataParamKind],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= params.length
-    terminates by params.length - idx {
-    match idx >= params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    match index >= params.length {
         true -> false,
         false -> {
-            let kind: DataParamKind = params[idx];
+            let kind: DataParamKind = params[index];
             let is_const: bool8 = match kind {
                 DataParamKind::ConstParam -> true,
                 DataParamKind::ValueParam -> true,
@@ -84,7 +84,7 @@ machine has_const_or_value_param_step(
             };
             match is_const {
                 true -> true,
-                false -> has_const_or_value_param_step(params, idx + 1u64)
+                false -> has_const_or_value_param_step(params, index + 1u64)
             }
         }
     }
@@ -152,16 +152,16 @@ public machine classify_domain_index_telescope(
 machine lifetimes_equal_step(
     left: @[u64],
     right: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires left.length == right.length && idx <= left.length
-    terminates by left.length - idx {
-    match idx >= left.length {
+    requires left.length == right.length && index <= left.length
+    terminates by left.length - index {
+    match index >= left.length {
         true -> true,
         false -> {
-            match left[idx] == right[idx] {
+            match left[index] == right[index] {
                 false -> false,
-                true -> lifetimes_equal_step(left, right, idx + 1u64)
+                true -> lifetimes_equal_step(left, right, index + 1u64)
             }
         }
     }
@@ -209,22 +209,22 @@ machine find_prior_instance_step(
     rows: @[SynthesizedInstanceRow],
     template_id: u32,
     arg_identity_hash: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= rows.length
+    requires index <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - idx {
-    match idx >= rows.length {
+    terminates by rows.length - index {
+    match index >= rows.length {
         true -> rows.length,
         false -> {
-            let row: SynthesizedInstanceRow = rows[idx];
+            let row: SynthesizedInstanceRow = rows[index];
             let matched: bool8 = match row.template_id == template_id {
                 true -> row.arg_identity_hash == arg_identity_hash,
                 false -> false
             };
             match matched {
-                true -> idx,
-                false -> find_prior_instance_step(rows, template_id, arg_identity_hash, idx + 1u64)
+                true -> index,
+                false -> find_prior_instance_step(rows, template_id, arg_identity_hash, index + 1u64)
             }
         }
     }
@@ -233,17 +233,17 @@ machine find_prior_instance_step(
 machine has_display_name_step(
     rows: @[SynthesizedInstanceRow],
     display_name_hash: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match idx >= rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match index >= rows.length {
         true -> false,
         false -> {
-            let row: SynthesizedInstanceRow = rows[idx];
+            let row: SynthesizedInstanceRow = rows[index];
             match row.display_name_hash == display_name_hash {
                 true -> true,
-                false -> has_display_name_step(rows, display_name_hash, idx + 1u64)
+                false -> has_display_name_step(rows, display_name_hash, index + 1u64)
             }
         }
     }

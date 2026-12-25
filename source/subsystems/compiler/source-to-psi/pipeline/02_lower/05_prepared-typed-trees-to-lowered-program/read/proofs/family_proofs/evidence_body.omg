@@ -66,24 +66,24 @@ public data EvidenceStmtOutcome [copy] {
 machine require_same_indices_loop(
     passed: @[EvidenceTermRow],
     expected: @[EvidenceTermRow],
-    pos: u64,
+    position: u64,
     eq_cursor: u64,
     out_eqs: @mutable [IndexEqualityOut]
 ) -> SameIndicesResult
-    requires pos <= passed.length
+    requires position <= passed.length
     requires passed.length == expected.length
     requires eq_cursor <= out_eqs.length
     ensures result.emitted_equalities <= out_eqs.length
-    terminates by passed.length - pos {
-    match pos >= passed.length {
+    terminates by passed.length - position {
+    match position >= passed.length {
         true -> SameIndicesResult { status: STATUS_OK, emitted_equalities: eq_cursor },
         false -> {
-            let l: EvidenceTermRow = passed[pos];
-            let r: EvidenceTermRow = expected[pos];
-            match l.kind == r.kind && l.value_tag == r.value_tag {
-                true -> require_same_indices_loop(passed, expected, pos + 1u64, eq_cursor, out_eqs),
+            let left_bound: EvidenceTermRow = passed[position];
+            let row: EvidenceTermRow = expected[position];
+            match left_bound.kind == row.kind && left_bound.value_tag == row.value_tag {
+                true -> require_same_indices_loop(passed, expected, position + 1u64, eq_cursor, out_eqs),
                 false ->
-                    match l.kind == TERM_COMPUTED || r.kind == TERM_COMPUTED {
+                    match left_bound.kind == TERM_COMPUTED || row.kind == TERM_COMPUTED {
                         false -> SameIndicesResult { status: STATUS_VIOLATION, emitted_equalities: eq_cursor },
                         true ->
                             match eq_cursor < out_eqs.length {
@@ -92,8 +92,8 @@ machine require_same_indices_loop(
                                         emitted_equalities: eq_cursor
                                     },
                                 true -> {
-                                    out_eqs[eq_cursor] = IndexEqualityOut { left_tag: l.value_tag, right_tag: r.value_tag };
-                                    require_same_indices_loop(passed, expected, pos + 1u64, eq_cursor + 1u64, out_eqs)
+                                    out_eqs[eq_cursor] = IndexEqualityOut { left_tag: left_bound.value_tag, right_tag: row.value_tag };
+                                    require_same_indices_loop(passed, expected, position + 1u64, eq_cursor + 1u64, out_eqs)
                                 }
                             }
                     }

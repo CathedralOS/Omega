@@ -149,21 +149,21 @@ public machine admits_referent(
 machine path_is_static_loop(
     segs: @[PathSeg],
     start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> bool8
-    requires off <= len
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> true,
         true ->
-            match start <= segs.length && off < segs.length - start {
+            match start <= segs.length && offset < segs.length - start {
                 false -> false,
                 true -> {
-                    let idx: u64 = start + off;
-                    match segs[idx].kind == SEG_RUNTIME_INDEX {
+                    let index: u64 = start + offset;
+                    match segs[index].kind == SEG_RUNTIME_INDEX {
                         true -> false,
-                        false -> path_is_static_loop(segs, start, len, off + 1u64)
+                        false -> path_is_static_loop(segs, start, byte_length, offset + 1u64)
                     }
                 }
             }
@@ -188,11 +188,11 @@ machine cmp_path_loop(
     b_start: u64,
     b_len: u64,
     min_len: u64,
-    off: u64
+    offset: u64
 ) -> u64
-    requires off <= min_len
-    terminates by min_len - off {
-    match off < min_len {
+    requires offset <= min_len
+    terminates by min_len - offset {
+    match offset < min_len {
         false ->
             match a_len < b_len {
                 true -> 1u64,
@@ -203,11 +203,11 @@ machine cmp_path_loop(
                     }
             },
         true ->
-            match a_start <= segs.length && off < segs.length - a_start && b_start <= segs.length && off < segs.length - b_start {
+            match a_start <= segs.length && offset < segs.length - a_start && b_start <= segs.length && offset < segs.length - b_start {
                 false -> CMP_INVALID,
                 true -> {
-                    let ai: u64 = a_start + off;
-                    let bi: u64 = b_start + off;
+                    let ai: u64 = a_start + offset;
+                    let bi: u64 = b_start + offset;
                     let sa: PathSeg = segs[ai];
                     let sb: PathSeg = segs[bi];
                     match sa.kind < sb.kind {
@@ -221,7 +221,7 @@ machine cmp_path_loop(
                                         false ->
                                             match sa.id > sb.id {
                                                 true -> 2u64,
-                                                false -> cmp_path_loop(segs, a_start, a_len, b_start, b_len, min_len, off + 1u64)
+                                                false -> cmp_path_loop(segs, a_start, a_len, b_start, b_len, min_len, offset + 1u64)
                                             }
                                     }
                             }
@@ -233,49 +233,49 @@ machine cmp_path_loop(
 
 public machine cmp_path(
     segs: @[PathSeg],
-    a: PathSlice,
-    b: PathSlice
+    left: PathSlice,
+    right: PathSlice
 ) -> u64 {
-    match a.start <= segs.length && a.len <= segs.length - a.start && b.start <= segs.length && b.len <= segs.length - b.start {
+    match left.start <= segs.length && left.len <= segs.length - left.start && right.start <= segs.length && right.len <= segs.length - right.start {
         false -> CMP_INVALID,
         true -> {
-            let min_len: u64 = match a.len < b.len {
-                true -> a.len,
-                false -> b.len
+            let min_len: u64 = match left.len < right.len {
+                true -> left.len,
+                false -> right.len
             };
-            cmp_path_loop(segs, a.start, a.len, b.start, b.len, min_len, 0u64)
+            cmp_path_loop(segs, left.start, left.len, right.start, right.len, min_len, 0u64)
         }
     }
 }
 
 public machine cmp_input(
     segs: @[PathSeg],
-    a: LifetimeInputRow,
-    b: LifetimeInputRow
+    left: LifetimeInputRow,
+    right: LifetimeInputRow
 ) -> u64 {
-    match a.path.start <= segs.length && a.path.len <= segs.length - a.path.start && b.path.start <= segs.length && b.path.len <= segs.length - b.path.start {
+    match left.path.start <= segs.length && left.path.len <= segs.length - left.path.start && right.path.start <= segs.length && right.path.len <= segs.length - right.path.start {
         false -> CMP_INVALID,
         true ->
-            match a.kind < b.kind {
+            match left.kind < right.kind {
                 true -> 1u64,
                 false ->
-                    match a.kind > b.kind {
+                    match left.kind > right.kind {
                         true -> 2u64,
                         false ->
-                            match a.argument_index < b.argument_index {
+                            match left.argument_index < right.argument_index {
                                 true -> 1u64,
                                 false ->
-                                    match a.argument_index > b.argument_index {
+                                    match left.argument_index > right.argument_index {
                                         true -> 2u64,
                                         false -> {
-                                            let pcmp: u64 = cmp_path(segs, a.path, b.path);
+                                            let pcmp: u64 = cmp_path(segs, left.path, right.path);
                                             match pcmp != 0u64 {
                                                 true -> pcmp,
                                                 false ->
-                                                    match a.access < b.access {
+                                                    match left.access < right.access {
                                                         true -> 1u64,
                                                         false ->
-                                                            match a.access > b.access {
+                                                            match left.access > right.access {
                                                                 true -> 2u64,
                                                                 false -> 0u64
                                                             }
@@ -297,11 +297,11 @@ machine cmp_input_slices_loop(
     b_start: u64,
     b_len: u64,
     min_len: u64,
-    off: u64
+    offset: u64
 ) -> u64
-    requires off <= min_len
-    terminates by min_len - off {
-    match off < min_len {
+    requires offset <= min_len
+    terminates by min_len - offset {
+    match offset < min_len {
         false ->
             match a_len < b_len {
                 true -> 1u64,
@@ -312,15 +312,15 @@ machine cmp_input_slices_loop(
                     }
             },
         true ->
-            match a_start <= inputs.length && off < inputs.length - a_start && b_start <= inputs.length && off < inputs.length - b_start {
+            match a_start <= inputs.length && offset < inputs.length - a_start && b_start <= inputs.length && offset < inputs.length - b_start {
                 false -> CMP_INVALID,
                 true -> {
-                    let ai: u64 = a_start + off;
-                    let bi: u64 = b_start + off;
-                    let c: u64 = cmp_input(segs, inputs[ai], inputs[bi]);
-                    match c != 0u64 {
-                        true -> c,
-                        false -> cmp_input_slices_loop(segs, inputs, a_start, a_len, b_start, b_len, min_len, off + 1u64)
+                    let ai: u64 = a_start + offset;
+                    let bi: u64 = b_start + offset;
+                    let count: u64 = cmp_input(segs, inputs[ai], inputs[bi]);
+                    match count != 0u64 {
+                        true -> count,
+                        false -> cmp_input_slices_loop(segs, inputs, a_start, a_len, b_start, b_len, min_len, offset + 1u64)
                     }
                 }
             }
@@ -335,11 +335,11 @@ machine cmp_result_slices_loop(
     b_start: u64,
     b_len: u64,
     min_len: u64,
-    off: u64
+    offset: u64
 ) -> u64
-    requires off <= min_len
-    terminates by min_len - off {
-    match off < min_len {
+    requires offset <= min_len
+    terminates by min_len - offset {
+    match offset < min_len {
         false ->
             match a_len < b_len {
                 true -> 1u64,
@@ -350,15 +350,15 @@ machine cmp_result_slices_loop(
                     }
             },
         true ->
-            match a_start <= results.length && off < results.length - a_start && b_start <= results.length && off < results.length - b_start {
+            match a_start <= results.length && offset < results.length - a_start && b_start <= results.length && offset < results.length - b_start {
                 false -> CMP_INVALID,
                 true -> {
-                    let ai: u64 = a_start + off;
-                    let bi: u64 = b_start + off;
-                    let c: u64 = cmp_path(segs, results[ai], results[bi]);
-                    match c != 0u64 {
-                        true -> c,
-                        false -> cmp_result_slices_loop(segs, results, a_start, a_len, b_start, b_len, min_len, off + 1u64)
+                    let ai: u64 = a_start + offset;
+                    let bi: u64 = b_start + offset;
+                    let count: u64 = cmp_path(segs, results[ai], results[bi]);
+                    match count != 0u64 {
+                        true -> count,
+                        false -> cmp_result_slices_loop(segs, results, a_start, a_len, b_start, b_len, min_len, offset + 1u64)
                     }
                 }
             }
@@ -369,28 +369,29 @@ machine cmp_group(
     segs: @[PathSeg],
     inputs: @[LifetimeInputRow],
     results: @[PathSlice],
-    a: LifetimeGroupRow,
-    b: LifetimeGroupRow
+    left: LifetimeGroupRow,
+    right: LifetimeGroupRow
 ) -> u64 {
-    let inputs_ok: bool8 = a.input_start <= inputs.length && a.input_len <= inputs.length - a.input_start && b.input_start <= inputs.length && b.input_len <= inputs.length - b.input_start;
-    let results_ok: bool8 = a.result_start <= results.length && a.result_len <= results.length - a.result_start && b.result_start <= results.length
-        && b.result_len <= results.length - b.result_start;
+    let inputs_ok: bool8 = left.input_start <= inputs.length && left.input_len <= inputs.length - left.input_start && right.input_start <= inputs.length
+        && right.input_len <= inputs.length - right.input_start;
+    let results_ok: bool8 = left.result_start <= results.length && left.result_len <= results.length - left.result_start && right.result_start <= results.length
+        && right.result_len <= results.length - right.result_start;
     match inputs_ok && results_ok {
         false -> CMP_INVALID,
         true -> {
-            let min_in: u64 = match a.input_len < b.input_len {
-                true -> a.input_len,
-                false -> b.input_len
+            let min_in: u64 = match left.input_len < right.input_len {
+                true -> left.input_len,
+                false -> right.input_len
             };
-            let ic: u64 = cmp_input_slices_loop(segs, inputs, a.input_start, a.input_len, b.input_start, b.input_len, min_in, 0u64);
+            let ic: u64 = cmp_input_slices_loop(segs, inputs, left.input_start, left.input_len, right.input_start, right.input_len, min_in, 0u64);
             match ic != 0u64 {
                 true -> ic,
                 false -> {
-                    let min_res: u64 = match a.result_len < b.result_len {
-                        true -> a.result_len,
-                        false -> b.result_len
+                    let min_res: u64 = match left.result_len < right.result_len {
+                        true -> left.result_len,
+                        false -> right.result_len
                     };
-                    cmp_result_slices_loop(segs, results, a.result_start, a.result_len, b.result_start, b.result_len, min_res, 0u64)
+                    cmp_result_slices_loop(segs, results, left.result_start, left.result_len, right.result_start, right.result_len, min_res, 0u64)
                 }
             }
         }
@@ -402,16 +403,16 @@ machine check_groups_strictly_sorted_loop(
     inputs: @[LifetimeInputRow],
     results: @[PathSlice],
     groups: @[LifetimeGroupRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= groups.length
-    terminates by groups.length - idx {
-    match groups.length > 1u64 && idx < groups.length - 1u64 {
+    requires index <= groups.length
+    terminates by groups.length - index {
+    match groups.length > 1u64 && index < groups.length - 1u64 {
         false -> true,
         true ->
-            match cmp_group(segs, inputs, results, groups[idx], groups[idx + 1u64]) == 1u64 {
+            match cmp_group(segs, inputs, results, groups[index], groups[index + 1u64]) == 1u64 {
                 false -> false,
-                true -> check_groups_strictly_sorted_loop(segs, inputs, results, groups, idx + 1u64)
+                true -> check_groups_strictly_sorted_loop(segs, inputs, results, groups, index + 1u64)
             }
     }
 }
@@ -420,23 +421,23 @@ machine check_inputs_canonical_and_static_loop(
     segs: @[PathSeg],
     inputs: @[LifetimeInputRow],
     start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> u64
-    requires off <= len
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> STATUS_OK,
         true ->
-            match start <= inputs.length && off < inputs.length - start {
+            match start <= inputs.length && offset < inputs.length - start {
                 false -> STATUS_ERR_NOT_STATIC_BORROWED,
                 true -> {
-                    let idx: u64 = start + off;
-                    let row: LifetimeInputRow = inputs[idx];
-                    let order_ok: bool8 = match off == 0u64 {
+                    let index: u64 = start + offset;
+                    let row: LifetimeInputRow = inputs[index];
+                    let order_ok: bool8 = match offset == 0u64 {
                         true -> true,
                         false -> {
-                            let prev_idx: u64 = idx - 1u64;
+                            let prev_idx: u64 = index - 1u64;
                             cmp_input(segs, inputs[prev_idx], row) == 1u64
                         }
                     };
@@ -450,7 +451,7 @@ machine check_inputs_canonical_and_static_loop(
                             };
                             match static_ok {
                                 false -> STATUS_ERR_NOT_STATIC_BORROWED,
-                                true -> check_inputs_canonical_and_static_loop(segs, inputs, start, len, off + 1u64)
+                                true -> check_inputs_canonical_and_static_loop(segs, inputs, start, byte_length, offset + 1u64)
                             }
                         }
                     }
@@ -463,23 +464,23 @@ machine check_results_canonical_and_static_loop(
     segs: @[PathSeg],
     results: @[PathSlice],
     start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> u64
-    requires off <= len
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> STATUS_OK,
         true ->
-            match start <= results.length && off < results.length - start {
+            match start <= results.length && offset < results.length - start {
                 false -> STATUS_ERR_NOT_STATIC_BORROWED,
                 true -> {
-                    let idx: u64 = start + off;
-                    let path: PathSlice = results[idx];
-                    let order_ok: bool8 = match off == 0u64 {
+                    let index: u64 = start + offset;
+                    let path: PathSlice = results[index];
+                    let order_ok: bool8 = match offset == 0u64 {
                         true -> true,
                         false -> {
-                            let prev_idx: u64 = idx - 1u64;
+                            let prev_idx: u64 = index - 1u64;
                             cmp_path(segs, results[prev_idx], path) == 1u64
                         }
                     };
@@ -488,7 +489,7 @@ machine check_results_canonical_and_static_loop(
                         true ->
                             match declared_lifetime_path_is_static(segs, path) {
                                 false -> STATUS_ERR_NOT_STATIC_BORROWED,
-                                true -> check_results_canonical_and_static_loop(segs, results, start, len, off + 1u64)
+                                true -> check_results_canonical_and_static_loop(segs, results, start, byte_length, offset + 1u64)
                             }
                     }
                 }
@@ -501,29 +502,29 @@ machine validate_groups_loop(
     inputs: @[LifetimeInputRow],
     results: @[PathSlice],
     groups: @[LifetimeGroupRow],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> GroupValidationResult
-    requires idx <= groups.length
-    terminates by groups.length - idx {
-    match idx < groups.length {
+    requires index <= groups.length
+    terminates by groups.length - index {
+    match index < groups.length {
         false -> GroupValidationResult { status: STATUS_OK, leaf_count: count },
         true -> {
-            let g: LifetimeGroupRow = groups[idx];
-            match g.result_len == 0u64 {
+            let group: LifetimeGroupRow = groups[index];
+            match group.result_len == 0u64 {
                 true -> GroupValidationResult { status: STATUS_ERR_MEMBER_ORDER, leaf_count: 0u64 },
                 false -> {
-                    let s_in: u64 = check_inputs_canonical_and_static_loop(segs, inputs, g.input_start, g.input_len, 0u64);
+                    let s_in: u64 = check_inputs_canonical_and_static_loop(segs, inputs, group.input_start, group.input_len, 0u64);
                     match s_in == STATUS_OK {
                         false -> GroupValidationResult { status: s_in, leaf_count: 0u64 },
                         true -> {
-                            let s_res: u64 = check_results_canonical_and_static_loop(segs, results, g.result_start, g.result_len, 0u64);
+                            let s_res: u64 = check_results_canonical_and_static_loop(segs, results, group.result_start, group.result_len, 0u64);
                             match s_res == STATUS_OK {
                                 false -> GroupValidationResult { status: s_res, leaf_count: 0u64 },
                                 true ->
-                                    match g.result_len <= 18446744073709551615u64 - count {
+                                    match group.result_len <= 18446744073709551615u64 - count {
                                         false -> GroupValidationResult { status: STATUS_ERR_LEAF_COUNT, leaf_count: 0u64 },
-                                        true -> validate_groups_loop(segs, inputs, results, groups, idx + 1u64, count + g.result_len)
+                                        true -> validate_groups_loop(segs, inputs, results, groups, index + 1u64, count + group.result_len)
                                     }
                             }
                         }
@@ -551,16 +552,16 @@ public machine validate_result_lifetime_groups(
 machine find_type_loop(
     types: @[TypeRow],
     id: u64,
-    idx: u64
+    index: u64
 ) -> LookupU64
-    requires idx <= types.length
-    terminates by types.length - idx {
-    match idx < types.length {
+    requires index <= types.length
+    terminates by types.length - index {
+    match index < types.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
-            match types[idx].id == id {
-                true -> LookupU64 { found: true, value: idx },
-                false -> find_type_loop(types, id, idx + 1u64)
+            match types[index].id == id {
+                true -> LookupU64 { found: true, value: index },
+                false -> find_type_loop(types, id, index + 1u64)
             }
     }
 }
@@ -568,22 +569,22 @@ machine find_type_loop(
 machine find_field_loop(
     fields: @[FieldRow],
     start: u64,
-    len: u64,
+    byte_length: u64,
     identity: u64,
-    off: u64
+    offset: u64
 ) -> LookupU64
-    requires off <= len
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
-            match start <= fields.length && off < fields.length - start {
+            match start <= fields.length && offset < fields.length - start {
                 false -> LookupU64 { found: false, value: 0u64 },
                 true -> {
-                    let idx: u64 = start + off;
-                    match fields[idx].identity == identity {
-                        true -> LookupU64 { found: true, value: fields[idx].child_type },
-                        false -> find_field_loop(fields, start, len, identity, off + 1u64)
+                    let index: u64 = start + offset;
+                    match fields[index].identity == identity {
+                        true -> LookupU64 { found: true, value: fields[index].child_type },
+                        false -> find_field_loop(fields, start, byte_length, identity, offset + 1u64)
                     }
                 }
             }
@@ -597,24 +598,24 @@ machine path_tip_loop(
     fields: @[FieldRow],
     segs: @[PathSeg],
     start: u64,
-    len: u64,
-    off: u64,
+    byte_length: u64,
+    offset: u64,
     cur_type: u64,
     allow_all_elements: bool8
 ) -> LookupU64
-    requires off <= len
-    terminates by len - off {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
     let hit: LookupU64 = find_type_loop(types, cur_type, 0u64);
     match hit.found && hit.value < types.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
-            match off < len {
+            match offset < byte_length {
                 false -> hit,
                 true ->
-                    match start <= segs.length && off < segs.length - start {
+                    match start <= segs.length && offset < segs.length - start {
                         false -> LookupU64 { found: false, value: 0u64 },
                         true -> {
-                            let si: u64 = start + off;
+                            let si: u64 = start + offset;
                             let seg: PathSeg = segs[si];
                             let row: TypeRow = types[hit.value];
                             match seg.kind == SEG_FIELD {
@@ -625,7 +626,7 @@ machine path_tip_loop(
                                             let fhit: LookupU64 = find_field_loop(fields, row.field_start, row.field_len, seg.id, 0u64);
                                             match fhit.found {
                                                 false -> LookupU64 { found: false, value: 0u64 },
-                                                true -> path_tip_loop(types, fields, segs, start, len, off + 1u64, fhit.value, allow_all_elements)
+                                                true -> path_tip_loop(types, fields, segs, start, byte_length, offset + 1u64, fhit.value, allow_all_elements)
                                             }
                                         }
                                     },
@@ -634,14 +635,25 @@ machine path_tip_loop(
                                         true ->
                                             match row.shape == SHAPE_REFERENCE {
                                                 false -> LookupU64 { found: false, value: 0u64 },
-                                                true -> path_tip_loop(types, fields, segs, start, len, off + 1u64, row.inner_type, allow_all_elements)
+                                                true ->
+                                                    path_tip_loop(types, fields, segs, start, byte_length, offset + 1u64, row.inner_type, allow_all_elements)
                                             },
                                         false ->
                                             match seg.kind == SEG_FIXED_INDEX {
                                                 true ->
                                                     match row.shape == SHAPE_FIXED_ARRAY || row.shape == SHAPE_ELEMENT_VIEW {
                                                         false -> LookupU64 { found: false, value: 0u64 },
-                                                        true -> path_tip_loop(types, fields, segs, start, len, off + 1u64, row.inner_type, allow_all_elements)
+                                                        true ->
+                                                            path_tip_loop(
+                                                                types,
+                                                                fields,
+                                                                segs,
+                                                                start,
+                                                                byte_length,
+                                                                offset + 1u64,
+                                                                row.inner_type,
+                                                                allow_all_elements
+                                                            )
                                                     },
                                                 false ->
                                                     match seg.kind == SEG_ALL_ELEMENTS && allow_all_elements {
@@ -654,8 +666,8 @@ machine path_tip_loop(
                                                                         fields,
                                                                         segs,
                                                                         start,
-                                                                        len,
-                                                                        off + 1u64,
+                                                                        byte_length,
+                                                                        offset + 1u64,
                                                                         row.inner_type,
                                                                         allow_all_elements
                                                                     )
@@ -770,7 +782,7 @@ public machine declared_region_with_access(
                                         append_referent: false
                                     },
                                 true -> {
-                                    let src: LookupU64 = path_tip_loop(
+                                    let source: LookupU64 = path_tip_loop(
                                         types,
                                         fields,
                                         segs,
@@ -780,7 +792,7 @@ public machine declared_region_with_access(
                                         param.structural_type,
                                         false
                                     );
-                                    match src.found && src.value < types.length {
+                                    match source.found && source.value < types.length {
                                         false ->
                                             RegionCheckResult {
                                                 status: STATUS_ERR_STORED_CARRIER,
@@ -789,7 +801,7 @@ public machine declared_region_with_access(
                                                 append_referent: false
                                             },
                                         true -> {
-                                            let srow: TypeRow = types[src.value];
+                                            let srow: TypeRow = types[source.value];
                                             match srow.shape == SHAPE_REFERENCE && srow.access == input.access {
                                                 true ->
                                                     RegionCheckResult {
@@ -833,22 +845,22 @@ machine group_contains_path_loop(
     segs: @[PathSeg],
     results: @[PathSlice],
     start: u64,
-    len: u64,
+    byte_length: u64,
     target: PathSlice,
-    off: u64
+    offset: u64
 ) -> bool8
-    requires off <= len
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> false,
         true ->
-            match start <= results.length && off < results.length - start {
+            match start <= results.length && offset < results.length - start {
                 false -> false,
                 true -> {
-                    let idx: u64 = start + off;
-                    match cmp_path(segs, results[idx], target) == 0u64 {
+                    let index: u64 = start + offset;
+                    match cmp_path(segs, results[index], target) == 0u64 {
                         true -> true,
-                        false -> group_contains_path_loop(segs, results, start, len, target, off + 1u64)
+                        false -> group_contains_path_loop(segs, results, start, byte_length, target, offset + 1u64)
                     }
                 }
             }
@@ -860,13 +872,13 @@ machine find_unique_group_for_leaf_loop(
     results: @[PathSlice],
     groups: @[LifetimeGroupRow],
     leaf: PathSlice,
-    idx: u64,
+    index: u64,
     found: bool8,
     found_idx: u64
 ) -> RegionCheckResult
-    requires idx <= groups.length
-    terminates by groups.length - idx {
-    match idx < groups.length {
+    requires index <= groups.length
+    terminates by groups.length - index {
+    match index < groups.length {
         false ->
             match found {
                 false -> RegionCheckResult {
@@ -883,9 +895,9 @@ machine find_unique_group_for_leaf_loop(
                     }
             },
         true -> {
-            let g: LifetimeGroupRow = groups[idx];
-            match group_contains_path_loop(segs, results, g.result_start, g.result_len, leaf, 0u64) {
-                false -> find_unique_group_for_leaf_loop(segs, results, groups, leaf, idx + 1u64, found, found_idx),
+            let group: LifetimeGroupRow = groups[index];
+            match group_contains_path_loop(segs, results, group.result_start, group.result_len, leaf, 0u64) {
+                false -> find_unique_group_for_leaf_loop(segs, results, groups, leaf, index + 1u64, found, found_idx),
                 true ->
                     match found {
                         true -> RegionCheckResult {
@@ -894,7 +906,7 @@ machine find_unique_group_for_leaf_loop(
                                 access: 0u64,
                                 append_referent: false
                             },
-                        false -> find_unique_group_for_leaf_loop(segs, results, groups, leaf, idx + 1u64, true, idx)
+                        false -> find_unique_group_for_leaf_loop(segs, results, groups, leaf, index + 1u64, true, index)
                     }
             }
         }
@@ -908,23 +920,23 @@ machine validate_group_inputs_loop(
     params: @[ParamDeclRow],
     inputs: @[LifetimeInputRow],
     start: u64,
-    len: u64,
+    byte_length: u64,
     output_access: u64,
-    off: u64
+    offset: u64
 ) -> u64
-    requires off <= len
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> STATUS_OK,
         true ->
-            match start <= inputs.length && off < inputs.length - start {
+            match start <= inputs.length && offset < inputs.length - start {
                 false -> STATUS_ERR_BAD_PARAM_INDEX,
                 true -> {
-                    let idx: u64 = start + off;
-                    let r: RegionCheckResult = declared_region_with_access(types, fields, segs, params, inputs[idx], output_access);
-                    match r.status == STATUS_OK {
-                        false -> r.status,
-                        true -> validate_group_inputs_loop(types, fields, segs, params, inputs, start, len, output_access, off + 1u64)
+                    let index: u64 = start + offset;
+                    let register: RegionCheckResult = declared_region_with_access(types, fields, segs, params, inputs[index], output_access);
+                    match register.status == STATUS_OK {
+                        false -> register.status,
+                        true -> validate_group_inputs_loop(types, fields, segs, params, inputs, start, byte_length, output_access, offset + 1u64)
                     }
                 }
             }
@@ -941,31 +953,52 @@ machine validate_frontier_leaves_loop(
     results: @[PathSlice],
     groups: @[LifetimeGroupRow],
     leaves: @[PathSlice],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= leaves.length
-    terminates by leaves.length - idx {
-    match idx < leaves.length {
+    requires index <= leaves.length
+    terminates by leaves.length - index {
+    match index < leaves.length {
         false -> STATUS_OK,
         true -> {
-            let leaf: PathSlice = leaves[idx];
+            let leaf: PathSlice = leaves[index];
             let ghit: RegionCheckResult = find_unique_group_for_leaf_loop(segs, results, groups, leaf, 0u64, false, 0u64);
             match ghit.status == STATUS_OK && ghit.argument_index < groups.length {
                 false -> ghit.status,
                 true -> {
-                    let g: LifetimeGroupRow = groups[ghit.argument_index];
-                    match g.input_len == 0u64 {
+                    let group: LifetimeGroupRow = groups[ghit.argument_index];
+                    match group.input_len == 0u64 {
                         true -> STATUS_ERR_EMPTY_INPUTS,
                         false -> {
-                            let acc: RegionCheckResult = output_leaf_access(types, fields, segs, result_type, leaf);
-                            match acc.status == STATUS_OK {
-                                false -> acc.status,
+                            let accumulator: RegionCheckResult = output_leaf_access(types, fields, segs, result_type, leaf);
+                            match accumulator.status == STATUS_OK {
+                                false -> accumulator.status,
                                 true -> {
-                                    let st: u64 = validate_group_inputs_loop(types, fields, segs, params, inputs, g.input_start, g.input_len, acc.access, 0u64);
+                                    let st: u64 = validate_group_inputs_loop(
+                                        types,
+                                        fields,
+                                        segs,
+                                        params,
+                                        inputs,
+                                        group.input_start,
+                                        group.input_len,
+                                        accumulator.access,
+                                        0u64
+                                    );
                                     match st == STATUS_OK {
                                         false -> st,
                                         true ->
-                                            validate_frontier_leaves_loop(types, fields, segs, params, result_type, inputs, results, groups, leaves, idx + 1u64)
+                                            validate_frontier_leaves_loop(
+                                                types,
+                                                fields,
+                                                segs,
+                                                params,
+                                                result_type,
+                                                inputs,
+                                                results,
+                                                groups,
+                                                leaves,
+                                                index + 1u64
+                                            )
                                     }
                                 }
                             }

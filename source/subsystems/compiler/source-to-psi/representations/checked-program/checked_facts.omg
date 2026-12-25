@@ -157,33 +157,33 @@ machine checked_facts_is_sorted(
 }
 
 machine copy_checked_facts_range(
-    src: @[CheckedFact],
-    dst: @mutable [CheckedFact],
-    pos: u64,
+    source: @[CheckedFact],
+    destination: @mutable [CheckedFact],
+    position: u64,
     end: u64
 )
-    requires pos <= end && end <= src.length && end <= dst.length
+    requires position <= end && end <= source.length && end <= destination.length
     reaches none
-    terminates by end - pos {
-    transition pos < end {
+    terminates by end - position {
+    transition position < end {
         false -> {},
         true -> {
-            dst[pos] = src[pos];
-            copy_checked_facts_range(src, dst, pos + 1u64, end)
+            destination[position] = source[position];
+            copy_checked_facts_range(source, destination, position + 1u64, end)
         }
     }
 }
 
 machine merge_checked_facts_run(
-    src: @[CheckedFact],
-    dst: @mutable [CheckedFact],
+    source: @[CheckedFact],
+    destination: @mutable [CheckedFact],
     mid: u64,
     right: u64,
     li: u64,
     ri: u64,
     out: u64
 )
-    requires mid <= right && right <= src.length && right <= dst.length
+    requires mid <= right && right <= source.length && right <= destination.length
     requires li <= mid && mid <= ri && ri <= right && out <= right
     reaches none
     terminates by right - out {
@@ -192,27 +192,27 @@ machine merge_checked_facts_run(
         true ->
             match li < mid && ri < right {
                 true ->
-                    match checked_fact_less(src[ri], src[li]) {
+                    match checked_fact_less(source[ri], source[li]) {
                         true -> {
-                            dst[out] = src[ri];
-                            merge_checked_facts_run(src, dst, mid, right, li, ri + 1u64, out + 1u64)
+                            destination[out] = source[ri];
+                            merge_checked_facts_run(source, destination, mid, right, li, ri + 1u64, out + 1u64)
                         },
                         false -> {
-                            dst[out] = src[li];
-                            merge_checked_facts_run(src, dst, mid, right, li + 1u64, ri, out + 1u64)
+                            destination[out] = source[li];
+                            merge_checked_facts_run(source, destination, mid, right, li + 1u64, ri, out + 1u64)
                         }
                     },
                 false ->
                     match li < mid {
                         true -> {
-                            dst[out] = src[li];
-                            merge_checked_facts_run(src, dst, mid, right, li + 1u64, ri, out + 1u64)
+                            destination[out] = source[li];
+                            merge_checked_facts_run(source, destination, mid, right, li + 1u64, ri, out + 1u64)
                         },
                         false ->
                             match ri < right {
                                 true -> {
-                                    dst[out] = src[ri];
-                                    merge_checked_facts_run(src, dst, mid, right, li, ri + 1u64, out + 1u64)
+                                    destination[out] = source[ri];
+                                    merge_checked_facts_run(source, destination, mid, right, li, ri + 1u64, out + 1u64)
                                 },
                                 false -> {}
                             }
@@ -222,27 +222,27 @@ machine merge_checked_facts_run(
 }
 
 machine merge_checked_facts_pass(
-    src: @[CheckedFact],
-    dst: @mutable [CheckedFact],
-    len: u64,
+    source: @[CheckedFact],
+    destination: @mutable [CheckedFact],
+    byte_length: u64,
     width: u64,
-    pos: u64
+    position: u64
 )
-    requires len <= src.length && len <= dst.length && len <= 4611686018427387903u64
-    requires width > 0u64 && width <= len && pos <= len
+    requires byte_length <= source.length && byte_length <= destination.length && byte_length <= 4611686018427387903u64
+    requires width > 0u64 && width <= byte_length && position <= byte_length
     reaches none
-    terminates by len - pos {
-    transition len - pos <= width {
-        true -> copy_checked_facts_range(src, dst, pos, len),
+    terminates by byte_length - position {
+    transition byte_length - position <= width {
+        true -> copy_checked_facts_range(source, destination, position, byte_length),
         false -> {
-            let mid: u64 = pos + width;
-            transition len - mid <= width {
-                true -> merge_checked_facts_run(src, dst, mid, len, pos, mid, pos),
+            let mid: u64 = position + width;
+            transition byte_length - mid <= width {
+                true -> merge_checked_facts_run(source, destination, mid, byte_length, position, mid, position),
                 false -> {
                     let right: u64 = mid + width;
-                    merge_checked_facts_run(src, dst, mid, right, pos, mid, pos);
-                    match right <= len && len - right < len - pos {
-                        true -> merge_checked_facts_pass(src, dst, len, width, right),
+                    merge_checked_facts_run(source, destination, mid, right, position, mid, position);
+                    match right <= byte_length && byte_length - right < byte_length - position {
+                        true -> merge_checked_facts_pass(source, destination, byte_length, width, right),
                         false -> {}
                     }
                 }
@@ -252,33 +252,33 @@ machine merge_checked_facts_pass(
 }
 
 machine mergesort_checked_facts_rounds(
-    a: @mutable [CheckedFact],
-    b: @mutable [CheckedFact],
-    len: u64,
+    left_slice: @mutable [CheckedFact],
+    bytes: @mutable [CheckedFact],
+    byte_length: u64,
     width: u64,
     in_b: bool8,
     rounds_left: u64
 )
-    requires len <= a.length && len <= b.length && len <= 4611686018427387903u64
-    requires width > 0u64 && width <= len
+    requires byte_length <= left_slice.length && byte_length <= bytes.length && byte_length <= 4611686018427387903u64
+    requires width > 0u64 && width <= byte_length
     reaches none
     terminates by rounds_left {
-    transition width >= len || rounds_left == 0u64 {
+    transition width >= byte_length || rounds_left == 0u64 {
         true ->
             match in_b {
-                true -> copy_checked_facts_range(@b[..], a, 0u64, len),
+                true -> copy_checked_facts_range(@bytes[..], left_slice, 0u64, byte_length),
                 false -> {}
             },
         false -> {
             match in_b {
-                true -> merge_checked_facts_pass(@b[..], a, len, width, 0u64),
-                false -> merge_checked_facts_pass(@a[..], b, len, width, 0u64)
+                true -> merge_checked_facts_pass(@bytes[..], left_slice, byte_length, width, 0u64),
+                false -> merge_checked_facts_pass(@left_slice[..], bytes, byte_length, width, 0u64)
             };
-            let next_width: u64 = match width <= len - width {
+            let next_width: u64 = match width <= byte_length - width {
                 true -> width + width,
-                false -> len
+                false -> byte_length
             };
-            mergesort_checked_facts_rounds(a, b, len, next_width, !in_b, rounds_left - 1u64)
+            mergesort_checked_facts_rounds(left_slice, bytes, byte_length, next_width, !in_b, rounds_left - 1u64)
         }
     }
 }
@@ -291,13 +291,13 @@ public machine sort_checked_facts_by_machine_with_scratch(
 )
     requires facts.length <= scratch.length
     reaches none {
-    let len: u64 = facts.length;
-    transition len <= 1u64 || len > 4611686018427387903u64 {
+    let byte_length: u64 = facts.length;
+    transition byte_length <= 1u64 || byte_length > 4611686018427387903u64 {
         true -> {},
         false ->
             match checked_facts_is_sorted(@facts[..], 0u64) {
                 true -> {},
-                false -> mergesort_checked_facts_rounds(facts, scratch, len, 1u64, false, 64u64)
+                false -> mergesort_checked_facts_rounds(facts, scratch, byte_length, 1u64, false, 64u64)
             }
     }
 }
@@ -409,15 +409,15 @@ public machine sort_and_dedup_withheld_guarantees(
 ) -> u64
     ensures result <= withheld.length
     reaches none {
-    let len: u64 = withheld.length;
-    match len <= 1u64 {
-        true -> len,
+    let byte_length: u64 = withheld.length;
+    match byte_length <= 1u64 {
+        true -> byte_length,
         false -> {
             match withheld_is_sorted(@withheld[..], 0u64) {
                 true -> {},
                 false -> {
-                    build_withheld_heap_loop(withheld, len, len / 2u64);
-                    extract_withheld_heap_loop(withheld, len);
+                    build_withheld_heap_loop(withheld, byte_length, byte_length / 2u64);
+                    extract_withheld_heap_loop(withheld, byte_length);
                 }
             };
             dedup_sorted(withheld, 1u64, 1u64)

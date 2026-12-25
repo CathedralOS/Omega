@@ -175,17 +175,17 @@ public machine select_float_result_policy(
 // ============================================================================
 
 machine signed_lt_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> bool8 {
-    (a ^ SIGN_BIT_U64) < (b ^ SIGN_BIT_U64)
+    (left ^ SIGN_BIT_U64) < (right ^ SIGN_BIT_U64)
 }
 
 machine signed_le_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> bool8 {
-    (a ^ SIGN_BIT_U64) <= (b ^ SIGN_BIT_U64)
+    (left ^ SIGN_BIT_U64) <= (right ^ SIGN_BIT_U64)
 }
 
 machine choose_bound(

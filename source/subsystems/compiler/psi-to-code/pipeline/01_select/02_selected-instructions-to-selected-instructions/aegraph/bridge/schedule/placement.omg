@@ -874,7 +874,7 @@ machine summarize_pending_loop(
     literals: SlotMask128,
     actions: @[PlacementAction],
     steps_remaining: u64,
-    acc: ReadySummary
+    accumulator: ReadySummary
 ) -> ReadySummary
     requires actions.length == 128u64
     terminates by steps_remaining {
@@ -884,12 +884,12 @@ machine summarize_pending_loop(
             match slot_index < 128u64 {
                 true -> {
                     let action: PlacementAction = actions[slot_index];
-                    let next_shared: SlotMask128 = slot_mask_or(acc.shared, slot_mask_and(acc.raw, action.raw_inputs));
-                    let next_raw: SlotMask128 = slot_mask_or(acc.raw, action.raw_inputs);
+                    let next_shared: SlotMask128 = slot_mask_or(accumulator.shared, slot_mask_and(accumulator.raw, action.raw_inputs));
+                    let next_raw: SlotMask128 = slot_mask_or(accumulator.raw, action.raw_inputs);
                     let deps: SlotMask128 = slot_mask_or(action.dependencies, slot_mask_and(action.rooted_inputs, literals));
                     let next_ready: SlotMask128 = match slot_mask_is_empty(slot_mask_and(deps, pending)) {
-                        true -> slot_mask_or(acc.ready, slot_mask_bit(slot_index)),
-                        _ -> acc.ready
+                        true -> slot_mask_or(accumulator.ready, slot_mask_bit(slot_index)),
+                        _ -> accumulator.ready
                     };
                     summarize_pending_loop(
                         pending,
@@ -900,10 +900,10 @@ machine summarize_pending_loop(
                         ReadySummary { raw: next_raw, shared: next_shared, ready: next_ready }
                     )
                 },
-                _ -> acc
+                _ -> accumulator
             }
         },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
@@ -1292,19 +1292,19 @@ machine collect_dest_live_loop(
     actions: @[PlacementAction],
     action_len: u64,
     slot_index: u64,
-    acc: SlotMask128
+    accumulator: SlotMask128
 ) -> SlotMask128
     requires actions.length == 128u64 && action_len <= 128u64 && slot_index <= action_len
     terminates by action_len - slot_index {
     transition slot_index < action_len {
         true -> {
             let next_acc: SlotMask128 = match actions[slot_index].has_destination {
-                true -> slot_mask_or(acc, slot_mask_bit(slot_index)),
-                _ -> acc
+                true -> slot_mask_or(accumulator, slot_mask_bit(slot_index)),
+                _ -> accumulator
             };
             collect_dest_live_loop(actions, action_len, slot_index + 1u64, next_acc)
         },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
@@ -1352,13 +1352,13 @@ machine lookup_input_loop(
     terminates by records.length - record_index {
     transition record_index < records.length {
         true -> {
-            let rec: PlacementInputRecord = records[record_index];
-            match rec.class_index == class_index && rec.source_vreg == source_vreg {
+            let record: PlacementInputRecord = records[record_index];
+            match record.class_index == class_index && record.source_vreg == source_vreg {
                 true -> InputLookup {
                         found: true,
-                        last_use: rec.last_use,
-                        has_literal: rec.has_literal,
-                        literal: rec.literal
+                        last_use: record.last_use,
+                        has_literal: record.has_literal,
+                        literal: record.literal
                     },
                 _ -> lookup_input_loop(records, class_index, source_vreg, record_index + 1u64)
             }
@@ -1430,7 +1430,7 @@ machine compute_operands_loop(
     actions: @[PlacementAction],
     slots: @[u32],
     has_slot: @[bool8],
-    acc: PlacementAction
+    accumulator: PlacementAction
 ) -> OperandsOutcome
     requires actions.length == 128u64 && slots.length == 128u64 && has_slot.length == 128u64
     requires child_pos <= child_count
@@ -1443,7 +1443,7 @@ machine compute_operands_loop(
                     let dep_slot: u64 = slots[child_class] as u64;
                     match dep_slot < 128u64 {
                         true -> {
-                            mutable next_acc: PlacementAction = acc;
+                            mutable next_acc: PlacementAction = accumulator;
                             let dep_bit: SlotMask128 = slot_mask_bit(dep_slot);
                             match !actions[dep_slot].has_input_last_use {
                                 true -> {
@@ -1461,13 +1461,13 @@ machine compute_operands_loop(
                             };
                             compute_operands_loop(node, child_count, child_pos + 1u64, actions, slots, has_slot, next_acc)
                         },
-                        _ -> OperandsOutcome { ok: false, action: acc }
+                        _ -> OperandsOutcome { ok: false, action: accumulator }
                     }
                 },
-                _ -> OperandsOutcome { ok: false, action: acc }
+                _ -> OperandsOutcome { ok: false, action: accumulator }
             }
         },
-        _ -> OperandsOutcome { ok: true, action: acc }
+        _ -> OperandsOutcome { ok: true, action: accumulator }
     }
 }
 
@@ -1774,7 +1774,7 @@ machine compute_threatened_loop(
     actions: @[PlacementAction],
     action_len: u64,
     reader_index: u64,
-    acc: SlotMask128
+    accumulator: SlotMask128
 ) -> SlotMask128
     requires actions.length == 128u64 && action_len <= 128u64 && reader_index <= action_len
     terminates by action_len - reader_index {
@@ -1782,12 +1782,12 @@ machine compute_threatened_loop(
         true -> {
             let other: PlacementAction = actions[reader_index];
             let next_acc: SlotMask128 = match other.has_input_last_use && other.input_last_use <= destination {
-                true -> slot_mask_or(acc, slot_mask_bit(reader_index)),
-                _ -> acc
+                true -> slot_mask_or(accumulator, slot_mask_bit(reader_index)),
+                _ -> accumulator
             };
             compute_threatened_loop(destination, actions, action_len, reader_index + 1u64, next_acc)
         },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
@@ -2982,7 +2982,7 @@ public machine schedule_placement(
             let s_pp: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable pb.producer_phase);
             let s_pl: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable pb.producer_list);
             let s_sf: @mutable [SearchFrame] = |dyn|::as_mut_slice::<SearchFrame>(@mutable pb.search_frames);
-            let res: PlacementResult = match s_slots.length != 128u64 || s_has_slot.length != 128u64 || s_work_order.length != 128u64 || s_actions.length != 128u64
+            let outcome: PlacementResult = match s_slots.length != 128u64 || s_has_slot.length != 128u64 || s_work_order.length != 128u64 || s_actions.length != 128u64
                     || s_pv.length != 128u64 || s_ps.length != 128u64 || s_pp.length != 128u64 || s_pl.length != 128u64 || s_sf.length != 129u64 {
                 true -> PlacementResult { ok: false, order_len: 0u64, remaining_budget: 0u64 },
                 false ->
@@ -3013,7 +3013,7 @@ public machine schedule_placement(
                     )
             };
             release_placementdynbufs(move pb);
-            res
+            outcome
         }
     }
 }

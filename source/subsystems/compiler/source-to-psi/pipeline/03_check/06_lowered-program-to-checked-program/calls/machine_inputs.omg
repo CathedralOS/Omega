@@ -26,54 +26,54 @@ public data MachineInputLookup [copy] {
 }
 
 machine init_machine_inputs(
-    i: u64,
+    index: u64,
     count: u64,
     sources: @[SourceBranchRange],
     source_count: u64,
     out_inputs: @mutable [MachineInputRow]
 )
-    requires i <= count
+    requires index <= count
     requires count <= out_inputs.length
     requires source_count <= sources.length
-    terminates by count - i {
-    match i >= count {
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            let b_start: u64 = match i < source_count {
-                true -> sources[i].branches_start,
+            let b_start: u64 = match index < source_count {
+                true -> sources[index].branches_start,
                 false -> 0u64
             };
-            let b_count: u64 = match i < source_count {
-                true -> sources[i].branches_count,
+            let b_count: u64 = match index < source_count {
+                true -> sources[index].branches_count,
                 false -> 0u64
             };
-            out_inputs[i] = MachineInputRow {
+            out_inputs[index] = MachineInputRow {
                 branches_start: b_start,
                 branches_count: b_count,
                 has_carried: false,
                 carried_index: 0u64,
                 is_requirement: false
             };
-            init_machine_inputs(i + 1u64, count, sources, source_count, out_inputs)
+            init_machine_inputs(index + 1u64, count, sources, source_count, out_inputs)
         }
     }
 }
 
 machine apply_requirements(
-    i: u64,
+    index: u64,
     req_count: u64,
     machine_count: u64,
     requirements: @[u32],
     out_inputs: @mutable [MachineInputRow]
 )
-    requires i <= req_count
+    requires index <= req_count
     requires req_count <= requirements.length
     requires machine_count <= out_inputs.length
-    terminates by req_count - i {
-    match i >= req_count {
+    terminates by req_count - index {
+    match index >= req_count {
         true -> {},
         false -> {
-            let m_id: u32 = requirements[i];
+            let m_id: u32 = requirements[index];
             match m_id > 0u32 {
                 true -> {
                     let slot: u64 = (m_id - 1u32) as u64;
@@ -86,26 +86,26 @@ machine apply_requirements(
                 },
                 false -> {}
             };
-            apply_requirements(i + 1u64, req_count, machine_count, requirements, out_inputs)
+            apply_requirements(index + 1u64, req_count, machine_count, requirements, out_inputs)
         }
     }
 }
 
 machine apply_carried_offers(
-    i: u64,
+    index: u64,
     carried_count: u64,
     machine_count: u64,
     carried_specializations: @[u32],
     out_inputs: @mutable [MachineInputRow]
 )
-    requires i <= carried_count
+    requires index <= carried_count
     requires carried_count <= carried_specializations.length
     requires machine_count <= out_inputs.length
-    terminates by carried_count - i {
-    match i >= carried_count {
+    terminates by carried_count - index {
+    match index >= carried_count {
         true -> {},
         false -> {
-            let m_id: u32 = carried_specializations[i];
+            let m_id: u32 = carried_specializations[index];
             match m_id > 0u32 {
                 true -> {
                     let slot: u64 = (m_id - 1u32) as u64;
@@ -114,7 +114,7 @@ machine apply_carried_offers(
                             match !out_inputs[slot].has_carried {
                                 true -> {
                                     out_inputs[slot].has_carried = true;
-                                    out_inputs[slot].carried_index = i;
+                                    out_inputs[slot].carried_index = index;
                                 },
                                 false -> {}
                             };
@@ -124,7 +124,7 @@ machine apply_carried_offers(
                 },
                 false -> {}
             };
-            apply_carried_offers(i + 1u64, carried_count, machine_count, carried_specializations, out_inputs)
+            apply_carried_offers(index + 1u64, carried_count, machine_count, carried_specializations, out_inputs)
         }
     }
 }
@@ -147,18 +147,18 @@ public machine prepare_machine_inputs(
     init_machine_inputs(0u64, machine_count, sources, source_count, out_inputs);
     apply_requirements(0u64, req_count, machine_count, requirements, out_inputs);
     apply_carried_offers(0u64, carried_count, machine_count, carried_specializations, out_inputs);
-    let cap: u64 = 18446744073709551615u64;
-    let a: u64 = match machine_count <= cap - source_count {
+    let capacity: u64 = 18446744073709551615u64;
+    let left: u64 = match machine_count <= capacity - source_count {
         true -> machine_count + source_count,
-        false -> cap
+        false -> capacity
     };
-    let b: u64 = match req_count <= cap - a {
-        true -> a + req_count,
-        false -> cap
+    let right: u64 = match req_count <= capacity - left {
+        true -> left + req_count,
+        false -> capacity
     };
-    match carried_count <= cap - b {
-        true -> b + carried_count,
-        false -> cap
+    match carried_count <= capacity - right {
+        true -> right + carried_count,
+        false -> capacity
     }
 }
 

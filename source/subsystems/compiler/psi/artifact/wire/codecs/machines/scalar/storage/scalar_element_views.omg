@@ -38,14 +38,14 @@ public machine view_stride(
 // Only this operation can select it, never a user field projection.
 public machine read_collection(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
-    op: @mutable |scalar|::ScalarOperation,
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar|::ScalarOperation,
     locals: @|local_records|::Locals,
     runtime_indices: @mutable |scalar|::RuntimeIndexPool
 ) -> bool8 {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
-    let projected_view_read: bool8 = op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED;
-    let element_view_read: bool8 = op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || projected_view_read;
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+    let projected_view_read: bool8 = operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED;
+    let element_view_read: bool8 = operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || projected_view_read;
     mutable source: |operands|::StructuralArgument;
     let source_ok: bool8 = match element_view_read {
         false ->
@@ -86,16 +86,16 @@ public machine read_collection(
                                     let expected: |scalar|::ScalarType = |scalar|::admitted_type(field.scalar);
                                     transition {
                                         field.byte_size == 0 || field.byte_size > 8 || field.byte_offset > home.view_stride -| field.byte_size -> false,
-                                        !|scalar|::same_type(op.result.scalar_type, expected) -> false,
+                                        !|scalar|::same_type(operation.result.scalar_type, expected) -> false,
                                         _ -> {
-                                            pos.offset = reader.offset;
-                                            op.kind = |structural|::OP_BYTE_SEQUENCE_READ;
-                                            op.left = place;
-                                            op.constant = home.view_stride;
-                                            op.constant_high = field.byte_offset;
+                                            cursor_position.offset = reader.offset;
+                                            operation.kind = |structural|::OP_BYTE_SEQUENCE_READ;
+                                            operation.left = place;
+                                            operation.constant = home.view_stride;
+                                            operation.constant_high = field.byte_offset;
                                             |scalar|::alloc_runtime_index(
                                                 runtime_indices,
-                                                @mutable op.runtime_index_slot,
+                                                @mutable operation.runtime_index_slot,
                                                 |scalar|::RuntimeIndex {
                                                     value: index.value,
                                                     measurement: length.value,
@@ -110,7 +110,7 @@ public machine read_collection(
                         }
                     }
                 },
-                op.kind == |structural|::OP_BYTE_SEQUENCE_READ || element_view_read -> {
+                operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || element_view_read -> {
                     let index: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                     let length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                     let obligation: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
@@ -119,18 +119,18 @@ public machine read_collection(
                         false -> |scalar|::unsigned_type(8)
                     };
                     transition {
-                        !home.byte_view || home.count != 2 || home.view_field_count != 0 || view_stride(expected) == 0 || !|scalar|::same_type(op.result.scalar_type, expected) ->
+                        !home.byte_view || home.count != 2 || home.view_field_count != 0 || view_stride(expected) == 0 || !|scalar|::same_type(operation.result.scalar_type, expected) ->
                             false,
                         !element_view_read && !|scalar|::same_type(view_scalar_type(home), |scalar|::unsigned_type(8)) -> false,
                         index.status != |err|::CODEC_OK || length.status != |err|::CODEC_OK || obligation.status != |err|::CODEC_OK || length.value == index.value ->
                             false,
                         _ -> {
-                            pos.offset = reader.offset;
-                            op.kind = |structural|::OP_BYTE_SEQUENCE_READ;
-                            op.left = place;
+                            cursor_position.offset = reader.offset;
+                            operation.kind = |structural|::OP_BYTE_SEQUENCE_READ;
+                            operation.left = place;
                             |scalar|::alloc_runtime_index(
                                 runtime_indices,
-                                @mutable op.runtime_index_slot,
+                                @mutable operation.runtime_index_slot,
                                 |scalar|::RuntimeIndex {
                                     value: index.value,
                                     measurement: length.value,
@@ -141,24 +141,24 @@ public machine read_collection(
                         }
                     }
                 },
-                !|scalar|::same_type(op.result.scalar_type, |scalar|::unsigned_type(64)) -> false,
-                (op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH) && home.byte_view && home.count == 2 -> {
-                    pos.offset = reader.offset;
-                    op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
-                    op.left = place;
-                    op.constant = 1;
+                !|scalar|::same_type(operation.result.scalar_type, |scalar|::unsigned_type(64)) -> false,
+                (operation.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || operation.kind == |structural|::OP_ELEMENT_VIEW_LENGTH) && home.byte_view && home.count == 2 -> {
+                    cursor_position.offset = reader.offset;
+                    operation.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
+                    operation.left = place;
+                    operation.constant = 1;
                     true
                 },
-                op.kind != |structural|::OP_FIXED_ARRAY_LENGTH || home.byte_view || (home.record_element == 0 && !|local_records|::live_array(locals, place)) ->
+                operation.kind != |structural|::OP_FIXED_ARRAY_LENGTH || home.byte_view || (home.record_element == 0 && !|local_records|::live_array(locals, place)) ->
                     false,
                 _ -> {
-                    pos.offset = reader.offset;
-                    op.kind = |scalar|::INTEGER_CONSTANT;
-                    op.left = match home.element.tag != 0 {
+                    cursor_position.offset = reader.offset;
+                    operation.kind = |scalar|::INTEGER_CONSTANT;
+                    operation.left = match home.element.tag != 0 {
                         true -> place,
                         false -> 0
                     };
-                    op.constant = home.extent;
+                    operation.constant = home.extent;
                     true
                 }
             }
@@ -168,12 +168,12 @@ public machine read_collection(
 
 public machine read_byte_predicate(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
-    op: @mutable |scalar|::ScalarOperation,
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar|::ScalarOperation,
     locals: @|local_records|::Locals,
     runtime_indices: @mutable |scalar|::RuntimeIndexPool
 ) -> bool8 {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     let mode: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
     mutable source: |operands|::StructuralArgument;
     let source_ok: bool8 = mode.status == |err|::CODEC_OK && mode.value == 2u8 && |local_records|::read_argument(
@@ -185,7 +185,7 @@ public machine read_byte_predicate(
     let place: u64 = source.place;
     transition {
         !source_ok || place == 0 || place > locals.count || place > locals.slots.length -> false,
-        !|scalar|::is_boolean(op.result.scalar_type) -> false,
+        !|scalar|::is_boolean(operation.result.scalar_type) -> false,
         _ -> {
             let home: |local_records|::Place = locals.slots[place - 1];
             let length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
@@ -197,10 +197,14 @@ public machine read_byte_predicate(
                 length.status != |err|::CODEC_OK || length.value == 0u64 -> false,
                 predicate.status != |err|::CODEC_OK || |structural|::byte_predicate_tag(predicate.value as u64) == 0u8 -> false,
                 _ -> {
-                    pos.offset = reader.offset;
-                    op.left = place;
-                    op.constant = predicate.value as u64;
-                    |scalar|::alloc_runtime_index(runtime_indices, @mutable op.runtime_index_slot, |scalar|::RuntimeIndex { measurement: length.value,.. })
+                    cursor_position.offset = reader.offset;
+                    operation.left = place;
+                    operation.constant = predicate.value as u64;
+                    |scalar|::alloc_runtime_index(
+                        runtime_indices,
+                        @mutable operation.runtime_index_slot,
+                        |scalar|::RuntimeIndex { measurement: length.value, .. }
+                    )
                 }
             }
         }
@@ -213,12 +217,12 @@ public machine read_byte_predicate(
 // in the cold `RuntimeIndex` (`measurement = left_len`, `end = right_len`).
 public machine read_byte_equal(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
-    op: @mutable |scalar|::ScalarOperation,
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar|::ScalarOperation,
     locals: @|local_records|::Locals,
     runtime_indices: @mutable |scalar|::RuntimeIndexPool
 ) -> bool8 {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     let left_mode: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
     mutable left_source: |operands|::StructuralArgument;
     let left_ok: bool8 = left_mode.status == |err|::CODEC_OK && left_mode.value == 2u8 && |local_records|::read_argument(
@@ -242,7 +246,7 @@ public machine read_byte_equal(
     transition {
         !left_ok || !right_ok || left_place == 0 || left_place > locals.count || left_place > locals.slots.length -> false,
         right_place == 0 || right_place > locals.count || right_place > locals.slots.length -> false,
-        !|scalar|::is_boolean(op.result.scalar_type) -> false,
+        !|scalar|::is_boolean(operation.result.scalar_type) -> false,
         left_len.status != |err|::CODEC_OK || left_len.value == 0u64 -> false,
         right_len.status != |err|::CODEC_OK || right_len.value == 0u64 -> false,
         _ -> {
@@ -256,12 +260,12 @@ public machine read_byte_equal(
                 !|scalar|::same_type(view_scalar_type(left_home), |scalar|::unsigned_type(8)) -> false,
                 !|scalar|::same_type(view_scalar_type(right_home), |scalar|::unsigned_type(8)) -> false,
                 _ -> {
-                    pos.offset = reader.offset;
-                    op.left = left_place;
-                    op.right = right_place;
+                    cursor_position.offset = reader.offset;
+                    operation.left = left_place;
+                    operation.right = right_place;
                     |scalar|::alloc_runtime_index(
                         runtime_indices,
-                        @mutable op.runtime_index_slot,
+                        @mutable operation.runtime_index_slot,
                         |scalar|::RuntimeIndex { measurement: left_len.value, end: right_len.value, .. }
                     )
                 }
@@ -272,12 +276,12 @@ public machine read_byte_equal(
 
 public machine write_element_view(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
-    op: @mutable |scalar|::ScalarOperation,
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar|::ScalarOperation,
     locals: @|local_records|::Locals,
     runtime_indices: @mutable |scalar|::RuntimeIndexPool
 ) -> bool8 {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     mutable destination: |operands|::StructuralArgument;
     let dest_status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable destination);
     mutable element_path: |places|::StructuralPathList;
@@ -287,7 +291,7 @@ public machine write_element_view(
     };
     let place: u64 = destination.place;
     transition {
-        op.kind != |structural|::OP_ELEMENT_VIEW_WRITE || op.result.id != 0 || !|scalar|::same_type(op.result.scalar_type, |scalar|::unit_result_type()) ->
+        operation.kind != |structural|::OP_ELEMENT_VIEW_WRITE || operation.result.id != 0 || !|scalar|::same_type(operation.result.scalar_type, |scalar|::unit_result_type()) ->
             false,
         path_status != |err|::CODEC_OK || destination.access != |tags|::ACCESS_MUTABLE_BORROW || destination.path.len != 0 -> false,
         place == 0 || place > locals.count || place > locals.slots.length -> false,
@@ -314,14 +318,14 @@ public machine write_element_view(
                                     transition field.byte_size == 0 || field.byte_size > 8 || field.byte_offset > home.view_stride -| field.byte_size {
                                         true -> false,
                                         false -> {
-                                            pos.offset = reader.offset;
-                                            op.left = place;
-                                            op.right = value.value;
-                                            op.constant = home.view_stride;
-                                            op.constant_high = field.byte_offset;
+                                            cursor_position.offset = reader.offset;
+                                            operation.left = place;
+                                            operation.right = value.value;
+                                            operation.constant = home.view_stride;
+                                            operation.constant_high = field.byte_offset;
                                             |scalar|::alloc_runtime_index(
                                                 runtime_indices,
-                                                @mutable op.runtime_index_slot,
+                                                @mutable operation.runtime_index_slot,
                                                 |scalar|::RuntimeIndex {
                                                     value: index.value,
                                                     measurement: length.value,
@@ -343,13 +347,13 @@ public machine write_element_view(
                     transition element_path.len != 0 || stride == 0 {
                         true -> false,
                         false -> {
-                            pos.offset = reader.offset;
-                            op.left = place;
-                            op.right = value.value;
-                            op.constant = stride;
+                            cursor_position.offset = reader.offset;
+                            operation.left = place;
+                            operation.right = value.value;
+                            operation.constant = stride;
                             |scalar|::alloc_runtime_index(
                                 runtime_indices,
-                                @mutable op.runtime_index_slot,
+                                @mutable operation.runtime_index_slot,
                                 |scalar|::RuntimeIndex {
                                     value: index.value,
                                     measurement: length.value,

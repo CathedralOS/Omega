@@ -27,11 +27,11 @@ machine accepts(
 }
 
 machine arithmetic_operator(
-    op: @|ir|::AbstractOperationEntry
+    operation: @|ir|::AbstractOperationEntry
 ) -> u64 {
-    match op.operation_kind == |ir|::ADMIT_OP_TRAPPING_INTEGER {
+    match operation.operation_kind == |ir|::ADMIT_OP_TRAPPING_INTEGER {
         true ->
-            match op.trapping.primitive {
+            match operation.trapping.primitive {
                 |ir|::TRAPPING_ADD -> |forms|::ARITH_OP_ADD,
                 |ir|::TRAPPING_SUBTRACT -> |forms|::ARITH_OP_SUBTRACT,
                 |ir|::TRAPPING_MULTIPLY -> |forms|::ARITH_OP_MULTIPLY,
@@ -40,7 +40,7 @@ machine arithmetic_operator(
                 _ -> 255
             },
         false ->
-            match op.arithmetic.operator {
+            match operation.arithmetic.operator {
                 |integer|::OP_ADD -> |forms|::ARITH_OP_ADD,
                 |integer|::OP_SUBTRACT -> |forms|::ARITH_OP_SUBTRACT,
                 |integer|::OP_MULTIPLY -> |forms|::ARITH_OP_MULTIPLY,
@@ -240,11 +240,11 @@ machine magnitude(
         false -> |wasm|::push_integer_operand(ops, cursor, source, true),
         true -> {
             let zero: u64 = |wasm|::integer_constant(ops, cursor, true, 0);
-            let a: u64 = |wasm|::push_integer_operand(ops, zero, source, true);
-            let negated: u64 = simple(ops, a, |op|::OP_I64_SUB);
-            let b: u64 = |wasm|::push_integer_operand(ops, negated, source, true);
-            let c: u64 = |wasm|::push_integer_operand(ops, b, source, true);
-            let origin: u64 = |wasm|::integer_constant(ops, c, true, 0);
+            let left: u64 = |wasm|::push_integer_operand(ops, zero, source, true);
+            let negated: u64 = simple(ops, left, |op|::OP_I64_SUB);
+            let right: u64 = |wasm|::push_integer_operand(ops, negated, source, true);
+            let count: u64 = |wasm|::push_integer_operand(ops, right, source, true);
+            let origin: u64 = |wasm|::integer_constant(ops, count, true, 0);
             let neg: u64 = simple(ops, origin, |op|::OP_I64_LT_S);
             simple(ops, neg, |op|::OP_SELECT_I64)
         }
@@ -263,8 +263,8 @@ machine room(
         expr.operation == |forms|::ARITH_OP_MULTIPLY -> {
             // Replace a zero multiplier by one only in the overflow
             // test. The zero product itself is always representable.
-            let cap: u64 = endpoint(ops, cursor, expr, true);
-            let one: u64 = |wasm|::integer_constant(ops, cap, true, 1);
+            let capacity: u64 = endpoint(ops, cursor, expr, true);
+            let one: u64 = |wasm|::integer_constant(ops, capacity, true, 1);
             let divisor: u64 = magnitude(ops, one, expr.left);
             let lhs: u64 = |wasm|::push_integer_operand(ops, divisor, expr.left, true);
             let zero: u64 = simple(ops, lhs, |op|::OP_I64_EQZ);
@@ -507,14 +507,14 @@ public machine wasm_helper_ranges_init(
     machine fill_none(
         ranges: @mutable [WasmHelperRange],
         count: u64,
-        i: u64
+        index: u64
     )
-        requires count <= ranges.length && i <= count
-        terminates by count - i {
-        transition i < count {
+        requires count <= ranges.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                ranges[i] = WasmHelperRange { start: HELPER_RANGE_NONE_U32, end: HELPER_RANGE_NONE_U32 };
-                fill_none(ranges, count, i + 1u64)
+                ranges[index] = WasmHelperRange { start: HELPER_RANGE_NONE_U32, end: HELPER_RANGE_NONE_U32 };
+                fill_none(ranges, count, index + 1u64)
             },
             false -> {}
         }
@@ -544,17 +544,17 @@ public machine wasm_helper_ranges_insert(
     machine copy_ops(
         pool: @mutable [|op|::WasmOp],
         base: u64,
-        src: @[|op|::WasmOp],
+        source: @[|op|::WasmOp],
         count: u64,
-        i: u64
+        index: u64
     )
         requires base <= pool.length && count <= pool.length - base
-        requires count <= src.length && i <= count
-        terminates by count - i {
-        transition i < count {
+        requires count <= source.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                pool[base + i] = src[i];
-                copy_ops(pool, base, src, count, i + 1u64)
+                pool[base + index] = source[index];
+                copy_ops(pool, base, source, count, index + 1u64)
             },
             false -> {}
         }
@@ -582,14 +582,14 @@ public machine wasm_helper_ranges_lookup(
                         end: HELPER_RANGE_NONE_U32
                     },
                 true -> {
-                    let r: WasmHelperRange = ranges[local_idx];
-                    transition r.start == HELPER_RANGE_NONE_U32 && r.end == HELPER_RANGE_NONE_U32 {
+                    let range_value: WasmHelperRange = ranges[local_idx];
+                    transition range_value.start == HELPER_RANGE_NONE_U32 && range_value.end == HELPER_RANGE_NONE_U32 {
                         true -> WasmHelperLookupOutcome {
                                 found: false,
                                 start: HELPER_RANGE_NONE_U32,
                                 end: HELPER_RANGE_NONE_U32
                             },
-                        false -> WasmHelperLookupOutcome { found: true, start: r.start, end: r.end }
+                        false -> WasmHelperLookupOutcome { found: true, start: range_value.start, end: range_value.end }
                     }
                 }
             }

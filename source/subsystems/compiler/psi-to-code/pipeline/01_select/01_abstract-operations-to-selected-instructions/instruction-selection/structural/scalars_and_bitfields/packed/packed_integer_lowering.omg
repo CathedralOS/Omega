@@ -741,9 +741,9 @@ machine push_vreg(
     operand_index: u16,
     scalar_bits: u16
 ) -> |pf8|::PackedVregResult {
-    let idx: u64 = st.vreg_len;
+    let index: u64 = st.vreg_len;
     let inst_len: u64 = st.inst_len;
-    transition idx >= vregs.length || st.next_vreg == 4294967295u32 || inst_len > 4294967295u64 {
+    transition index >= vregs.length || st.next_vreg == 4294967295u32 || inst_len > 4294967295u64 {
         true -> |pf8|::PackedVregResult { status: |pf8|::PF_ERR_CAPACITY, vreg: 0u32 },
         false -> {
             let id: u32 = st.next_vreg;
@@ -752,14 +752,14 @@ machine push_vreg(
                 true -> |pf8|::REG_CLASS_VEC128,
                 false -> |pf8|::REG_CLASS_GPR
             };
-            vregs[idx] = |pf8|::PackedVreg {
+            vregs[index] = |pf8|::PackedVreg {
                 id: id,
                 scalar_bits: scalar_bits,
                 reg_class: cls,
                 origin_inst: inst_len as u32,
                 origin_operand: operand_index
             };
-            st.vreg_len = idx + 1u64;
+            st.vreg_len = index + 1u64;
             |pf8|::PackedVregResult { status: |pf8|::PF_OK, vreg: id }
         }
     }
@@ -770,12 +770,12 @@ machine push_inst(
     insts: @mutable [Packed128Inst],
     inst: Packed128Inst
 ) -> u8 {
-    let idx: u64 = st.inst_len;
-    transition idx >= insts.length {
+    let index: u64 = st.inst_len;
+    transition index >= insts.length {
         true -> |pf8|::PF_ERR_CAPACITY,
         false -> {
-            insts[idx] = inst;
-            st.inst_len = idx + 1u64;
+            insts[index] = inst;
+            st.inst_len = index + 1u64;
             |pf8|::PF_OK
         }
     }
@@ -845,18 +845,18 @@ machine push_fp(
     byte_offset: u32,
     byte_count: u32
 ) -> u8 {
-    let idx: u64 = st.fp_len;
-    transition idx >= fps.length {
+    let index: u64 = st.fp_len;
+    transition index >= fps.length {
         true -> |pf8|::PF_ERR_CAPACITY,
         false -> {
-            fps[idx] = |fsl|::EmittedFootprint {
+            fps[index] = |fsl|::EmittedFootprint {
                 role: role,
                 place: place,
                 slot_id: 0u32,
                 byte_offset: byte_offset,
                 byte_count: byte_count
             };
-            st.fp_len = idx + 1u64;
+            st.fp_len = index + 1u64;
             |pf8|::PF_OK
         }
     }
@@ -870,18 +870,18 @@ machine push_slot(
     byte_size: u32,
     alignment: u32
 ) -> |pf8|::PackedVregResult {
-    let idx: u64 = st.slot_len;
-    transition idx >= slots.length || idx > 4294967295u64 {
+    let index: u64 = st.slot_len;
+    transition index >= slots.length || index > 4294967295u64 {
         true -> |pf8|::PackedVregResult { status: |pf8|::PF_ERR_CAPACITY, vreg: 0u32 },
         false -> {
-            slots[idx] = |fsl|::EmittedLocalSlot {
+            slots[index] = |fsl|::EmittedLocalSlot {
                 operation: operation,
                 place: place,
                 byte_size: byte_size,
                 alignment: alignment
             };
-            st.slot_len = idx + 1u64;
-            |pf8|::PackedVregResult { status: |pf8|::PF_OK, vreg: idx as u32 }
+            st.slot_len = index + 1u64;
+            |pf8|::PackedVregResult { status: |pf8|::PF_OK, vreg: index as u32 }
         }
     }
 }
@@ -892,12 +892,12 @@ machine push_ptr(
     place: u64,
     vreg: u32
 ) -> u8 {
-    let idx: u64 = st.ptr_len;
-    transition idx >= ptrs.length {
+    let index: u64 = st.ptr_len;
+    transition index >= ptrs.length {
         true -> |pf8|::PF_ERR_CAPACITY,
         false -> {
-            ptrs[idx] = |fsl|::EmittedPointer { place: place, vreg: vreg };
-            st.ptr_len = idx + 1u64;
+            ptrs[index] = |fsl|::EmittedPointer { place: place, vreg: vreg };
+            st.ptr_len = index + 1u64;
             |pf8|::PF_OK
         }
     }
@@ -910,12 +910,12 @@ machine push_vec(
     vreg: u32,
     byte_size: u32
 ) -> u8 {
-    let idx: u64 = st.vec_len;
-    transition idx >= vecs.length {
+    let index: u64 = st.vec_len;
+    transition index >= vecs.length {
         true -> |pf8|::PF_ERR_CAPACITY,
         false -> {
-            vecs[idx] = PackedVectorEntry { place: place, vreg: vreg, byte_size: byte_size };
-            st.vec_len = idx + 1u64;
+            vecs[index] = PackedVectorEntry { place: place, vreg: vreg, byte_size: byte_size };
+            st.vec_len = index + 1u64;
             |pf8|::PF_OK
         }
     }
@@ -929,17 +929,17 @@ machine push_frag(
     byte_size: u32,
     vreg: u32
 ) -> u8 {
-    let idx: u64 = st.frag_len;
-    transition idx >= frags.length {
+    let index: u64 = st.frag_len;
+    transition index >= frags.length {
         true -> |pf8|::PF_ERR_CAPACITY,
         false -> {
-            frags[idx] = PackedTransportFragment {
+            frags[index] = PackedTransportFragment {
                 place: place,
                 byte_offset: byte_offset,
                 byte_size: byte_size,
                 vreg: vreg
             };
-            st.frag_len = idx + 1u64;
+            st.frag_len = index + 1u64;
             |pf8|::PF_OK
         }
     }
@@ -949,17 +949,17 @@ machine has_pointer_loop(
     ptrs: @[|fsl|::EmittedPointer],
     count: u64,
     place: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= ptrs.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> false,
         false -> {
-            transition ptrs[idx].place == place {
+            transition ptrs[index].place == place {
                 true -> true,
-                false -> has_pointer_loop(ptrs, count, place, idx + 1u64)
+                false -> has_pointer_loop(ptrs, count, place, index + 1u64)
             }
         }
     }
@@ -969,18 +969,18 @@ machine find_packed_vector_loop(
     vecs: @[PackedVectorEntry],
     count: u64,
     place: u64,
-    idx: u64
+    index: u64
 ) -> VregLookup
     requires count <= vecs.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> VregLookup { found: false, vreg: 0u32, byte_size: 0u32 },
         false -> {
-            let e: PackedVectorEntry = vecs[idx];
-            transition e.place == place {
-                true -> VregLookup { found: true, vreg: e.vreg, byte_size: e.byte_size },
-                false -> find_packed_vector_loop(vecs, count, place, idx + 1u64)
+            let entry: PackedVectorEntry = vecs[index];
+            transition entry.place == place {
+                true -> VregLookup { found: true, vreg: entry.vreg, byte_size: entry.byte_size },
+                false -> find_packed_vector_loop(vecs, count, place, index + 1u64)
             }
         }
     }
@@ -989,17 +989,17 @@ machine find_packed_vector_loop(
 machine find_crypto_round_loop(
     rounds: @[CryptoRoundEntry],
     machine_id: u64,
-    idx: u64
+    index: u64
 ) -> CryptoRoundLookup
-    requires idx <= rounds.length
-    terminates by rounds.length - idx {
-    transition idx == rounds.length {
+    requires index <= rounds.length
+    terminates by rounds.length - index {
+    transition index == rounds.length {
         true -> CryptoRoundLookup { found: false, round: CryptoRoundKind::AesEncrypt },
         false -> {
-            let r: CryptoRoundEntry = rounds[idx];
-            transition r.machine_id == machine_id {
-                true -> CryptoRoundLookup { found: true, round: r.round },
-                false -> find_crypto_round_loop(rounds, machine_id, idx + 1u64)
+            let range_value: CryptoRoundEntry = rounds[index];
+            transition range_value.machine_id == machine_id {
+                true -> CryptoRoundLookup { found: true, round: range_value.round },
+                false -> find_crypto_round_loop(rounds, machine_id, index + 1u64)
             }
         }
     }
@@ -1161,16 +1161,16 @@ machine emit_crypto_body(
     ops[2u64] = 0u32;
     ops[3u64] = 0u32;
     ops[4u64] = 0u32;
-    let a0: |pf8|::PackedVregResult = emit_crypto_arg(st, vregs, insts, fps, call.arg0);
-    transition a0.status != |pf8|::PF_OK {
-        true -> CryptoEmitResult { status: a0.status, matched: false },
+    let first_arg: |pf8|::PackedVregResult = emit_crypto_arg(st, vregs, insts, fps, call.arg0);
+    transition first_arg.status != |pf8|::PF_OK {
+        true -> CryptoEmitResult { status: first_arg.status, matched: false },
         false -> {
-            ops[0u64] = a0.vreg;
-            let a1: |pf8|::PackedVregResult = emit_crypto_arg(st, vregs, insts, fps, call.arg1);
-            transition a1.status != |pf8|::PF_OK {
-                true -> CryptoEmitResult { status: a1.status, matched: false },
+            ops[0u64] = first_arg.vreg;
+            let second_arg: |pf8|::PackedVregResult = emit_crypto_arg(st, vregs, insts, fps, call.arg1);
+            transition second_arg.status != |pf8|::PF_OK {
+                true -> CryptoEmitResult { status: second_arg.status, matched: false },
                 false -> {
-                    ops[1u64] = a1.vreg;
+                    ops[1u64] = second_arg.vreg;
                     let s2: u8 = match input_count == 3u8 {
                         false -> |pf8|::PF_OK,
                         true -> emit_crypto_arg_into(st, vregs, insts, fps, call.arg2, @mutable ops[..], 2u64)
@@ -1237,11 +1237,11 @@ machine emit_crypto_arg_into(
     slot_idx: u64
 ) -> u8
     requires slot_idx < ops.length {
-    let r: |pf8|::PackedVregResult = emit_crypto_arg(st, vregs, insts, fps, arg);
-    transition r.status != |pf8|::PF_OK {
-        true -> r.status,
+    let register: |pf8|::PackedVregResult = emit_crypto_arg(st, vregs, insts, fps, arg);
+    transition register.status != |pf8|::PF_OK {
+        true -> register.status,
         false -> {
-            ops[slot_idx] = r.vreg;
+            ops[slot_idx] = register.vreg;
             |pf8|::PF_OK
         }
     }
@@ -1423,21 +1423,21 @@ machine load_vec_inputs_loop(
     inputs: @[Resolved128Input],
     count: u64,
     vec_ops: @mutable [u32],
-    idx: u64
+    index: u64
 ) -> u8
     requires count <= 3u64 && count <= inputs.length
     requires vec_ops.length >= 5u64
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> |pf8|::PF_OK,
         false -> {
-            let r: |pf8|::PackedVregResult = load_one_128_vec_input(st, vregs, insts, fps, inputs[idx]);
-            transition r.status != |pf8|::PF_OK {
-                true -> r.status,
+            let register: |pf8|::PackedVregResult = load_one_128_vec_input(st, vregs, insts, fps, inputs[index]);
+            transition register.status != |pf8|::PF_OK {
+                true -> register.status,
                 false -> {
-                    vec_ops[idx] = r.vreg;
-                    load_vec_inputs_loop(st, vregs, insts, fps, inputs, count, vec_ops, idx + 1u64)
+                    vec_ops[index] = register.vreg;
+                    load_vec_inputs_loop(st, vregs, insts, fps, inputs, count, vec_ops, index + 1u64)
                 }
             }
         }
@@ -1737,19 +1737,19 @@ machine emit_mem_read_fps_loop(
     fps: @mutable [|fsl|::EmittedFootprint],
     inputs: @[Resolved128Input],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u8
     requires count <= 3u64 && count <= inputs.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> |pf8|::PF_OK,
         false -> {
-            let inp: Resolved128Input = inputs[idx];
+            let inp: Resolved128Input = inputs[index];
             let s_fp: u8 = push_fp(st, fps, |fsl|::FP_READ_PLACE, inp.place, inp.offset, inp.bytes);
             transition s_fp != |pf8|::PF_OK {
                 true -> s_fp,
-                false -> emit_mem_read_fps_loop(st, fps, inputs, count, idx + 1u64)
+                false -> emit_mem_read_fps_loop(st, fps, inputs, count, index + 1u64)
             }
         }
     }
@@ -1997,15 +1997,15 @@ machine resolve_into_128(
     expected_bytes: u32,
     arg: Packed128ArgSpec,
     inputs: @mutable [Resolved128Input],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx < inputs.length {
-    mutable item: Resolved128Input = inputs[idx];
-    let s: u8 = resolve_one_128_input(st, vregs, insts, vecs, result_place, expected_bytes, arg, @mutable item);
-    transition s != |pf8|::PF_OK {
-        true -> s,
+    requires index < inputs.length {
+    mutable item: Resolved128Input = inputs[index];
+    let state: u8 = resolve_one_128_input(st, vregs, insts, vecs, result_place, expected_bytes, arg, @mutable item);
+    transition state != |pf8|::PF_OK {
+        true -> state,
         false -> {
-            inputs[idx] = item;
+            inputs[index] = item;
             |pf8|::PF_OK
         }
     }

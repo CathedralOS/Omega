@@ -46,12 +46,12 @@ public machine bind_applied_status(
         _ -> {
             let start: u64 = program.boundary_provider_selection_count;
             let first: u32 = |symbols|::first_child_symbol(resolved, subject);
-            let res: u8 = requirements(resolved, typed, program, subject, receiver, provider, first, false, resolved.symbol_count);
-            transition res == MEMBER_BIND_OK {
+            let outcome: u8 = requirements(resolved, typed, program, subject, receiver, provider, first, false, resolved.symbol_count);
+            transition outcome == MEMBER_BIND_OK {
                 true -> MEMBER_BIND_OK,
                 false -> {
                     program.boundary_provider_selection_count = start;
-                    res
+                    outcome
                 }
             }
         }

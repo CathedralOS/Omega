@@ -112,14 +112,14 @@ public data RequirementPrepInput [copy] {
 }
 
 public machine cmp_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u8
     reaches none {
-    match a < b {
+    match left < right {
         true -> ORD_LESS,
         false ->
-            match a > b {
+            match left > right {
                 true -> ORD_GREATER,
                 false -> ORD_EQUAL
             }
@@ -127,14 +127,14 @@ public machine cmp_u32(
 }
 
 public machine cmp_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u8
     reaches none {
-    match a < b {
+    match left < right {
         true -> ORD_LESS,
         false ->
-            match a > b {
+            match left > right {
                 true -> ORD_GREATER,
                 false -> ORD_EQUAL
             }
@@ -142,13 +142,13 @@ public machine cmp_u64(
 }
 
 public machine cmp_symbol_key(
-    a: SymbolKey,
-    b: SymbolKey
+    left: SymbolKey,
+    right: SymbolKey
 ) -> u8
     reaches none {
-    let c0: u8 = cmp_u32(a.arena_index, b.arena_index);
+    let c0: u8 = cmp_u32(left.arena_index, right.arena_index);
     match c0 == ORD_EQUAL {
-        true -> cmp_u32(a.generation, b.generation),
+        true -> cmp_u32(left.generation, right.generation),
         false -> c0
     }
 }
@@ -210,21 +210,21 @@ public machine identity_cmp(
         r_start: u64,
         r_len: u64,
         limit: u64,
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= limit
+        requires index <= limit
         reaches none
-        terminates by limit - idx {
-        match idx < limit {
+        terminates by limit - index {
+        match index < limit {
             false -> cmp_u64(l_len, r_len),
             true -> {
-                match l_start <= pool.length && idx < pool.length - l_start && r_start <= pool.length && idx < pool.length - r_start {
+                match l_start <= pool.length && index < pool.length - l_start && r_start <= pool.length && index < pool.length - r_start {
                     false -> cmp_u64(l_len, r_len),
                     true -> {
-                        let c: u8 = cmp_u64(pool[l_start + idx], pool[r_start + idx]);
-                        match c != ORD_EQUAL {
-                            true -> c,
-                            false -> cmp_u64_spans(pool, l_start, l_len, r_start, r_len, limit, idx + 1u64)
+                        let byte: u8 = cmp_u64(pool[l_start + index], pool[r_start + index]);
+                        match byte != ORD_EQUAL {
+                            true -> byte,
+                            false -> cmp_u64_spans(pool, l_start, l_len, r_start, r_len, limit, index + 1u64)
                         }
                     }
                 }
@@ -254,17 +254,17 @@ public machine find_operand_parameter(
     machine scan(
         params: @[TypeParamSummary],
         target: u32,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= params.length
+        requires index <= params.length
         reaches none
-        terminates by params.length - idx {
-        match idx < params.length {
+        terminates by params.length - index {
+        match index < params.length {
             false -> params.length,
             true ->
-                match params[idx].symbol == target {
-                    true -> idx,
-                    false -> scan(params, target, idx + 1u64)
+                match params[index].symbol == target {
+                    true -> index,
+                    false -> scan(params, target, index + 1u64)
                 }
         }
     }
@@ -292,15 +292,15 @@ public machine plan_operand_post_checks(
     machine walk(
         params: @[TypeParamSummary],
         ops: @[OperandSummary],
-        idx: u64,
+        index: u64,
         needs_bindings: bool8,
         nom_count: u64,
         rec_count: u64
     ) -> BindingPassPlan
-        requires idx <= ops.length, nom_count <= idx, rec_count <= idx
+        requires index <= ops.length, nom_count <= index, rec_count <= index
         reaches none
-        terminates by ops.length - idx {
-        match idx < ops.length {
+        terminates by ops.length - index {
+        match index < ops.length {
             false -> BindingPassPlan {
                     status: BIND_OK,
                     needs_bindings_table: needs_bindings,
@@ -308,8 +308,8 @@ public machine plan_operand_post_checks(
                     static_record_checks: rec_count
                 },
             true -> {
-                let op: OperandSummary = ops[idx];
-                let p_idx: u64 = find_operand_parameter(params, idx, op.parameter);
+                let operation: OperandSummary = ops[index];
+                let p_idx: u64 = find_operand_parameter(params, index, operation.parameter);
                 match p_idx < params.length {
                     false ->
                         BindingPassPlan {
@@ -319,10 +319,10 @@ public machine plan_operand_post_checks(
                             static_record_checks: rec_count
                         },
                     true -> {
-                        let p: TypeParamSummary = params[p_idx];
-                        match p.kind == PARAM_MACHINE_NOMINAL {
+                        let param_entry: TypeParamSummary = params[p_idx];
+                        match param_entry.kind == PARAM_MACHINE_NOMINAL {
                             true -> {
-                                match op.identity_kind == IDENTITY_DECLARATION || op.identity_kind == IDENTITY_BOUND_CALLABLE {
+                                match operation.identity_kind == IDENTITY_DECLARATION || operation.identity_kind == IDENTITY_BOUND_CALLABLE {
                                     false ->
                                         BindingPassPlan {
                                             status: BIND_DEFECT_LOST_DECL,
@@ -330,13 +330,13 @@ public machine plan_operand_post_checks(
                                             nominal_checks: nom_count,
                                             static_record_checks: rec_count
                                         },
-                                    true -> walk(params, ops, idx + 1u64, true, nom_count + 1u64, rec_count)
+                                    true -> walk(params, ops, index + 1u64, true, nom_count + 1u64, rec_count)
                                 }
                             },
                             false -> {
-                                match p.kind == PARAM_CONST && p.has_static_record_schema {
-                                    true -> walk(params, ops, idx + 1u64, true, nom_count, rec_count + 1u64),
-                                    false -> walk(params, ops, idx + 1u64, needs_bindings, nom_count, rec_count)
+                                match param_entry.kind == PARAM_CONST && param_entry.has_static_record_schema {
+                                    true -> walk(params, ops, index + 1u64, true, nom_count, rec_count + 1u64),
+                                    false -> walk(params, ops, index + 1u64, needs_bindings, nom_count, rec_count)
                                 }
                             }
                         }
@@ -372,29 +372,29 @@ public machine judge_nominal_candidates(
         req: u32,
         req_trait: u32,
         cands: @[NominalCandidate],
-        idx: u64,
+        index: u64,
         exact_matches: u64
     ) -> u8
-        requires idx <= cands.length, exact_matches <= idx
+        requires index <= cands.length, exact_matches <= index
         reaches none
-        terminates by cands.length - idx {
-        match idx < cands.length {
+        terminates by cands.length - index {
+        match index < cands.length {
             false ->
                 match exact_matches == 1u64 {
                     true -> BIND_OK,
                     false -> BIND_REJECTED_NOMINAL_COUNT
                 },
             true -> {
-                let c: NominalCandidate = cands[idx];
-                match c.requirement == req && c.trait_symbol == req_trait {
-                    false -> scan(req, req_trait, cands, idx + 1u64, exact_matches),
+                let count: NominalCandidate = cands[index];
+                match count.requirement == req && count.trait_symbol == req_trait {
+                    false -> scan(req, req_trait, cands, index + 1u64, exact_matches),
                     true ->
-                        match c.same_application {
-                            true -> scan(req, req_trait, cands, idx + 1u64, exact_matches + 1u64),
+                        match count.same_application {
+                            true -> scan(req, req_trait, cands, index + 1u64, exact_matches + 1u64),
                             false ->
-                                match c.has_pending_const_arg {
+                                match count.has_pending_const_arg {
                                     true -> BIND_UNSERVED_CONST_PENDING,
-                                    false -> scan(req, req_trait, cands, idx + 1u64, exact_matches)
+                                    false -> scan(req, req_trait, cands, index + 1u64, exact_matches)
                                 }
                         }
                 }
@@ -417,49 +417,49 @@ public machine unify_inferred_lifetimes(
     machine find_recorded(
         req_slots: @mutable [u32],
         target_slot: u32,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> u64
-        requires idx <= len, len <= req_slots.length
+        requires index <= byte_length, byte_length <= req_slots.length
         reaches none
-        terminates by len - idx {
-        match idx < len {
-            false -> len,
+        terminates by byte_length - index {
+        match index < byte_length {
+            false -> byte_length,
             true ->
-                match req_slots[idx] == target_slot {
-                    true -> idx,
-                    false -> find_recorded(req_slots, target_slot, len, idx + 1u64)
+                match req_slots[index] == target_slot {
+                    true -> index,
+                    false -> find_recorded(req_slots, target_slot, byte_length, index + 1u64)
                 }
         }
     }
 
     machine step(
         owner_decl: u32,
-        src: @[LifetimePair],
+        source: @[LifetimePair],
         req_slots: @mutable [u32],
         act_decls: @mutable [u32],
         act_slots: @mutable [u32],
-        idx: u64,
+        index: u64,
         count: u64
     ) -> LifetimeInferResult
-        requires idx <= src.length, count <= req_slots.length, count <= act_decls.length, count <= act_slots.length
+        requires index <= source.length, count <= req_slots.length, count <= act_decls.length, count <= act_slots.length
         reaches none
-        terminates by src.length - idx {
-        match idx < src.length {
+        terminates by source.length - index {
+        match index < source.length {
             false -> LifetimeInferResult { status: BIND_OK, count: count },
             true -> {
-                let p: LifetimePair = src[idx];
-                match p.req_decl != owner_decl {
-                    true -> step(owner_decl, src, req_slots, act_decls, act_slots, idx + 1u64, count),
+                let position: LifetimePair = source[index];
+                match position.req_decl != owner_decl {
+                    true -> step(owner_decl, source, req_slots, act_decls, act_slots, index + 1u64, count),
                     false -> {
-                        match p.valid_in_supplier {
+                        match position.valid_in_supplier {
                             false -> LifetimeInferResult { status: BIND_REJECTED_LIFETIME_CONFLICT, count: 0u64 },
                             true -> {
-                                let existing: u64 = find_recorded(req_slots, p.req_slot, count, 0u64);
+                                let existing: u64 = find_recorded(req_slots, position.req_slot, count, 0u64);
                                 match existing < count {
                                     true -> {
-                                        match act_decls[existing] == p.act_decl && act_slots[existing] == p.act_slot {
-                                            true -> step(owner_decl, src, req_slots, act_decls, act_slots, idx + 1u64, count),
+                                        match act_decls[existing] == position.act_decl && act_slots[existing] == position.act_slot {
+                                            true -> step(owner_decl, source, req_slots, act_decls, act_slots, index + 1u64, count),
                                             false -> LifetimeInferResult { status: BIND_REJECTED_LIFETIME_CONFLICT, count: 0u64 }
                                         }
                                     },
@@ -467,10 +467,10 @@ public machine unify_inferred_lifetimes(
                                         match count < req_slots.length && count < act_decls.length && count < act_slots.length {
                                             false -> LifetimeInferResult { status: BIND_REJECTED_LIFETIME_CONFLICT, count: 0u64 },
                                             true -> {
-                                                req_slots[count] = p.req_slot;
-                                                act_decls[count] = p.act_decl;
-                                                act_slots[count] = p.act_slot;
-                                                step(owner_decl, src, req_slots, act_decls, act_slots, idx + 1u64, count + 1u64)
+                                                req_slots[count] = position.req_slot;
+                                                act_decls[count] = position.act_decl;
+                                                act_slots[count] = position.act_slot;
+                                                step(owner_decl, source, req_slots, act_decls, act_slots, index + 1u64, count + 1u64)
                                             }
                                         }
                                     }

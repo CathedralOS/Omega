@@ -115,11 +115,11 @@ data CheckedSum [copy] {
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedSum {
-    match a <= U64_MAX - b {
-        true -> CheckedSum { ok: true, value: a + b },
+    match left <= U64_MAX - right {
+        true -> CheckedSum { ok: true, value: left + right },
         false -> CheckedSum { ok: false, value: 0u64 }
     }
 }

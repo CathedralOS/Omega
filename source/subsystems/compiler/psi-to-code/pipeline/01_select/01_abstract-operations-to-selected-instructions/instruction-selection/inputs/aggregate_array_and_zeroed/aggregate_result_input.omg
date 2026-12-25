@@ -308,18 +308,18 @@ public machine owned_argument_placement_with_scratch(
     }
 
     machine copy_locations(
-        src: @[PlacementLocation],
-        dst: @mutable [PlacementLocation],
+        source: @[PlacementLocation],
+        destination: @mutable [PlacementLocation],
         index: u64,
         count: u64
     )
-        requires index <= count && count <= src.length && count <= dst.length
+        requires index <= count && count <= source.length && count <= destination.length
         terminates by count - index {
         transition index < count {
             false -> {},
             true -> {
-                dst[index] = src[index];
-                copy_locations(src, dst, index + 1u64, count)
+                destination[index] = source[index];
+                copy_locations(source, destination, index + 1u64, count)
             }
         }
     }
@@ -356,9 +356,9 @@ public machine owned_argument_placement_with_scratch(
                 };
                 match location_offset_less(rows[root_index], rows[largest_child]) && largest_child < heap_size && heap_size - largest_child < heap_size - root_index {
                     true -> {
-                        let tmp: PlacementLocation = rows[root_index];
+                        let temporary: PlacementLocation = rows[root_index];
                         rows[root_index] = rows[largest_child];
-                        rows[largest_child] = tmp;
+                        rows[largest_child] = temporary;
                         sift_down_locations(rows, heap_size, largest_child)
                     },
                     false -> {}
@@ -394,9 +394,9 @@ public machine owned_argument_placement_with_scratch(
             false -> {},
             true -> {
                 let last_index: u64 = heap_size - 1u64;
-                let tmp: PlacementLocation = rows[0u64];
+                let temporary: PlacementLocation = rows[0u64];
                 rows[0u64] = rows[last_index];
-                rows[last_index] = tmp;
+                rows[last_index] = temporary;
                 sift_down_locations(rows, last_index, 0u64);
                 drain_heap_locations(rows, last_index)
             }
@@ -536,9 +536,9 @@ public machine argument_transport_requires_home(
         transition (offset < total_bytes) {
             false -> true,
             true -> {
-                let rem: u64 = total_bytes - offset;
-                transition (rem < 8u64) {
-                    true -> can_forward_slice(src_locs, base_offset, offset, rem, 0u64),
+                let remaining: u64 = total_bytes - offset;
+                transition (remaining < 8u64) {
+                    true -> can_forward_slice(src_locs, base_offset, offset, remaining, 0u64),
                     false -> {
                         transition (can_forward_slice(src_locs, base_offset, offset, 8u64, 0u64)) {
                             false -> false,

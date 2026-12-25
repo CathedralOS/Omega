@@ -198,16 +198,16 @@ machine encode_function(
 
 machine encode_params(
     signature: @|iface|::Signature,
-    i: u64,
+    index: u64,
     out: @mutable [u8],
     cursor: |leb|::EncodeResult
 ) -> |leb|::EncodeResult
-    requires i <= signature.params.length
-    terminates by signature.params.length - i {
+    requires index <= signature.params.length
+    terminates by signature.params.length - index {
     let invalid: |leb|::EncodeResult = |leb|::EncodeResult { status: |codec|::CODEC_ERR_INVALID_ENCODING, .. };
     transition {
         cursor.status != |leb|::CODEC_OK -> cursor,
-        i == signature.count -> {
+        index == signature.count -> {
             // A single unnamed result, or the empty named result list.
             let form: u8 = match signature.result.primitive == 0 {
                 true -> 1,
@@ -216,19 +216,19 @@ machine encode_params(
             let result: [u8; 2] = [form, signature.result.primitive];
             |emit|::copy_bytes_bounded(out, cursor.next_cursor, @result[..], result.length)
         },
-        i >= signature.params.length -> invalid,
+        index >= signature.params.length -> invalid,
         _ -> {
-            let p: |iface|::Parameter = signature.params[i];
-            transition p.length <= p.name.length {
+            let parameter: |iface|::Parameter = signature.params[index];
+            transition parameter.length <= parameter.name.length {
                 false -> invalid,
                 true -> {
-                    let named: |leb|::EncodeResult = |leb|::encode_name_bytes(out, cursor.next_cursor, @p.name[..p.length]);
+                    let named: |leb|::EncodeResult = |leb|::encode_name_bytes(out, cursor.next_cursor, @parameter.name[..parameter.length]);
                     transition named.status == |leb|::CODEC_OK {
                         false -> named,
                         true -> {
-                            let ty: [u8; 1] = [p.scalar.primitive];
+                            let ty: [u8; 1] = [parameter.scalar.primitive];
                             let end: |leb|::EncodeResult = |emit|::copy_bytes_bounded(out, named.next_cursor, @ty[..], 1);
-                            encode_params(signature, i + 1, out, end)
+                            encode_params(signature, index + 1, out, end)
                         }
                     }
                 }

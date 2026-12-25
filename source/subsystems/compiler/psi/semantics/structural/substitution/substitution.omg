@@ -48,7 +48,7 @@ machine bsearch_arg_step(
                 false -> args.length,
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
+                    let remaining: u64 = span - half;
                     transition mid < args.length {
                         false -> args.length,
                         true -> {
@@ -58,8 +58,8 @@ machine bsearch_arg_step(
                                 false -> {
                                     transition mid_id < value_id {
                                         true -> {
-                                            transition rem >= 1u64 {
-                                                true -> bsearch_arg_step(args, mid + 1u64, rem - 1u64, value_id),
+                                            transition remaining >= 1u64 {
+                                                true -> bsearch_arg_step(args, mid + 1u64, remaining - 1u64, value_id),
                                                 false -> args.length
                                             }
                                         },
@@ -110,15 +110,15 @@ machine check_bound_loop(
                             transition fr.node_idx < nodes.length {
                                 false -> false,
                                 true -> {
-                                    let n: TermNode = nodes[fr.node_idx];
-                                    transition n.kind == NODE_VALUE && fr.bind {
+                                    let count: TermNode = nodes[fr.node_idx];
+                                    transition count.kind == NODE_VALUE && fr.bind {
                                         true -> {
-                                            let pos: u64 = lookup_sorted_value(args, n.value_id);
-                                            transition pos < args.length {
+                                            let position: u64 = lookup_sorted_value(args, count.value_id);
+                                            transition position < args.length {
                                                 false -> false,
                                                 true -> {
-                                                    let arg: SortedArgBinding = args[pos];
-                                                    transition arg.scalar_type == n.scalar_type {
+                                                    let arg: SortedArgBinding = args[position];
+                                                    transition arg.scalar_type == count.scalar_type {
                                                         false -> false,
                                                         true -> {
                                                             transition arg.root_idx < nodes.length {
@@ -180,12 +180,16 @@ machine check_bound_loop(
                                             }
                                         },
                                         false -> {
-                                            transition n.kind {
+                                            transition count.kind {
                                                 2u8 -> {
                                                     transition fr.depth < max_depth {
                                                         false -> false,
                                                         true -> {
-                                                            stack[top] = BoundFrame { node_idx: n.left_idx, bind: fr.bind, depth: fr.depth + 1u64 };
+                                                            stack[top] = BoundFrame {
+                                                                node_idx: count.left_idx,
+                                                                bind: fr.bind,
+                                                                depth: fr.depth + 1u64
+                                                            };
                                                             check_bound_loop(nodes, args, stack, sp, remaining - 1u64, max_depth)
                                                         }
                                                     }
@@ -197,8 +201,16 @@ machine check_bound_loop(
                                                             transition sp < stack.length {
                                                                 false -> false,
                                                                 true -> {
-                                                                    stack[top] = BoundFrame { node_idx: n.left_idx, bind: fr.bind, depth: fr.depth + 1u64 };
-                                                                    stack[sp] = BoundFrame { node_idx: n.right_idx, bind: fr.bind, depth: fr.depth + 1u64 };
+                                                                    stack[top] = BoundFrame {
+                                                                        node_idx: count.left_idx,
+                                                                        bind: fr.bind,
+                                                                        depth: fr.depth + 1u64
+                                                                    };
+                                                                    stack[sp] = BoundFrame {
+                                                                        node_idx: count.right_idx,
+                                                                        bind: fr.bind,
+                                                                        depth: fr.depth + 1u64
+                                                                    };
                                                                     check_bound_loop(nodes, args, stack, sp + 1u64, remaining - 1u64, max_depth)
                                                                 }
                                                             }
@@ -250,22 +262,22 @@ public machine check_bound_scalar_limits_with_scratch(
 }
 
 machine copy_u32_step(
-    src: @[u32],
+    source: @[u32],
     src_idx: u64,
-    dst: @mutable [u32],
+    destination: @mutable [u32],
     dst_idx: u64
 )
-    requires src_idx <= src.length
-    requires dst_idx <= dst.length
-    terminates by src.length - src_idx {
-    transition src_idx == src.length {
+    requires src_idx <= source.length
+    requires dst_idx <= destination.length
+    terminates by source.length - src_idx {
+    transition src_idx == source.length {
         true -> {},
         false -> {
-            transition dst_idx < dst.length {
+            transition dst_idx < destination.length {
                 false -> {},
                 true -> {
-                    dst[dst_idx] = src[src_idx];
-                    copy_u32_step(src, src_idx + 1u64, dst, dst_idx + 1u64)
+                    destination[dst_idx] = source[src_idx];
+                    copy_u32_step(source, src_idx + 1u64, destination, dst_idx + 1u64)
                 }
             }
         }

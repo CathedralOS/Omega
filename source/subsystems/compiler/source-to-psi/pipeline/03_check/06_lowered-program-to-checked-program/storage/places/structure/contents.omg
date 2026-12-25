@@ -62,10 +62,10 @@ public machine access_covers_shared(
 }
 
 machine segment_equal(
-    a: |sh|::PathSegment,
-    b: |sh|::PathSegment
+    left: |sh|::PathSegment,
+    right: |sh|::PathSegment
 ) -> bool8 {
-    a.kind == b.kind && a.primary == b.primary && a.secondary == b.secondary
+    left.kind == right.kind && left.primary == right.primary && left.secondary == right.secondary
 }
 
 machine lineage_starts_with_step(
@@ -119,23 +119,23 @@ machine scan_call_args_step(
     types: @[|sh|::StructuralTypeDecl],
     segments: @[|sh|::PathSegment],
     args: @[CallBoundaryArg],
-    idx: u64,
+    index: u64,
     leaf_root: u64,
     leaf_seg_off: u64,
     leaf_seg_len: u64,
     has_found: bool8,
     found_res: CallBoundaryResult
 ) -> CallBoundaryResult
-    requires idx <= args.length
-    terminates by args.length - idx {
-    match idx < args.length {
+    requires index <= args.length
+    terminates by args.length - index {
+    match index < args.length {
         false ->
             match has_found {
                 true -> found_res,
                 false -> boundary_err()
             },
         true -> {
-            let arg: CallBoundaryArg = args[idx];
+            let arg: CallBoundaryArg = args[index];
             let is_exclusive: bool8 = arg.actual_access == ACCESS_MUTABLE_BORROW || arg.actual_access == ACCESS_WRITE_ONLY_BORROW;
             let covers_leaf: bool8 = is_exclusive && arg.actual_root == leaf_root && arg.actual_seg_len <= leaf_seg_len && lineage_starts_with_step(
                 segments,
@@ -145,7 +145,7 @@ machine scan_call_args_step(
                 0u64
             );
             match covers_leaf {
-                false -> scan_call_args_step(types, segments, args, idx + 1u64, leaf_root, leaf_seg_off, leaf_seg_len, has_found, found_res),
+                false -> scan_call_args_step(types, segments, args, index + 1u64, leaf_root, leaf_seg_off, leaf_seg_len, has_found, found_res),
                 true ->
                     match arg.actual_access != arg.formal_access || !captured_type_matches_formal(types, arg) || has_found {
                         true -> boundary_err(),
@@ -154,7 +154,7 @@ machine scan_call_args_step(
                                 types,
                                 segments,
                                 args,
-                                idx + 1u64,
+                                index + 1u64,
                                 leaf_root,
                                 leaf_seg_off,
                                 leaf_seg_len,
@@ -307,19 +307,19 @@ public machine authenticate_case_snapshot(
 
 machine has_case_step(
     cases: @[|sh|::StructuralCaseDecl],
-    off: u64,
-    len: u64,
+    offset: u64,
+    byte_length: u64,
     step: u64,
     case_id: u64
 ) -> bool8
-    requires step <= len
-    terminates by len - step {
-    match step < len && off <= cases.length && step < cases.length - off {
+    requires step <= byte_length
+    terminates by byte_length - step {
+    match step < byte_length && offset <= cases.length && step < cases.length - offset {
         false -> false,
         true ->
-            match cases[off + step].case_id == case_id {
+            match cases[offset + step].case_id == case_id {
                 true -> true,
-                false -> has_case_step(cases, off, len, step + 1u64, case_id)
+                false -> has_case_step(cases, offset, byte_length, step + 1u64, case_id)
             }
     }
 }

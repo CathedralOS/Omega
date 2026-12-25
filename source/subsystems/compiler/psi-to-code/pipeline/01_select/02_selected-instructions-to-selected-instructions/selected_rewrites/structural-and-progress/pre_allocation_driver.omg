@@ -389,19 +389,19 @@ public machine is_retryable_candidate_error(
 
 machine slice_contains_prefix_u32(
     items: @[u32],
-    idx: u64,
+    index: u64,
     limit: u64,
     needle: u32
 ) -> bool8
-    requires idx <= limit
+    requires index <= limit
     requires limit <= items.length
-    terminates by limit - idx {
-    transition idx >= limit {
+    terminates by limit - index {
+    transition index >= limit {
         true -> false,
         _ -> {
-            transition items[idx] == needle {
+            transition items[index] == needle {
                 true -> true,
-                _ -> slice_contains_prefix_u32(items, idx + 1u64, limit, needle)
+                _ -> slice_contains_prefix_u32(items, index + 1u64, limit, needle)
             }
         }
     }
@@ -409,20 +409,20 @@ machine slice_contains_prefix_u32(
 
 machine count_unique_implicit_defs(
     implicit_defs: @[u32],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= implicit_defs.length
-    requires acc <= idx
-    terminates by implicit_defs.length - idx {
-    transition idx >= implicit_defs.length {
-        true -> acc,
+    requires index <= implicit_defs.length
+    requires accumulator <= index
+    terminates by implicit_defs.length - index {
+    transition index >= implicit_defs.length {
+        true -> accumulator,
         _ -> {
-            let unit: u32 = implicit_defs[idx];
-            let dup: bool8 = slice_contains_prefix_u32(implicit_defs, 0u64, idx, unit);
+            let unit: u32 = implicit_defs[index];
+            let dup: bool8 = slice_contains_prefix_u32(implicit_defs, 0u64, index, unit);
             transition dup {
-                true -> count_unique_implicit_defs(implicit_defs, idx + 1u64, acc),
-                _ -> count_unique_implicit_defs(implicit_defs, idx + 1u64, acc + 1u64)
+                true -> count_unique_implicit_defs(implicit_defs, index + 1u64, accumulator),
+                _ -> count_unique_implicit_defs(implicit_defs, index + 1u64, accumulator + 1u64)
             }
         }
     }
@@ -431,23 +431,23 @@ machine count_unique_implicit_defs(
 machine count_unique_clobbers(
     implicit_defs: @[u32],
     clobbers: @[u32],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <=
+    requires index <=
     clobbers.length
-    requires acc <= idx
+    requires accumulator <= index
     terminates by
-    clobbers.length - idx {
-    transition idx >= clobbers.length {
-        true -> acc,
+    clobbers.length - index {
+    transition index >= clobbers.length {
+        true -> accumulator,
         _ -> {
-            let unit: u32 = clobbers[idx];
+            let unit: u32 = clobbers[index];
             let in_defs: bool8 = slice_contains_prefix_u32(implicit_defs, 0u64, implicit_defs.length, unit);
-            let dup_clobber: bool8 = slice_contains_prefix_u32(clobbers, 0u64, idx, unit);
+            let dup_clobber: bool8 = slice_contains_prefix_u32(clobbers, 0u64, index, unit);
             transition in_defs || dup_clobber {
-                true -> count_unique_clobbers(implicit_defs, clobbers, idx + 1u64, acc),
-                _ -> count_unique_clobbers(implicit_defs, clobbers, idx + 1u64, acc + 1u64)
+                true -> count_unique_clobbers(implicit_defs, clobbers, index + 1u64, accumulator),
+                _ -> count_unique_clobbers(implicit_defs, clobbers, index + 1u64, accumulator + 1u64)
             }
         }
     }
@@ -468,38 +468,38 @@ public machine published_flag_units(
 // --- CandidateFrontier ordering & construction (execution.rs:209-356) ---
 
 public machine candidate_order_cmp(
-    a: PendingCandidate,
-    b: PendingCandidate
+    left: PendingCandidate,
+    right: PendingCandidate
 ) -> i8 {
     transition {
-        a.family_index < b.family_index -> -1i8,
-        a.family_index > b.family_index -> 1i8,
-        a.site.function_index < b.site.function_index -> -1i8,
-        a.site.function_index > b.site.function_index -> 1i8,
-        a.site.block_index < b.site.block_index -> -1i8,
-        a.site.block_index > b.site.block_index -> 1i8,
-        a.site.pos_kind < b.site.pos_kind -> -1i8,
-        a.site.pos_kind > b.site.pos_kind -> 1i8,
-        a.site.pos_kind == PAD_POS_TERMINATOR -> 0i8,
-        a.site.body_pos < b.site.body_pos -> -1i8,
-        a.site.body_pos > b.site.body_pos -> 1i8,
+        left.family_index < right.family_index -> -1i8,
+        left.family_index > right.family_index -> 1i8,
+        left.site.function_index < right.site.function_index -> -1i8,
+        left.site.function_index > right.site.function_index -> 1i8,
+        left.site.block_index < right.site.block_index -> -1i8,
+        left.site.block_index > right.site.block_index -> 1i8,
+        left.site.pos_kind < right.site.pos_kind -> -1i8,
+        left.site.pos_kind > right.site.pos_kind -> 1i8,
+        left.site.pos_kind == PAD_POS_TERMINATOR -> 0i8,
+        left.site.body_pos < right.site.body_pos -> -1i8,
+        left.site.body_pos > right.site.body_pos -> 1i8,
         _ -> 0i8
     }
 }
 
 machine init_revisions_loop(
     revisions: @mutable [u64],
-    idx: u64,
+    index: u64,
     fn_count: u64
 ) -> u8
-    requires idx <= fn_count
+    requires index <= fn_count
     requires fn_count <= revisions.length
-    terminates by fn_count - idx {
-    transition idx >= fn_count {
+    terminates by fn_count - index {
+    transition index >= fn_count {
         true -> PAD_ERR_NONE,
         _ -> {
-            revisions[idx] = 1u64;
-            init_revisions_loop(revisions, idx + 1u64, fn_count)
+            revisions[index] = 1u64;
+            init_revisions_loop(revisions, index + 1u64, fn_count)
         }
     }
 }
@@ -511,23 +511,23 @@ machine collect_block_body_candidates(
     insts: @[PlanInst],
     inst_start: u64,
     inst_len: u64,
-    pos: u64,
+    position: u64,
     out_pending: @mutable [PendingCandidate],
     count: u64
 ) -> FrontierBuildResult
     requires inst_start <= insts.length
     requires inst_len <= insts.length - inst_start
-    requires pos <= inst_len
+    requires position <= inst_len
     requires count <= out_pending.length
-    terminates by inst_len - pos {
-    transition pos >= inst_len {
+    terminates by inst_len - position {
+    transition position >= inst_len {
         true -> FrontierBuildResult { err: PAD_ERR_NONE, count: count },
         _ -> {
-            let inst: PlanInst = insts[inst_start + pos];
+            let inst: PlanInst = insts[inst_start + position];
             transition rule_admits(family_index, PAD_POS_BODY, inst.kind, inst.store_bytes) {
-                false -> collect_block_body_candidates(family_index, fn_idx, blk_idx, insts, inst_start, inst_len, pos + 1u64, out_pending, count),
+                false -> collect_block_body_candidates(family_index, fn_idx, blk_idx, insts, inst_start, inst_len, position + 1u64, out_pending, count),
                 true -> {
-                    transition count >= out_pending.length || pos > 4294967295u64 {
+                    transition count >= out_pending.length || position > 4294967295u64 {
                         true -> FrontierBuildResult { err: PAD_ERR_CAPACITY_EXCEEDED, count: count },
                         _ -> {
                             out_pending[count] = PendingCandidate {
@@ -536,14 +536,24 @@ machine collect_block_body_candidates(
                                     function_index: fn_idx,
                                     block_index: blk_idx,
                                     pos_kind: PAD_POS_BODY,
-                                    body_pos: pos as u32
+                                    body_pos: position as u32
                                 },
                                 disposition: PAD_DISP_READY,
                                 declined_revision: 0u64,
                                 declined_candidates: 0u64,
                                 declined_refusals: 0u64
                             };
-                            collect_block_body_candidates(family_index, fn_idx, blk_idx, insts, inst_start, inst_len, pos + 1u64, out_pending, count + 1u64)
+                            collect_block_body_candidates(
+                                family_index,
+                                fn_idx,
+                                blk_idx,
+                                insts,
+                                inst_start,
+                                inst_len,
+                                position + 1u64,
+                                out_pending,
+                                count + 1u64
+                            )
                         }
                     }
                 }
@@ -573,9 +583,9 @@ machine collect_function_blocks_candidates(
     transition blk_rel >= blk_len {
         true -> FrontierBuildResult { err: PAD_ERR_NONE, count: count },
         _ -> {
-            let blk: PlanBlock = blocks[blk_start + blk_rel];
-            let i_start: u64 = blk.insts_start as u64;
-            let i_len: u64 = blk.insts_len as u64;
+            let block: PlanBlock = blocks[blk_start + blk_rel];
+            let i_start: u64 = block.insts_start as u64;
+            let i_len: u64 = block.insts_len as u64;
             transition i_start > insts.length || i_len > insts.length - i_start || blk_rel > 4294967295u64 {
                 true -> FrontierBuildResult { err: PAD_ERR_CANDIDATE_FRONTIER_MISMATCH, count: count },
                 _ -> {
@@ -593,7 +603,7 @@ machine collect_function_blocks_candidates(
                     transition body_res.err != PAD_ERR_NONE || body_res.count > out_pending.length {
                         true -> body_res,
                         _ -> {
-                            transition rule_admits(family_index, PAD_POS_TERMINATOR, blk.term_kind, blk.term_store_bytes) {
+                            transition rule_admits(family_index, PAD_POS_TERMINATOR, block.term_kind, block.term_store_bytes) {
                                 false ->
                                     collect_function_blocks_candidates(
                                         family_index,
@@ -707,10 +717,10 @@ machine build_frontier_families_loop(
             transition !policy_contains(policy, row.policy_bit) {
                 true -> build_frontier_families_loop(policy, family_index + 1u8, functions, blocks, insts, out_pending, count),
                 _ -> {
-                    let res: FrontierBuildResult = collect_family_candidates(family_index, functions, blocks, insts, 0u64, out_pending, count);
-                    transition res.err != PAD_ERR_NONE || res.count > out_pending.length {
-                        true -> res,
-                        _ -> build_frontier_families_loop(policy, family_index + 1u8, functions, blocks, insts, out_pending, res.count)
+                    let outcome: FrontierBuildResult = collect_family_candidates(family_index, functions, blocks, insts, 0u64, out_pending, count);
+                    transition outcome.err != PAD_ERR_NONE || outcome.count > out_pending.length {
+                        true -> outcome,
+                        _ -> build_frontier_families_loop(policy, family_index + 1u8, functions, blocks, insts, out_pending, outcome.count)
                     }
                 }
             }
@@ -789,10 +799,10 @@ public machine frontier_mark_declined(
     transition position >= pending.length {
         true -> PAD_ERR_CANDIDATE_FRONTIER_MISMATCH,
         _ -> {
-            let cur: PendingCandidate = pending[position];
+            let current: PendingCandidate = pending[position];
             pending[position] = PendingCandidate {
-                family_index: cur.family_index,
-                site: cur.site,
+                family_index: current.family_index,
+                site: current.site,
                 disposition: PAD_DISP_DECLINED,
                 declined_revision: revision,
                 declined_candidates: evaluated,
@@ -829,19 +839,19 @@ machine resolve_site_inst(
             transition b_start > blocks.length || b_len > blocks.length - b_start || blk_rel >= b_len || blk_idx >= blocks.length {
                 true -> ResolvedInst { ok: false, kind: 0u8, store_bytes: 0u8 },
                 _ -> {
-                    let blk: PlanBlock = blocks[blk_idx];
+                    let block: PlanBlock = blocks[blk_idx];
                     transition site.pos_kind == PAD_POS_TERMINATOR {
                         true -> ResolvedInst {
                                 ok: true,
-                                kind: blk.term_kind,
-                                store_bytes: blk.term_store_bytes
+                                kind: block.term_kind,
+                                store_bytes: block.term_store_bytes
                             },
                         _ -> {
-                            let i_start: u64 = blk.insts_start as u64;
-                            let i_len: u64 = blk.insts_len as u64;
-                            let pos: u64 = site.body_pos as u64;
-                            let inst_idx: u64 = i_start + pos;
-                            transition i_start > insts.length || i_len > insts.length - i_start || pos >= i_len || inst_idx >= insts.length {
+                            let i_start: u64 = block.insts_start as u64;
+                            let i_len: u64 = block.insts_len as u64;
+                            let position: u64 = site.body_pos as u64;
+                            let inst_idx: u64 = i_start + position;
+                            transition i_start > insts.length || i_len > insts.length - i_start || position >= i_len || inst_idx >= insts.length {
                                 true -> ResolvedInst { ok: false, kind: 0u8, store_bytes: 0u8 },
                                 _ -> {
                                     let inst: PlanInst = insts[inst_idx];
@@ -858,7 +868,7 @@ machine resolve_site_inst(
 
 machine update_pending_after_commit_loop(
     pending: @mutable [PendingCandidate],
-    idx: u64,
+    index: u64,
     count: u64,
     site: CandidateSite,
     removed: u64,
@@ -866,39 +876,39 @@ machine update_pending_after_commit_loop(
     blocks: @[PlanBlock],
     insts: @[PlanInst]
 ) -> u8
-    requires idx <= count
+    requires index <= count
     requires count <= pending.length
-    terminates by count - idx {
-    transition idx >= count {
+    terminates by count - index {
+    transition index >= count {
         true -> PAD_ERR_NONE,
         _ -> {
-            let cur: PendingCandidate = pending[idx];
-            transition cur.site.function_index != site.function_index {
-                true -> update_pending_after_commit_loop(pending, idx + 1u64, count, site, removed, functions, blocks, insts),
+            let current: PendingCandidate = pending[index];
+            transition current.site.function_index != site.function_index {
+                true -> update_pending_after_commit_loop(pending, index + 1u64, count, site, removed, functions, blocks, insts),
                 _ -> {
-                    transition removed != 0u64 && cur.site.block_index == site.block_index {
+                    transition removed != 0u64 && current.site.block_index == site.block_index {
                         true -> {
                             transition site.pos_kind != PAD_POS_BODY {
                                 true -> PAD_ERR_CANDIDATE_FRONTIER_MISMATCH,
                                 _ -> {
-                                    transition cur.site.pos_kind == PAD_POS_BODY && cur.site.body_pos == site.body_pos {
+                                    transition current.site.pos_kind == PAD_POS_BODY && current.site.body_pos == site.body_pos {
                                         true -> {
-                                            pending[idx] = PendingCandidate {
-                                                family_index: cur.family_index,
-                                                site: cur.site,
+                                            pending[index] = PendingCandidate {
+                                                family_index: current.family_index,
+                                                site: current.site,
                                                 disposition: PAD_DISP_RETIRED,
-                                                declined_revision: cur.declined_revision,
-                                                declined_candidates: cur.declined_candidates,
-                                                declined_refusals: cur.declined_refusals
+                                                declined_revision: current.declined_revision,
+                                                declined_candidates: current.declined_candidates,
+                                                declined_refusals: current.declined_refusals
                                             };
-                                            update_pending_after_commit_loop(pending, idx + 1u64, count, site, removed, functions, blocks, insts)
+                                            update_pending_after_commit_loop(pending, index + 1u64, count, site, removed, functions, blocks, insts)
                                         },
                                         _ -> {
-                                            let shifted_pos: u32 = compute_shifted_body_pos(cur.site, site.body_pos, removed);
+                                            let shifted_pos: u32 = compute_shifted_body_pos(current.site, site.body_pos, removed);
                                             let next_site: CandidateSite = CandidateSite {
-                                                function_index: cur.site.function_index,
-                                                block_index: cur.site.block_index,
-                                                pos_kind: cur.site.pos_kind,
+                                                function_index: current.site.function_index,
+                                                block_index: current.site.block_index,
+                                                pos_kind: current.site.pos_kind,
                                                 body_pos: shifted_pos
                                             };
                                             let resolved: ResolvedInst = resolve_site_inst(next_site, functions, blocks, insts);
@@ -906,18 +916,18 @@ machine update_pending_after_commit_loop(
                                                 true -> PAD_ERR_CANDIDATE_FRONTIER_MISMATCH,
                                                 _ -> {
                                                     let next_disp: u8 = next_disposition_for_admission(
-                                                        cur.disposition,
-                                                        rule_admits(cur.family_index, next_site.pos_kind, resolved.kind, resolved.store_bytes)
+                                                        current.disposition,
+                                                        rule_admits(current.family_index, next_site.pos_kind, resolved.kind, resolved.store_bytes)
                                                     );
-                                                    pending[idx] = PendingCandidate {
-                                                        family_index: cur.family_index,
+                                                    pending[index] = PendingCandidate {
+                                                        family_index: current.family_index,
                                                         site: next_site,
                                                         disposition: next_disp,
-                                                        declined_revision: cur.declined_revision,
-                                                        declined_candidates: cur.declined_candidates,
-                                                        declined_refusals: cur.declined_refusals
+                                                        declined_revision: current.declined_revision,
+                                                        declined_candidates: current.declined_candidates,
+                                                        declined_refusals: current.declined_refusals
                                                     };
-                                                    update_pending_after_commit_loop(pending, idx + 1u64, count, site, removed, functions, blocks, insts)
+                                                    update_pending_after_commit_loop(pending, index + 1u64, count, site, removed, functions, blocks, insts)
                                                 }
                                             }
                                         }
@@ -926,23 +936,23 @@ machine update_pending_after_commit_loop(
                             }
                         },
                         _ -> {
-                            let resolved: ResolvedInst = resolve_site_inst(cur.site, functions, blocks, insts);
+                            let resolved: ResolvedInst = resolve_site_inst(current.site, functions, blocks, insts);
                             transition !resolved.ok {
                                 true -> PAD_ERR_CANDIDATE_FRONTIER_MISMATCH,
                                 _ -> {
                                     let next_disp: u8 = next_disposition_for_admission(
-                                        cur.disposition,
-                                        rule_admits(cur.family_index, cur.site.pos_kind, resolved.kind, resolved.store_bytes)
+                                        current.disposition,
+                                        rule_admits(current.family_index, current.site.pos_kind, resolved.kind, resolved.store_bytes)
                                     );
-                                    pending[idx] = PendingCandidate {
-                                        family_index: cur.family_index,
-                                        site: cur.site,
+                                    pending[index] = PendingCandidate {
+                                        family_index: current.family_index,
+                                        site: current.site,
                                         disposition: next_disp,
-                                        declined_revision: cur.declined_revision,
-                                        declined_candidates: cur.declined_candidates,
-                                        declined_refusals: cur.declined_refusals
+                                        declined_revision: current.declined_revision,
+                                        declined_candidates: current.declined_candidates,
+                                        declined_refusals: current.declined_refusals
                                     };
-                                    update_pending_after_commit_loop(pending, idx + 1u64, count, site, removed, functions, blocks, insts)
+                                    update_pending_after_commit_loop(pending, index + 1u64, count, site, removed, functions, blocks, insts)
                                 }
                             }
                         }
@@ -987,11 +997,11 @@ machine compact_non_retired_loop(
     transition read_idx >= count {
         true -> write_idx,
         _ -> {
-            let cur: PendingCandidate = pending[read_idx];
-            transition cur.disposition == PAD_DISP_RETIRED {
+            let current: PendingCandidate = pending[read_idx];
+            transition current.disposition == PAD_DISP_RETIRED {
                 true -> compact_non_retired_loop(pending, read_idx + 1u64, write_idx, count),
                 _ -> {
-                    pending[write_idx] = cur;
+                    pending[write_idx] = current;
                     compact_non_retired_loop(pending, read_idx + 1u64, write_idx + 1u64, count)
                 }
             }
@@ -1134,8 +1144,8 @@ public machine frontier_committed(
             transition b_start > blocks.length || b_len > blocks.length - b_start || blk_rel >= b_len || blk_idx >= blocks.length {
                 true -> FrontierBuildResult { err: PAD_ERR_CANDIDATE_FRONTIER_MISMATCH, count: count },
                 _ -> {
-                    let blk: PlanBlock = blocks[blk_idx];
-                    let cur_body: u64 = blk.insts_len as u64;
+                    let block: PlanBlock = blocks[blk_idx];
+                    let cur_body: u64 = block.insts_len as u64;
                     transition previous_body_count < cur_body || previous_body_count - cur_body > 1u64 {
                         true -> FrontierBuildResult { err: PAD_ERR_CANDIDATE_FRONTIER_MISMATCH, count: count },
                         _ -> {
@@ -1183,23 +1193,23 @@ public machine frontier_committed(
 
 machine finalize_attempt_loop(
     pending: @[PendingCandidate],
-    idx: u64,
+    index: u64,
     count: u64,
     function_revisions: @[u64],
     candidates_acc: u64,
     declined_acc: u64
 ) -> AttemptFinalizeResult
-    requires idx <= count
+    requires index <= count
     requires count <= pending.length
-    terminates by count - idx {
-    transition idx >= count {
+    terminates by count - index {
+    transition index >= count {
         true -> AttemptFinalizeResult {
                 err: PAD_ERR_NONE,
                 candidates: candidates_acc,
                 declined: declined_acc
             },
         _ -> {
-            let cand: PendingCandidate = pending[idx];
+            let cand: PendingCandidate = pending[index];
             let fn_idx: u64 = cand.site.function_index as u64;
             transition cand.disposition != PAD_DISP_DECLINED || fn_idx >= function_revisions.length {
                 true -> AttemptFinalizeResult {
@@ -1220,7 +1230,7 @@ machine finalize_attempt_loop(
                                 _ ->
                                     finalize_attempt_loop(
                                         pending,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         count,
                                         function_revisions,
                                         candidates_acc + cand.declined_candidates,
@@ -1291,18 +1301,18 @@ public machine add_usage(
     left: WorkUsage,
     right: WorkUsage
 ) -> CheckedWorkUsage {
-    let r1: CheckedCharge = charge_steps(left.rule_evaluations, right.rule_evaluations);
+    let second_value: CheckedCharge = charge_steps(left.rule_evaluations, right.rule_evaluations);
     let r2: CheckedCharge = charge_steps(left.candidates, right.candidates);
     let r3: CheckedCharge = charge_steps(left.validation_steps, right.validation_steps);
     let r4: CheckedCharge = charge_steps(left.commits, right.commits);
     let r5: CheckedCharge = charge_steps(left.iterations, right.iterations);
-    transition r1.err != PAD_ERR_NONE || r2.err != PAD_ERR_NONE || r3.err != PAD_ERR_NONE || r4.err != PAD_ERR_NONE || r5.err != PAD_ERR_NONE {
+    transition second_value.err != PAD_ERR_NONE || r2.err != PAD_ERR_NONE || r3.err != PAD_ERR_NONE || r4.err != PAD_ERR_NONE || r5.err != PAD_ERR_NONE {
         true -> CheckedWorkUsage { err: PAD_ERR_WORK_OVERFLOW, usage: zero_work_usage() },
         _ ->
             CheckedWorkUsage {
                 err: PAD_ERR_NONE,
                 usage: WorkUsage {
-                    rule_evaluations: r1.value,
+                    rule_evaluations: second_value.value,
                     candidates: r2.value,
                     validation_steps: r3.value,
                     commits: r4.value,
@@ -1325,25 +1335,25 @@ public machine ensure_pre_allocation_budget(
 
 machine function_extent_loop(
     blocks: @[PlanBlock],
-    idx: u64,
+    index: u64,
     end: u64,
-    acc: u64
+    accumulator: u64
 ) -> CheckedCharge
-    requires idx <= end
+    requires index <= end
     requires end <=
     blocks.length
-    terminates by end - idx {
-    transition idx >= end {
-        true -> CheckedCharge { err: PAD_ERR_NONE, value: acc },
+    terminates by end - index {
+    transition index >= end {
+        true -> CheckedCharge { err: PAD_ERR_NONE, value: accumulator },
         _ -> {
-            let s1: CheckedCharge = charge_steps(acc, blocks[idx].insts_len as u64);
+            let s1: CheckedCharge = charge_steps(accumulator, blocks[index].insts_len as u64);
             transition s1.err != PAD_ERR_NONE {
                 true -> s1,
                 _ -> {
                     let s2: CheckedCharge = charge_steps(s1.value, 1u64);
                     transition s2.err != PAD_ERR_NONE {
                         true -> s2,
-                        _ -> function_extent_loop(blocks, idx + 1u64, end, s2.value)
+                        _ -> function_extent_loop(blocks, index + 1u64, end, s2.value)
                     }
                 }
             }
@@ -1410,20 +1420,20 @@ public machine admit_applied_step(
 
 machine operands_define_vreg(
     operands: @[|pm|::PmOperand],
-    idx: u64,
+    index: u64,
     end: u64,
     vreg: u32
 ) -> bool8
-    requires idx <= end
+    requires index <= end
     requires end <= operands.length
-    terminates by end - idx {
-    transition idx >= end {
+    terminates by end - index {
+    transition index >= end {
         true -> false,
         _ -> {
-            let op: |pm|::PmOperand = operands[idx];
-            transition (op.access == |pm|::ACCESS_DEF || op.access == |pm|::ACCESS_USE_DEF) && op.vreg == vreg {
+            let operation: |pm|::PmOperand = operands[index];
+            transition (operation.access == |pm|::ACCESS_DEF || operation.access == |pm|::ACCESS_USE_DEF) && operation.vreg == vreg {
                 true -> true,
-                _ -> operands_define_vreg(operands, idx + 1u64, end, vreg)
+                _ -> operands_define_vreg(operands, index + 1u64, end, vreg)
             }
         }
     }
@@ -1447,20 +1457,20 @@ public machine last_definition_before_vreg(
     transition cursor == 0u64 {
         true -> LastDefResult { found: false, position: 0u64 },
         _ -> {
-            let pos: u64 = cursor - 1u64;
-            let inst_idx: u64 = block_start + pos;
+            let cursor_position: u64 = cursor - 1u64;
+            let inst_idx: u64 = block_start + cursor_position;
             transition inst_idx >= insts.length {
                 true -> LastDefResult { found: false, position: 0u64 },
                 _ -> {
                     let inst: PlanInst = insts[inst_idx];
-                    let s: u64 = inst.operands_start as u64;
-                    let l: u64 = inst.operands_len as u64;
-                    transition s > operands.length || l > operands.length - s {
+                    let state: u64 = inst.operands_start as u64;
+                    let left_bound: u64 = inst.operands_len as u64;
+                    transition state > operands.length || left_bound > operands.length - state {
                         true -> LastDefResult { found: false, position: 0u64 },
                         _ -> {
-                            transition operands_define_vreg(operands, s, s + l, vreg) {
-                                true -> LastDefResult { found: true, position: pos },
-                                _ -> last_definition_before_vreg(insts, operands, block_start, pos, vreg)
+                            transition operands_define_vreg(operands, state, state + left_bound, vreg) {
+                                true -> LastDefResult { found: true, position: cursor_position },
+                                _ -> last_definition_before_vreg(insts, operands, block_start, cursor_position, vreg)
                             }
                         }
                     }
@@ -1489,11 +1499,11 @@ machine collect_call_producers_loop(
     transition op_idx >= op_end {
         true -> ProducerCollectResult { err: PAD_ERR_NONE, count: count },
         _ -> {
-            let op: |pm|::PmOperand = operands[op_idx];
-            transition op.access != |pm|::ACCESS_USE {
+            let operation: |pm|::PmOperand = operands[op_idx];
+            transition operation.access != |pm|::ACCESS_USE {
                 true -> collect_call_producers_loop(insts, operands, block_start, call_pos, op_idx + 1u64, op_end, out_producer_ids, count),
                 _ -> {
-                    let def: LastDefResult = last_definition_before_vreg(insts, operands, block_start, call_pos, op.vreg);
+                    let def: LastDefResult = last_definition_before_vreg(insts, operands, block_start, call_pos, operation.vreg);
                     transition !def.found || def.position >= insts.length - block_start {
                         true -> collect_call_producers_loop(insts, operands, block_start, call_pos, op_idx + 1u64, op_end, out_producer_ids, count),
                         _ -> {
@@ -1540,11 +1550,11 @@ public machine collect_copied_call_producers(
         true -> ProducerCollectResult { err: PAD_ERR_CANDIDATE_FRONTIER_MISMATCH, count: 0u64 },
         _ -> {
             let call_inst: PlanInst = insts[block_start + call_pos];
-            let s: u64 = call_inst.operands_start as u64;
-            let l: u64 = call_inst.operands_len as u64;
-            transition s > operands.length || l > operands.length - s {
+            let state: u64 = call_inst.operands_start as u64;
+            let left_bound: u64 = call_inst.operands_len as u64;
+            transition state > operands.length || left_bound > operands.length - state {
                 true -> ProducerCollectResult { err: PAD_ERR_CANDIDATE_FRONTIER_MISMATCH, count: 0u64 },
-                _ -> collect_call_producers_loop(insts, operands, block_start, call_pos, s, s + l, out_producer_ids, 0u64)
+                _ -> collect_call_producers_loop(insts, operands, block_start, call_pos, state, state + left_bound, out_producer_ids, 0u64)
             }
         }
     }

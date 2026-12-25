@@ -49,43 +49,43 @@ public data CheckedSum [copy] {
 }
 
 public machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedSum {
-    match a <= U64_MAX - b {
-        true -> CheckedSum { ok: true, value: a + b },
+    match left <= U64_MAX - right {
+        true -> CheckedSum { ok: true, value: left + right },
         false -> CheckedSum { ok: false, value: 0u64 }
     }
 }
 
 public machine is_power_of_two(
-    v: u64
+    value: u64
 ) -> bool8 {
-    v > 0u64 && (v & (v - 1u64)) == 0u64
+    value > 0u64 && (value & (value - 1u64)) == 0u64
 }
 
 public machine handler_key_lt(
-    a: HandlerRow,
-    b: HandlerRow
+    left: HandlerRow,
+    right: HandlerRow
 ) -> bool8 {
-    a.installation_machine < b.installation_machine || (a.installation_machine == b.installation_machine && a.operation < b.operation) || (a.installation_machine == b.installation_machine
-        && a.operation == b.operation && a.placement_index < b.placement_index)
+    left.installation_machine < right.installation_machine || (left.installation_machine == right.installation_machine && left.operation < right.operation)
+        || (left.installation_machine == right.installation_machine && left.operation == right.operation && left.placement_index < right.placement_index)
 }
 
 public machine handler_key_eq(
-    a: HandlerRow,
-    b: HandlerRow
+    left: HandlerRow,
+    right: HandlerRow
 ) -> bool8 {
-    a.installation_machine == b.installation_machine && a.operation == b.operation && a.placement_index == b.placement_index
+    left.installation_machine == right.installation_machine && left.operation == right.operation && left.placement_index == right.placement_index
 }
 
 machine non_arrival_eq(
-    a: HandlerRow,
-    b: HandlerRow
+    left: HandlerRow,
+    right: HandlerRow
 ) -> bool8 {
-    handler_key_eq(a, b) && a.has_finite_own_bytes == b.has_finite_own_bytes && a.body_bytes == b.body_bytes && a.bridge_bytes == b.bridge_bytes
-        && a.call_stack_bias == b.call_stack_bias && a.alignment == b.alignment && a.psi_id == b.psi_id && a.target_id == b.target_id && a.entry_machine == b.entry_machine
-        && a.fault_exclusion_id == b.fault_exclusion_id
+    handler_key_eq(left, right) && left.has_finite_own_bytes == right.has_finite_own_bytes && left.body_bytes == right.body_bytes && left.bridge_bytes == right.bridge_bytes
+        && left.call_stack_bias == right.call_stack_bias && left.alignment == right.alignment && left.psi_id == right.psi_id && left.target_id == right.target_id
+        && left.entry_machine == right.entry_machine && left.fault_exclusion_id == right.fault_exclusion_id
 }
 
 machine copy_rows_step(
@@ -131,9 +131,9 @@ machine sift_down_rows(
             };
             transition heap_len - largest_child < heap_len - root_index && handler_key_lt(rows[root_index], rows[largest_child]) {
                 true -> {
-                    let tmp: HandlerRow = rows[root_index];
+                    let temporary: HandlerRow = rows[root_index];
                     rows[root_index] = rows[largest_child];
-                    rows[largest_child] = tmp;
+                    rows[largest_child] = temporary;
                     sift_down_rows(rows, largest_child, heap_len)
                 },
                 false -> {}
@@ -247,26 +247,26 @@ public machine build_retained_handler_measurements(
     out_rows: @mutable [HandlerRow],
     scratch_rows: @mutable [HandlerRow]
 ) -> BuildCatalogResult {
-    let n: u64 = input_rows.length;
-    match n > out_rows.length || !validate_measurements_step(input_rows, 0u64) {
+    let total_count: u64 = input_rows.length;
+    match total_count > out_rows.length || !validate_measurements_step(input_rows, 0u64) {
         true -> BuildCatalogResult { status: ERR_INVALID_MEASUREMENT, count: 0u64 },
         false ->
-            match catalog_strictly_sorted(input_rows, n) {
+            match catalog_strictly_sorted(input_rows, total_count) {
                 true -> {
-                    copy_rows_step(input_rows, out_rows, n, 0u64);
-                    BuildCatalogResult { status: BIND_OK, count: n }
+                    copy_rows_step(input_rows, out_rows, total_count, 0u64);
+                    BuildCatalogResult { status: BIND_OK, count: total_count }
                 },
                 false ->
-                    match n > scratch_rows.length {
+                    match total_count > scratch_rows.length {
                         true -> BuildCatalogResult { status: ERR_INVALID_MEASUREMENT, count: 0u64 },
                         false -> {
-                            copy_rows_step(input_rows, scratch_rows, n, 0u64);
-                            heapsort_rows(scratch_rows, n);
-                            match catalog_strictly_sorted(@scratch_rows[..], n) {
+                            copy_rows_step(input_rows, scratch_rows, total_count, 0u64);
+                            heapsort_rows(scratch_rows, total_count);
+                            match catalog_strictly_sorted(@scratch_rows[..], total_count) {
                                 false -> BuildCatalogResult { status: ERR_DUPLICATE_HANDLER, count: 0u64 },
                                 true -> {
-                                    copy_rows_step(@scratch_rows[..], out_rows, n, 0u64);
-                                    BuildCatalogResult { status: BIND_OK, count: n }
+                                    copy_rows_step(@scratch_rows[..], out_rows, total_count, 0u64);
+                                    BuildCatalogResult { status: BIND_OK, count: total_count }
                                 }
                             }
                         }
@@ -288,11 +288,11 @@ machine binary_search_handler_step(
         true -> rows.length,
         false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            let cur: HandlerRow = rows[mid];
-            match handler_key_eq(cur, guard) {
+            let current: HandlerRow = rows[mid];
+            match handler_key_eq(current, guard) {
                 true -> mid,
                 false ->
-                    match handler_key_lt(cur, guard) {
+                    match handler_key_lt(current, guard) {
                         true -> {
                             let next_lo: u64 = mid + 1u64;
                             match hi - next_lo < hi - lo {
@@ -392,18 +392,18 @@ machine seen_fixed_before_step(
     call_binding_ids: @[u64],
     limit: u64,
     target_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires call_has_fixed.length == call_binding_ids.length
     requires limit <= call_has_fixed.length
-    requires idx <= limit
-    terminates by limit - idx {
-    match idx < limit {
+    requires index <= limit
+    terminates by limit - index {
+    match index < limit {
         false -> false,
         true ->
-            match call_has_fixed[idx] && call_binding_ids[idx] == target_id {
+            match call_has_fixed[index] && call_binding_ids[index] == target_id {
                 true -> true,
-                false -> seen_fixed_before_step(call_has_fixed, call_binding_ids, limit, target_id, idx + 1u64)
+                false -> seen_fixed_before_step(call_has_fixed, call_binding_ids, limit, target_id, index + 1u64)
             }
     }
 }
@@ -412,7 +412,7 @@ machine fixed_bindings_fit_step(
     call_has_fixed: @[bool8],
     call_binding_ids: @[u64],
     call_index: u64,
-    rem: u64
+    remaining: u64
 ) -> bool8
     requires call_has_fixed.length == call_binding_ids.length
     requires call_index <= call_has_fixed.length
@@ -421,14 +421,14 @@ machine fixed_bindings_fit_step(
         false -> true,
         true ->
             match !call_has_fixed[call_index] {
-                true -> fixed_bindings_fit_step(call_has_fixed, call_binding_ids, call_index + 1u64, rem),
+                true -> fixed_bindings_fit_step(call_has_fixed, call_binding_ids, call_index + 1u64, remaining),
                 false ->
                     match seen_fixed_before_step(call_has_fixed, call_binding_ids, call_index, call_binding_ids[call_index], 0u64) {
-                        true -> fixed_bindings_fit_step(call_has_fixed, call_binding_ids, call_index + 1u64, rem),
+                        true -> fixed_bindings_fit_step(call_has_fixed, call_binding_ids, call_index + 1u64, remaining),
                         false ->
-                            match rem == 0u64 {
+                            match remaining == 0u64 {
                                 true -> false,
-                                false -> fixed_bindings_fit_step(call_has_fixed, call_binding_ids, call_index + 1u64, rem - 1u64)
+                                false -> fixed_bindings_fit_step(call_has_fixed, call_binding_ids, call_index + 1u64, remaining - 1u64)
                             }
                     }
             }
@@ -436,19 +436,19 @@ machine fixed_bindings_fit_step(
 }
 
 machine contains_u64_step(
-    buf: @[u64],
+    buffer: @[u64],
     count: u64,
     value: u64,
     entry_index: u64
 ) -> bool8
-    requires entry_index <= buf.length
-    terminates by buf.length - entry_index {
-    match entry_index < count && entry_index < buf.length {
+    requires entry_index <= buffer.length
+    terminates by buffer.length - entry_index {
+    match entry_index < count && entry_index < buffer.length {
         false -> false,
         true ->
-            match buf[entry_index] == value {
+            match buffer[entry_index] == value {
                 true -> true,
-                false -> contains_u64_step(buf, count, value, entry_index + 1u64)
+                false -> contains_u64_step(buffer, count, value, entry_index + 1u64)
             }
     }
 }

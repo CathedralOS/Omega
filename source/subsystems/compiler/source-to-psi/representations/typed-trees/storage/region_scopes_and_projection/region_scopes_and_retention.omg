@@ -63,10 +63,10 @@ machine find_last_substitution_loop(
     match remaining == 0u64 {
         true -> INVALID_U64,
         false -> {
-            let idx: u64 = remaining - 1u64;
-            match substitutions[idx].binder == parameter {
-                true -> idx,
-                false -> find_last_substitution_loop(substitutions, parameter, idx)
+            let index: u64 = remaining - 1u64;
+            match substitutions[index].binder == parameter {
+                true -> index,
+                false -> find_last_substitution_loop(substitutions, parameter, index)
             }
         }
     }
@@ -142,17 +142,17 @@ machine build_flat_scopes_loop(
     scope_starts: @[u64],
     total_substitutions: u64,
     out_scopes: @mutable [FlatIdentityScope],
-    idx: u64,
+    index: u64,
     limit: u64
 ) -> u64
-    requires idx <= limit && limit <= regions.length && limit <= scope_starts.length && limit <= out_scopes.length
-    terminates by limit - idx {
-    match idx < limit {
+    requires index <= limit && limit <= regions.length && limit <= scope_starts.length && limit <= out_scopes.length
+    terminates by limit - index {
+    match index < limit {
         false -> limit,
         true -> {
-            let start: u64 = scope_starts[idx];
-            let end_val: u64 = match idx + 1u64 < scope_starts.length {
-                true -> scope_starts[idx + 1u64],
+            let start: u64 = scope_starts[index];
+            let end_val: u64 = match index + 1u64 < scope_starts.length {
+                true -> scope_starts[index + 1u64],
                 false -> total_substitutions
             };
             let clamped_start: u64 = match start <= total_substitutions {
@@ -163,15 +163,15 @@ machine build_flat_scopes_loop(
                 true -> end_val,
                 false -> clamped_start
             };
-            let region: RegionScopeHeader = regions[idx];
-            out_scopes[idx] = FlatIdentityScope {
+            let region: RegionScopeHeader = regions[index];
+            out_scopes[index] = FlatIdentityScope {
                 declaration_symbol: region.declaration_symbol,
                 owner_symbol: region.owner_symbol,
                 arg_start: clamped_start,
                 arg_end: clamped_end,
                 lifetime_count: region.lifetime_count
             };
-            build_flat_scopes_loop(regions, scope_starts, total_substitutions, out_scopes, idx + 1u64, limit)
+            build_flat_scopes_loop(regions, scope_starts, total_substitutions, out_scopes, index + 1u64, limit)
         }
     }
 }
@@ -195,32 +195,32 @@ public machine build_flat_identity_scopes(
 
 machine count_machine_prefix_loop(
     regions: @[RegionScopeHeader],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= regions.length
-    terminates by regions.length - idx {
-    match idx < regions.length {
-        false -> idx,
+    requires index <= regions.length
+    terminates by regions.length - index {
+    match index < regions.length {
+        false -> index,
         true ->
-            match regions[idx].declaration_symbol != 0u64 && regions[idx].declaration_kind == SYM_MACHINE {
-                true -> count_machine_prefix_loop(regions, idx + 1u64),
-                false -> idx
+            match regions[index].declaration_symbol != 0u64 && regions[index].declaration_kind == SYM_MACHINE {
+                true -> count_machine_prefix_loop(regions, index + 1u64),
+                false -> index
             }
     }
 }
 
 machine suffix_lifetimes_empty_loop(
     regions: @[RegionScopeHeader],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= regions.length
-    terminates by regions.length - idx {
-    match idx < regions.length {
+    requires index <= regions.length
+    terminates by regions.length - index {
+    match index < regions.length {
         false -> true,
         true ->
-            match regions[idx].lifetime_count == 0u64 {
+            match regions[index].lifetime_count == 0u64 {
                 false -> false,
-                true -> suffix_lifetimes_empty_loop(regions, idx + 1u64)
+                true -> suffix_lifetimes_empty_loop(regions, index + 1u64)
             }
     }
 }
@@ -279,10 +279,10 @@ machine find_lifetime_owner_frame_loop(
     match remaining == 0u64 {
         true -> INVALID_U64,
         false -> {
-            let idx: u64 = remaining - 1u64;
-            match frame_owners[idx] == target_owner {
-                true -> idx,
-                false -> find_lifetime_owner_frame_loop(frame_owners, target_owner, idx)
+            let index: u64 = remaining - 1u64;
+            match frame_owners[index] == target_owner {
+                true -> index,
+                false -> find_lifetime_owner_frame_loop(frame_owners, target_owner, index)
             }
         }
     }

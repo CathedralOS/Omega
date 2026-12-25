@@ -33,17 +33,17 @@ public data ChainVerdict [copy] {
 }
 
 machine formats_equal(
-    a: IeeeFormat,
-    b: IeeeFormat
+    left: IeeeFormat,
+    right: IeeeFormat
 ) -> bool8 {
-    match a {
+    match left {
         IeeeFormat::Binary32 ->
-            match b {
+            match right {
                 IeeeFormat::Binary32 -> true,
                 IeeeFormat::Binary64 -> false
             },
         IeeeFormat::Binary64 ->
-            match b {
+            match right {
                 IeeeFormat::Binary32 -> false,
                 IeeeFormat::Binary64 -> true
             }

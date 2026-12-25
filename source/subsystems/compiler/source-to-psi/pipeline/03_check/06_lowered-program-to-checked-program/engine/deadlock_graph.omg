@@ -289,8 +289,8 @@ machine inline_lock_graph_has_cycle(
             false -> {
                 let top: u64 = depth - 1u64;
                 let node: u64 = stack_node[top];
-                let rem: u64 = stack_rem[top];
-                transition rem == 0u64 {
+                let remaining: u64 = stack_rem[top];
+                transition remaining == 0u64 {
                     true -> {
                         match node < limit {
                             true -> {
@@ -301,7 +301,7 @@ machine inline_lock_graph_has_cycle(
                         dfs_step(graph, limit, top, budget - 1u64, color, stack_node, stack_rem)
                     },
                     false -> {
-                        let next_nbr: u64 = find_next_bit(rem, 0u64, limit);
+                        let next_nbr: u64 = find_next_bit(remaining, 0u64, limit);
                         transition next_nbr >= limit {
                             true -> {
                                 stack_rem[top] = 0u64;
@@ -309,7 +309,7 @@ machine inline_lock_graph_has_cycle(
                             },
                             false -> {
                                 let bit: u64 = 1u64 << next_nbr;
-                                stack_rem[top] = rem & (bit ^ 18446744073709551615u64);
+                                stack_rem[top] = remaining & (bit ^ 18446744073709551615u64);
                                 transition {
                                     color[next_nbr] == 1u8 -> true,
                                     color[next_nbr] == 0u8 && depth < MAX_INLINE_LOCKS -> {

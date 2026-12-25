@@ -174,17 +174,17 @@ public machine float_fact_from_f64_bits(
 }
 
 public machine float_fact_acc_record(
-    acc: u8,
+    accumulator: u8,
     raw_bits: u8
 ) -> u8 {
-    acc | raw_bits
+    accumulator | raw_bits
 }
 
 public machine float_fact_acc_finalize(
-    acc: u8
+    accumulator: u8
 ) -> u8 {
-    let base: u8 = acc & FLOAT_FACT_ALL_PUBLIC;
-    let promoted: u8 = match (acc & (INTERNAL_FINITE_LOWER | INTERNAL_FINITE_UPPER)) == (INTERNAL_FINITE_LOWER | INTERNAL_FINITE_UPPER) {
+    let base: u8 = accumulator & FLOAT_FACT_ALL_PUBLIC;
+    let promoted: u8 = match (accumulator & (INTERNAL_FINITE_LOWER | INTERNAL_FINITE_UPPER)) == (INTERNAL_FINITE_LOWER | INTERNAL_FINITE_UPPER) {
         true -> base | FLOAT_FACT_FINITE | FLOAT_FACT_NON_NAN,
         false -> base
     };
@@ -269,15 +269,15 @@ public machine collect_float_comparison_facts(
                     match term_is_literal(right_kind) {
                         false -> FLOAT_FACT_NON_NAN,
                         true -> {
-                            let c: IeeeLiteralClass = classify_term_literal(right_kind, right_id_or_bits);
-                            match c.is_nan {
+                            let count: IeeeLiteralClass = classify_term_literal(right_kind, right_id_or_bits);
+                            match count.is_nan {
                                 true -> FLOAT_FACT_NON_NAN,
                                 false -> {
-                                    let up: u8 = match !c.is_infinite {
+                                    let up: u8 = match !count.is_infinite {
                                         true -> INTERNAL_FINITE_UPPER,
                                         false -> 0u8
                                     };
-                                    let nz: u8 = match c.is_negative || c.is_zero {
+                                    let nz: u8 = match count.is_negative || count.is_zero {
                                         true -> FLOAT_FACT_NON_ZERO,
                                         false -> 0u8
                                     };
@@ -293,19 +293,19 @@ public machine collect_float_comparison_facts(
                     match term_is_literal(left_kind) {
                         false -> FLOAT_FACT_NON_NAN,
                         true -> {
-                            let c: IeeeLiteralClass = classify_term_literal(left_kind, left_id_or_bits);
-                            match c.is_nan {
+                            let third: IeeeLiteralClass = classify_term_literal(left_kind, left_id_or_bits);
+                            match third.is_nan {
                                 true -> FLOAT_FACT_NON_NAN,
                                 false -> {
-                                    let lo: u8 = match !c.is_infinite {
+                                    let lo: u8 = match !third.is_infinite {
                                         true -> INTERNAL_FINITE_LOWER,
                                         false -> 0u8
                                     };
-                                    let pos: u8 = match !c.is_negative || c.is_zero {
+                                    let position: u8 = match !third.is_negative || third.is_zero {
                                         true -> FLOAT_FACT_NON_ZERO | FLOAT_FACT_NON_NEGATIVE,
                                         false -> 0u8
                                     };
-                                    FLOAT_FACT_NON_NAN | lo | pos
+                                    FLOAT_FACT_NON_NAN | lo | position
                                 }
                             }
                         }
@@ -327,15 +327,15 @@ public machine collect_float_comparison_facts(
                     match term_is_literal(right_kind) {
                         false -> FLOAT_FACT_NON_NAN,
                         true -> {
-                            let c: IeeeLiteralClass = classify_term_literal(right_kind, right_id_or_bits);
-                            match c.is_nan {
+                            let case_value: IeeeLiteralClass = classify_term_literal(right_kind, right_id_or_bits);
+                            match case_value.is_nan {
                                 true -> FLOAT_FACT_NON_NAN,
                                 false -> {
-                                    let up: u8 = match !c.is_infinite {
+                                    let up: u8 = match !case_value.is_infinite {
                                         true -> INTERNAL_FINITE_UPPER,
                                         false -> 0u8
                                     };
-                                    let nz: u8 = match c.is_negative && !c.is_zero {
+                                    let nz: u8 = match case_value.is_negative && !case_value.is_zero {
                                         true -> FLOAT_FACT_NON_ZERO,
                                         false -> 0u8
                                     };
@@ -351,23 +351,23 @@ public machine collect_float_comparison_facts(
                     match term_is_literal(left_kind) {
                         false -> FLOAT_FACT_NON_NAN,
                         true -> {
-                            let c: IeeeLiteralClass = classify_term_literal(left_kind, left_id_or_bits);
-                            match c.is_nan {
+                            let candidate: IeeeLiteralClass = classify_term_literal(left_kind, left_id_or_bits);
+                            match candidate.is_nan {
                                 true -> FLOAT_FACT_NON_NAN,
                                 false -> {
-                                    let lo: u8 = match !c.is_infinite {
+                                    let lo: u8 = match !candidate.is_infinite {
                                         true -> INTERNAL_FINITE_LOWER,
                                         false -> 0u8
                                     };
-                                    let pos: u8 = match !c.is_negative || c.is_zero {
+                                    let cursor_position: u8 = match !candidate.is_negative || candidate.is_zero {
                                         false -> 0u8,
                                         true ->
-                                            match !c.is_zero {
+                                            match !candidate.is_zero {
                                                 true -> FLOAT_FACT_NON_NEGATIVE | FLOAT_FACT_NON_ZERO,
                                                 false -> FLOAT_FACT_NON_NEGATIVE
                                             }
                                     };
-                                    FLOAT_FACT_NON_NAN | lo | pos
+                                    FLOAT_FACT_NON_NAN | lo | cursor_position
                                 }
                             }
                         }

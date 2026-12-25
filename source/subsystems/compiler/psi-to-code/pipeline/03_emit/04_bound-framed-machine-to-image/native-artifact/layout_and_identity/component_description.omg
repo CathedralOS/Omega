@@ -166,13 +166,13 @@ machine zero_digest32(
 }
 
 machine cmp_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u8 {
-    match a < b {
+    match left < right {
         true -> CMP_LT,
         false ->
-            match a > b {
+            match left > right {
                 true -> CMP_GT,
                 false -> CMP_EQ
             }
@@ -180,13 +180,13 @@ machine cmp_u64(
 }
 
 machine cmp_u8(
-    a: u8,
-    b: u8
+    first_byte: u8,
+    byte: u8
 ) -> u8 {
-    match a < b {
+    match first_byte < byte {
         true -> CMP_LT,
         false ->
-            match a > b {
+            match first_byte > byte {
                 true -> CMP_GT,
                 false -> CMP_EQ
             }
@@ -194,48 +194,48 @@ machine cmp_u8(
 }
 
 machine cmp_digest32_loop(
-    a: @[u8; 32],
-    b: @[u8; 32],
-    idx: u64
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32],
+    index: u64
 ) -> u8
-    requires idx <= 32u64
-    terminates by 32u64 - idx {
-    transition idx < 32u64 {
+    requires index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         false -> CMP_EQ,
         true -> {
-            let c: u8 = cmp_u8(a[idx], b[idx]);
-            match c != CMP_EQ {
-                true -> c,
-                false -> cmp_digest32_loop(a, b, idx + 1u64)
+            let byte: u8 = cmp_u8(left_slice[index], bytes[index]);
+            match byte != CMP_EQ {
+                true -> byte,
+                false -> cmp_digest32_loop(left_slice, bytes, index + 1u64)
             }
         }
     }
 }
 
 machine bytes_eq_loop(
-    a: @[u8],
-    b: @[u8],
-    idx: u64
+    left_slice: @[u8],
+    bytes: @[u8],
+    index: u64
 ) -> bool8
-    requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx {
-    transition idx < a.length {
+    requires left_slice.length == bytes.length && index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition index < left_slice.length {
         false -> true,
         true ->
-            match a[idx] == b[idx] {
+            match left_slice[index] == bytes[index] {
                 false -> false,
-                true -> bytes_eq_loop(a, b, idx + 1u64)
+                true -> bytes_eq_loop(left_slice, bytes, index + 1u64)
             }
     }
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length != b.length {
+    match left_slice.length != bytes.length {
         true -> false,
-        false -> bytes_eq_loop(a, b, 0u64)
+        false -> bytes_eq_loop(left_slice, bytes, 0u64)
     }
 }
 
@@ -246,16 +246,16 @@ machine bytes_eq(
 machine slice_contains_u64_loop(
     xs: @[u64],
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= xs.length
-    terminates by xs.length - idx {
-    transition idx < xs.length {
+    requires index <= xs.length
+    terminates by xs.length - index {
+    transition index < xs.length {
         false -> false,
         true ->
-            match xs[idx] == target {
+            match xs[index] == target {
                 true -> true,
-                false -> slice_contains_u64_loop(xs, target, idx + 1u64)
+                false -> slice_contains_u64_loop(xs, target, index + 1u64)
             }
     }
 }
@@ -264,16 +264,16 @@ machine candidates_reference_req_loop(
     candidates: @[ProviderCandidateRow],
     requirement_id: u64,
     provider_type_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= candidates.length
-    terminates by candidates.length - idx {
-    transition idx < candidates.length {
+    requires index <= candidates.length
+    terminates by candidates.length - index {
+    transition index < candidates.length {
         false -> false,
         true ->
-            match candidates[idx].source_requirement_id == requirement_id && candidates[idx].provider_type_id == provider_type_id {
+            match candidates[index].source_requirement_id == requirement_id && candidates[index].provider_type_id == provider_type_id {
                 true -> true,
-                false -> candidates_reference_req_loop(candidates, requirement_id, provider_type_id, idx + 1u64)
+                false -> candidates_reference_req_loop(candidates, requirement_id, provider_type_id, index + 1u64)
             }
     }
 }
@@ -381,27 +381,27 @@ machine heapsort_u64_range(
 }
 
 machine dedup_u64_range_loop(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     base: u64,
-    r: u64,
-    w: u64,
+    range_value: u64,
+    width: u64,
     count: u64
 ) -> u64
-    requires base <= buf.length && count <= buf.length - base && w <= r && r <= count
-    terminates by count - r {
-    transition r < count {
-        false -> w,
+    requires base <= buffer.length && count <= buffer.length - base && width <= range_value && range_value <= count
+    terminates by count - range_value {
+    transition range_value < count {
+        false -> width,
         true -> {
-            let cur: u64 = buf[base + r];
-            let dup: bool8 = match w > 0u64 {
+            let current: u64 = buffer[base + range_value];
+            let dup: bool8 = match width > 0u64 {
                 false -> false,
-                true -> buf[base + w - 1u64] == cur
+                true -> buffer[base + width - 1u64] == current
             };
             match dup {
-                true -> dedup_u64_range_loop(buf, base, r + 1u64, w, count),
+                true -> dedup_u64_range_loop(buffer, base, range_value + 1u64, width, count),
                 false -> {
-                    buf[base + w] = cur;
-                    dedup_u64_range_loop(buf, base, r + 1u64, w + 1u64, count)
+                    buffer[base + width] = current;
+                    dedup_u64_range_loop(buffer, base, range_value + 1u64, width + 1u64, count)
                 }
             }
         }
@@ -409,13 +409,13 @@ machine dedup_u64_range_loop(
 }
 
 machine cmp_import_slot(
-    a: @ImportSlotRow,
-    b: @ImportSlotRow
+    left: @ImportSlotRow,
+    right: @ImportSlotRow
 ) -> u8 {
-    let c0: u8 = cmp_u64(a.slot as u64, b.slot as u64);
+    let c0: u8 = cmp_u64(left.slot as u64, right.slot as u64);
     match c0 != CMP_EQ {
         true -> c0,
-        false -> cmp_u64(a.requirement_id, b.requirement_id)
+        false -> cmp_u64(left.requirement_id, right.requirement_id)
     }
 }
 
@@ -507,25 +507,25 @@ machine heapsort_imports_prefix(
 }
 
 machine cmp_outgoing(
-    a: @OutgoingAuthorityRow,
-    b: @OutgoingAuthorityRow
+    left: @OutgoingAuthorityRow,
+    right: @OutgoingAuthorityRow
 ) -> u8 {
-    let c0: u8 = cmp_u8(a.class_kind, b.class_kind);
+    let c0: u8 = cmp_u8(left.class_kind, right.class_kind);
     match c0 != CMP_EQ {
         true -> c0,
         false -> {
-            let c1: u8 = cmp_u64(a.identity_id, b.identity_id);
+            let c1: u8 = cmp_u64(left.identity_id, right.identity_id);
             match c1 != CMP_EQ {
                 true -> c1,
                 false -> {
-                    let c2: u8 = cmp_u8(a.evidence_kind, b.evidence_kind);
+                    let c2: u8 = cmp_u8(left.evidence_kind, right.evidence_kind);
                     match c2 != CMP_EQ {
                         true -> c2,
                         false -> {
-                            let c3: u8 = cmp_digest32_loop(@a.evidence_digest, @b.evidence_digest, 0u64);
+                            let c3: u8 = cmp_digest32_loop(@left.evidence_digest, @right.evidence_digest, 0u64);
                             match c3 != CMP_EQ {
                                 true -> c3,
-                                false -> cmp_u64(a.evidence_assumption_id, b.evidence_assumption_id)
+                                false -> cmp_u64(left.evidence_assumption_id, right.evidence_assumption_id)
                             }
                         }
                     }
@@ -623,17 +623,17 @@ machine heapsort_outgoing_prefix(
 }
 
 machine cmp_obligation(
-    a: @InstallationObligationRow,
-    b: @InstallationObligationRow
+    left: @InstallationObligationRow,
+    right: @InstallationObligationRow
 ) -> u8 {
-    let c0: u8 = cmp_u8(a.kind, b.kind);
+    let c0: u8 = cmp_u8(left.kind, right.kind);
     match c0 != CMP_EQ {
         true -> c0,
         false -> {
-            let c1: u8 = cmp_u64(a.identity_id, b.identity_id);
+            let c1: u8 = cmp_u64(left.identity_id, right.identity_id);
             match c1 != CMP_EQ {
                 true -> c1,
-                false -> cmp_digest32_loop(@a.provider_digest, @b.provider_digest, 0u64)
+                false -> cmp_digest32_loop(@left.provider_digest, @right.provider_digest, 0u64)
             }
         }
     }
@@ -727,29 +727,29 @@ machine heapsort_obligations_prefix(
 }
 
 machine dedup_obligations_loop(
-    buf: @mutable [InstallationObligationRow],
-    r: u64,
-    w: u64,
+    buffer: @mutable [InstallationObligationRow],
+    range_value: u64,
+    width: u64,
     count: u64
 ) -> u64
-    requires w <= r && r <= count && count <= buf.length
-    terminates by count - r {
-    transition r < count {
-        false -> w,
+    requires width <= range_value && range_value <= count && count <= buffer.length
+    terminates by count - range_value {
+    transition range_value < count {
+        false -> width,
         true -> {
-            let cur: InstallationObligationRow = buf[r];
-            let dup: bool8 = match w > 0u64 {
+            let current: InstallationObligationRow = buffer[range_value];
+            let dup: bool8 = match width > 0u64 {
                 false -> false,
                 true -> {
-                    let prev: InstallationObligationRow = buf[w - 1u64];
-                    cmp_obligation(@prev, @cur) == CMP_EQ
+                    let prev: InstallationObligationRow = buffer[width - 1u64];
+                    cmp_obligation(@prev, @current) == CMP_EQ
                 }
             };
             match dup {
-                true -> dedup_obligations_loop(buf, r + 1u64, w, count),
+                true -> dedup_obligations_loop(buffer, range_value + 1u64, width, count),
                 false -> {
-                    buf[w] = cur;
-                    dedup_obligations_loop(buf, r + 1u64, w + 1u64, count)
+                    buffer[width] = current;
+                    dedup_obligations_loop(buffer, range_value + 1u64, width + 1u64, count)
                 }
             }
         }
@@ -962,19 +962,19 @@ machine retain_providers_loop(
     out_providers: @mutable [RetainedProviderSummary],
     out_req_ids: @mutable [u64],
     seal_entries: @mutable [|pi|::SealedProviderEntry],
-    idx: u64,
+    index: u64,
     prov_cursor: u64,
     req_cursor: u64,
     seal_cursor: u64
 ) -> RetainProvidersState
-    requires idx <= selected_plans.length && prov_cursor <= out_providers.length
+    requires index <= selected_plans.length && prov_cursor <= out_providers.length
     requires req_cursor <= out_req_ids.length && seal_cursor <= seal_entries.length
-    terminates by selected_plans.length - idx {
-    transition idx < selected_plans.length {
+    terminates by selected_plans.length - index {
+    transition index < selected_plans.length {
         false -> retain_providers_state(CD_OK, prov_cursor, req_cursor, seal_cursor),
         true -> {
             let step: RetainProvidersState = retain_single_provider_step(
-                @selected_plans[idx],
+                @selected_plans[index],
                 plan_req_ids,
                 called_requirements,
                 candidates,
@@ -996,7 +996,7 @@ machine retain_providers_loop(
                         out_providers,
                         out_req_ids,
                         seal_entries,
-                        idx + 1u64,
+                        index + 1u64,
                         step.provider_count,
                         step.req_cursor,
                         step.seal_count
@@ -1023,13 +1023,13 @@ machine derive_called_requirements_loop(
     sealed_count: u64,
     out_imports: @mutable [ImportSlotRow],
     out_outgoing: @mutable [OutgoingAuthorityRow],
-    idx: u64,
+    index: u64,
     imp_cursor: u64,
     out_cursor: u64
 ) -> DeriveCursor
-    requires idx <= called_requirements.length && imp_cursor <= out_imports.length && out_cursor <= out_outgoing.length
-    terminates by called_requirements.length - idx {
-    transition idx < called_requirements.length {
+    requires index <= called_requirements.length && imp_cursor <= out_imports.length && out_cursor <= out_outgoing.length
+    terminates by called_requirements.length - index {
+    transition index < called_requirements.length {
         false -> DeriveCursor {
                 status: CD_OK,
                 import_count: imp_cursor,
@@ -1045,7 +1045,7 @@ machine derive_called_requirements_loop(
                         assumption_count: 0u64
                     },
                 true -> {
-                    let req_id: u64 = called_requirements[idx];
+                    let req_id: u64 = called_requirements[index];
                     let seal: |pi|::SealLookup = |pi|::lookup_sealed_provider_slice(sealed_entries, sealed_count, req_id);
                     match seal.found {
                         true -> {
@@ -1062,7 +1062,7 @@ machine derive_called_requirements_loop(
                                 sealed_count,
                                 out_imports,
                                 out_outgoing,
-                                idx + 1u64,
+                                index + 1u64,
                                 imp_cursor,
                                 out_cursor + 1u64
                             )
@@ -1095,7 +1095,7 @@ machine derive_called_requirements_loop(
                                         sealed_count,
                                         out_imports,
                                         out_outgoing,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         imp_cursor + 1u64,
                                         out_cursor + 1u64
                                     )
@@ -1111,13 +1111,13 @@ machine derive_port_writes_loop(
     port_writes: @[PortWriteInventoryRow],
     out_outgoing: @mutable [OutgoingAuthorityRow],
     out_assumptions: @mutable [u64],
-    idx: u64,
+    index: u64,
     out_cursor: u64,
     assump_cursor: u64
 ) -> DeriveCursor
-    requires idx <= port_writes.length && out_cursor <= out_outgoing.length && assump_cursor <= out_assumptions.length
-    terminates by port_writes.length - idx {
-    transition idx < port_writes.length {
+    requires index <= port_writes.length && out_cursor <= out_outgoing.length && assump_cursor <= out_assumptions.length
+    terminates by port_writes.length - index {
+    transition index < port_writes.length {
         false -> DeriveCursor {
                 status: CD_OK,
                 import_count: 0u64,
@@ -1133,7 +1133,7 @@ machine derive_port_writes_loop(
                         assumption_count: assump_cursor
                     },
                 true -> {
-                    let pw: PortWriteInventoryRow = port_writes[idx];
+                    let pw: PortWriteInventoryRow = port_writes[index];
                     out_assumptions[assump_cursor] = pw.assumption_id;
                     out_outgoing[out_cursor] = OutgoingAuthorityRow {
                         class_kind: OUTGOING_PORT_SPACE_WRITE,
@@ -1142,7 +1142,7 @@ machine derive_port_writes_loop(
                         evidence_digest: zero_digest32(),
                         evidence_assumption_id: pw.assumption_id
                     };
-                    derive_port_writes_loop(port_writes, out_outgoing, out_assumptions, idx + 1u64, out_cursor + 1u64, assump_cursor + 1u64)
+                    derive_port_writes_loop(port_writes, out_outgoing, out_assumptions, index + 1u64, out_cursor + 1u64, assump_cursor + 1u64)
                 }
             }
     }
@@ -1152,13 +1152,13 @@ machine derive_register_accesses_loop(
     reg_accesses: @[RegisterAccessInventoryRow],
     out_outgoing: @mutable [OutgoingAuthorityRow],
     out_assumptions: @mutable [u64],
-    idx: u64,
+    index: u64,
     out_cursor: u64,
     assump_cursor: u64
 ) -> DeriveCursor
-    requires idx <= reg_accesses.length && out_cursor <= out_outgoing.length && assump_cursor <= out_assumptions.length
-    terminates by reg_accesses.length - idx {
-    transition idx < reg_accesses.length {
+    requires index <= reg_accesses.length && out_cursor <= out_outgoing.length && assump_cursor <= out_assumptions.length
+    terminates by reg_accesses.length - index {
+    transition index < reg_accesses.length {
         false -> DeriveCursor {
                 status: CD_OK,
                 import_count: 0u64,
@@ -1174,7 +1174,7 @@ machine derive_register_accesses_loop(
                         assumption_count: assump_cursor
                     },
                 true -> {
-                    let ra: RegisterAccessInventoryRow = reg_accesses[idx];
+                    let ra: RegisterAccessInventoryRow = reg_accesses[index];
                     out_assumptions[assump_cursor] = ra.assumption_id;
                     out_outgoing[out_cursor] = OutgoingAuthorityRow {
                         class_kind: OUTGOING_REGISTER_ACCESS,
@@ -1183,7 +1183,7 @@ machine derive_register_accesses_loop(
                         evidence_digest: zero_digest32(),
                         evidence_assumption_id: ra.assumption_id
                     };
-                    derive_register_accesses_loop(reg_accesses, out_outgoing, out_assumptions, idx + 1u64, out_cursor + 1u64, assump_cursor + 1u64)
+                    derive_register_accesses_loop(reg_accesses, out_outgoing, out_assumptions, index + 1u64, out_cursor + 1u64, assump_cursor + 1u64)
                 }
             }
     }
@@ -1192,12 +1192,12 @@ machine derive_register_accesses_loop(
 machine derive_service_ceilings_loop(
     service_reach: @[u64],
     out_outgoing: @mutable [OutgoingAuthorityRow],
-    idx: u64,
+    index: u64,
     out_cursor: u64
 ) -> FilterReqsState
-    requires idx <= service_reach.length && out_cursor <= out_outgoing.length
-    terminates by service_reach.length - idx {
-    transition idx < service_reach.length {
+    requires index <= service_reach.length && out_cursor <= out_outgoing.length
+    terminates by service_reach.length - index {
+    transition index < service_reach.length {
         false -> FilterReqsState { status: CD_OK, written: out_cursor },
         true ->
             match out_cursor < out_outgoing.length {
@@ -1205,12 +1205,12 @@ machine derive_service_ceilings_loop(
                 true -> {
                     out_outgoing[out_cursor] = OutgoingAuthorityRow {
                         class_kind: OUTGOING_SERVICE_CEILING,
-                        identity_id: service_reach[idx],
+                        identity_id: service_reach[index],
                         evidence_kind: EVIDENCE_MODULE_DERIVED,
                         evidence_digest: zero_digest32(),
                         evidence_assumption_id: 0u64
                     };
-                    derive_service_ceilings_loop(service_reach, out_outgoing, idx + 1u64, out_cursor + 1u64)
+                    derive_service_ceilings_loop(service_reach, out_outgoing, index + 1u64, out_cursor + 1u64)
                 }
             }
     }
@@ -1219,13 +1219,13 @@ machine derive_service_ceilings_loop(
 machine emit_import_obligations_loop(
     imports: @[ImportSlotRow],
     out_obligations: @mutable [InstallationObligationRow],
-    idx: u64,
+    index: u64,
     count: u64,
     ob_cursor: u64
 ) -> FilterReqsState
-    requires idx <= count && count <= imports.length && ob_cursor <= out_obligations.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= imports.length && ob_cursor <= out_obligations.length
+    terminates by count - index {
+    transition index < count {
         false -> FilterReqsState { status: CD_OK, written: ob_cursor },
         true ->
             match ob_cursor < out_obligations.length {
@@ -1233,11 +1233,11 @@ machine emit_import_obligations_loop(
                 true -> {
                     out_obligations[ob_cursor] = InstallationObligationRow {
                         kind: OBLIGATION_IMPORT_BINDING,
-                        identity_id: imports[idx].requirement_id,
+                        identity_id: imports[index].requirement_id,
                         provider_digest: zero_digest32(),
                         has_hosted_headroom: false
                     };
-                    emit_import_obligations_loop(imports, out_obligations, idx + 1u64, count, ob_cursor + 1u64)
+                    emit_import_obligations_loop(imports, out_obligations, index + 1u64, count, ob_cursor + 1u64)
                 }
             }
     }
@@ -1246,13 +1246,13 @@ machine emit_import_obligations_loop(
 machine emit_provider_obligations_loop(
     providers: @[RetainedProviderSummary],
     out_obligations: @mutable [InstallationObligationRow],
-    idx: u64,
+    index: u64,
     count: u64,
     ob_cursor: u64
 ) -> FilterReqsState
-    requires idx <= count && count <= providers.length && ob_cursor <= out_obligations.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= providers.length && ob_cursor <= out_obligations.length
+    terminates by count - index {
+    transition index < count {
         false -> FilterReqsState { status: CD_OK, written: ob_cursor },
         true ->
             match ob_cursor < out_obligations.length {
@@ -1260,11 +1260,11 @@ machine emit_provider_obligations_loop(
                 true -> {
                     out_obligations[ob_cursor] = InstallationObligationRow {
                         kind: OBLIGATION_PROVIDER_OCCURRENCE,
-                        identity_id: providers[idx].report_identity,
-                        provider_digest: providers[idx].plan_digest,
+                        identity_id: providers[index].report_identity,
+                        provider_digest: providers[index].plan_digest,
                         has_hosted_headroom: false
                     };
-                    emit_provider_obligations_loop(providers, out_obligations, idx + 1u64, count, ob_cursor + 1u64)
+                    emit_provider_obligations_loop(providers, out_obligations, index + 1u64, count, ob_cursor + 1u64)
                 }
             }
     }
@@ -1273,17 +1273,17 @@ machine emit_provider_obligations_loop(
 machine emit_custody_obligations_loop(
     custody: @[CustodyInventoryRow],
     out_obligations: @mutable [InstallationObligationRow],
-    idx: u64,
+    index: u64,
     ob_cursor: u64
 ) -> FilterReqsState
-    requires idx <= custody.length && ob_cursor <= out_obligations.length
-    terminates by custody.length - idx {
-    transition idx < custody.length {
+    requires index <= custody.length && ob_cursor <= out_obligations.length
+    terminates by custody.length - index {
+    transition index < custody.length {
         false -> FilterReqsState { status: CD_OK, written: ob_cursor },
         true -> {
-            let row: CustodyInventoryRow = custody[idx];
+            let row: CustodyInventoryRow = custody[index];
             match row.kind != CUSTODY_PROGRAM_LOCAL_ROOT_INTRODUCTION {
-                true -> emit_custody_obligations_loop(custody, out_obligations, idx + 1u64, ob_cursor),
+                true -> emit_custody_obligations_loop(custody, out_obligations, index + 1u64, ob_cursor),
                 false ->
                     match ob_cursor < out_obligations.length {
                         false -> FilterReqsState { status: CD_ERR_SCRATCH_CAPACITY, written: ob_cursor },
@@ -1294,7 +1294,7 @@ machine emit_custody_obligations_loop(
                                 provider_digest: zero_digest32(),
                                 has_hosted_headroom: false
                             };
-                            emit_custody_obligations_loop(custody, out_obligations, idx + 1u64, ob_cursor + 1u64)
+                            emit_custody_obligations_loop(custody, out_obligations, index + 1u64, ob_cursor + 1u64)
                         }
                     }
             }

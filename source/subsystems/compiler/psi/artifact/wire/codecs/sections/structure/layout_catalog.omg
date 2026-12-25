@@ -1399,10 +1399,10 @@ public machine encode_natural_native_layout_record(
         transition index == fields.length {
             true -> |codec|::CODEC_OK,
             false -> {
-                let f: NativeNominalField = fields[index];
-                let w0: u8 = |wire|::write_id(writer, bytes, f.field_id);
+                let field: NativeNominalField = fields[index];
+                let w0: u8 = |wire|::write_id(writer, bytes, field.field_id);
                 let w1: u8 = match w0 == |codec|::CODEC_OK {
-                    true -> |wire|::write_u32(writer, bytes, f.declaration_identity),
+                    true -> |wire|::write_u32(writer, bytes, field.declaration_identity),
                     false -> w0
                 };
                 match w1 == |codec|::CODEC_OK {

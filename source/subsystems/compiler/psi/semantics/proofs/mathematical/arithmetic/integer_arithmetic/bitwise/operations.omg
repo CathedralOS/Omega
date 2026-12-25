@@ -42,14 +42,14 @@ machine define_nat_lsb(
 
     let nrec: u32 = |ico|::term_constant_level(arena, terms, core.nat_rec, |ico|::TYPE_ZERO);
     let motive: u32 = |ico|::term_lambda(arena, terms, natural, two_type);
-    let z: u32 = |ico|::term_two_zero(arena, terms);
+    let third_value: u32 = |ico|::term_two_zero(arena, terms);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let cm: u32 = |ico|::term_lambda(arena, terms, two_type, two_type);
     let two_one: u32 = |ico|::term_two_one(arena, terms);
-    let case_two: u32 = |ico|::term_case_two(arena, terms, cm, two_one, z, bound_0);
+    let case_two: u32 = |ico|::term_case_two(arena, terms, cm, two_one, third_value, bound_0);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, two_type, case_two);
-    let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_0);
+    let state: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
+    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, third_value, state, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
     |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Value)
 }
@@ -70,7 +70,7 @@ machine define_nat_half(
     let two_type: u32 = |ico|::term_two(arena, terms);
     let nrec: u32 = |ico|::term_constant_level(arena, terms, core.nat_rec, |ico|::TYPE_ZERO);
     let motive: u32 = |ico|::term_lambda(arena, terms, natural, natural);
-    let z: u32 = |ico|::term_constant_zero(arena, terms, core.nat_zero);
+    let third_value: u32 = |ico|::term_constant_zero(arena, terms, core.nat_zero);
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let cm: u32 = |ico|::term_lambda(arena, terms, two_type, natural);
@@ -78,8 +78,8 @@ machine define_nat_half(
     let apply1_2: u32 = |ico|::term_apply1(arena, terms, prior.nat_lsb, bound_1);
     let case_two: u32 = |ico|::term_case_two(arena, terms, cm, bound_0, apply1, apply1_2);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, natural, case_two);
-    let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_0);
+    let state: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
+    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, third_value, state, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
     |ico|::define(arena, terms, decls, statement, evidence, 1, |shape|::Conclusion::Value)
 }
@@ -133,7 +133,7 @@ machine define_nat_bit_op(
     let motive: u32 = |ico|::term_lambda(arena, terms, natural, nnn);
     let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, core.nat_zero);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, natural, constant_zero);
-    let z: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
+    let third_value: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
     let bound_5: u32 = |ico|::term_variable(arena, terms, 5);
     let bound_2: u32 = |ico|::term_variable(arena, terms, 2);
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
@@ -149,8 +149,8 @@ machine define_nat_bit_op(
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, natural, apply2);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, nnn, abstraction_3);
-    let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_4);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_0);
+    let state: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_4);
+    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, third_value, state, bound_0);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
     let evidence: u32 = |ico|::term_lambda(arena, terms, op_ty, abstraction_5);
     |ico|::define(arena, terms, decls, statement, evidence, 4, |shape|::Conclusion::Value)

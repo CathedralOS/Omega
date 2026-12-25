@@ -65,41 +65,41 @@ machine source_consumption_domain(
 }
 
 machine cmp_bytes(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> i8 {
-    let min_len: u64 = match a.length < b.length {
-        true -> a.length,
-        false -> b.length
+    let min_len: u64 = match left_slice.length < bytes.length {
+        true -> left_slice.length,
+        false -> bytes.length
     };
-    walk(a, b, min_len, 0u64)
+    walk(left_slice, bytes, min_len, 0u64)
 
     machine walk(
-        x: @[u8],
-        y: @[u8],
-        lim: u64,
-        idx: u64
+        first_value: @[u8],
+        second_value: @[u8],
+        limit: u64,
+        index: u64
     ) -> i8
-        requires idx <= lim && lim <= x.length && lim <= y.length
-        terminates by lim - idx {
-        transition idx < lim {
+        requires index <= limit && limit <= first_value.length && limit <= second_value.length
+        terminates by limit - index {
+        transition index < limit {
             true -> {
-                let xb: u8 = x[idx];
-                let yb: u8 = y[idx];
+                let xb: u8 = first_value[index];
+                let yb: u8 = second_value[index];
                 match xb < yb {
                     true -> -1i8,
                     false ->
                         match xb > yb {
                             true -> 1i8,
-                            false -> walk(x, y, lim, idx + 1u64)
+                            false -> walk(first_value, second_value, limit, index + 1u64)
                         }
                 }
             },
             false ->
-                match x.length < y.length {
+                match first_value.length < second_value.length {
                     true -> -1i8,
                     false ->
-                        match x.length > y.length {
+                        match first_value.length > second_value.length {
                             true -> 1i8,
                             false -> 0i8
                         }
@@ -109,13 +109,13 @@ machine cmp_bytes(
 }
 
 machine cmp_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> i8 {
-    match a < b {
+    match left < right {
         true -> -1i8,
         false ->
-            match a > b {
+            match left > right {
                 true -> 1i8,
                 false -> 0i8
             }
@@ -124,9 +124,9 @@ machine cmp_u64(
 
 machine cmp_opt_bytes(
     a_some: bool8,
-    a: @[u8],
+    left_slice: @[u8],
     b_some: bool8,
-    b: @[u8]
+    bytes: @[u8]
 ) -> i8 {
     match a_some {
         false ->
@@ -137,7 +137,7 @@ machine cmp_opt_bytes(
         true ->
             match b_some {
                 false -> 1i8,
-                true -> cmp_bytes(a, b)
+                true -> cmp_bytes(left_slice, bytes)
             }
     }
 }
@@ -165,17 +165,17 @@ machine cmp_segment_lists(
         a_len: u64,
         b_start: u64,
         b_len: u64,
-        lim: u64,
-        idx: u64
+        limit: u64,
+        index: u64
     ) -> i8
         requires a_start <= segs.length && a_len <= segs.length - a_start
         requires b_start <= segs.length && b_len <= segs.length - b_start
-        requires idx <= lim && lim <= a_len && lim <= b_len
-        terminates by lim - idx {
-        transition idx < lim {
+        requires index <= limit && limit <= a_len && limit <= b_len
+        terminates by limit - index {
+        transition index < limit {
             true -> {
-                let sa: |sp|::SegmentSpan = segs[a_start + idx];
-                let sb: |sp|::SegmentSpan = segs[b_start + idx];
+                let sa: |sp|::SegmentSpan = segs[a_start + index];
+                let sb: |sp|::SegmentSpan = segs[b_start + index];
                 let sa_s: u64 = sa.start;
                 let sa_l: u64 = sa.len;
                 let sb_s: u64 = sb.start;
@@ -184,10 +184,10 @@ machine cmp_segment_lists(
                     true -> {
                         transition sb_s <= pool.length && sb_l <= pool.length - sb_s {
                             true -> {
-                                let c: i8 = cmp_bytes(@pool[sa_s..(sa_s + sa_l)], @pool[sb_s..(sb_s + sb_l)]);
-                                match c != 0i8 {
-                                    true -> c,
-                                    false -> walk(pool, segs, a_start, a_len, b_start, b_len, lim, idx + 1u64)
+                                let count: i8 = cmp_bytes(@pool[sa_s..(sa_s + sa_l)], @pool[sb_s..(sb_s + sb_l)]);
+                                match count != 0i8 {
+                                    true -> count,
+                                    false -> walk(pool, segs, a_start, a_len, b_start, b_len, limit, index + 1u64)
                                 }
                             },
                             false -> CMP_ERR_OOB
@@ -207,13 +207,13 @@ public const CMP_ERR_OOB: i8 = 2i8;
 // ignoring `byte_count` and `content_digest` (`source_consumption.rs::same_source_coordinate`).
 // Returns CMP_ERR_OOB (2i8) if any present namespace or segment span is out of bounds.
 public machine compare_source_coordinates(
-    a: |sp|::ConsumedSourceUnitRow,
-    b: |sp|::ConsumedSourceUnitRow,
+    left: |sp|::ConsumedSourceUnitRow,
+    right: |sp|::ConsumedSourceUnitRow,
     pool: @[u8],
     segments: @[|sp|::SegmentSpan]
 ) -> i8 {
-    let ra: u8 = |sp|::unit_kind_ord_rank(a.kind);
-    let rb: u8 = |sp|::unit_kind_ord_rank(b.kind);
+    let ra: u8 = |sp|::unit_kind_ord_rank(left.kind);
+    let rb: u8 = |sp|::unit_kind_ord_rank(right.kind);
     transition ra != rb {
         true ->
             match ra < rb {
@@ -221,23 +221,27 @@ public machine compare_source_coordinates(
                 false -> 1i8
             },
         false -> {
-            let cp: i8 = cmp_opt_bytes(a.has_package, @a.package_digest[..], b.has_package, @b.package_digest[..]);
+            let cp: i8 = cmp_opt_bytes(left.has_package, @left.package_digest[..], right.has_package, @right.package_digest[..]);
             transition cp != 0i8 {
                 true -> cp,
                 false -> {
-                    let a_ns_oob: bool8 = a.has_namespace && (a.ns_start > pool.length || a.ns_len > pool.length - a.ns_start);
-                    let b_ns_oob: bool8 = b.has_namespace && (b.ns_start > pool.length || b.ns_len > pool.length - b.ns_start);
+                    let a_ns_oob: bool8 = left.has_namespace && (left.ns_start > pool.length || left.ns_len > pool.length - left.ns_start);
+                    let b_ns_oob: bool8 = right.has_namespace && (right.ns_start > pool.length || right.ns_len > pool.length - right.ns_start);
                     transition a_ns_oob || b_ns_oob {
                         true -> CMP_ERR_OOB,
                         false -> {
-                            let cns: i8 = match a.has_namespace {
+                            let cns: i8 = match left.has_namespace {
                                 true ->
-                                    match b.has_namespace {
-                                        true -> cmp_bytes(@pool[a.ns_start..(a.ns_start + a.ns_len)], @pool[b.ns_start..(b.ns_start + b.ns_len)]),
+                                    match right.has_namespace {
+                                        true ->
+                                            cmp_bytes(
+                                                @pool[left.ns_start..(left.ns_start + left.ns_len)],
+                                                @pool[right.ns_start..(right.ns_start + right.ns_len)]
+                                            ),
                                         false -> 1i8
                                     },
                                 false ->
-                                    match b.has_namespace {
+                                    match right.has_namespace {
                                         true -> -1i8,
                                         false -> 0i8
                                     }
@@ -245,9 +249,9 @@ public machine compare_source_coordinates(
                             transition cns != 0i8 {
                                 true -> cns,
                                 false -> {
-                                    transition a.seg_start <= segments.length && a.seg_len <= segments.length - a.seg_start && b.seg_start <= segments.length
-                                            && b.seg_len <= segments.length - b.seg_start {
-                                        true -> cmp_segment_lists(pool, segments, a.seg_start, a.seg_len, b.seg_start, b.seg_len),
+                                    transition left.seg_start <= segments.length && left.seg_len <= segments.length - left.seg_start && right.seg_start <= segments.length
+                                            && right.seg_len <= segments.length - right.seg_start {
+                                        true -> cmp_segment_lists(pool, segments, left.seg_start, left.seg_len, right.seg_start, right.seg_len),
                                         false -> CMP_ERR_OOB
                                     }
                                 }
@@ -261,29 +265,29 @@ public machine compare_source_coordinates(
 }
 
 public machine same_source_coordinate(
-    a: |sp|::ConsumedSourceUnitRow,
-    b: |sp|::ConsumedSourceUnitRow,
+    left: |sp|::ConsumedSourceUnitRow,
+    right: |sp|::ConsumedSourceUnitRow,
     pool: @[u8],
     segments: @[|sp|::SegmentSpan]
 ) -> bool8 {
-    compare_source_coordinates(a, b, pool, segments) == 0i8
+    compare_source_coordinates(left, right, pool, segments) == 0i8
 }
 
 // Total order matching Rust's derived `Ord` on `ConsumedSourceUnit`.
 public machine compare_consumed_units(
-    a: |sp|::ConsumedSourceUnitRow,
-    b: |sp|::ConsumedSourceUnitRow,
+    left: |sp|::ConsumedSourceUnitRow,
+    right: |sp|::ConsumedSourceUnitRow,
     pool: @[u8],
     segments: @[|sp|::SegmentSpan]
 ) -> i8 {
-    let c_coord: i8 = compare_source_coordinates(a, b, pool, segments);
+    let c_coord: i8 = compare_source_coordinates(left, right, pool, segments);
     transition c_coord != 0i8 {
         true -> c_coord,
         false -> {
-            let c_len: i8 = cmp_u64(a.byte_count, b.byte_count);
+            let c_len: i8 = cmp_u64(left.byte_count, right.byte_count);
             match c_len != 0i8 {
                 true -> c_len,
-                false -> cmp_bytes(@a.content_digest[..], @b.content_digest[..])
+                false -> cmp_bytes(@left.content_digest[..], @right.content_digest[..])
             }
         }
     }
@@ -302,24 +306,24 @@ public machine derive_source_consumption_commitment(
     pool: @[u8],
     segments: @[|sp|::SegmentSpan]
 ) -> ConsumptionCommitmentResult {
-    mutable res: ConsumptionCommitmentResult;
+    mutable outcome: ConsumptionCommitmentResult;
     transition root_role > CONSUMPTION_ROLE_SHARED_LIBRARY {
         true -> {
-            res.status = CONSUMPTION_ERR_INVALID_ROLE;
-            res
+            outcome.status = CONSUMPTION_ERR_INVALID_ROLE;
+            outcome
         },
         false -> {
             transition consumed_units.length == 0u64 {
                 true -> {
-                    res.status = CONSUMPTION_ERR_EMPTY;
-                    res
+                    outcome.status = CONSUMPTION_ERR_EMPTY;
+                    outcome
                 },
                 false -> {
                     let order_status: u8 = verify_units_order(consumed_units, pool, segments, 0u64);
                     transition order_status != CONSUMPTION_OK {
                         true -> {
-                            res.status = order_status;
-                            res
+                            outcome.status = order_status;
+                            outcome
                         },
                         false -> {
                             let dom: [u8; 36] = source_consumption_domain();
@@ -332,21 +336,21 @@ public machine derive_source_consumption_commitment(
                             let deps_ok: bool8 = packages_ok && hash_deps(enc, dependencies, pool, 0u64);
                             transition !deps_ok {
                                 true -> {
-                                    res.status = CONSUMPTION_ERR_INVALID_SPAN;
-                                    res
+                                    outcome.status = CONSUMPTION_ERR_INVALID_SPAN;
+                                    outcome
                                 },
                                 false -> {
                                     |dde|::dde_u64(enc, consumed_units.length);
                                     let units_ok: bool8 = hash_units(enc, consumed_units, pool, segments, 0u64);
                                     match units_ok {
                                         true -> {
-                                            res.status = CONSUMPTION_OK;
-                                            res.digest = |dde|::dde_finish(enc);
-                                            res
+                                            outcome.status = CONSUMPTION_OK;
+                                            outcome.digest = |dde|::dde_finish(enc);
+                                            outcome
                                         },
                                         false -> {
-                                            res.status = CONSUMPTION_ERR_INVALID_UNIT;
-                                            res
+                                            outcome.status = CONSUMPTION_ERR_INVALID_UNIT;
+                                            outcome
                                         }
                                     }
                                 }
@@ -362,35 +366,35 @@ public machine derive_source_consumption_commitment(
         units: @[|sp|::ConsumedSourceUnitRow],
         pool: @[u8],
         segs: @[|sp|::SegmentSpan],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= units.length
-        terminates by units.length - idx {
-        transition idx < units.length {
+        requires index <= units.length
+        terminates by units.length - index {
+        transition index < units.length {
             true -> {
-                transition !|sp|::validate_consumed_source_unit(units[idx], pool, segs) {
+                transition !|sp|::validate_consumed_source_unit(units[index], pool, segs) {
                     true -> CONSUMPTION_ERR_INVALID_UNIT,
                     false -> {
-                        transition idx > 0u64 {
+                        transition index > 0u64 {
                             true -> {
-                                let prev: |sp|::ConsumedSourceUnitRow = units[idx - 1u64];
-                                let cur: |sp|::ConsumedSourceUnitRow = units[idx];
-                                let cmp: i8 = compare_consumed_units(prev, cur, pool, segs);
+                                let prev: |sp|::ConsumedSourceUnitRow = units[index - 1u64];
+                                let current: |sp|::ConsumedSourceUnitRow = units[index];
+                                let cmp: i8 = compare_consumed_units(prev, current, pool, segs);
                                 transition cmp == CMP_ERR_OOB {
                                     true -> CONSUMPTION_ERR_INVALID_UNIT,
                                     false -> {
                                         transition cmp >= 0i8 {
                                             true -> CONSUMPTION_ERR_UNORDERED_OR_DUP,
                                             false ->
-                                                match same_source_coordinate(prev, cur, pool, segs) {
+                                                match same_source_coordinate(prev, current, pool, segs) {
                                                     true -> CONSUMPTION_ERR_DUPLICATE_COORDINATE,
-                                                    false -> verify_units_order(units, pool, segs, idx + 1u64)
+                                                    false -> verify_units_order(units, pool, segs, index + 1u64)
                                                 }
                                         }
                                     }
                                 }
                             },
-                            false -> verify_units_order(units, pool, segs, idx + 1u64)
+                            false -> verify_units_order(units, pool, segs, index + 1u64)
                         }
                     }
                 }
@@ -404,17 +408,17 @@ public machine derive_source_consumption_commitment(
         pool: @[u8],
         rows: @[PackageEntryDigestRow],
         build_entries: @[|entries|::PackageBuildEntryRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                let row: PackageEntryDigestRow = rows[idx];
+                let row: PackageEntryDigestRow = rows[index];
                 |dde|::dde_raw(enc, @row.package_digest[..]);
                 transition |entries|::hash_into(enc, pool, build_entries, row.build_entries) {
                     false -> false,
-                    true -> hash_packages(enc, pool, rows, build_entries, idx + 1)
+                    true -> hash_packages(enc, pool, rows, build_entries, index + 1)
                 }
             },
             false -> true
@@ -425,19 +429,19 @@ public machine derive_source_consumption_commitment(
         enc: @mutable |dde|::DomainDigestEncoder,
         rows: @[DependencyEdgeRow],
         pool: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                let row: DependencyEdgeRow = rows[idx];
+                let row: DependencyEdgeRow = rows[index];
                 transition row.alias_start <= pool.length && row.alias_len <= pool.length - row.alias_start {
                     true -> {
                         |dde|::dde_raw(enc, @row.requester_digest[..]);
                         |dde|::dde_bytes(enc, @pool[row.alias_start..(row.alias_start + row.alias_len)]);
                         |dde|::dde_raw(enc, @row.target_digest[..]);
-                        hash_deps(enc, rows, pool, idx + 1u64)
+                        hash_deps(enc, rows, pool, index + 1u64)
                     },
                     false -> false
                 }
@@ -451,20 +455,20 @@ public machine derive_source_consumption_commitment(
         units: @[|sp|::ConsumedSourceUnitRow],
         pool: @[u8],
         segs: @[|sp|::SegmentSpan],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= units.length
-        terminates by units.length - idx {
-        transition idx < units.length {
+        requires index <= units.length
+        terminates by units.length - index {
+        transition index < units.length {
             true -> {
-                let u: |sp|::ConsumedSourceUnitRow = units[idx];
-                let ulen: |sp|::UnitLenResult = |sp|::canonical_consumed_unit_len(u, pool, segs);
+                let unit_value: |sp|::ConsumedSourceUnitRow = units[index];
+                let ulen: |sp|::UnitLenResult = |sp|::canonical_consumed_unit_len(unit_value, pool, segs);
                 transition !ulen.ok {
                     true -> false,
                     false -> {
                         |dde|::dde_u64(enc, ulen.byte_len);
-                        match |sp|::stream_canonical_consumed_unit(enc, u, pool, segs) {
-                            true -> hash_units(enc, units, pool, segs, idx + 1u64),
+                        match |sp|::stream_canonical_consumed_unit(enc, unit_value, pool, segs) {
+                            true -> hash_units(enc, units, pool, segs, index + 1u64),
                             false -> false
                         }
                     }
@@ -547,24 +551,24 @@ public machine lookup_sorted_generated_source_id(
         ids: @[u64],
         target: u64,
         lo: u64,
-        len: u64
+        byte_length: u64
     ) -> SourceIdLookupResult
-        requires lo <= ids.length && len <= ids.length - lo
-        terminates by len {
-        transition len > 0u64 {
+        requires lo <= ids.length && byte_length <= ids.length - lo
+        terminates by byte_length {
+        transition byte_length > 0u64 {
             true -> {
-                let half: u64 = len / 2u64;
-                transition half < len && half <= ids.length - lo {
+                let half: u64 = byte_length / 2u64;
+                transition half < byte_length && half <= ids.length - lo {
                     true -> {
                         let mid: u64 = lo + half;
-                        let v: u64 = ids[mid];
-                        let rem: u64 = len - half;
-                        transition rem >= 1u64 {
+                        let value: u64 = ids[mid];
+                        let remaining: u64 = byte_length - half;
+                        transition remaining >= 1u64 {
                             true ->
-                                match v < target {
-                                    true -> bsearch(ids, target, mid + 1u64, rem - 1u64),
+                                match value < target {
+                                    true -> bsearch(ids, target, mid + 1u64, remaining - 1u64),
                                     false ->
-                                        match v > target {
+                                        match value > target {
                                             true -> bsearch(ids, target, lo, half),
                                             false -> SourceIdLookupResult { found: true, index: mid }
                                         }

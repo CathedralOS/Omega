@@ -654,15 +654,16 @@ public machine plan_wide_block_parameters(
 machine ordered_writes(
     writes: @[|wide|::SlotAccess],
     blocks: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= writes.length
-    terminates by writes.length - i {
+    requires index <= writes.length
+    terminates by writes.length - index {
     transition {
-        i == writes.length -> true,
-        writes[i].block >= blocks -> false,
-        i > 0 && (writes[i - 1].block > writes[i].block || (writes[i - 1].block == writes[i].block && writes[i - 1].slot >= writes[i].slot)) -> false,
-        _ -> ordered_writes(writes, blocks, i + 1)
+        index == writes.length -> true,
+        writes[index].block >= blocks -> false,
+        index > 0 && (writes[index - 1].block > writes[index].block || (writes[index - 1].block == writes[index].block && writes[index - 1].slot >= writes[index].slot)) ->
+            false,
+        _ -> ordered_writes(writes, blocks, index + 1)
     }
 }
 
@@ -676,31 +677,32 @@ machine plan_blocks(
     writes: @[|wide|::SlotAccess],
     entry: u32,
     parameters: @mutable [PlannedWideParameter],
-    i: u64,
+    index: u64,
     cursor: u64
 ) -> ParameterPlan
-    requires i <=
+    requires index <=
     blocks.length
     terminates by
-    blocks.length - i {
+    blocks.length - index {
     transition {
-        i == blocks.length -> ParameterPlan { valid: true, count: cursor },
-        i >= inherits.length || i >= 4294967295u64 -> ParameterPlan { .. },
+        index == blocks.length -> ParameterPlan { valid: true, count: cursor },
+        index >= inherits.length || index >= 4294967295u64 -> ParameterPlan { .. },
         _ -> {
-            let b: u32 = i as u32;
-            let info: BlockParamEligibility = blocks[i];
-            let eligible: bool8 = info.is_reachable && b != entry && inherits[i] == NO_BLOCK && !info.in_call_cycle && info.is_source_origin && !info.has_existing_param_at_or_above_base;
+            let right: u32 = index as u32;
+            let info: BlockParamEligibility = blocks[index];
+            let eligible: bool8 = info.is_reachable && right != entry && inherits[index] == NO_BLOCK && !info.in_call_cycle && info.is_source_origin
+                && !info.has_existing_param_at_or_above_base;
             let incoming: EdgeConsistencyResult = match eligible {
-                true -> verify_block_incoming_edges(blocks, edges, b, 0, false, 0),
+                true -> verify_block_incoming_edges(blocks, edges, right, 0, false, 0),
                 false -> EdgeConsistencyResult { .. }
             };
             let next: ParameterPlan = match incoming.all_edges_ok {
                 false -> ParameterPlan { valid: true, count: cursor },
-                true -> append_chunks(b, chunks, words, stride, writes, parameters, 0, incoming.base_binding_length, 0, cursor)
+                true -> append_chunks(right, chunks, words, stride, writes, parameters, 0, incoming.base_binding_length, 0, cursor)
             };
             match next.valid {
                 false -> next,
-                true -> plan_blocks(blocks, edges, inherits, chunks, words, stride, writes, entry, parameters, i + 1, next.count)
+                true -> plan_blocks(blocks, edges, inherits, chunks, words, stride, writes, entry, parameters, index + 1, next.count)
             }
         }
     }
@@ -713,27 +715,27 @@ machine append_chunks(
     stride: u64,
     writes: @[|wide|::SlotAccess],
     parameters: @mutable [PlannedWideParameter],
-    i: u64,
+    entry_index: u64,
     position: u32,
     added: u32,
     cursor: u64
 ) -> ParameterPlan
-    requires i <= chunks.length
-    terminates by chunks.length - i {
-    let index: u64 = (block_id as u64) *% stride +% (i / 64);
+    requires entry_index <= chunks.length
+    terminates by chunks.length - entry_index {
+    let index: u64 = (block_id as u64) *% stride +% (entry_index / 64);
     transition {
-        i == chunks.length || added >= MAX_WIDE_PARAMETERS_PER_BLOCK -> ParameterPlan { valid: true, count: cursor },
+        entry_index == chunks.length || added >= MAX_WIDE_PARAMETERS_PER_BLOCK -> ParameterPlan { valid: true, count: cursor },
         index >= words.length -> ParameterPlan { .. },
-        (words[index].live & |wide|::chunk_bit(i)) == 0 || has_sparse_block_slot(writes, block_id, chunks[i].slot_id) ->
-            append_chunks(block_id, chunks, words, stride, writes, parameters, i + 1, position, added, cursor),
-        cursor >= parameters.length || position == 4294967295u32 || i >= 4294967295u64 -> ParameterPlan { .. },
+        (words[index].live & |wide|::chunk_bit(entry_index)) == 0 || has_sparse_block_slot(writes, block_id, chunks[entry_index].slot_id) ->
+            append_chunks(block_id, chunks, words, stride, writes, parameters, entry_index + 1, position, added, cursor),
+        cursor >= parameters.length || position == 4294967295u32 || entry_index >= 4294967295u64 -> ParameterPlan { .. },
         _ -> {
             parameters[cursor] = PlannedWideParameter {
                 block_index: block_id,
-                chunk_index: i as u32,
+                chunk_index: entry_index as u32,
                 parameter_index: position
             };
-            append_chunks(block_id, chunks, words, stride, writes, parameters, i + 1, position + 1, added + 1, cursor + 1)
+            append_chunks(block_id, chunks, words, stride, writes, parameters, entry_index + 1, position + 1, added + 1, cursor + 1)
         }
     }
 }
@@ -750,12 +752,12 @@ public machine chunk_needs_exit_flush(
     parameters: @[PlannedWideParameter]
 ) -> bool8 {
     let stride: u64 = |wide|::word_stride(chunks.length);
-    let i: u64 = chunk as u64;
-    let index: u64 = (block_id as u64) *% stride +% (i / 64);
+    let entry_index: u64 = chunk as u64;
+    let index: u64 = (block_id as u64) *% stride +% (entry_index / 64);
     transition {
-        i >= chunks.length || block_id == NO_BLOCK || index >= words.length -> true,
+        entry_index >= chunks.length || block_id == NO_BLOCK || index >= words.length -> true,
         !|wide|::valid_shape(inherits.length, stride, words.length) -> true,
-        (words[index].edge_reads & |wide|::chunk_bit(i)) != 0 -> true,
+        (words[index].edge_reads & |wide|::chunk_bit(entry_index)) != 0 -> true,
         _ -> flush_for_successor(chunk, block_id, successors, inherits, words, stride, parameters, 0)
     }
 }
@@ -768,21 +770,21 @@ machine flush_for_successor(
     words: @[|flow|::ChunkWord],
     stride: u64,
     parameters: @[PlannedWideParameter],
-    i: u64
+    entry_index: u64
 ) -> bool8
-    requires i <= successors.length
-    terminates by successors.length - i {
-    transition i < successors.length {
+    requires entry_index <= successors.length
+    terminates by successors.length - entry_index {
+    transition entry_index < successors.length {
         false -> false,
         true -> {
-            let successor: u32 = successors[i];
-            let b: u64 = successor as u64;
-            let index: u64 = b *% stride +% ((chunk as u64) / 64);
-            let needed: bool8 = b >= inherits.length || index >= words.length || (inherits[b] != block_id && (words[index].live & |wide|::chunk_bit(chunk as u64)) != 0
+            let successor: u32 = successors[entry_index];
+            let right: u64 = successor as u64;
+            let index: u64 = right *% stride +% ((chunk as u64) / 64);
+            let needed: bool8 = right >= inherits.length || index >= words.length || (inherits[right] != block_id && (words[index].live & |wide|::chunk_bit(chunk as u64)) != 0
                 && !has_parameter(parameters, successor, chunk, 0, parameters.length));
             match needed {
                 true -> true,
-                false -> flush_for_successor(chunk, block_id, successors, inherits, words, stride, parameters, i + 1)
+                false -> flush_for_successor(chunk, block_id, successors, inherits, words, stride, parameters, entry_index + 1)
             }
         }
     }
@@ -793,15 +795,15 @@ machine has_parameter(
     block_id: u32,
     chunk: u32,
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires start <= parameters.length && len <= parameters.length - start
-    terminates by len {
-    transition len == 0 {
+    requires start <= parameters.length && byte_length <= parameters.length - start
+    terminates by byte_length {
+    transition byte_length == 0 {
         true -> false,
         false -> {
-            let rest: u64 = len - 1;
-            let half: u64 = len / 2;
+            let rest: u64 = byte_length - 1;
+            let half: u64 = byte_length / 2;
             transition half <= rest && half < parameters.length - start {
                 false -> false,
                 true -> {

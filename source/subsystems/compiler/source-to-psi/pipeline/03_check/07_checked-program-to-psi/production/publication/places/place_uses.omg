@@ -318,9 +318,9 @@ machine element_value(
 // A directly observed field or address-backed local supplies a place.
 // Reading its contents would lose the location before the query.
 machine storage_query(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op == |lowered_ir|::OP_STORAGE_ALIGNMENT || op == |lowered_ir|::OP_STORAGE_ADDRESS
+    operation == |lowered_ir|::OP_STORAGE_ALIGNMENT || operation == |lowered_ir|::OP_STORAGE_ADDRESS
 }
 
 machine observes_place(
@@ -344,7 +344,8 @@ machine calls_machine(
 }
 
 machine establishes_storage(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL || op == |lowered_ir|::OP_CASE_INIT || op == |lowered_ir|::OP_STRUCT_INIT || op == |lowered_ir|::OP_ARRAY_INIT
+    operation == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL || operation == |lowered_ir|::OP_CASE_INIT || operation == |lowered_ir|::OP_STRUCT_INIT
+        || operation == |lowered_ir|::OP_ARRAY_INIT
 }

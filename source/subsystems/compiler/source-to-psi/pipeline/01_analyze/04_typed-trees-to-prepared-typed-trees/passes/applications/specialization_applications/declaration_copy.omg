@@ -108,15 +108,15 @@ public machine is_bound_parameter(
     symbol: u32
 ) -> bool8
     requires sorted_bound_params.length <= 1048576u64 {
-    let len: u64 = sorted_bound_params.length;
-    transition len == 0u64 {
+    let byte_length: u64 = sorted_bound_params.length;
+    transition byte_length == 0u64 {
         true -> false,
         false -> {
-            transition len == 1u64 {
+            transition byte_length == 1u64 {
                 true -> {
                     sorted_bound_params[0u64] == symbol
                 },
-                false -> sorted_contains_u32(sorted_bound_params, symbol, 0u64, len)
+                false -> sorted_contains_u32(sorted_bound_params, symbol, 0u64, byte_length)
             }
         }
     }
@@ -145,21 +145,21 @@ machine check_sorted_unique_u32(
 machine scan_embedded_unserved(
     embedded: @[EmbeddedTypeExpr],
     start: u64,
-    len: u64,
+    byte_length: u64,
     cursor: u64
 ) -> bool8
     requires embedded.length <= 1048576u64
     requires start <= embedded.length
-    requires len <= embedded.length - start
-    requires cursor <= len
-    terminates by len - cursor {
-    transition cursor == len {
+    requires byte_length <= embedded.length - start
+    requires cursor <= byte_length
+    terminates by byte_length - cursor {
+    transition cursor == byte_length {
         true -> false,
         false -> {
-            let e: EmbeddedTypeExpr = embedded[start + cursor];
-            transition !e.contract_expression && !e.has_static_operand {
+            let expression: EmbeddedTypeExpr = embedded[start + cursor];
+            transition !expression.contract_expression && !expression.has_static_operand {
                 true -> true,
-                false -> scan_embedded_unserved(embedded, start, len, cursor + 1u64)
+                false -> scan_embedded_unserved(embedded, start, byte_length, cursor + 1u64)
             }
         }
     }
@@ -171,23 +171,23 @@ machine check_child_binders(
     root_binders_sorted: @[u32],
     all_binders: @[TemplateBinderSpec],
     start: u64,
-    len: u64,
+    byte_length: u64,
     cursor: u64
 ) -> bool8
     requires root_binders_sorted.length <= 1048576u64
     requires all_binders.length <= 1048576u64
     requires start <= all_binders.length
-    requires len <= all_binders.length - start
-    requires cursor <= len
-    terminates by len - cursor {
-    transition cursor == len {
+    requires byte_length <= all_binders.length - start
+    requires cursor <= byte_length
+    terminates by byte_length - cursor {
+    transition cursor == byte_length {
         true -> true,
         false -> {
-            let b: TemplateBinderSpec = all_binders[start + cursor];
-            let in_root: bool8 = is_bound_parameter(root_binders_sorted, b.symbol);
-            transition !in_root && b.kind != COPY_PARAM_TYPE {
+            let right: TemplateBinderSpec = all_binders[start + cursor];
+            let in_root: bool8 = is_bound_parameter(root_binders_sorted, right.symbol);
+            transition !in_root && right.kind != COPY_PARAM_TYPE {
                 true -> false,
-                false -> check_child_binders(root_binders_sorted, all_binders, start, len, cursor + 1u64)
+                false -> check_child_binders(root_binders_sorted, all_binders, start, byte_length, cursor + 1u64)
             }
         }
     }
@@ -314,16 +314,16 @@ machine partition_copy_operands(
                 has_machine: has_machine
             },
         true -> {
-            let op: CopyOperandSpec = operands[cursor];
-            let next_promoted: u64 = match op.kind == OPERAND_KIND_RUNTIME_VALUE {
+            let operation: CopyOperandSpec = operands[cursor];
+            let next_promoted: u64 = match operation.kind == OPERAND_KIND_RUNTIME_VALUE {
                 true -> promoted + 1u64,
                 false -> promoted
             };
-            let next_confs: u64 = match op.kind == OPERAND_KIND_CONFORMANCE && op.has_declaration {
+            let next_confs: u64 = match operation.kind == OPERAND_KIND_CONFORMANCE && operation.has_declaration {
                 true -> confs + 1u64,
                 false -> confs
             };
-            let next_mach: bool8 = has_machine || op.kind == OPERAND_KIND_MACHINE;
+            let next_mach: bool8 = has_machine || operation.kind == OPERAND_KIND_MACHINE;
             partition_copy_operands(operands, cursor + 1u64, next_promoted, next_confs, next_mach)
         }
     }
@@ -358,20 +358,20 @@ machine filter_remaining_type_params(
 }
 
 machine slice_contains_prefix(
-    buf: @[u32],
-    len: u64,
+    buffer: @[u32],
+    byte_length: u64,
     target: u32,
     cursor: u64
 ) -> bool8
-    requires len <= buf.length
-    requires cursor <= len
-    terminates by len - cursor {
-    transition cursor == len {
+    requires byte_length <= buffer.length
+    requires cursor <= byte_length
+    terminates by byte_length - cursor {
+    transition cursor == byte_length {
         true -> false,
         false -> {
-            transition buf[cursor] == target {
+            transition buffer[cursor] == target {
                 true -> true,
-                false -> slice_contains_prefix(buf, len, target, cursor + 1u64)
+                false -> slice_contains_prefix(buffer, byte_length, target, cursor + 1u64)
             }
         }
     }
@@ -542,10 +542,10 @@ machine prefilter_type_refs_loop(
                 any_needs_staging: needs_staging > 0u64
             },
         true -> {
-            let r: u32 = refs[cursor];
-            let may_have: bool8 = match r == TY_CHILD_NONE {
+            let range_value: u32 = refs[cursor];
+            let may_have: bool8 = match range_value == TY_CHILD_NONE {
                 true -> false,
-                false -> type_ref_may_contain_embedded_expr(nodes, r as u64, 0u64)
+                false -> type_ref_may_contain_embedded_expr(nodes, range_value as u64, 0u64)
             };
             transition may_have {
                 true -> prefilter_type_refs_loop(nodes, refs, cursor + 1u64, needs_staging + 1u64, skipped),

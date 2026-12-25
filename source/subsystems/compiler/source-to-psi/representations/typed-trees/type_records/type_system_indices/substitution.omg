@@ -198,19 +198,19 @@ machine visit(
 ) -> bool8
     requires slot < |types|::MAX_TYPES {
     let kind: u8 = typed.pool.kind[slot];
-    let a: u32 = typed.pool.data_a[slot];
-    let b: u32 = typed.pool.data_b[slot];
-    let c: u32 = typed.pool.data_c[slot];
+    let left: u32 = typed.pool.data_a[slot];
+    let right: u32 = typed.pool.data_b[slot];
+    let count: u32 = typed.pool.data_c[slot];
     let original: u32 = (slot + 1) as u32;
     let result: u32 = match {
-        kind == |types|::TY_KIND_GENERIC_PARAM && !mark -> parameter(resolved, @typed.pool, receiver, a, original),
+        kind == |types|::TY_KIND_GENERIC_PARAM && !mark -> parameter(resolved, @typed.pool, receiver, left, original),
         kind == |types|::TY_KIND_REFERENCE || kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY || kind == |types|::TY_KIND_ATOMIC -> {
-            let inner: u32 = child(rows, slot, a, mark);
+            let inner: u32 = child(rows, slot, left, mark);
             match {
                 inner == 0 -> |types|::TYPE_NONE,
                 kind == |types|::TY_KIND_ARRAY && !mark -> substitute_array(resolved, receiver, @mutable typed.pool, original, inner),
-                inner == a -> original,
-                _ -> |types|::intern_type(@mutable typed.pool, kind, inner, b, c)
+                inner == left -> original,
+                _ -> |types|::intern_type(@mutable typed.pool, kind, inner, right, count)
             }
         },
         kind == |types|::TY_KIND_GENERIC_INSTANCE || kind == |types|::TY_KIND_MACHINE -> {

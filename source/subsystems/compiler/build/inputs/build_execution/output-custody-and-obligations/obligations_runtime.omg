@@ -52,8 +52,8 @@ machine prefix_matches(
         transition remaining > 0u64 {
             false -> true,
             true -> {
-                let idx: u64 = parent.length - remaining;
-                match path[idx] != parent[idx] {
+                let index: u64 = parent.length - remaining;
+                match path[index] != parent[index] {
                     true -> false,
                     false -> walk(path, parent, remaining - 1u64)
                 }
@@ -73,12 +73,12 @@ public machine is_descendant_path(
 }
 
 public machine paths_collide(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> prefix_matches(a, b),
-        false -> is_descendant_path(a, b) || is_descendant_path(b, a)
+    match left_slice.length == bytes.length {
+        true -> prefix_matches(left_slice, bytes),
+        false -> is_descendant_path(left_slice, bytes) || is_descendant_path(bytes, left_slice)
     }
 }
 
@@ -98,10 +98,10 @@ machine find_sealed_entry(
         transition remaining > 0u64 {
             false -> SealedLookup { found: false, sealed_at: 0u64 },
             true -> {
-                let idx: u64 = sealed.length - remaining;
-                let e: SealedEntry = sealed[idx];
-                match e.path_id == path_id {
-                    true -> SealedLookup { found: true, sealed_at: e.sealed_at },
+                let index: u64 = sealed.length - remaining;
+                let entry: SealedEntry = sealed[index];
+                match entry.path_id == path_id {
+                    true -> SealedLookup { found: true, sealed_at: entry.sealed_at },
                     false -> walk(sealed, path_id, remaining - 1u64)
                 }
             }

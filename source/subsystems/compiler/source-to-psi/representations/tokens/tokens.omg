@@ -40,9 +40,9 @@ public machine tokens_keyword_from_lexeme(
 
 // 4. punctuation.omg
 public machine tokens_punctuation_matching_prefix(
-    src: @[u8]
+    source: @[u8]
 ) -> |punct|::PunctuationMatch {
-    |punct|::punctuation_matching_prefix(src)
+    |punct|::punctuation_matching_prefix(source)
 }
 
 // 5. token_stream.omg

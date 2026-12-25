@@ -92,29 +92,29 @@ public data OwnedArgHeaderSpec [copy] {
 
 machine find_op_cut_loop(
     ops: @[OpEntry],
-    idx: u64,
+    index: u64,
     target_op: u64,
     found_count: u64,
     found_block: u64,
     found_pos: u64
 ) -> UseCutResult
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    match idx >= ops.length {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    match index >= ops.length {
         true -> UseCutResult {
                 found: found_count == 1u64,
                 block_id: found_block,
                 position: found_pos
             },
         false -> {
-            let e: OpEntry = ops[idx];
-            match e.operation_id == target_op {
+            let entry: OpEntry = ops[index];
+            match entry.operation_id == target_op {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_op_cut_loop(ops, idx + 1u64, target_op, 1u64, e.block_id, e.position),
+                        true -> find_op_cut_loop(ops, index + 1u64, target_op, 1u64, entry.block_id, entry.position),
                         false -> UseCutResult { found: false, block_id: 0u64, position: 0u64 }
                     },
-                false -> find_op_cut_loop(ops, idx + 1u64, target_op, found_count, found_block, found_pos)
+                false -> find_op_cut_loop(ops, index + 1u64, target_op, found_count, found_block, found_pos)
             }
         }
     }
@@ -122,32 +122,32 @@ machine find_op_cut_loop(
 
 machine find_term_cut_loop(
     blocks: @[BlockSpec],
-    idx: u64,
+    index: u64,
     want_term_kind: u64,
     target_edge: u64,
     found_count: u64,
     found_block: u64,
     found_pos: u64
 ) -> UseCutResult
-    requires idx <=
+    requires index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    match idx >= blocks.length {
+    blocks.length - index {
+    match index >= blocks.length {
         true -> UseCutResult {
                 found: found_count == 1u64,
                 block_id: found_block,
                 position: found_pos
             },
         false -> {
-            let b: BlockSpec = blocks[idx];
-            match b.term_kind == want_term_kind && b.term_edge == target_edge {
+            let block: BlockSpec = blocks[index];
+            match block.term_kind == want_term_kind && block.term_edge == target_edge {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_term_cut_loop(blocks, idx + 1u64, want_term_kind, target_edge, 1u64, b.block_id, b.instr_len),
+                        true -> find_term_cut_loop(blocks, index + 1u64, want_term_kind, target_edge, 1u64, block.block_id, block.instr_len),
                         false -> UseCutResult { found: false, block_id: 0u64, position: 0u64 }
                     },
-                false -> find_term_cut_loop(blocks, idx + 1u64, want_term_kind, target_edge, found_count, found_block, found_pos)
+                false -> find_term_cut_loop(blocks, index + 1u64, want_term_kind, target_edge, found_count, found_block, found_pos)
             }
         }
     }
@@ -155,30 +155,30 @@ machine find_term_cut_loop(
 
 machine find_cleanup_cut_loop(
     cleanups: @[CleanupEntry],
-    idx: u64,
+    index: u64,
     target_edge: u64,
     action_ordinal: u64,
     found_count: u64,
     found_block: u64,
     found_pos: u64
 ) -> UseCutResult
-    requires idx <= cleanups.length
-    terminates by cleanups.length - idx {
-    match idx >= cleanups.length {
+    requires index <= cleanups.length
+    terminates by cleanups.length - index {
+    match index >= cleanups.length {
         true -> UseCutResult {
                 found: found_count == 1u64,
                 block_id: found_block,
                 position: found_pos
             },
         false -> {
-            let c: CleanupEntry = cleanups[idx];
-            match c.edge_id == target_edge && c.action_ordinal == action_ordinal {
+            let count: CleanupEntry = cleanups[index];
+            match count.edge_id == target_edge && count.action_ordinal == action_ordinal {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_cleanup_cut_loop(cleanups, idx + 1u64, target_edge, action_ordinal, 1u64, c.block_id, c.block_instr_len),
+                        true -> find_cleanup_cut_loop(cleanups, index + 1u64, target_edge, action_ordinal, 1u64, count.block_id, count.block_instr_len),
                         false -> UseCutResult { found: false, block_id: 0u64, position: 0u64 }
                     },
-                false -> find_cleanup_cut_loop(cleanups, idx + 1u64, target_edge, action_ordinal, found_count, found_block, found_pos)
+                false -> find_cleanup_cut_loop(cleanups, index + 1u64, target_edge, action_ordinal, found_count, found_block, found_pos)
             }
         }
     }
@@ -212,16 +212,16 @@ public machine find_use_cut(
 
 machine find_producer_loop(
     ops: @[OpEntry],
-    idx: u64,
+    index: u64,
     producer_op: u64,
     used_block: u64,
     used_pos: u64,
     found_count: u64,
     found_entry: OpEntry
 ) -> ProducerResult
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    match idx >= ops.length {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    match index >= ops.length {
         true ->
             match found_count == 1u64 && !(found_entry.block_id == used_block && found_entry.position >= used_pos) {
                 true ->
@@ -243,11 +243,11 @@ machine find_producer_loop(
                     }
             },
         false -> {
-            let e: OpEntry = ops[idx];
-            match e.operation_id == producer_op {
+            let entry: OpEntry = ops[index];
+            match entry.operation_id == producer_op {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_producer_loop(ops, idx + 1u64, producer_op, used_block, used_pos, 1u64, e),
+                        true -> find_producer_loop(ops, index + 1u64, producer_op, used_block, used_pos, 1u64, entry),
                         false -> ProducerResult {
                                 found: false,
                                 block_id: 0u64,
@@ -257,7 +257,7 @@ machine find_producer_loop(
                                 structural_type_id: 0u64
                             }
                     },
-                false -> find_producer_loop(ops, idx + 1u64, producer_op, used_block, used_pos, found_count, found_entry)
+                false -> find_producer_loop(ops, index + 1u64, producer_op, used_block, used_pos, found_count, found_entry)
             }
         }
     }
@@ -284,25 +284,25 @@ public machine find_producer_before_cut(
 
 machine find_cleanup_call_loop(
     cleanups: @[CleanupEntry],
-    idx: u64,
+    index: u64,
     target_edge: u64,
     action_ordinal: u64,
     found_count: u64,
     found_call: u64
 ) -> SingleIdResult
-    requires idx <= cleanups.length
-    terminates by cleanups.length - idx {
-    match idx >= cleanups.length {
+    requires index <= cleanups.length
+    terminates by cleanups.length - index {
+    match index >= cleanups.length {
         true -> SingleIdResult { found: found_count == 1u64, id: found_call },
         false -> {
-            let c: CleanupEntry = cleanups[idx];
-            match c.edge_id == target_edge && c.action_ordinal == action_ordinal {
+            let count: CleanupEntry = cleanups[index];
+            match count.edge_id == target_edge && count.action_ordinal == action_ordinal {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_cleanup_call_loop(cleanups, idx + 1u64, target_edge, action_ordinal, 1u64, c.call_id),
+                        true -> find_cleanup_call_loop(cleanups, index + 1u64, target_edge, action_ordinal, 1u64, count.call_id),
                         false -> SingleIdResult { found: false, id: 0u64 }
                     },
-                false -> find_cleanup_call_loop(cleanups, idx + 1u64, target_edge, action_ordinal, found_count, found_call)
+                false -> find_cleanup_call_loop(cleanups, index + 1u64, target_edge, action_ordinal, found_count, found_call)
             }
         }
     }
@@ -319,40 +319,40 @@ public machine find_cleanup_call_single_pass(
 
 machine find_no_normal_loop(
     blocks: @[BlockSpec],
-    idx: u64,
+    index: u64,
     target_edge: u64,
     expected_call_id: u64,
     found_count: u64,
     found_result_id: u64,
     call_matches: bool8
 ) -> SingleIdResult
-    requires idx <=
+    requires index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    match idx >= blocks.length {
+    blocks.length - index {
+    match index >= blocks.length {
         true -> SingleIdResult {
                 found: found_count == 1u64 && call_matches,
                 id: found_result_id
             },
         false -> {
-            let b: BlockSpec = blocks[idx];
-            match b.term_kind == TERM_INVOKE_NO_NORMAL && b.term_edge == target_edge {
+            let block: BlockSpec = blocks[index];
+            match block.term_kind == TERM_INVOKE_NO_NORMAL && block.term_edge == target_edge {
                 true ->
                     match found_count == 0u64 {
                         true ->
                             find_no_normal_loop(
                                 blocks,
-                                idx + 1u64,
+                                index + 1u64,
                                 target_edge,
                                 expected_call_id,
                                 1u64,
-                                b.term_declared_result_id,
-                                b.term_call_id == expected_call_id
+                                block.term_declared_result_id,
+                                block.term_call_id == expected_call_id
                             ),
                         false -> SingleIdResult { found: false, id: 0u64 }
                     },
-                false -> find_no_normal_loop(blocks, idx + 1u64, target_edge, expected_call_id, found_count, found_result_id, call_matches)
+                false -> find_no_normal_loop(blocks, index + 1u64, target_edge, expected_call_id, found_count, found_result_id, call_matches)
             }
         }
     }

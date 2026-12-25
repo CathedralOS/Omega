@@ -119,11 +119,11 @@ machine symbol_binder_closure(
     match sym_handle == ME_ABSENT {
         true -> CLOSURE_CLOSED,
         false -> {
-            let idx: u64 = sym_handle as u64;
-            match idx >= symbols.length {
+            let index: u64 = sym_handle as u64;
+            match index >= symbols.length {
                 true -> CLOSURE_CONST_BINDER,
                 false -> {
-                    let entry: SymbolEntry = symbols[idx];
+                    let entry: SymbolEntry = symbols[index];
                     match entry.kind {
                         1u32 -> entry.binder_closure,
                         2u32 -> CLOSURE_CONST_BINDER,
@@ -183,11 +183,11 @@ machine push_span_items(
         match offset == count {
             true -> ClosurePushResult { ok: true, len: work_len },
             false -> {
-                let pos: u64 = start + offset;
-                match pos < handles.length {
+                let position: u64 = start + offset;
+                match position < handles.length {
                     false -> ClosurePushResult { ok: false, len: work_len },
                     true -> {
-                        let pushed: ClosurePushResult = push_closure_item(worklist, work_len, is_type_ref, handles[pos]);
+                        let pushed: ClosurePushResult = push_closure_item(worklist, work_len, is_type_ref, handles[position]);
                         match pushed.ok {
                             false -> pushed,
                             true -> push_step(handles, start, count, offset + 1u64, is_type_ref, worklist, pushed.len)
@@ -227,16 +227,16 @@ public machine classify_selected_arguments(
         symbols: @[SymbolEntry],
         worklist: @mutable [ClosureWorkItem],
         work_len: u64,
-        acc: u32,
+        accumulator: u32,
         budget: u64
     ) -> u32
         requires work_len <= worklist.length
         terminates by budget {
-        match acc == CLOSURE_CONST_BINDER {
+        match accumulator == CLOSURE_CONST_BINDER {
             true -> CLOSURE_CONST_BINDER,
             false ->
                 match work_len == 0u64 {
-                    true -> acc,
+                    true -> accumulator,
                     false ->
                         match budget == 0u64 {
                             true -> CLOSURE_CONST_BINDER,
@@ -250,7 +250,7 @@ public machine classify_selected_arguments(
                                             true -> CLOSURE_CONST_BINDER,
                                             false -> {
                                                 let arg: StaticArgNode = args[ai];
-                                                let next_acc: u32 = join_closure(acc, symbol_binder_closure(symbols, arg.symbol));
+                                                let next_acc: u32 = join_closure(accumulator, symbol_binder_closure(symbols, arg.symbol));
                                                 let l1: ClosurePushResult = push_span_items(
                                                     arg_handles,
                                                     arg.child_arg_start as u64,
@@ -291,7 +291,7 @@ public machine classify_selected_arguments(
                                                 let tref: ResolvedTypeRefNode = type_refs[ti];
                                                 match tref.kind {
                                                     1u32 -> {
-                                                        let next_acc: u32 = join_closure(acc, symbol_binder_closure(symbols, tref.symbol));
+                                                        let next_acc: u32 = join_closure(accumulator, symbol_binder_closure(symbols, tref.symbol));
                                                         drain(
                                                             args,
                                                             arg_handles,
@@ -317,7 +317,7 @@ public machine classify_selected_arguments(
                                                                     symbols,
                                                                     worklist,
                                                                     pushed.len,
-                                                                    acc,
+                                                                    accumulator,
                                                                     budget - 1u64
                                                                 )
                                                         }
@@ -335,7 +335,7 @@ public machine classify_selected_arguments(
                                                                     symbols,
                                                                     worklist,
                                                                     pushed.len,
-                                                                    acc,
+                                                                    accumulator,
                                                                     budget - 1u64
                                                                 )
                                                         }
@@ -353,7 +353,7 @@ public machine classify_selected_arguments(
                                                                     symbols,
                                                                     worklist,
                                                                     pushed.len,
-                                                                    acc,
+                                                                    accumulator,
                                                                     budget - 1u64
                                                                 )
                                                         }
@@ -378,7 +378,7 @@ public machine classify_selected_arguments(
                                                             },
                                                             _ -> CLOSURE_CONST_BINDER
                                                         };
-                                                        let next_acc: u32 = join_closure(acc, extent);
+                                                        let next_acc: u32 = join_closure(accumulator, extent);
                                                         let pushed: ClosurePushResult = push_closure_item(worklist, top_idx, true, tref.child_ref);
                                                         match pushed.ok {
                                                             false -> CLOSURE_CONST_BINDER,
@@ -397,7 +397,7 @@ public machine classify_selected_arguments(
                                                         }
                                                     },
                                                     6u32 -> {
-                                                        let next_acc: u32 = join_closure(acc, symbol_binder_closure(symbols, tref.symbol));
+                                                        let next_acc: u32 = join_closure(accumulator, symbol_binder_closure(symbols, tref.symbol));
                                                         let pushed: ClosurePushResult = push_span_items(
                                                             type_arg_handles,
                                                             tref.arg_start as u64,
@@ -446,14 +446,25 @@ public machine classify_selected_arguments(
                                                                             symbols,
                                                                             worklist,
                                                                             pushed.len,
-                                                                            acc,
+                                                                            accumulator,
                                                                             budget - 1u64
                                                                         )
                                                                 }
                                                             }
                                                         }
                                                     },
-                                                    _ -> drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, top_idx, acc, budget - 1u64)
+                                                    _ ->
+                                                        drain(
+                                                            args,
+                                                            arg_handles,
+                                                            type_refs,
+                                                            type_arg_handles,
+                                                            symbols,
+                                                            worklist,
+                                                            top_idx,
+                                                            accumulator,
+                                                            budget - 1u64
+                                                        )
                                                 }
                                             }
                                         }
@@ -531,11 +542,11 @@ public machine decide_call_completion(
         match offset == count {
             true -> false,
             false -> {
-                let pos: u64 = start + offset;
+                let position: u64 = start + offset;
                 let fills_req: bool8 = offset < callee_params.length && callee_params[offset].kind == PARAM_KIND_MACHINE;
-                let rejected: bool8 = match !fills_req && pos < arg_handles.length {
+                let rejected: bool8 = match !fills_req && position < arg_handles.length {
                     true -> {
-                        let ai: u64 = arg_handles[pos] as u64;
+                        let ai: u64 = arg_handles[position] as u64;
                         match ai < args.length {
                             true -> {
                                 let si: u64 = args[ai].symbol as u64;
@@ -592,11 +603,11 @@ public machine is_standalone_noncall_machine_selection(
                 match half_span < remaining_span && half_span <= sorted.length - low_index {
                     true -> {
                         let mid_index: u64 = low_index + half_span;
-                        let val: u64 = sorted[mid_index];
-                        match val == target {
+                        let value: u64 = sorted[mid_index];
+                        match value == target {
                             true -> true,
                             false ->
-                                match val < target {
+                                match value < target {
                                     true -> bsearch(sorted, target, mid_index + 1u64, (remaining_span - half_span) - 1u64),
                                     false -> bsearch(sorted, target, low_index, half_span)
                                 }
@@ -645,13 +656,13 @@ public machine plan_equation_positions(
     machine scan(
         all_params: @[MachineParamSpec],
         prefix_count: u64,
-        idx: u64,
+        index: u64,
         out_positions: @mutable [u32],
         eq_count: u64
     ) -> PositionPlanResult
-        requires idx <= all_params.length && eq_count <= idx
-        terminates by all_params.length - idx {
-        match idx == all_params.length {
+        requires index <= all_params.length && eq_count <= index
+        terminates by all_params.length - index {
+        match index == all_params.length {
             true ->
                 PositionPlanResult {
                     status: PLAN_OK,
@@ -661,18 +672,18 @@ public machine plan_equation_positions(
                     offending_index: ME_ABSENT
                 },
             false -> {
-                let spec: MachineParamSpec = all_params[idx];
+                let spec: MachineParamSpec = all_params[index];
                 let is_eq_param: bool8 = spec.kind == PARAM_KIND_TYPE || spec.kind == PARAM_KIND_CONST || spec.kind == PARAM_KIND_VALUE;
                 match is_eq_param {
                     true -> {
                         let _written: u64 = match eq_count < out_positions.length {
                             true -> {
-                                out_positions[eq_count] = clamp_u64_to_u32(idx);
+                                out_positions[eq_count] = clamp_u64_to_u32(index);
                                 eq_count + 1u64
                             },
                             false -> eq_count
                         };
-                        scan(all_params, prefix_count, idx + 1u64, out_positions, eq_count + 1u64)
+                        scan(all_params, prefix_count, index + 1u64, out_positions, eq_count + 1u64)
                     },
                     false ->
                         match spec.mentioned_in_signature_or_eq {
@@ -682,19 +693,19 @@ public machine plan_equation_positions(
                                     prefix_count: prefix_count,
                                     equation_param_count: eq_count,
                                     all_positions_direct: false,
-                                    offending_index: clamp_u64_to_u32(idx)
+                                    offending_index: clamp_u64_to_u32(index)
                                 },
                             false ->
-                                match idx >= prefix_count {
+                                match index >= prefix_count {
                                     true ->
                                         PositionPlanResult {
                                             status: PLAN_ERR_MISSING_NON_EQ_ARG,
                                             prefix_count: prefix_count,
                                             equation_param_count: eq_count,
                                             all_positions_direct: false,
-                                            offending_index: clamp_u64_to_u32(idx)
+                                            offending_index: clamp_u64_to_u32(index)
                                         },
-                                    false -> scan(all_params, prefix_count, idx + 1u64, out_positions, eq_count)
+                                    false -> scan(all_params, prefix_count, index + 1u64, out_positions, eq_count)
                                 }
                         }
                 }
@@ -716,25 +727,25 @@ public data StructuralEquationFlags [copy] {
 machine validate_structural_step(
     equations: @[StructuralEquationFlags],
     disallow_recovery: bool8,
-    idx: u64,
+    index: u64,
     saw_invalid_kind: bool8
 ) -> u8
-    requires idx <= equations.length
-    terminates by equations.length - idx {
-    match idx >= equations.length {
+    requires index <= equations.length
+    terminates by equations.length - index {
+    match index >= equations.length {
         true ->
             match saw_invalid_kind {
                 true -> DECL_VALID_ERR_INVALID_KIND,
                 false -> DECL_VALID_OK
             },
         false -> {
-            let eq: StructuralEquationFlags = equations[idx];
+            let eq: StructuralEquationFlags = equations[index];
             match eq.defines_structure {
-                false -> validate_structural_step(equations, disallow_recovery, idx + 1u64, saw_invalid_kind),
+                false -> validate_structural_step(equations, disallow_recovery, index + 1u64, saw_invalid_kind),
                 true ->
                     match disallow_recovery && eq.requires_argument_recovery {
                         true -> DECL_VALID_ERR_RECOVERY_DISALLOWED,
-                        false -> validate_structural_step(equations, disallow_recovery, idx + 1u64, saw_invalid_kind || !eq.kind_is_valid)
+                        false -> validate_structural_step(equations, disallow_recovery, index + 1u64, saw_invalid_kind || !eq.kind_is_valid)
                     }
             }
         }

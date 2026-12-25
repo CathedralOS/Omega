@@ -53,11 +53,11 @@ machine peel_wrappers_loop(
     match remaining == 0u64 {
         true -> PeelSummary { peeled_count: written, inner_node: current },
         false -> {
-            let idx: u64 = current as u64;
-            match idx < nodes.length {
+            let index: u64 = current as u64;
+            match index < nodes.length {
                 false -> PeelSummary { peeled_count: written, inner_node: current },
                 true -> {
-                    let node: SyntaxTypeNode = nodes[idx];
+                    let node: SyntaxTypeNode = nodes[index];
                     let slot: u64 = written as u64;
                     match is_peelable_plain_wrapper(node) && slot < out_stack.length && written < 4294967295u32 {
                         false -> PeelSummary { peeled_count: written, inner_node: current },

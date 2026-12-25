@@ -45,8 +45,12 @@ machine empty_interval(
 
 machine invalid_dest_intervals(
 ) -> DestIntervals {
-    let z: BitInterval = empty_interval();
-    DestIntervals { ok: false, count: 0u64, items: [z, z, z] }
+    let third_value: BitInterval = empty_interval();
+    DestIntervals {
+        ok: false,
+        count: 0u64,
+        items: [third_value, third_value, third_value]
+    }
 }
 
 // Returns `(first_logical_byte, last_logical_byte)` or `ok=false` when invalid.
@@ -57,14 +61,15 @@ data OptByteSpan [copy] {
 }
 
 machine fragment_destination_bytes(
-    f: AuthoredBitFragment
+    field_value: AuthoredBitFragment
 ) -> OptByteSpan {
-    match f.width == 0u64 || (f.container_width_bits % 8u64) != 0u64 || f.destination_lsb > f.container_width_bits || f.width > f.container_width_bits - f.destination_lsb {
+    match field_value.width == 0u64 || (field_value.container_width_bits % 8u64) != 0u64 || field_value.destination_lsb > field_value.container_width_bits
+            || field_value.width > field_value.container_width_bits - field_value.destination_lsb {
         true -> OptByteSpan { ok: false, first: 0u64, last: 0u64 },
         false -> OptByteSpan {
                 ok: true,
-                first: f.destination_lsb / 8u64,
-                last: (f.destination_lsb + f.width - 1u64) / 8u64
+                first: field_value.destination_lsb / 8u64,
+                last: (field_value.destination_lsb + field_value.width - 1u64) / 8u64
             }
     }
 }
@@ -75,36 +80,36 @@ data OptU64 [copy] {
 }
 
 machine fragment_physical_byte(
-    f: AuthoredBitFragment,
+    field_value: AuthoredBitFragment,
     logical: u64,
     little_endian: bool8
 ) -> OptU64 {
-    let container_bytes: u64 = f.container_width_bits / 8u64;
+    let container_bytes: u64 = field_value.container_width_bits / 8u64;
     match little_endian {
-        true -> checked_add_u64(f.container_byte_offset, logical),
+        true -> checked_add_u64(field_value.container_byte_offset, logical),
         false ->
             match logical <= 18446744073709551614u64 && logical + 1u64 <= container_bytes {
-                true -> checked_add_u64(f.container_byte_offset, container_bytes - (logical + 1u64)),
+                true -> checked_add_u64(field_value.container_byte_offset, container_bytes - (logical + 1u64)),
                 false -> OptU64 { ok: false, value: 0u64 }
             }
     }
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> OptU64 {
-    match a <= 18446744073709551615u64 - b {
-        true -> OptU64 { ok: true, value: a + b },
+    match left <= 18446744073709551615u64 - right {
+        true -> OptU64 { ok: true, value: left + right },
         false -> OptU64 { ok: false, value: 0u64 }
     }
 }
 
 machine checked_mul8_u64(
-    v: u64
+    entry_value: u64
 ) -> OptU64 {
-    match v <= 2305843009213693951u64 {
-        true -> OptU64 { ok: true, value: v * 8u64 },
+    match entry_value <= 2305843009213693951u64 {
+        true -> OptU64 { ok: true, value: entry_value * 8u64 },
         false -> OptU64 { ok: false, value: 0u64 }
     }
 }
@@ -112,31 +117,31 @@ machine checked_mul8_u64(
 // Big-endian containers reverse byte order while retaining bit order within each byte.
 // Two partial end bytes and their interior cover any fragment (1 to 3 intervals).
 public machine fragment_destination_intervals(
-    f: AuthoredBitFragment,
+    field_value: AuthoredBitFragment,
     little_endian: bool8
 ) -> DestIntervals {
-    let span: OptByteSpan = fragment_destination_bytes(f);
+    let span: OptByteSpan = fragment_destination_bytes(field_value);
     match span.ok {
         false -> invalid_dest_intervals(),
-        true -> compute_intervals(f, span.first, span.last, little_endian)
+        true -> compute_intervals(field_value, span.first, span.last, little_endian)
     }
 
     machine compute_intervals(
-        f: AuthoredBitFragment,
+        field_value: AuthoredBitFragment,
         first: u64,
         last: u64,
         little_endian: bool8
     ) -> DestIntervals {
-        let p_first: OptU64 = fragment_physical_byte(f, first, little_endian);
-        let p_last: OptU64 = fragment_physical_byte(f, last, little_endian);
+        let p_first: OptU64 = fragment_physical_byte(field_value, first, little_endian);
+        let p_last: OptU64 = fragment_physical_byte(field_value, last, little_endian);
         match p_first.ok && p_last.ok {
             false -> invalid_dest_intervals(),
-            true -> build_ranges(f, first, last, little_endian, checked_mul8_u64(p_first.value), checked_mul8_u64(p_last.value))
+            true -> build_ranges(field_value, first, last, little_endian, checked_mul8_u64(p_first.value), checked_mul8_u64(p_last.value))
         }
     }
 
     machine build_ranges(
-        f: AuthoredBitFragment,
+        field_value: AuthoredBitFragment,
         first: u64,
         last: u64,
         little_endian: bool8,
@@ -145,26 +150,26 @@ public machine fragment_destination_intervals(
     ) -> DestIntervals {
         match fb.ok && lb.ok {
             false -> invalid_dest_intervals(),
-            true -> finish_ranges(f, first, last, little_endian, fb.value, lb.value)
+            true -> finish_ranges(field_value, first, last, little_endian, fb.value, lb.value)
         }
     }
 
     machine finish_ranges(
-        f: AuthoredBitFragment,
+        field_value: AuthoredBitFragment,
         first: u64,
         last: u64,
         little_endian: bool8,
         first_byte: u64,
         last_byte: u64
     ) -> DestIntervals {
-        let bit_off: u64 = f.destination_lsb % 8u64;
+        let bit_off: u64 = field_value.destination_lsb % 8u64;
         let s_add: OptU64 = checked_add_u64(first_byte, bit_off);
         match s_add.ok {
             false -> invalid_dest_intervals(),
             true ->
                 match little_endian || first == last {
-                    true -> make_single(s_add.value, f.width),
-                    false -> make_be_split(f, s_add.value, first_byte, last_byte)
+                    true -> make_single(s_add.value, field_value.width),
+                    false -> make_be_split(field_value, s_add.value, first_byte, last_byte)
                 }
         }
     }
@@ -174,26 +179,31 @@ public machine fragment_destination_intervals(
         width: u64
     ) -> DestIntervals {
         let end_add: OptU64 = checked_add_u64(start, width);
-        let z: BitInterval = empty_interval();
+        let third_value: BitInterval = empty_interval();
         match end_add.ok {
             true -> DestIntervals {
                     ok: true,
                     count: 1u64,
-                    items: [BitInterval { start: start, end: end_add.value }, z, z]
+                    items: [
+                        BitInterval { start: start, end: end_add.value },
+                        third_value,
+                        third_value
+                    ]
                 },
             false -> invalid_dest_intervals()
         }
     }
 
     machine make_be_split(
-        f: AuthoredBitFragment,
+        field_value: AuthoredBitFragment,
         start: u64,
         first_byte: u64,
         last_byte: u64
     ) -> DestIntervals {
-        match f.width > 0u64 && f.destination_lsb <= 18446744073709551615u64 - f.width && first_byte <= 18446744073709551607u64 && last_byte <= 18446744073709551607u64 {
+        match field_value.width > 0u64 && field_value.destination_lsb <= 18446744073709551615u64 - field_value.width && first_byte <= 18446744073709551607u64
+                && last_byte <= 18446744073709551607u64 {
             false -> invalid_dest_intervals(),
-            true -> assemble_be(start, first_byte, last_byte, ((f.destination_lsb + f.width - 1u64) % 8u64) + 1u64)
+            true -> assemble_be(start, first_byte, last_byte, ((field_value.destination_lsb + field_value.width - 1u64) % 8u64) + 1u64)
         }
     }
 
@@ -206,7 +216,7 @@ public machine fragment_destination_intervals(
         requires first_byte <= 18446744073709551607u64 && last_byte <= 18446744073709551607u64 && last_width <= 8u64 {
         let i_last: BitInterval = BitInterval { start: last_byte, end: last_byte + last_width };
         let i_first: BitInterval = BitInterval { start: start, end: first_byte + 8u64 };
-        let z: BitInterval = empty_interval();
+        let third_value: BitInterval = empty_interval();
         match last_byte + 8u64 < first_byte {
             true -> DestIntervals {
                     ok: true,
@@ -217,48 +227,48 @@ public machine fragment_destination_intervals(
                         i_first
                     ]
                 },
-            false -> DestIntervals { ok: true, count: 2u64, items: [i_last, i_first, z] }
+            false -> DestIntervals { ok: true, count: 2u64, items: [i_last, i_first, third_value] }
         }
     }
 }
 
 // Expands a big-endian fragment into 1-byte physical containers in `out`, sorted by `container_byte_offset`.
 public machine fragment_physical_byte_fragments(
-    f: AuthoredBitFragment,
+    field_value: AuthoredBitFragment,
     out: @mutable [AuthoredBitFragment],
-    pos: u64
+    position: u64
 ) -> SplitResult
-    requires pos <= out.length {
-    let span: OptByteSpan = fragment_destination_bytes(f);
-    let p_first: OptU64 = fragment_physical_byte(f, span.first, false);
-    let src_end: OptU64 = checked_add_u64(f.source_lsb, f.width);
-    match span.ok && f.width > 0u64 && f.width <= 65535u64 && (f.container_width_bits % 8u64) == 0u64 && f.destination_lsb <= f.container_width_bits
-            && f.width <= f.container_width_bits - f.destination_lsb && p_first.ok && src_end.ok && span.first <= span.last {
+    requires position <= out.length {
+    let span: OptByteSpan = fragment_destination_bytes(field_value);
+    let p_first: OptU64 = fragment_physical_byte(field_value, span.first, false);
+    let src_end: OptU64 = checked_add_u64(field_value.source_lsb, field_value.width);
+    match span.ok && field_value.width > 0u64 && field_value.width <= 65535u64 && (field_value.container_width_bits % 8u64) == 0u64 && field_value.destination_lsb <= field_value.container_width_bits
+            && field_value.width <= field_value.container_width_bits - field_value.destination_lsb && p_first.ok && src_end.ok && span.first <= span.last {
         false -> SplitResult { ok: false, written: 0u64 },
-        true -> emit_be_bytes(f, span.first, span.last, out, pos, 0u64)
+        true -> emit_be_bytes(field_value, span.first, span.last, out, position, 0u64)
     }
 
     machine emit_be_bytes(
-        f: AuthoredBitFragment,
+        field_value: AuthoredBitFragment,
         first: u64,
         cur_byte: u64,
         out: @mutable [AuthoredBitFragment],
-        pos: u64,
+        position: u64,
         written: u64
     ) -> SplitResult
-        requires pos <= out.length
-            && written <= pos
+        requires position <= out.length
+            && written <= position
             && first <= cur_byte
-            && f.width > 0u64
-            && f.destination_lsb <= f.container_width_bits
-            && f.width <= f.container_width_bits - f.destination_lsb
-            && (f.container_width_bits % 8u64) == 0u64
+            && field_value.width > 0u64
+            && field_value.destination_lsb <= field_value.container_width_bits
+            && field_value.width <= field_value.container_width_bits - field_value.destination_lsb
+            && (field_value.container_width_bits % 8u64) == 0u64
         terminates by cur_byte - first {
-        match pos < out.length {
+        match position < out.length {
             false -> SplitResult { ok: false, written: written },
             true -> {
-                let end: u64 = f.destination_lsb + f.width;
-                let container_bytes: u64 = f.container_width_bits / 8u64;
+                let end: u64 = field_value.destination_lsb + field_value.width;
+                let container_bytes: u64 = field_value.container_width_bits / 8u64;
                 match cur_byte <= 2305843009213693950u64 {
                     false -> SplitResult { ok: false, written: written },
                     true -> {
@@ -266,23 +276,23 @@ public machine fragment_physical_byte_fragments(
                         match next_byte <= container_bytes {
                             false -> SplitResult { ok: false, written: written },
                             true -> {
-                                let phys_off: OptU64 = checked_add_u64(f.container_byte_offset, container_bytes - next_byte);
+                                let phys_off: OptU64 = checked_add_u64(field_value.container_byte_offset, container_bytes - next_byte);
                                 let byte_lo: u64 = cur_byte * 8u64;
                                 let byte_hi: u64 = byte_lo + 8u64;
-                                let start: u64 = match f.destination_lsb > byte_lo {
-                                    true -> f.destination_lsb,
+                                let start: u64 = match field_value.destination_lsb > byte_lo {
+                                    true -> field_value.destination_lsb,
                                     false -> byte_lo
                                 };
                                 let stop: u64 = match end < byte_hi {
                                     true -> end,
                                     false -> byte_hi
                                 };
-                                let delta: u64 = start - f.destination_lsb;
-                                let src_add: OptU64 = checked_add_u64(f.source_lsb, delta);
+                                let delta: u64 = start - field_value.destination_lsb;
+                                let src_add: OptU64 = checked_add_u64(field_value.source_lsb, delta);
                                 match stop > start && phys_off.ok && src_add.ok {
                                     false -> SplitResult { ok: false, written: written },
                                     true -> {
-                                        out[pos] = AuthoredBitFragment {
+                                        out[position] = AuthoredBitFragment {
                                             container_byte_offset: phys_off.value,
                                             container_width_bits: 8u64,
                                             destination_lsb: start % 8u64,
@@ -291,7 +301,7 @@ public machine fragment_physical_byte_fragments(
                                         };
                                         match cur_byte == first {
                                             true -> SplitResult { ok: true, written: written + 1u64 },
-                                            false -> emit_be_bytes(f, first, cur_byte - 1u64, out, pos + 1u64, written + 1u64)
+                                            false -> emit_be_bytes(field_value, first, cur_byte - 1u64, out, position + 1u64, written + 1u64)
                                         }
                                     }
                                 }
@@ -322,17 +332,17 @@ public machine fragments_byte_envelope(
         terminates by fragments.length - fragment_index {
         transition fragment_index < fragments.length {
             true -> {
-                let f: AuthoredBitFragment = fragments[fragment_index];
-                match f.container_width_bits == 0u64 || (f.container_width_bits % 8u64) != 0u64 {
+                let field_value: AuthoredBitFragment = fragments[fragment_index];
+                match field_value.container_width_bits == 0u64 || (field_value.container_width_bits % 8u64) != 0u64 {
                     true -> ByteEnvelope { ok: false, start: 0u64, len: 0u64 },
                     false -> {
-                        let off: u64 = f.container_byte_offset;
-                        let end_opt: OptU64 = checked_add_u64(off, f.container_width_bits / 8u64);
+                        let offset: u64 = field_value.container_byte_offset;
+                        let end_opt: OptU64 = checked_add_u64(offset, field_value.container_width_bits / 8u64);
                         match end_opt.ok {
                             false -> ByteEnvelope { ok: false, start: 0u64, len: 0u64 },
                             true -> {
-                                let next_min: u64 = match off < min_start {
-                                    true -> off,
+                                let next_min: u64 = match offset < min_start {
+                                    true -> offset,
                                     false -> min_start
                                 };
                                 let next_max: u64 = match end_opt.value > max_end {
@@ -398,16 +408,16 @@ public machine validate_authored_bit_fragments_with_scratch(
         terminates by fragments.length - fragment_index {
         transition fragment_index < fragments.length {
             true -> {
-                let f: AuthoredBitFragment = fragments[fragment_index];
-                let c_end: OptU64 = checked_add_u64(f.container_byte_offset, f.container_width_bits / 8u64);
-                let d_end: OptU64 = checked_add_u64(f.destination_lsb, f.width);
-                let s_end: OptU64 = checked_add_u64(f.source_lsb, f.width);
-                let valid: bool8 = f.container_width_bits > 0u64 && (f.container_width_bits % 8u64) == 0u64 && f.width > 0u64 && c_end.ok && c_end.value <= record_size
-                    && d_end.ok && d_end.value <= f.container_width_bits && s_end.ok && s_end.value <= source_width;
+                let field_value: AuthoredBitFragment = fragments[fragment_index];
+                let c_end: OptU64 = checked_add_u64(field_value.container_byte_offset, field_value.container_width_bits / 8u64);
+                let d_end: OptU64 = checked_add_u64(field_value.destination_lsb, field_value.width);
+                let s_end: OptU64 = checked_add_u64(field_value.source_lsb, field_value.width);
+                let valid: bool8 = field_value.container_width_bits > 0u64 && (field_value.container_width_bits % 8u64) == 0u64 && field_value.width > 0u64
+                    && c_end.ok && c_end.value <= record_size && d_end.ok && d_end.value <= field_value.container_width_bits && s_end.ok && s_end.value <= source_width;
                 match valid {
                     false -> false,
                     true -> {
-                        starts[fragment_index] = f.source_lsb;
+                        starts[fragment_index] = field_value.source_lsb;
                         ends[fragment_index] = s_end.value;
                         collect(fragments, fragment_index + 1u64, source_width, record_size, starts, ends)
                     }

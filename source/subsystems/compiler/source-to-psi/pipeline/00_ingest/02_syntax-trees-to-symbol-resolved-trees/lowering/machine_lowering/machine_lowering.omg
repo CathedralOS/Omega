@@ -277,17 +277,17 @@ public data ExternalViaSummary [copy] {
 machine collect_first_external_via_step(
     clause_binding_ids: @[u32],
     clause_has_via_expr: @[bool8],
-    idx: u64,
+    index: u64,
     accum: ExternalViaSummary
 ) -> ExternalViaSummary
     requires clause_binding_ids.length == clause_has_via_expr.length
-    requires idx <= clause_binding_ids.length
-    terminates by clause_binding_ids.length - idx {
-    match idx >= clause_binding_ids.length {
+    requires index <= clause_binding_ids.length
+    terminates by clause_binding_ids.length - index {
+    match index >= clause_binding_ids.length {
         true -> accum,
         false -> {
-            let binding_id: u32 = clause_binding_ids[idx];
-            let has_expr: bool8 = clause_has_via_expr[idx];
+            let binding_id: u32 = clause_binding_ids[index];
+            let has_expr: bool8 = clause_has_via_expr[index];
             let next_has_binding: bool8 = accum.has_binding || binding_id != NO_EXTERNAL_BINDING_ID;
             let next_first_id: u32 = match accum.has_binding {
                 true -> accum.first_binding_id,
@@ -301,7 +301,7 @@ machine collect_first_external_via_step(
             };
             match next.has_binding && next.has_via_expression {
                 true -> next,
-                false -> collect_first_external_via_step(clause_binding_ids, clause_has_via_expr, idx + 1u64, next)
+                false -> collect_first_external_via_step(clause_binding_ids, clause_has_via_expr, index + 1u64, next)
             }
         }
     }

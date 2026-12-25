@@ -1824,8 +1824,8 @@ machine boundary_bucket(
     member_arguments: u32
 ) -> u64
     ensures result < TYPE_HASH_BUCKETS {
-    let a: u64 = mix_type_hash(((symbol as u64) << 32u64) | (receiver as u64));
-    mix_type_hash(a ^ mix_type_hash(member_arguments as u64)) & TYPE_HASH_MASK
+    let left: u64 = mix_type_hash(((symbol as u64) << 32u64) | (receiver as u64));
+    mix_type_hash(left ^ mix_type_hash(member_arguments as u64)) & TYPE_HASH_MASK
 }
 
 machine boundary_index_fresh(
@@ -2787,12 +2787,12 @@ public machine unify_types(
 // at those offsets determine whether two constructed types are equal.
 machine same_arguments(
     pool: @TypePool,
-    a: u32,
-    b: u32,
+    left: u32,
+    right: u32,
     count: u32
 ) -> bool8 {
-    let first: u64 = a as u64;
-    let second: u64 = b as u64;
+    let first: u64 = left as u64;
+    let second: u64 = right as u64;
     let size: u64 = count as u64;
     let used: u64 = pool.args_count as u64;
     let end_a: u64 = first + size;
@@ -2803,16 +2803,16 @@ machine same_arguments(
     }
 
     machine equal(
-        a: @[u32],
-        b: @[u32],
+        left_slice: @[u32],
+        bytes: @[u32],
         index: u64
     ) -> bool8
-        requires index <= a.length
-        terminates by a.length - index {
+        requires index <= left_slice.length
+        terminates by left_slice.length - index {
         transition {
-            index == a.length -> index == b.length,
-            index >= b.length || a[index] != b[index] -> false,
-            _ -> equal(a, b, index + 1)
+            index == left_slice.length -> index == bytes.length,
+            index >= bytes.length || left_slice[index] != bytes[index] -> false,
+            _ -> equal(left_slice, bytes, index + 1)
         }
     }
 }
@@ -2821,16 +2821,16 @@ machine same_type(
     pool: @TypePool,
     slot: u64,
     kind: u8,
-    a: u32,
-    b: u32,
-    c: u32
+    left: u32,
+    right: u32,
+    count: u32
 ) -> bool8
     requires slot < MAX_TYPES {
     transition {
         pool.kind[slot] != kind -> false,
-        kind == TY_KIND_MACHINE -> pool.data_c[slot] == c && pool.data_b[slot] == b && same_arguments(pool, pool.data_a[slot], a, b),
-        kind == TY_KIND_GENERIC_INSTANCE -> pool.data_a[slot] == a && pool.data_c[slot] == c && same_arguments(pool, pool.data_b[slot], b, c),
-        _ -> pool.data_a[slot] == a && pool.data_b[slot] == b && pool.data_c[slot] == c
+        kind == TY_KIND_MACHINE -> pool.data_c[slot] == count && pool.data_b[slot] == right && same_arguments(pool, pool.data_a[slot], left, right),
+        kind == TY_KIND_GENERIC_INSTANCE -> pool.data_a[slot] == left && pool.data_c[slot] == count && same_arguments(pool, pool.data_b[slot], right, count),
+        _ -> pool.data_a[slot] == left && pool.data_b[slot] == right && pool.data_c[slot] == count
     }
 }
 
@@ -2942,22 +2942,22 @@ machine scan_closed_argument(
     requires slot < limit && limit <= MAX_TYPES && limit <= closed.length
     terminates by limit - slot {
     let kind: u8 = pool.kind[slot];
-    let a: u64 = pool.data_a[slot] as u64;
-    let b: u32 = pool.data_b[slot];
+    let left: u64 = pool.data_a[slot] as u64;
+    let right: u32 = pool.data_b[slot];
     let count: u32 = pool.data_c[slot];
-    let child: bool8 = a > 0 && a <= slot && closed[a - 1];
+    let child: bool8 = left > 0 && left <= slot && closed[left - 1];
     let owner: u8 = match boundary && slot + 1 == limit {
         true -> |symbols|::KIND_TRAIT,
         false -> |symbols|::KIND_DATA
     };
     let valid: bool8 = match {
-        kind == TY_KIND_REFERENCE -> !boundary && child && (b == REF_ACCESS_SHARED || b == REF_ACCESS_MUTABLE),
+        kind == TY_KIND_REFERENCE -> !boundary && child && (right == REF_ACCESS_SHARED || right == REF_ACCESS_MUTABLE),
         kind == TY_KIND_SLICE || kind == TY_KIND_ATOMIC -> child,
-        kind == TY_KIND_CONST_INTEGER -> a == (TYPE_U64 as u64) && slot + 1 < limit,
+        kind == TY_KIND_CONST_INTEGER -> left == (TYPE_U64 as u64) && slot + 1 < limit,
         kind == TY_KIND_ARRAY -> child && (array_length(pool, (slot + 1) as u32) in FixedArrayLength::Literal),
         kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE ->
-            a > 0 && a <= |symbols|::MAX_SYMBOLS && a <= (resolved.symbol_count as u64) && resolved.symbol_kind[a - 1] == owner && resolved.type_parameters[a - 1].count == count
-                && arguments(pool, @closed[..slot], b as u64, count as u64),
+            left > 0 && left <= |symbols|::MAX_SYMBOLS && left <= (resolved.symbol_count as u64) && resolved.symbol_kind[left - 1] == owner && resolved.type_parameters[left - 1].count == count
+                && arguments(pool, @closed[..slot], right as u64, count as u64),
         _ -> kind == TY_KIND_INT || kind == TY_KIND_FLOAT || kind == TY_KIND_UNIT || kind == TY_KIND_BOOL || kind == TY_KIND_STR || kind == TY_KIND_NEVER
     };
     closed[slot] = valid;
@@ -3052,14 +3052,14 @@ machine length_bucket(
     length: FixedArrayLength
 ) -> u64
     ensures result < TYPE_HASH_BUCKETS {
-    let h: u64 = match length {
+    let handle: u64 = match length {
         FixedArrayLength::Missing -> 0u64,
         FixedArrayLength::Literal { value } -> mix_type_hash(1u64 ^ mix_type_hash(value)),
         FixedArrayLength::ConstParameter { symbol } -> mix_type_hash(2u64 ^ mix_type_hash(symbol as u64)),
         FixedArrayLength::Expression { module, type_reference } ->
             mix_type_hash(3u64 ^ mix_type_hash(module as u64) ^ mix_type_hash(((type_reference.arena_index as u64) << 32u64) | (type_reference.generation as u64)))
     };
-    h & TYPE_HASH_MASK
+    handle & TYPE_HASH_MASK
 }
 
 machine length_bucket_entry(
@@ -3221,21 +3221,21 @@ machine same_length(
 machine mix_type_hash(
     value: u64
 ) -> u64 {
-    let a: u64 = (value ^ (value >> 33u64)) *% 18397679294719823053u64;
-    let b: u64 = (a ^ (a >> 33u64)) *% 14181476777654086739u64;
-    b ^ (b >> 33u64)
+    let left: u64 = (value ^ (value >> 33u64)) *% 18397679294719823053u64;
+    let right: u64 = (left ^ (left >> 33u64)) *% 14181476777654086739u64;
+    right ^ (right >> 33u64)
 }
 
 machine hash_type_words(
-    acc: u64,
+    accumulator: u64,
     args: @[u32],
     offset: u64
 ) -> u64
     requires offset <= args.length
     terminates by args.length - offset {
     transition offset < args.length {
-        true -> hash_type_words(mix_type_hash(acc ^ (args[offset] as u64)), args, offset + 1u64),
-        false -> acc
+        true -> hash_type_words(mix_type_hash(accumulator ^ (args[offset] as u64)), args, offset + 1u64),
+        false -> accumulator
     }
 }
 
@@ -3255,20 +3255,20 @@ machine hash_type_row(
             let start: u64 = data_a as u64;
             let count: u64 = data_b as u64;
             let used: u64 = pool.args_count as u64;
-            let acc: u64 = mix_type_hash(mix_type_hash(seed ^ count) ^ (data_c as u64));
+            let accumulator: u64 = mix_type_hash(mix_type_hash(seed ^ count) ^ (data_c as u64));
             match start <= pool.args.length && count <= pool.args.length - start && start + count <= used {
-                true -> hash_type_words(acc, @pool.args[start..(start + count)], 0u64),
-                false -> mix_type_hash(acc ^ 18446744073709551615u64)
+                true -> hash_type_words(accumulator, @pool.args[start..(start + count)], 0u64),
+                false -> mix_type_hash(accumulator ^ 18446744073709551615u64)
             }
         },
         kind == TY_KIND_GENERIC_INSTANCE -> {
             let start: u64 = data_b as u64;
             let count: u64 = data_c as u64;
             let used: u64 = pool.args_count as u64;
-            let acc: u64 = mix_type_hash(mix_type_hash(seed ^ (data_a as u64)) ^ count);
+            let accumulated: u64 = mix_type_hash(mix_type_hash(seed ^ (data_a as u64)) ^ count);
             match start <= pool.args.length && count <= pool.args.length - start && start + count <= used {
-                true -> hash_type_words(acc, @pool.args[start..(start + count)], 0u64),
-                false -> mix_type_hash(acc ^ 18446744073709551615u64)
+                true -> hash_type_words(accumulated, @pool.args[start..(start + count)], 0u64),
+                false -> mix_type_hash(accumulated ^ 18446744073709551615u64)
             }
         },
         _ -> {
@@ -3525,8 +3525,8 @@ public machine find_generic_instance(
             match pool.indexed_count == pool.count && pool.epoch != 0u16 {
                 true -> {
                     let seed: u64 = mix_type_hash(TY_KIND_GENERIC_INSTANCE as u64);
-                    let acc: u64 = mix_type_hash(mix_type_hash(seed ^ (owner as u64)) ^ count);
-                    let full: u64 = hash_type_words(acc, args, 0u64);
+                    let accumulator: u64 = mix_type_hash(mix_type_hash(seed ^ (owner as u64)) ^ count);
+                    let full: u64 = hash_type_words(accumulator, args, 0u64);
                     let hash: u32 = ((full ^ (full >> 32u64)) & 4294967295u64) as u32;
                     probe(pool, owner, args, hash, limit, (hash as u64) & TYPE_HASH_MASK, 0u64)
                 },

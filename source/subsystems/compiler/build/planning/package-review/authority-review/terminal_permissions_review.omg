@@ -91,16 +91,16 @@ machine search_sorted_sig(
             let half: u64 = span / 2u64;
             match half < span {
                 true -> {
-                    let rem: u64 = span - half;
-                    match rem > 0u64 && half <= sigs.length - lo {
+                    let remaining: u64 = span - half;
+                    match remaining > 0u64 && half <= sigs.length - lo {
                         true -> {
                             let mid: u64 = lo + half;
-                            let cur: u64 = sigs[mid].callable_id_key;
-                            match cur == key {
+                            let current: u64 = sigs[mid].callable_id_key;
+                            match current == key {
                                 true -> mid,
                                 false ->
-                                    match cur < key {
-                                        true -> search_sorted_sig(sigs, key, mid + 1u64, rem - 1u64),
+                                    match current < key {
+                                        true -> search_sorted_sig(sigs, key, mid + 1u64, remaining - 1u64),
                                         false -> search_sorted_sig(sigs, key, lo, half)
                                     }
                             }
@@ -157,15 +157,15 @@ machine lookup_sorted_sig_fast(
 
 machine has_duplicate_sig_key(
     sigs: @[ServiceSignatureRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= sigs.length
-    terminates by sigs.length - idx {
-    transition sigs.length >= 2u64 && idx < sigs.length - 1u64 {
+    requires index <= sigs.length
+    terminates by sigs.length - index {
+    transition sigs.length >= 2u64 && index < sigs.length - 1u64 {
         true ->
-            match sigs[idx].callable_id_key >= sigs[idx + 1u64].callable_id_key {
+            match sigs[index].callable_id_key >= sigs[index + 1u64].callable_id_key {
                 true -> true,
-                false -> has_duplicate_sig_key(sigs, idx + 1u64)
+                false -> has_duplicate_sig_key(sigs, index + 1u64)
             },
         false -> false
     }
@@ -173,15 +173,15 @@ machine has_duplicate_sig_key(
 
 machine clear_used_flags(
     used: @mutable [bool8],
-    n: u64,
-    idx: u64
+    count: u64,
+    index: u64
 )
-    requires idx <= n && n <= used.length
-    terminates by n - idx {
-    transition idx < n {
+    requires index <= count && count <= used.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            used[idx] = false;
-            clear_used_flags(used, n, idx + 1u64)
+            used[index] = false;
+            clear_used_flags(used, count, index + 1u64)
         },
         false -> {}
     }
@@ -215,35 +215,35 @@ public machine validate_service_method_inventory(
         sigs: @[ServiceSignatureRow],
         methods: @[SchemaMethodRow],
         used: @mutable [bool8],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= methods.length && sigs.length == methods.length && sigs.length <= used.length
-        terminates by methods.length - idx {
-        transition idx < methods.length {
+        requires index <= methods.length && sigs.length == methods.length && sigs.length <= used.length
+        terminates by methods.length - index {
+        transition index < methods.length {
             true -> {
-                let m: SchemaMethodRow = methods[idx];
-                let slot: u64 = lookup_sorted_sig_fast(sigs, m.requirement_id_key);
+                let mask: SchemaMethodRow = methods[index];
+                let slot: u64 = lookup_sorted_sig_fast(sigs, mask.requirement_id_key);
                 match slot < sigs.length {
                     true ->
                         match used[slot] {
                             true -> TP_ERR_MISSING_OR_DUP_METHOD_SIG,
                             false -> {
                                 used[slot] = true;
-                                let s: ServiceSignatureRow = sigs[slot];
-                                let sig_mismatch: bool8 = s.formal_param_count != m.parameter_count || s.has_result != m.has_result || s.suspends != m.may_suspend
-                                    || s.blocks != m.may_block || s.admitted_same_stack_bytes != m.admitted_same_stack_bytes;
+                                let state: ServiceSignatureRow = sigs[slot];
+                                let sig_mismatch: bool8 = state.formal_param_count != mask.parameter_count || state.has_result != mask.has_result
+                                    || state.suspends != mask.may_suspend || state.blocks != mask.may_block || state.admitted_same_stack_bytes != mask.admitted_same_stack_bytes;
                                 match sig_mismatch {
                                     true -> TP_ERR_SIGNATURE_MISMATCH,
                                     false -> {
                                         let prog: u8 = validate_service_method_progress(
-                                            s.promises_termination,
-                                            s.termination_premise_count,
-                                            m.terminates_guarantee,
-                                            m.termination_premise_count
+                                            state.promises_termination,
+                                            state.termination_premise_count,
+                                            mask.terminates_guarantee,
+                                            mask.termination_premise_count
                                         );
                                         match prog != TP_OK {
                                             true -> prog,
-                                            false -> walk_methods(sigs, methods, used, idx + 1u64)
+                                            false -> walk_methods(sigs, methods, used, index + 1u64)
                                         }
                                     }
                                 }
@@ -283,28 +283,28 @@ public machine match_unique_calling_application(
 
     machine scan(
         apps: @[CallingApplicationSummary],
-        q: CallingApplicationSummary,
-        idx: u64,
+        quotient: CallingApplicationSummary,
+        index: u64,
         found_count: u64,
         first_idx: u64
     ) -> CallingAppMatchResult
-        requires idx <= apps.length
-        terminates by apps.length - idx {
-        transition idx < apps.length {
+        requires index <= apps.length
+        terminates by apps.length - index {
+        transition index < apps.length {
             true -> {
-                let a: CallingApplicationSummary = apps[idx];
-                let hit: bool8 = a.requirement_id_key == q.requirement_id_key && a.abi_tag == q.abi_tag && a.report_fingerprint == q.report_fingerprint
-                    && |ar|::bytes_eq(@a.commitment[..], @q.commitment[..]) && |ar|::bytes_eq(@a.promise[..], @q.promise[..]);
+                let left: CallingApplicationSummary = apps[index];
+                let hit: bool8 = left.requirement_id_key == quotient.requirement_id_key && left.abi_tag == quotient.abi_tag && left.report_fingerprint == quotient.report_fingerprint
+                    && |ar|::bytes_eq(@left.commitment[..], @quotient.commitment[..]) && |ar|::bytes_eq(@left.promise[..], @quotient.promise[..]);
                 match hit {
                     true ->
                         match found_count == 0u64 {
-                            true -> scan(apps, q, idx + 1u64, 1u64, idx),
+                            true -> scan(apps, quotient, index + 1u64, 1u64, index),
                             false -> CallingAppMatchResult {
                                     status: TP_ERR_AMBIGUOUS_CALLING_APP,
                                     matched_index: first_idx
                                 }
                         },
-                    false -> scan(apps, q, idx + 1u64, found_count, first_idx)
+                    false -> scan(apps, quotient, index + 1u64, found_count, first_idx)
                 }
             },
             false ->
@@ -327,20 +327,20 @@ public data TerminalPermissionRow [copy] {
 
 machine perms_sorted_loop(
     rows: @[TerminalPermissionRow],
-    n: u64,
-    pos: u64
+    count: u64,
+    position: u64
 ) -> bool8
-    requires n <= rows.length && pos <= n
-    terminates by n - pos {
-    transition pos < n {
+    requires count <= rows.length && position <= count
+    terminates by count - position {
+    transition position < count {
         false -> true,
         true ->
-            match pos == 0u64 {
-                true -> perms_sorted_loop(rows, n, 1u64),
+            match position == 0u64 {
+                true -> perms_sorted_loop(rows, count, 1u64),
                 false ->
-                    match rows[pos].requirement_key < rows[pos - 1u64].requirement_key {
+                    match rows[position].requirement_key < rows[position - 1u64].requirement_key {
                         true -> false,
-                        false -> perms_sorted_loop(rows, n, pos + 1u64)
+                        false -> perms_sorted_loop(rows, count, position + 1u64)
                     }
             }
     }
@@ -420,14 +420,14 @@ machine perm_extract_loop(
 
 machine sort_permissions(
     rows: @mutable [TerminalPermissionRow],
-    n: u64,
-    i: u64
+    count: u64,
+    index: u64
 )
-    requires n <= rows.length && i <= n {
-    match n > 1u64 && !perms_sorted_loop(@rows[..], n, 1u64) {
+    requires count <= rows.length && index <= count {
+    match count > 1u64 && !perms_sorted_loop(@rows[..], count, 1u64) {
         true -> {
-            perm_heapify_loop(rows, n / 2u64, n);
-            perm_extract_loop(rows, n);
+            perm_heapify_loop(rows, count / 2u64, count);
+            perm_extract_loop(rows, count);
         },
         false -> {}
     };
@@ -435,16 +435,16 @@ machine sort_permissions(
 
 machine has_dup_permission(
     rows: @[TerminalPermissionRow],
-    n: u64,
-    idx: u64
+    count: u64,
+    index: u64
 ) -> bool8
-    requires idx <= n && n <= rows.length
-    terminates by n - idx {
-    transition n >= 2u64 && idx < n - 1u64 {
+    requires index <= count && count <= rows.length
+    terminates by count - index {
+    transition count >= 2u64 && index < count - 1u64 {
         true ->
-            match rows[idx].requirement_key == rows[idx + 1u64].requirement_key {
+            match rows[index].requirement_key == rows[index + 1u64].requirement_key {
                 true -> true,
-                false -> has_dup_permission(rows, n, idx + 1u64)
+                false -> has_dup_permission(rows, count, index + 1u64)
             },
         false -> false
     }

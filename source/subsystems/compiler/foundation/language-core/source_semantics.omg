@@ -3,27 +3,27 @@
 // `logical_filename.rs`, `place_root.rs`, `receiver_binding.rs`, and `source_semantics.rs`.
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none {
-    transition a.length != b.length {
+    transition left_slice.length != bytes.length {
         true -> false,
-        false -> cmp(a, b, 0u64)
+        false -> cmp(left_slice, bytes, 0u64)
     }
 
     machine cmp(
-        a: @[u8],
-        b: @[u8],
-        idx: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires a.length == b.length, idx <= a.length
+        requires left_slice.length == bytes.length, index <= left_slice.length
         reaches none
-        terminates by a.length - idx {
+        terminates by left_slice.length - index {
         transition {
-            idx >= a.length -> true,
-            a[idx] != b[idx] -> false,
-            _ -> cmp(a, b, idx + 1u64)
+            index >= left_slice.length -> true,
+            left_slice[index] != bytes[index] -> false,
+            _ -> cmp(left_slice, bytes, index + 1u64)
         }
     }
 }
@@ -232,29 +232,29 @@ public machine operator_from_symbol(
 }
 
 public machine operator_symbol(
-    op: u8
+    operation: u8
 ) -> @[u8]
     reaches none {
     transition {
-        op == OP_ADD -> "+",
-        op == OP_SUBTRACT -> "-",
-        op == OP_MULTIPLY -> "*",
-        op == OP_DIVIDE -> "/",
-        op == OP_MODULO -> "%",
-        op == OP_BIT_AND -> "&",
-        op == OP_BIT_OR -> "|",
-        op == OP_BIT_XOR -> "^",
-        op == OP_BIT_NOT -> "~",
-        op == OP_SHIFT_LEFT -> "<<",
-        op == OP_SHIFT_RIGHT -> ">>",
-        op == OP_EQUAL -> "==",
-        op == OP_NOT_EQUAL -> "!=",
-        op == OP_LESS -> "<",
-        op == OP_LESS_EQUAL -> "<=",
-        op == OP_GREATER -> ">",
-        op == OP_GREATER_EQUAL -> ">=",
-        op == OP_INDEX -> "[]",
-        op == OP_RANGE -> "[..]",
+        operation == OP_ADD -> "+",
+        operation == OP_SUBTRACT -> "-",
+        operation == OP_MULTIPLY -> "*",
+        operation == OP_DIVIDE -> "/",
+        operation == OP_MODULO -> "%",
+        operation == OP_BIT_AND -> "&",
+        operation == OP_BIT_OR -> "|",
+        operation == OP_BIT_XOR -> "^",
+        operation == OP_BIT_NOT -> "~",
+        operation == OP_SHIFT_LEFT -> "<<",
+        operation == OP_SHIFT_RIGHT -> ">>",
+        operation == OP_EQUAL -> "==",
+        operation == OP_NOT_EQUAL -> "!=",
+        operation == OP_LESS -> "<",
+        operation == OP_LESS_EQUAL -> "<=",
+        operation == OP_GREATER -> ">",
+        operation == OP_GREATER_EQUAL -> ">=",
+        operation == OP_INDEX -> "[]",
+        operation == OP_RANGE -> "[..]",
         _ -> ""
     }
 }
@@ -328,11 +328,11 @@ public machine callable_axes_from_clauses(
     transition declares_no_crash_route && has_crash_routes {
         true -> CallableContractAxesResult { ok: false, axes: callable_axes_open() },
         false -> {
-            let r: u8 = match has_reaches_clause {
+            let range_value: u8 = match has_reaches_clause {
                 true -> REACH_AXIS_CLOSED,
                 false -> REACH_AXIS_OPEN
             };
-            let c: u8 = match declares_no_crash_route {
+            let byte: u8 = match declares_no_crash_route {
                 true -> CRASH_AXIS_CLOSED_NONE,
                 false ->
                     match has_crash_routes {
@@ -342,7 +342,7 @@ public machine callable_axes_from_clauses(
             };
             CallableContractAxesResult {
                 ok: true,
-                axes: CallableContractAxes { reaches_axis: r, crashes_axis: c }
+                axes: CallableContractAxes { reaches_axis: range_value, crashes_axis: byte }
             }
         }
     }
@@ -424,10 +424,10 @@ public const RELEVANCE_RELEVANT: u8 = 0u8;
 public const RELEVANCE_ERASED: u8 = 1u8;
 
 public machine relevance_is_erased(
-    r: u8
+    range_value: u8
 ) -> bool8
     reaches none {
-    r == RELEVANCE_ERASED
+    range_value == RELEVANCE_ERASED
 }
 
 public const SUPPLY_CHECKED_SHAPE: u8 = 0u8;
@@ -477,11 +477,11 @@ public machine carry_policy_permissive(
 }
 
 public machine carry_policy_same(
-    a: CarryPolicy,
-    b: CarryPolicy
+    left: CarryPolicy,
+    right: CarryPolicy
 ) -> bool8
     reaches none {
-    a.suspension == b.suspension && a.cpu == b.cpu && a.host_thread == b.host_thread && a.address == b.address
+    left.suspension == right.suspension && left.cpu == right.cpu && left.host_thread == right.host_thread && left.address == right.address
 }
 
 public machine carry_policy_permits(
@@ -495,23 +495,23 @@ public machine carry_policy_permits(
 }
 
 public machine carry_policy_intersect(
-    a: CarryPolicy,
-    b: CarryPolicy
+    left: CarryPolicy,
+    right: CarryPolicy
 ) -> CarryPolicy
     reaches none {
-    let susp: u8 = match a.suspension == CARRY_SUSPENSION_ALLOWED && b.suspension == CARRY_SUSPENSION_ALLOWED {
+    let susp: u8 = match left.suspension == CARRY_SUSPENSION_ALLOWED && right.suspension == CARRY_SUSPENSION_ALLOWED {
         true -> CARRY_SUSPENSION_ALLOWED,
         false -> CARRY_SUSPENSION_FORBIDDEN
     };
-    let cpu: u8 = match a.cpu == CARRY_CPU_ANY && b.cpu == CARRY_CPU_ANY {
+    let cpu: u8 = match left.cpu == CARRY_CPU_ANY && right.cpu == CARRY_CPU_ANY {
         true -> CARRY_CPU_ANY,
         false -> CARRY_CPU_ORIGIN
     };
-    let thread: u8 = match a.host_thread == CARRY_HOST_THREAD_ANY && b.host_thread == CARRY_HOST_THREAD_ANY {
+    let thread: u8 = match left.host_thread == CARRY_HOST_THREAD_ANY && right.host_thread == CARRY_HOST_THREAD_ANY {
         true -> CARRY_HOST_THREAD_ANY,
         false -> CARRY_HOST_THREAD_ORIGIN
     };
-    let addr: u8 = match a.address == CARRY_ADDRESS_MOVABLE && b.address == CARRY_ADDRESS_MOVABLE {
+    let addr: u8 = match left.address == CARRY_ADDRESS_MOVABLE && right.address == CARRY_ADDRESS_MOVABLE {
         true -> CARRY_ADDRESS_MOVABLE,
         false -> CARRY_ADDRESS_STABLE
     };
@@ -550,17 +550,17 @@ public machine widened_operational_axis(
 }
 
 public machine modality_is_possible(
-    m: u8
+    mask: u8
 ) -> bool8
     reaches none {
-    m != MODALITY_NEVER
+    mask != MODALITY_NEVER
 }
 
 public machine modality_is_guaranteed(
-    m: u8
+    mask: u8
 ) -> bool8
     reaches none {
-    m == MODALITY_MUST
+    mask == MODALITY_MUST
 }
 
 public machine modality_satisfies(
@@ -577,25 +577,25 @@ public machine modality_satisfies(
 }
 
 public machine modality_join_branch(
-    a: u8,
-    b: u8
+    first_byte: u8,
+    byte: u8
 ) -> u8
     reaches none {
     transition {
-        a == MODALITY_NEVER && b == MODALITY_NEVER -> MODALITY_NEVER,
-        a == MODALITY_MUST && b == MODALITY_MUST -> MODALITY_MUST,
+        first_byte == MODALITY_NEVER && byte == MODALITY_NEVER -> MODALITY_NEVER,
+        first_byte == MODALITY_MUST && byte == MODALITY_MUST -> MODALITY_MUST,
         _ -> MODALITY_MAY
     }
 }
 
 public machine modality_compose_seq(
-    a: u8,
-    b: u8
+    first_byte: u8,
+    byte: u8
 ) -> u8
     reaches none {
     transition {
-        a == MODALITY_MUST || b == MODALITY_MUST -> MODALITY_MUST,
-        a == MODALITY_MAY || b == MODALITY_MAY -> MODALITY_MAY,
+        first_byte == MODALITY_MUST || byte == MODALITY_MUST -> MODALITY_MUST,
+        first_byte == MODALITY_MAY || byte == MODALITY_MAY -> MODALITY_MAY,
         _ -> MODALITY_NEVER
     }
 }
@@ -685,17 +685,17 @@ public const DOMAIN_PRED_ABSENT: u8 = 0u8;
 public const DOMAIN_PRED_PRESENT: u8 = 1u8;
 
 public machine domain_pred_is_present(
-    p: u8
+    position: u8
 ) -> bool8
     reaches none {
-    p == DOMAIN_PRED_PRESENT
+    position == DOMAIN_PRED_PRESENT
 }
 
 public machine domain_pred_as_str(
-    p: u8
+    position: u8
 ) -> @[u8]
     reaches none {
-    transition p == DOMAIN_PRED_PRESENT {
+    transition position == DOMAIN_PRED_PRESENT {
         true -> "present",
         false -> "bodyless"
     }
@@ -704,10 +704,10 @@ public machine domain_pred_as_str(
 public const DOMAIN_CLASS_PROGRESS_PROFILE: u8 = 0u8;
 
 public machine domain_class_as_str(
-    c: u8
+    byte: u8
 ) -> @[u8]
     reaches none {
-    let _c: u8 = c;
+    let _c: u8 = byte;
     "progress_profile"
 }
 
@@ -764,15 +764,15 @@ public machine place_field_span(
     machine prefix_eq(
         root: @[u8],
         label: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires root.length < label.length, idx <= root.length
+        requires root.length < label.length, index <= root.length
         reaches none
-        terminates by root.length - idx {
+        terminates by root.length - index {
         transition {
-            idx >= root.length -> true,
-            root[idx] != label[idx] -> false,
-            _ -> prefix_eq(root, label, idx + 1u64)
+            index >= root.length -> true,
+            root[index] != label[index] -> false,
+            _ -> prefix_eq(root, label, index + 1u64)
         }
     }
 }
@@ -810,29 +810,29 @@ public machine write_place_label(
     }
 
     machine copy_bytes(
-        src: @[u8],
-        dst: @mutable [u8],
+        source: @[u8],
+        destination: @mutable [u8],
         base: u64,
-        idx: u64
+        index: u64
     )
-        requires base <= dst.length, src.length <= dst.length - base, idx <= src.length
+        requires base <= destination.length, source.length <= destination.length - base, index <= source.length
         reaches none
-        terminates by src.length - idx {
-        transition idx >= src.length {
+        terminates by source.length - index {
+        transition index >= source.length {
             true -> {},
             false -> {
-                dst[base + idx] = src[idx];
-                copy_bytes(src, dst, base, idx + 1u64)
+                destination[base + index] = source[index];
+                copy_bytes(source, destination, base, index + 1u64)
             }
         }
     }
 }
 
 machine is_ascii_alnum_or_sep(
-    b: u8
+    byte: u8
 ) -> bool8
     reaches none {
-    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8 || b == 45u8
+    (byte >= 48u8 && byte <= 57u8) || (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8) || byte == 95u8 || byte == 45u8
 }
 
 public machine logical_filename_is_component(
@@ -846,14 +846,14 @@ public machine logical_filename_is_component(
 
     machine check_all(
         text: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= text.length
+        requires index <= text.length
         reaches none
-        terminates by text.length - idx {
+        terminates by text.length - index {
         transition {
-            idx >= text.length -> true,
-            is_ascii_alnum_or_sep(text[idx]) -> check_all(text, idx + 1u64),
+            index >= text.length -> true,
+            is_ascii_alnum_or_sep(text[index]) -> check_all(text, index + 1u64),
             _ -> false
         }
     }
@@ -878,20 +878,20 @@ public machine logical_filename_is_valid(
     machine check_stem(
         text: @[u8],
         stem_len: u64,
-        idx: u64,
+        index: u64,
         comp_len: u64
     ) -> bool8
-        requires stem_len <= text.length, idx <= stem_len, comp_len <= idx
+        requires stem_len <= text.length, index <= stem_len, comp_len <= index
         reaches none
-        terminates by stem_len - idx {
-        transition idx >= stem_len {
+        terminates by stem_len - index {
+        transition index >= stem_len {
             true -> (comp_len > 0u64),
             false -> {
-                let b: u8 = text[idx];
+                let byte: u8 = text[index];
                 transition {
-                    b == 47u8 && comp_len == 0u64 -> false,
-                    b == 47u8 -> check_stem(text, stem_len, idx + 1u64, 0u64),
-                    is_ascii_alnum_or_sep(b) -> check_stem(text, stem_len, idx + 1u64, comp_len + 1u64),
+                    byte == 47u8 && comp_len == 0u64 -> false,
+                    byte == 47u8 -> check_stem(text, stem_len, index + 1u64, 0u64),
+                    is_ascii_alnum_or_sep(byte) -> check_stem(text, stem_len, index + 1u64, comp_len + 1u64),
                     _ -> false
                 }
             }

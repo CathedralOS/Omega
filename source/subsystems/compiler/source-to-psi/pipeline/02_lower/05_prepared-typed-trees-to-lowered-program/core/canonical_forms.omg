@@ -63,19 +63,19 @@ public machine canonicalize_equality_pair(
 machine clauses_sorted_loop(
     clauses: @[AssociatedClause],
     count: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires count <= clauses.length && pos <= count
-    terminates by count - pos {
-    transition pos < count {
+    requires count <= clauses.length && position <= count
+    terminates by count - position {
+    transition position < count {
         false -> true,
         true ->
-            match pos == 0u64 {
+            match position == 0u64 {
                 true -> clauses_sorted_loop(clauses, count, 1u64),
                 false ->
-                    match clauses[pos].order_key < clauses[pos - 1u64].order_key {
+                    match clauses[position].order_key < clauses[position - 1u64].order_key {
                         true -> false,
-                        false -> clauses_sorted_loop(clauses, count, pos + 1u64)
+                        false -> clauses_sorted_loop(clauses, count, position + 1u64)
                     }
             }
     }
@@ -111,32 +111,32 @@ machine compact_clauses_loop(
 }
 
 machine copy_clauses_range(
-    src: @[AssociatedClause],
-    dst: @mutable [AssociatedClause],
-    pos: u64,
+    source: @[AssociatedClause],
+    destination: @mutable [AssociatedClause],
+    position: u64,
     end: u64
 )
-    requires pos <= end && end <= src.length && end <= dst.length
-    terminates by end - pos {
-    transition pos < end {
+    requires position <= end && end <= source.length && end <= destination.length
+    terminates by end - position {
+    transition position < end {
         false -> {},
         true -> {
-            dst[pos] = src[pos];
-            copy_clauses_range(src, dst, pos + 1u64, end)
+            destination[position] = source[position];
+            copy_clauses_range(source, destination, position + 1u64, end)
         }
     }
 }
 
 machine merge_clauses_run(
-    src: @[AssociatedClause],
-    dst: @mutable [AssociatedClause],
+    source: @[AssociatedClause],
+    destination: @mutable [AssociatedClause],
     mid: u64,
     right: u64,
     li: u64,
     ri: u64,
     out: u64
 )
-    requires mid <= right && right <= src.length && right <= dst.length
+    requires mid <= right && right <= source.length && right <= destination.length
     requires li <= mid && mid <= ri && ri <= right && out <= right
     terminates by right - out {
     transition out < right {
@@ -144,27 +144,27 @@ machine merge_clauses_run(
         true ->
             match li < mid && ri < right {
                 true ->
-                    match src[ri].order_key < src[li].order_key {
+                    match source[ri].order_key < source[li].order_key {
                         true -> {
-                            dst[out] = src[ri];
-                            merge_clauses_run(src, dst, mid, right, li, ri + 1u64, out + 1u64)
+                            destination[out] = source[ri];
+                            merge_clauses_run(source, destination, mid, right, li, ri + 1u64, out + 1u64)
                         },
                         false -> {
-                            dst[out] = src[li];
-                            merge_clauses_run(src, dst, mid, right, li + 1u64, ri, out + 1u64)
+                            destination[out] = source[li];
+                            merge_clauses_run(source, destination, mid, right, li + 1u64, ri, out + 1u64)
                         }
                     },
                 false ->
                     match li < mid {
                         true -> {
-                            dst[out] = src[li];
-                            merge_clauses_run(src, dst, mid, right, li + 1u64, ri, out + 1u64)
+                            destination[out] = source[li];
+                            merge_clauses_run(source, destination, mid, right, li + 1u64, ri, out + 1u64)
                         },
                         false ->
                             match ri < right {
                                 true -> {
-                                    dst[out] = src[ri];
-                                    merge_clauses_run(src, dst, mid, right, li, ri + 1u64, out + 1u64)
+                                    destination[out] = source[ri];
+                                    merge_clauses_run(source, destination, mid, right, li, ri + 1u64, out + 1u64)
                                 },
                                 false -> {}
                             }
@@ -174,35 +174,35 @@ machine merge_clauses_run(
 }
 
 machine merge_clauses_pass(
-    src: @[AssociatedClause],
-    dst: @mutable [AssociatedClause],
-    len: u64,
+    source: @[AssociatedClause],
+    destination: @mutable [AssociatedClause],
+    byte_length: u64,
     width: u64,
-    pos: u64
+    position: u64
 )
-    requires len <= src.length && len <= dst.length
-    requires width > 0u64 && width <= len && pos <= len
-    terminates by len - pos {
-    let remaining_after_pos: u64 = len - pos;
+    requires byte_length <= source.length && byte_length <= destination.length
+    requires width > 0u64 && width <= byte_length && position <= byte_length
+    terminates by byte_length - position {
+    let remaining_after_pos: u64 = byte_length - position;
     transition remaining_after_pos <= width {
-        true -> copy_clauses_range(src, dst, pos, len),
+        true -> copy_clauses_range(source, destination, position, byte_length),
         false -> {
             let tail_after_mid: u64 = remaining_after_pos - width;
-            let mid: u64 = len - tail_after_mid;
+            let mid: u64 = byte_length - tail_after_mid;
             transition tail_after_mid <= width {
                 true -> {
-                    transition pos <= mid && mid <= len {
-                        true -> merge_clauses_run(src, dst, mid, len, pos, mid, pos),
+                    transition position <= mid && mid <= byte_length {
+                        true -> merge_clauses_run(source, destination, mid, byte_length, position, mid, position),
                         false -> {}
                     }
                 },
                 false -> {
                     let tail_after_right: u64 = tail_after_mid - width;
-                    let right: u64 = len - tail_after_right;
-                    transition pos <= mid && mid <= right && right <= len && len - right < len - pos {
+                    let right: u64 = byte_length - tail_after_right;
+                    transition position <= mid && mid <= right && right <= byte_length && byte_length - right < byte_length - position {
                         true -> {
-                            merge_clauses_run(src, dst, mid, right, pos, mid, pos);
-                            merge_clauses_pass(src, dst, len, width, right)
+                            merge_clauses_run(source, destination, mid, right, position, mid, position);
+                            merge_clauses_pass(source, destination, byte_length, width, right)
                         },
                         false -> {}
                     }
@@ -213,33 +213,33 @@ machine merge_clauses_pass(
 }
 
 machine mergesort_clauses_rounds(
-    a: @mutable [AssociatedClause],
-    b: @mutable [AssociatedClause],
-    len: u64,
+    left_slice: @mutable [AssociatedClause],
+    bytes: @mutable [AssociatedClause],
+    byte_length: u64,
     width: u64,
     in_b: bool8
 )
-    requires len <= a.length && len <= b.length
-    requires width > 0u64 && width <= len
-    terminates by len - width {
-    transition width >= len {
+    requires byte_length <= left_slice.length && byte_length <= bytes.length
+    requires width > 0u64 && width <= byte_length
+    terminates by byte_length - width {
+    transition width >= byte_length {
         true ->
             match in_b {
-                true -> copy_clauses_range(@b[..], a, 0u64, len),
+                true -> copy_clauses_range(@bytes[..], left_slice, 0u64, byte_length),
                 false -> {}
             },
         false -> {
             match in_b {
-                true -> merge_clauses_pass(@b[..], a, len, width, 0u64),
-                false -> merge_clauses_pass(@a[..], b, len, width, 0u64)
+                true -> merge_clauses_pass(@bytes[..], left_slice, byte_length, width, 0u64),
+                false -> merge_clauses_pass(@left_slice[..], bytes, byte_length, width, 0u64)
             };
-            let remaining_width: u64 = len - width;
+            let remaining_width: u64 = byte_length - width;
             let next_width: u64 = match width <= remaining_width {
-                true -> len - (remaining_width - width),
-                false -> len
+                true -> byte_length - (remaining_width - width),
+                false -> byte_length
             };
-            transition next_width > 0u64 && next_width <= len && len - next_width < len - width {
-                true -> mergesort_clauses_rounds(a, b, len, next_width, !in_b),
+            transition next_width > 0u64 && next_width <= byte_length && byte_length - next_width < byte_length - width {
+                true -> mergesort_clauses_rounds(left_slice, bytes, byte_length, next_width, !in_b),
                 false -> {}
             }
         }

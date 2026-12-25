@@ -24,22 +24,22 @@ public data RelationRow [copy] {
 }
 
 machine domains_equal(
-    a: RelationDomain,
-    b: RelationDomain
+    left: RelationDomain,
+    right: RelationDomain
 ) -> bool8 {
-    match a {
+    match left {
         RelationDomain::Fixed ->
-            match b {
+            match right {
                 RelationDomain::Fixed -> true,
                 _ -> false
             },
         RelationDomain::Math ->
-            match b {
+            match right {
                 RelationDomain::Math -> true,
                 _ -> false
             },
         RelationDomain::Other ->
-            match b {
+            match right {
                 RelationDomain::Other -> true,
                 _ -> false
             }
@@ -47,22 +47,22 @@ machine domains_equal(
 }
 
 machine ops_equal(
-    a: RelationOp,
-    b: RelationOp
+    left: RelationOp,
+    right: RelationOp
 ) -> bool8 {
-    match a {
+    match left {
         RelationOp::Equal ->
-            match b {
+            match right {
                 RelationOp::Equal -> true,
                 _ -> false
             },
         RelationOp::LessThan ->
-            match b {
+            match right {
                 RelationOp::LessThan -> true,
                 _ -> false
             },
         RelationOp::LessOrEqual ->
-            match b {
+            match right {
                 RelationOp::LessOrEqual -> true,
                 _ -> false
             }
@@ -70,26 +70,26 @@ machine ops_equal(
 }
 
 machine rows_equal(
-    a: RelationRow,
-    b: RelationRow
+    left: RelationRow,
+    right: RelationRow
 ) -> bool8 {
-    domains_equal(a.domain, b.domain) && ops_equal(a.op, b.op) && a.carrier_id == b.carrier_id && a.is_computational == b.is_computational && a.left_id == b.left_id
-        && a.right_id == b.right_id
+    domains_equal(left.domain, right.domain) && ops_equal(left.op, right.op) && left.carrier_id == right.carrier_id && left.is_computational == right.is_computational
+        && left.left_id == right.left_id && left.right_id == right.right_id
 }
 
 machine is_fixed(
-    d: RelationDomain
+    depth: RelationDomain
 ) -> bool8 {
-    match d {
+    match depth {
         RelationDomain::Fixed -> true,
         _ -> false
     }
 }
 
 machine is_math(
-    d: RelationDomain
+    depth: RelationDomain
 ) -> bool8 {
-    match d {
+    match depth {
         RelationDomain::Math -> true,
         _ -> false
     }

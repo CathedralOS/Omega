@@ -88,33 +88,33 @@ public data LoanRecord [copy] {
 
 machine path_kinds_valid(
     path: @[ArgPathSeg],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= path.length
-    terminates by path.length - idx {
-    match idx >= path.length {
+    requires index <= path.length
+    terminates by path.length - index {
+    match index >= path.length {
         true -> true,
         _ ->
-            match path[idx].kind > SEG_INDEX {
+            match path[index].kind > SEG_INDEX {
                 true -> false,
-                _ -> path_kinds_valid(path, idx + 1u64)
+                _ -> path_kinds_valid(path, index + 1u64)
             }
     }
 }
 
 machine births_valid(
     births: @[BirthNode],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= births.length
-    terminates by births.length - idx {
-    match idx >= births.length {
+    requires index <= births.length
+    terminates by births.length - index {
+    match index >= births.length {
         true -> true,
         _ -> {
-            let b: BirthNode = births[idx];
-            match b.kind > BIRTH_CALL_OUTPUT || b.origin_kind > ORIGIN_CARRIER || b.access > ACCESS_MUTABLE {
+            let right: BirthNode = births[index];
+            match right.kind > BIRTH_CALL_OUTPUT || right.origin_kind > ORIGIN_CARRIER || right.access > ACCESS_MUTABLE {
                 true -> false,
-                _ -> births_valid(births, idx + 1u64)
+                _ -> births_valid(births, index + 1u64)
             }
         }
     }
@@ -123,16 +123,16 @@ machine births_valid(
 machine surviving_valid(
     surviving: @[SurvivingEntry],
     num_births: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= surviving.length
-    terminates by surviving.length - idx {
-    match idx >= surviving.length {
+    requires index <= surviving.length
+    terminates by surviving.length - index {
+    match index >= surviving.length {
         true -> true,
         _ ->
-            match surviving[idx].birth_idx >= num_births {
+            match surviving[index].birth_idx >= num_births {
                 true -> false,
-                _ -> surviving_valid(surviving, num_births, idx + 1u64)
+                _ -> surviving_valid(surviving, num_births, index + 1u64)
             }
     }
 }
@@ -295,19 +295,19 @@ public machine materialize_all_births(
     birth_emitted_out: @mutable [bool8],
     parent_handles: @mutable [u64]
 ) -> LoanWrite {
-    let n: u64 = births.length;
-    match birth_handle_out.length < n || birth_emitted_out.length < n || parent_handles.length < n || !births_valid(births, 0) || !surviving_valid(
+    let count: u64 = births.length;
+    match birth_handle_out.length < count || birth_emitted_out.length < count || parent_handles.length < count || !births_valid(births, 0) || !surviving_valid(
             surviving,
-            n,
+            count,
             0
         ) {
         true -> LoanWrite::Refused,
         false -> {
-            _ = init_bools(birth_emitted_out, n, 0);
+            _ = init_bools(birth_emitted_out, count, 0);
             let written: LoanWrite = materialize_passes(births, surviving, loans_out, birth_handle_out, birth_emitted_out, parent_handles, 0);
             match written in LoanWrite::Refused {
                 true -> {
-                    _ = init_bools(birth_emitted_out, n, 0);
+                    _ = init_bools(birth_emitted_out, count, 0);
                 },
                 false -> {}
             };
@@ -378,20 +378,20 @@ machine materialize_one_pass(
     birth_handle_out: @mutable [u64],
     birth_emitted_out: @mutable [bool8],
     parent_handles: @mutable [u64],
-    idx: u64,
+    index: u64,
     loan_count: u64,
     break_one_cycle: bool8
 ) -> LoanWrite
-    requires idx <= births.length
+    requires index <= births.length
         && birth_handle_out.length >= births.length
         && birth_emitted_out.length >= births.length
         && parent_handles.length >= births.length
         && loan_count <= loans_out.length
-    terminates by births.length - idx {
-    match idx >= births.length {
+    terminates by births.length - index {
+    match index >= births.length {
         true -> LoanWrite::Written { count: loan_count },
         _ ->
-            match birth_emitted_out[idx] {
+            match birth_emitted_out[index] {
                 true ->
                     materialize_one_pass(
                         births,
@@ -400,26 +400,26 @@ machine materialize_one_pass(
                         birth_handle_out,
                         birth_emitted_out,
                         parent_handles,
-                        idx + 1u64,
+                        index + 1u64,
                         loan_count,
                         break_one_cycle
                     ),
                 _ -> {
-                    let b: BirthNode = births[idx];
-                    match b.kind == BIRTH_INCOMING {
+                    let right: BirthNode = births[index];
+                    match right.kind == BIRTH_INCOMING {
                         true ->
                             match loan_count >= loans_out.length {
                                 true -> LoanWrite::Refused,
                                 _ -> {
                                     loans_out[loan_count] = LoanRecord {
                                         resource: RES_INCOMING_REF,
-                                        backing: BackingVal { kind: BACKING_INCOMING, id: b.owner_or_param },
+                                        backing: BackingVal { kind: BACKING_INCOMING, id: right.owner_or_param },
                                         parent_loan: 0u64,
                                         supplier_count: 0u64,
-                                        access: b.access
+                                        access: right.access
                                     };
-                                    birth_handle_out[idx] = loan_count;
-                                    birth_emitted_out[idx] = true;
+                                    birth_handle_out[index] = loan_count;
+                                    birth_emitted_out[index] = true;
                                     materialize_one_pass(
                                         births,
                                         surviving,
@@ -427,27 +427,27 @@ machine materialize_one_pass(
                                         birth_handle_out,
                                         birth_emitted_out,
                                         parent_handles,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         loan_count + 1u64,
                                         break_one_cycle
                                     )
                                 }
                             },
                         _ ->
-                            match b.origin_kind == ORIGIN_DIRECT_OWNER {
+                            match right.origin_kind == ORIGIN_DIRECT_OWNER {
                                 true ->
                                     match loan_count >= loans_out.length {
                                         true -> LoanWrite::Refused,
                                         _ -> {
                                             loans_out[loan_count] = LoanRecord {
                                                 resource: RES_DIRECT_ROOT,
-                                                backing: BackingVal { kind: BACKING_OWNER, id: b.owner_or_param },
+                                                backing: BackingVal { kind: BACKING_OWNER, id: right.owner_or_param },
                                                 parent_loan: 0u64,
                                                 supplier_count: 0u64,
-                                                access: b.access
+                                                access: right.access
                                             };
-                                            birth_handle_out[idx] = loan_count;
-                                            birth_emitted_out[idx] = true;
+                                            birth_handle_out[index] = loan_count;
+                                            birth_emitted_out[index] = true;
                                             materialize_one_pass(
                                                 births,
                                                 surviving,
@@ -455,7 +455,7 @@ machine materialize_one_pass(
                                                 birth_handle_out,
                                                 birth_emitted_out,
                                                 parent_handles,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 loan_count + 1u64,
                                                 break_one_cycle
                                             )
@@ -465,9 +465,9 @@ machine materialize_one_pass(
                                     let scan: ParentScan = collect_parent_status(
                                         births.length,
                                         surviving,
-                                        b.at_pos,
-                                        b.parent_loc,
-                                        idx,
+                                        right.at_pos,
+                                        right.parent_loc,
+                                        index,
                                         birth_emitted_out,
                                         birth_handle_out,
                                         parent_handles,
@@ -487,7 +487,7 @@ machine materialize_one_pass(
                                                         birth_handle_out,
                                                         birth_emitted_out,
                                                         parent_handles,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         loan_count,
                                                         break_one_cycle
                                                     ),
@@ -508,7 +508,7 @@ machine materialize_one_pass(
                                                                         backing: inh,
                                                                         parent_loan: ph,
                                                                         supplier_count: 1u64,
-                                                                        access: b.access
+                                                                        access: right.access
                                                                     };
                                                                 },
                                                                 _ -> {
@@ -522,12 +522,12 @@ machine materialize_one_pass(
                                                                         backing: common,
                                                                         parent_loan: 0u64,
                                                                         supplier_count: pcount,
-                                                                        access: b.access
+                                                                        access: right.access
                                                                     };
                                                                 }
                                                             };
-                                                            birth_handle_out[idx] = loan_count;
-                                                            birth_emitted_out[idx] = true;
+                                                            birth_handle_out[index] = loan_count;
+                                                            birth_emitted_out[index] = true;
                                                             match break_one_cycle {
                                                                 true -> LoanWrite::Written { count: loan_count + 1u64 },
                                                                 _ ->
@@ -538,7 +538,7 @@ machine materialize_one_pass(
                                                                         birth_handle_out,
                                                                         birth_emitted_out,
                                                                         parent_handles,
-                                                                        idx + 1u64,
+                                                                        index + 1u64,
                                                                         loan_count + 1u64,
                                                                         false
                                                                     )
@@ -577,16 +577,16 @@ machine collect_parent_status(
                 overflow: false
             },
         _ -> {
-            let e: SurvivingEntry = surviving[s_idx];
-            match e.pos == at_pos && e.loc == loc && e.birth_idx != exclude_idx {
+            let entry: SurvivingEntry = surviving[s_idx];
+            match entry.pos == at_pos && entry.loc == loc && entry.birth_idx != exclude_idx {
                 true ->
-                    match e.birth_idx >= num_births || e.birth_idx >= emitted.length || e.birth_idx >= handles.length {
+                    match entry.birth_idx >= num_births || entry.birth_idx >= emitted.length || entry.birth_idx >= handles.length {
                         true -> ParentScan { emitted_count: 0u64, unemitted_count: 0u64, overflow: true },
                         _ ->
-                            match emitted[e.birth_idx] {
+                            match emitted[entry.birth_idx] {
                                 true -> {
-                                    let h: u64 = handles[e.birth_idx];
-                                    match contains_u64(out, count, h, 0u64) {
+                                    let handle: u64 = handles[entry.birth_idx];
+                                    match contains_u64(out, count, handle, 0u64) {
                                         true ->
                                             collect_parent_status(
                                                 num_births,
@@ -604,7 +604,7 @@ machine collect_parent_status(
                                         _ ->
                                             match count < out.length {
                                                 true -> {
-                                                    out[count] = h;
+                                                    out[count] = handle;
                                                     collect_parent_status(
                                                         num_births,
                                                         surviving,
@@ -649,21 +649,21 @@ machine all_same_backing(
     loans: @[LoanRecord],
     handles: @[u64],
     cand: BackingVal,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= handles.length
-    terminates by handles.length - idx {
-    match idx >= handles.length {
+    requires index <= handles.length
+    terminates by handles.length - index {
+    match index >= handles.length {
         true -> true,
         _ -> {
-            let h: u64 = handles[idx];
-            match h < loans.length {
+            let handle: u64 = handles[index];
+            match handle < loans.length {
                 false -> false,
                 _ -> {
-                    let b: BackingVal = loans[h].backing;
-                    match b.kind == cand.kind && b.id == cand.id {
+                    let right: BackingVal = loans[handle].backing;
+                    match right.kind == cand.kind && right.id == cand.id {
                         false -> false,
-                        _ -> all_same_backing(loans, handles, cand, idx + 1u64)
+                        _ -> all_same_backing(loans, handles, cand, index + 1u64)
                     }
                 }
             }
@@ -700,15 +700,15 @@ machine backing_dfs(
                     match bidx >= births.length {
                         true -> LoanWrite::Refused,
                         _ -> {
-                            let b: BirthNode = births[bidx];
-                            match b.kind == BIRTH_INCOMING || b.origin_kind == ORIGIN_DIRECT_OWNER || b.origin_kind == ORIGIN_INCOMING_PARAM {
+                            let right: BirthNode = births[bidx];
+                            match right.kind == BIRTH_INCOMING || right.origin_kind == ORIGIN_DIRECT_OWNER || right.origin_kind == ORIGIN_INCOMING_PARAM {
                                 true ->
-                                    match contains_u64(out_roots, rcount, b.owner_or_param, 0u64) {
+                                    match contains_u64(out_roots, rcount, right.owner_or_param, 0u64) {
                                         true -> backing_dfs(births, surviving, visited, stack, next_sp, rem_pops - 1u64, out_roots, rcount),
                                         _ ->
                                             match rcount < out_roots.length {
                                                 true -> {
-                                                    out_roots[rcount] = b.owner_or_param;
+                                                    out_roots[rcount] = right.owner_or_param;
                                                     backing_dfs(births, surviving, visited, stack, next_sp, rem_pops - 1u64, out_roots, rcount + 1u64)
                                                 },
                                                 _ -> LoanWrite::Refused
@@ -718,8 +718,8 @@ machine backing_dfs(
                                     let p2: PushSurvivingOutcome = push_surviving(
                                         births.length,
                                         surviving,
-                                        b.at_pos,
-                                        b.parent_loc,
+                                        right.at_pos,
+                                        right.parent_loc,
                                         true,
                                         bidx,
                                         visited,
@@ -752,29 +752,30 @@ machine push_surviving(
     stack: @mutable [u64],
     sp: u64,
     rem_unvisited: u64,
-    idx: u64
+    index: u64
 ) -> PushSurvivingOutcome
-    requires num_births <= visited.length && num_births <= stack.length && idx <= surviving.length && sp <= stack.length
+    requires num_births <= visited.length && num_births <= stack.length && index <= surviving.length && sp <= stack.length
     ensures result.sp <= stack.length
-    terminates by surviving.length - idx {
-    match idx >= surviving.length {
+    terminates by surviving.length - index {
+    match index >= surviving.length {
         true -> PushSurvivingOutcome { sp: sp, rem_unvisited: rem_unvisited, overflow: false },
         _ -> {
-            let e: SurvivingEntry = surviving[idx];
-            match e.pos == at_pos && e.loc == loc && (!has_exclude || e.birth_idx != exclude) {
-                false -> push_surviving(num_births, surviving, at_pos, loc, has_exclude, exclude, visited, stack, sp, rem_unvisited, idx + 1u64),
+            let entry: SurvivingEntry = surviving[index];
+            match entry.pos == at_pos && entry.loc == loc && (!has_exclude || entry.birth_idx != exclude) {
+                false -> push_surviving(num_births, surviving, at_pos, loc, has_exclude, exclude, visited, stack, sp, rem_unvisited, index + 1u64),
                 true ->
-                    match e.birth_idx >= num_births {
+                    match entry.birth_idx >= num_births {
                         true -> PushSurvivingOutcome { sp: sp, rem_unvisited: rem_unvisited, overflow: true },
                         _ ->
-                            match visited[e.birth_idx] {
-                                true -> push_surviving(num_births, surviving, at_pos, loc, has_exclude, exclude, visited, stack, sp, rem_unvisited, idx + 1u64),
+                            match visited[entry.birth_idx] {
+                                true ->
+                                    push_surviving(num_births, surviving, at_pos, loc, has_exclude, exclude, visited, stack, sp, rem_unvisited, index + 1u64),
                                 _ ->
                                     match sp >= stack.length {
                                         true -> PushSurvivingOutcome { sp: sp, rem_unvisited: rem_unvisited, overflow: true },
                                         _ -> {
-                                            visited[e.birth_idx] = true;
-                                            stack[sp] = e.birth_idx;
+                                            visited[entry.birth_idx] = true;
+                                            stack[sp] = entry.birth_idx;
                                             let next_rem: u64 = match rem_unvisited > 0u64 {
                                                 true -> rem_unvisited - 1u64,
                                                 _ -> 0u64
@@ -790,7 +791,7 @@ machine push_surviving(
                                                 stack,
                                                 sp + 1u64,
                                                 next_rem,
-                                                idx + 1u64
+                                                index + 1u64
                                             )
                                         }
                                     }
@@ -803,68 +804,68 @@ machine push_surviving(
 
 machine find_last_referent(
     path: @[ArgPathSeg],
-    cur: u64
+    current: u64
 ) -> u64
-    requires cur <= path.length
-    terminates by cur {
-    match cur == 0u64 {
+    requires current <= path.length
+    terminates by current {
+    match current == 0u64 {
         true -> path.length,
         _ ->
-            match path[cur - 1u64].kind == SEG_REFERENT {
-                true -> cur - 1u64,
-                _ -> find_last_referent(path, cur - 1u64)
+            match path[current - 1u64].kind == SEG_REFERENT {
+                true -> current - 1u64,
+                _ -> find_last_referent(path, current - 1u64)
             }
     }
 }
 
 machine find_first_view_index(
     path: @[ArgPathSeg],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= path.length
-    terminates by path.length - idx {
-    match idx >= path.length {
+    requires index <= path.length
+    terminates by path.length - index {
+    match index >= path.length {
         true -> path.length,
         _ -> {
-            let s: ArgPathSeg = path[idx];
-            match s.kind == SEG_INDEX && s.prefix_is_view {
-                true -> idx,
-                _ -> find_first_view_index(path, idx + 1u64)
+            let state: ArgPathSeg = path[index];
+            match state.kind == SEG_INDEX && state.prefix_is_view {
+                true -> index,
+                _ -> find_first_view_index(path, index + 1u64)
             }
         }
     }
 }
 
 machine contains_u64(
-    arr: @[u64],
-    len: u64,
+    array: @[u64],
+    byte_length: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= arr.length && idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= array.length && index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> false,
         _ ->
-            match arr[idx] == target {
+            match array[index] == target {
                 true -> true,
-                _ -> contains_u64(arr, len, target, idx + 1u64)
+                _ -> contains_u64(array, byte_length, target, index + 1u64)
             }
     }
 }
 
 machine init_bools(
-    arr: @mutable [bool8],
-    len: u64,
-    idx: u64
+    array: @mutable [bool8],
+    byte_length: u64,
+    index: u64
 ) -> u64
-    requires len <= arr.length && idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= array.length && index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> 0u64,
         _ -> {
-            arr[idx] = false;
-            init_bools(arr, len, idx + 1u64)
+            array[index] = false;
+            init_bools(array, byte_length, index + 1u64)
         }
     }
 }

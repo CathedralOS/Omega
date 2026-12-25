@@ -18,10 +18,10 @@ public machine classify_open_flags(
 
 public machine spans_equal(
     pool: @[u8],
-    a: |obligations_and_custody|::TextSpan,
-    b: |obligations_and_custody|::TextSpan
+    left: |obligations_and_custody|::TextSpan,
+    right: |obligations_and_custody|::TextSpan
 ) -> bool8 {
-    |obligations_and_custody|::spans_equal(pool, a, b)
+    |obligations_and_custody|::spans_equal(pool, left, right)
 }
 
 public machine grant_root(

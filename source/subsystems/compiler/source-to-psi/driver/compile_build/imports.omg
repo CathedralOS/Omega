@@ -248,11 +248,11 @@ machine dedup_sorted_u64(
     transition read_idx < count {
         false -> write_idx,
         true -> {
-            let cur: u64 = items[read_idx];
-            match write_idx > 0u64 && items[write_idx - 1u64] == cur {
+            let current: u64 = items[read_idx];
+            match write_idx > 0u64 && items[write_idx - 1u64] == current {
                 true -> dedup_sorted_u64(items, count, read_idx + 1u64, write_idx),
                 false -> {
-                    items[write_idx] = cur;
+                    items[write_idx] = current;
                     dedup_sorted_u64(items, count, read_idx + 1u64, write_idx + 1u64)
                 }
             }

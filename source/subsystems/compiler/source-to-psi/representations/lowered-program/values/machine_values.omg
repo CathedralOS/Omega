@@ -31,10 +31,10 @@ public machine value_row_is_storage_observation(
 }
 
 machine value_row_equals(
-    a: ValueRow,
-    b: ValueRow
+    left: ValueRow,
+    right: ValueRow
 ) -> bool8 {
-    a.scalar_type_tag == b.scalar_type_tag && a.origin_kind == b.origin_kind && a.origin_payload == b.origin_payload
+    left.scalar_type_tag == right.scalar_type_tag && left.origin_kind == right.origin_kind && left.origin_payload == right.origin_payload
 }
 
 public machine mv_default(
@@ -64,15 +64,15 @@ public data ValuePoolSliceMeta [copy] {
 
 machine mv_clear_u64_slots(
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    match idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    match index < slots.length {
         false -> {},
         true -> {
-            slots[idx] = 0u64;
-            mv_clear_u64_slots(slots, idx + 1u64)
+            slots[index] = 0u64;
+            mv_clear_u64_slots(slots, index + 1u64)
         }
     }
 }
@@ -138,12 +138,12 @@ public machine mv_identity_at_slices(
 machine mv_read_section_row(
     rows: @[ValueRow],
     start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> ValueRow
-    requires start <= rows.length && len <= rows.length - start && idx < len {
-    let slice: @[ValueRow] = @rows[start..start + len];
-    slice[idx]
+    requires start <= rows.length && byte_length <= rows.length - start && index < byte_length {
+    let slice: @[ValueRow] = @rows[start..start + byte_length];
+    slice[index]
 }
 
 public machine mv_get_slices(
@@ -199,16 +199,16 @@ machine copy_slab_rows(
     src_start: u64,
     dst_start: u64,
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires src_start <= rows.length && count <= rows.length - src_start && dst_start <= rows.length && count <= rows.length - dst_start && idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires src_start <= rows.length && count <= rows.length - src_start && dst_start <= rows.length && count <= rows.length - dst_start && index <= count
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            let v: ValueRow = rows[src_start + idx];
-            rows[dst_start + idx] = v;
-            copy_slab_rows(rows, src_start, dst_start, count, idx + 1u64)
+            let value: ValueRow = rows[src_start + index];
+            rows[dst_start + index] = value;
+            copy_slab_rows(rows, src_start, dst_start, count, index + 1u64)
         }
     }
 }
@@ -378,31 +378,31 @@ public machine mv_set_slices(
 machine hash_section_rows_slice(
     rows: @[ValueRow],
     start: u64,
-    len: u64,
+    byte_length: u64,
     slot_count: u64
 ) -> u64
-    requires start <= rows.length && len <= rows.length - start && slot_count > 0u64
+    requires start <= rows.length && byte_length <= rows.length - start && slot_count > 0u64
     ensures result < slot_count {
-    let h: u64 = hash_loop(rows, start, len, 0u64, len *% 0x9E37_79B9_7F4A_7C15u64);
-    let folded: u64 = h ^ (h >> 29u64) ^ (h >> 17u64);
+    let handle: u64 = hash_loop(rows, start, byte_length, 0u64, byte_length *% 0x9E37_79B9_7F4A_7C15u64);
+    let folded: u64 = handle ^ (handle >> 29u64) ^ (handle >> 17u64);
     folded % slot_count
 
     machine hash_loop(
         rows: @[ValueRow],
         start: u64,
-        len: u64,
-        idx: u64,
-        acc: u64
+        byte_length: u64,
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires start <= rows.length && len <= rows.length - start && idx <= len
-        terminates by len - idx {
-        match idx < len {
-            false -> acc,
+        requires start <= rows.length && byte_length <= rows.length - start && index <= byte_length
+        terminates by byte_length - index {
+        match index < byte_length {
+            false -> accumulator,
             true -> {
-                let r: ValueRow = rows[start + idx];
-                let packed: u64 = ((r.scalar_type_tag as u64) << 40u64) | ((r.origin_kind as u64) << 32u64) | (r.origin_payload as u64);
-                let next_acc: u64 = (acc ^ (packed *% 0xBF58_476D_1CE4_E5B9u64)) *% 0x94D0_49BB_1331_11EBu64;
-                hash_loop(rows, start, len, idx + 1u64, next_acc)
+                let row: ValueRow = rows[start + index];
+                let packed: u64 = ((row.scalar_type_tag as u64) << 40u64) | ((row.origin_kind as u64) << 32u64) | (row.origin_payload as u64);
+                let next_acc: u64 = (accumulator ^ (packed *% 0xBF58_476D_1CE4_E5B9u64)) *% 0x94D0_49BB_1331_11EBu64;
+                hash_loop(rows, start, byte_length, index + 1u64, next_acc)
             }
         }
     }
@@ -422,29 +422,33 @@ machine mv_next_slot(
 
 machine sections_equal_slices(
     rows: @[ValueRow],
-    a: ValueSectionHeader,
-    b: ValueSectionHeader
+    left: ValueSectionHeader,
+    right: ValueSectionHeader
 ) -> bool8 {
-    match a.len == b.len && a.start <= rows.length && a.len <= rows.length - a.start && b.start <= rows.length && b.len <= rows.length - b.start {
+    match left.len == right.len && left.start <= rows.length && left.len <= rows.length - left.start && right.start <= rows.length && right.len <= rows.length - right.start {
         false -> false,
-        true -> cmp_loop(rows, a.start, b.start, a.len, 0u64)
+        true -> cmp_loop(rows, left.start, right.start, left.len, 0u64)
     }
 
     machine cmp_loop(
         rows: @[ValueRow],
         a_start: u64,
         b_start: u64,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires a_start <= rows.length && len <= rows.length - a_start && b_start <= rows.length && len <= rows.length - b_start && idx <= len
-        terminates by len - idx {
-        match idx < len {
+        requires a_start <= rows.length
+            && byte_length <= rows.length - a_start
+            && b_start <= rows.length
+            && byte_length <= rows.length - b_start
+            && index <= byte_length
+        terminates by byte_length - index {
+        match index < byte_length {
             false -> true,
             true ->
-                match value_row_equals(rows[a_start + idx], rows[b_start + idx]) {
+                match value_row_equals(rows[a_start + index], rows[b_start + index]) {
                     false -> false,
-                    true -> cmp_loop(rows, a_start, b_start, len, idx + 1u64)
+                    true -> cmp_loop(rows, a_start, b_start, byte_length, index + 1u64)
                 }
         }
     }

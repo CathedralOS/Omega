@@ -275,39 +275,39 @@ machine compare_reviewed_import_key(
 
 public machine is_strictly_sorted_reviewed_imports(
     rows: @[ReviewedImportRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition idx < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         false -> true,
         true ->
-            match idx > 0u64 && compare_reviewed_import_key(
-                    rows[idx - 1u64].target,
-                    rows[idx - 1u64].locator_hi,
-                    rows[idx - 1u64].locator_lo,
-                    rows[idx].target,
-                    rows[idx].locator_hi,
-                    rows[idx].locator_lo
+            match index > 0u64 && compare_reviewed_import_key(
+                    rows[index - 1u64].target,
+                    rows[index - 1u64].locator_hi,
+                    rows[index - 1u64].locator_lo,
+                    rows[index].target,
+                    rows[index].locator_hi,
+                    rows[index].locator_lo
                 ) >= 0i8 {
                 true -> false,
-                false -> is_strictly_sorted_reviewed_imports(rows, idx + 1u64)
+                false -> is_strictly_sorted_reviewed_imports(rows, index + 1u64)
             }
     }
 }
 
 machine copy_reviewed_imports(
-    src: @[ReviewedImportRow],
-    dst: @mutable [ReviewedImportRow],
-    idx: u64
+    source: @[ReviewedImportRow],
+    destination: @mutable [ReviewedImportRow],
+    index: u64
 )
-    requires src.length <= dst.length && idx <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires source.length <= destination.length && index <= source.length
+    terminates by source.length - index {
+    transition index < source.length {
         false -> done(),
         true -> {
-            dst[idx] = src[idx];
-            copy_reviewed_imports(src, dst, idx + 1u64)
+            destination[index] = source[index];
+            copy_reviewed_imports(source, destination, index + 1u64)
         }
     }
 
@@ -373,14 +373,14 @@ machine sift_down_reviewed_imports(
 machine build_heap_reviewed_imports(
     rows: @mutable [ReviewedImportRow],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= rows.length && idx <= count
-    terminates by idx {
-    transition idx > 0u64 {
+    requires count <= rows.length && index <= count
+    terminates by index {
+    transition index > 0u64 {
         false -> done(),
         true -> {
-            let next: u64 = idx - 1u64;
+            let next: u64 = index - 1u64;
             sift_down_reviewed_imports(rows, next, count);
             build_heap_reviewed_imports(rows, count, next)
         }
@@ -400,9 +400,9 @@ machine drain_heap_reviewed_imports(
         false -> done(),
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: ReviewedImportRow = rows[0u64];
+            let temporary: ReviewedImportRow = rows[0u64];
             rows[0u64] = rows[last];
-            rows[last] = tmp;
+            rows[last] = temporary;
             sift_down_reviewed_imports(rows, 0u64, last);
             drain_heap_reviewed_imports(rows, last)
         }
@@ -415,16 +415,16 @@ machine drain_heap_reviewed_imports(
 machine has_dup_reviewed_imports(
     rows: @[ReviewedImportRow],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= rows.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= rows.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> false,
         true ->
-            match idx > 0u64 && rows[idx - 1u64].target == rows[idx].target && rows[idx - 1u64].locator_hi == rows[idx].locator_hi && rows[idx - 1u64].locator_lo == rows[idx].locator_lo {
+            match index > 0u64 && rows[index - 1u64].target == rows[index].target && rows[index - 1u64].locator_hi == rows[index].locator_hi && rows[index - 1u64].locator_lo == rows[index].locator_lo {
                 true -> true,
-                false -> has_dup_reviewed_imports(rows, count, idx + 1u64)
+                false -> has_dup_reviewed_imports(rows, count, index + 1u64)
             }
     }
 }
@@ -514,10 +514,10 @@ public machine lookup_reviewed_import_verified_sorted(
     match impl_contract_nonzero && admitted_plan_contract {
         false -> AuthorityLookup { known: false, classes: 0u64 },
         true -> {
-            let idx: u64 = binary_search_reviewed_import(rows, target, locator_hi, locator_lo, 0u64, rows.length);
-            match idx < rows.length {
+            let index: u64 = binary_search_reviewed_import(rows, target, locator_hi, locator_lo, 0u64, rows.length);
+            match index < rows.length {
                 false -> AuthorityLookup { known: false, classes: 0u64 },
-                true -> AuthorityLookup { known: true, classes: rows[idx].classes }
+                true -> AuthorityLookup { known: true, classes: rows[index].classes }
             }
         }
     }

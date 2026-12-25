@@ -144,9 +144,10 @@ machine other_origin_mentions(
     transition vreg_index >= vregs.length {
         true -> false,
         _ -> {
-            let r: VirtualRegister = vregs[vreg_index];
-            let hit: bool8 = vreg_index != skip_index && ((r.origin_kind == ORIGIN_INSTRUCTION_RESULT || r.origin_kind == ORIGIN_INSTRUCTION_SCRATCH)
-                && r.origin_instruction == copy_id || r.origin_kind == ORIGIN_SPILL_ADDRESS && (r.origin_instruction == copy_id || r.origin_subject_vreg == output_vreg));
+            let register: VirtualRegister = vregs[vreg_index];
+            let hit: bool8 = vreg_index != skip_index && ((register.origin_kind == ORIGIN_INSTRUCTION_RESULT || register.origin_kind == ORIGIN_INSTRUCTION_SCRATCH)
+                && register.origin_instruction == copy_id || register.origin_kind == ORIGIN_SPILL_ADDRESS && (register.origin_instruction == copy_id
+                || register.origin_subject_vreg == output_vreg));
             transition hit {
                 true -> true,
                 _ -> other_origin_mentions(vregs, skip_index, copy_id, output_vreg, vreg_index + 1u64)
@@ -183,9 +184,9 @@ machine any_successor_mentions(
     transition binding_index >= bindings.length {
         true -> false,
         _ -> {
-            let b: SuccessorBinding = bindings[binding_index];
-            let hit: bool8 = (b.has_argument && b.argument_vreg == vreg) || (b.has_parameter && b.parameter_vreg == vreg) || (b.has_local_spill_vreg
-                && b.local_spill_vreg == vreg) || (b.has_borrowed_case_pointer && b.borrowed_case_pointer_vreg == vreg);
+            let right: SuccessorBinding = bindings[binding_index];
+            let hit: bool8 = (right.has_argument && right.argument_vreg == vreg) || (right.has_parameter && right.parameter_vreg == vreg) || (right.has_local_spill_vreg
+                && right.local_spill_vreg == vreg) || (right.has_borrowed_case_pointer && right.borrowed_case_pointer_vreg == vreg);
             transition hit {
                 true -> true,
                 _ -> any_successor_mentions(bindings, vreg, binding_index + 1u64)
@@ -227,8 +228,8 @@ machine scan_inst_operands_for_output(
     transition op_index >= op_end {
         true -> CollectUsesResult { ok: true, uses_len: uses_len, last_position: last_pos },
         _ -> {
-            let op: SelectedOperand = operands[op_index];
-            transition op.virtual_register != output_vreg {
+            let operation: SelectedOperand = operands[op_index];
+            transition operation.virtual_register != output_vreg {
                 true ->
                     scan_inst_operands_for_output(
                         operands,
@@ -245,8 +246,8 @@ machine scan_inst_operands_for_output(
                         last_pos
                     ),
                 _ -> {
-                    let valid: bool8 = same_block && after_copy && op.access == ACCESS_USE && !op.has_fixed_view && !op.has_tied_to && !op.early_clobber
-                        && op.reg_class == input_class;
+                    let valid: bool8 = same_block && after_copy && operation.access == ACCESS_USE && !operation.has_fixed_view && !operation.has_tied_to
+                        && !operation.early_clobber && operation.reg_class == input_class;
                     transition !valid || uses_len >= out_uses.length {
                         true -> CollectUsesResult { ok: false, uses_len: uses_len, last_position: last_pos },
                         _ -> {
@@ -275,12 +276,12 @@ machine scan_inst_operands_for_output(
 }
 
 machine max_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    transition a >= b {
-        true -> a,
-        _ -> b
+    transition left >= right {
+        true -> left,
+        _ -> right
     }
 }
 
@@ -323,13 +324,13 @@ machine collect_copy_uses(
                             ),
                         _ -> {
                             let start: u64 = inst.operands_start as u64;
-                            let len: u64 = inst.operands_len as u64;
-                            transition start > operands.length || len > operands.length - start {
+                            let byte_length: u64 = inst.operands_len as u64;
+                            transition start > operands.length || byte_length > operands.length - start {
                                 true -> CollectUsesResult { ok: false, uses_len: uses_len, last_position: last_pos },
                                 _ -> {
-                                    let res: CollectUsesResult = scan_inst_operands_for_output(
+                                    let outcome: CollectUsesResult = scan_inst_operands_for_output(
                                         operands,
-                                        start + len,
+                                        start + byte_length,
                                         start,
                                         inst_index,
                                         inst.block_index == copy_block_index,
@@ -341,8 +342,8 @@ machine collect_copy_uses(
                                         uses_len,
                                         last_pos
                                     );
-                                    transition !res.ok {
-                                        true -> res,
+                                    transition !outcome.ok {
+                                        true -> outcome,
                                         _ ->
                                             collect_copy_uses(
                                                 insts,
@@ -354,8 +355,8 @@ machine collect_copy_uses(
                                                 input_class,
                                                 inst_index + 1u64,
                                                 out_uses,
-                                                res.uses_len,
-                                                res.last_position
+                                                outcome.uses_len,
+                                                outcome.last_position
                                             )
                                     }
                                 }
@@ -380,8 +381,8 @@ machine operand_redefines_vreg(
     transition op_index >= op_end {
         true -> false,
         _ -> {
-            let op: SelectedOperand = operands[op_index];
-            transition op.access != ACCESS_USE && op.virtual_register == vreg {
+            let operation: SelectedOperand = operands[op_index];
+            transition operation.access != ACCESS_USE && operation.virtual_register == vreg {
                 true -> true,
                 _ -> operand_redefines_vreg(operands, op_end, op_index + 1u64, vreg)
             }
@@ -409,11 +410,11 @@ machine intervening_redefinition(
                 true -> intervening_redefinition(insts, operands, block_index, after_pos, before_pos, vreg, inst_index + 1u64),
                 _ -> {
                     let start: u64 = inst.operands_start as u64;
-                    let len: u64 = inst.operands_len as u64;
-                    transition start > operands.length || len > operands.length - start {
+                    let byte_length: u64 = inst.operands_len as u64;
+                    transition start > operands.length || byte_length > operands.length - start {
                         true -> true,
                         _ -> {
-                            transition operand_redefines_vreg(operands, start + len, start, vreg) {
+                            transition operand_redefines_vreg(operands, start + byte_length, start, vreg) {
                                 true -> true,
                                 _ -> intervening_redefinition(insts, operands, block_index, after_pos, before_pos, vreg, inst_index + 1u64)
                             }
@@ -463,11 +464,11 @@ machine has_any_intervening_def(
                 true -> has_any_intervening_def(insts, operands, block_index, after_pos, before_pos, inst_index + 1u64),
                 _ -> {
                     let start: u64 = inst.operands_start as u64;
-                    let len: u64 = inst.operands_len as u64;
-                    transition start > operands.length || len > operands.length - start {
+                    let byte_length: u64 = inst.operands_len as u64;
+                    transition start > operands.length || byte_length > operands.length - start {
                         true -> true,
                         _ -> {
-                            transition operand_has_any_write(operands, start + len, start) {
+                            transition operand_has_any_write(operands, start + byte_length, start) {
                                 true -> true,
                                 _ -> has_any_intervening_def(insts, operands, block_index, after_pos, before_pos, inst_index + 1u64)
                             }
@@ -488,8 +489,8 @@ machine bindings_have_same_home_edge(
     transition index >= bindings.length {
         true -> false,
         _ -> {
-            let b: SuccessorBinding = bindings[index];
-            transition b.has_argument && b.has_parameter {
+            let right: SuccessorBinding = bindings[index];
+            transition right.has_argument && right.has_parameter {
                 true -> true,
                 _ -> bindings_have_same_home_edge(bindings, index + 1u64)
             }
@@ -532,12 +533,12 @@ machine propagate_binding_edges(
     transition index >= bindings.length {
         true -> SameHomePassResult { failed_closed: false, changed: changed },
         _ -> {
-            let b: SuccessorBinding = bindings[index];
-            transition !(b.has_argument && b.has_parameter) {
+            let right: SuccessorBinding = bindings[index];
+            transition !(right.has_argument && right.has_parameter) {
                 true -> propagate_binding_edges(vregs, bindings, in_home, index + 1u64, changed),
                 _ -> {
-                    let arg_idx: u64 = find_vreg_by_id(vregs, b.argument_vreg, 0u64);
-                    let param_idx: u64 = find_vreg_by_id(vregs, b.parameter_vreg, 0u64);
+                    let arg_idx: u64 = find_vreg_by_id(vregs, right.argument_vreg, 0u64);
+                    let param_idx: u64 = find_vreg_by_id(vregs, right.parameter_vreg, 0u64);
                     transition arg_idx >= vregs.length || param_idx >= vregs.length {
                         true -> SameHomePassResult { failed_closed: true, changed: false },
                         _ -> {
@@ -573,16 +574,16 @@ machine propagate_inst_tied_edges(
     transition offset >= inst_ops.length {
         true -> SameHomePassResult { failed_closed: false, changed: changed },
         _ -> {
-            let op: SelectedOperand = inst_ops[offset];
-            transition !op.has_tied_to {
+            let operation: SelectedOperand = inst_ops[offset];
+            transition !operation.has_tied_to {
                 true -> propagate_inst_tied_edges(vregs, inst_ops, in_home, offset + 1u64, changed),
                 _ -> {
-                    let tied_off: u64 = op.tied_to as u64;
+                    let tied_off: u64 = operation.tied_to as u64;
                     match tied_off < inst_ops.length {
                         false -> SameHomePassResult { failed_closed: true, changed: false },
                         true -> {
                             let other: SelectedOperand = inst_ops[tied_off];
-                            let a_idx: u64 = find_vreg_by_id(vregs, op.virtual_register, 0u64);
+                            let a_idx: u64 = find_vreg_by_id(vregs, operation.virtual_register, 0u64);
                             let b_idx: u64 = find_vreg_by_id(vregs, other.virtual_register, 0u64);
                             transition a_idx >= vregs.length || b_idx >= vregs.length {
                                 true -> SameHomePassResult { failed_closed: true, changed: false },
@@ -624,11 +625,11 @@ machine propagate_all_tied_edges(
         _ -> {
             let inst: SelectedInstruction = insts[inst_index];
             let start: u64 = inst.operands_start as u64;
-            let len: u64 = inst.operands_len as u64;
-            transition start > operands.length || len > operands.length - start {
+            let byte_length: u64 = inst.operands_len as u64;
+            transition start > operands.length || byte_length > operands.length - start {
                 true -> SameHomePassResult { failed_closed: true, changed: false },
                 _ -> {
-                    let step: SameHomePassResult = propagate_inst_tied_edges(vregs, @operands[start..start + len], in_home, 0u64, changed);
+                    let step: SameHomePassResult = propagate_inst_tied_edges(vregs, @operands[start..start + byte_length], in_home, 0u64, changed);
                     transition step.failed_closed {
                         true -> step,
                         _ -> propagate_all_tied_edges(insts, operands, vregs, in_home, inst_index + 1u64, step.changed)
@@ -686,11 +687,11 @@ machine operand_redefines_home(
     transition op_index >= op_end {
         true -> false,
         _ -> {
-            let op: SelectedOperand = operands[op_index];
-            transition op.access == ACCESS_USE {
+            let operation: SelectedOperand = operands[op_index];
+            transition operation.access == ACCESS_USE {
                 true -> operand_redefines_home(operands, vregs, in_home, op_end, op_index + 1u64),
                 _ -> {
-                    let reg_idx: u64 = find_vreg_by_id(vregs, op.virtual_register, 0u64);
+                    let reg_idx: u64 = find_vreg_by_id(vregs, operation.virtual_register, 0u64);
                     transition reg_idx >= vregs.length {
                         true -> true,
                         _ -> {
@@ -728,11 +729,11 @@ machine intervening_home_redefinition_scan(
                 true -> intervening_home_redefinition_scan(insts, operands, vregs, in_home, block_index, after_pos, before_pos, inst_index + 1u64),
                 _ -> {
                     let start: u64 = inst.operands_start as u64;
-                    let len: u64 = inst.operands_len as u64;
-                    transition start > operands.length || len > operands.length - start {
+                    let byte_length: u64 = inst.operands_len as u64;
+                    transition start > operands.length || byte_length > operands.length - start {
                         true -> true,
                         _ -> {
-                            transition operand_redefines_home(operands, vregs, in_home, start + len, start) {
+                            transition operand_redefines_home(operands, vregs, in_home, start + byte_length, start) {
                                 true -> true,
                                 _ -> intervening_home_redefinition_scan(insts, operands, vregs, in_home, block_index, after_pos, before_pos, inst_index + 1u64)
                             }
@@ -830,34 +831,34 @@ data CheckedU64 [copy] {
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedU64 {
-    transition a > 18446744073709551615u64 - b {
+    transition left > 18446744073709551615u64 - right {
         true -> CheckedU64 { ok: false, value: 0u64 },
-        _ -> CheckedU64 { ok: true, value: a + b }
+        _ -> CheckedU64 { ok: true, value: left + right }
     }
 }
 
 machine checked_add5_u64(
-    a: u64,
-    b: u64,
-    c: u64,
-    d: u64,
-    e: u64
+    left: u64,
+    right: u64,
+    count: u64,
+    depth: u64,
+    entry: u64
 ) -> CheckedU64 {
-    let s1: CheckedU64 = checked_add_u64(a, b);
+    let s1: CheckedU64 = checked_add_u64(left, right);
     transition !s1.ok {
         true -> s1,
         _ -> {
-            let s2: CheckedU64 = checked_add_u64(s1.value, c);
+            let s2: CheckedU64 = checked_add_u64(s1.value, count);
             transition !s2.ok {
                 true -> s2,
                 _ -> {
-                    let s3: CheckedU64 = checked_add_u64(s2.value, d);
+                    let s3: CheckedU64 = checked_add_u64(s2.value, depth);
                     transition !s3.ok {
                         true -> s3,
-                        _ -> checked_add_u64(s3.value, e)
+                        _ -> checked_add_u64(s3.value, entry)
                     }
                 }
             }
@@ -1226,12 +1227,12 @@ public machine apply_copy_removal(
 
 machine redensify_optional_reg(
     present: bool8,
-    reg: u32,
+    register: u32,
     removed: u32
 ) -> LowerRegResult {
     match present {
-        false -> LowerRegResult { ok: true, value: reg },
-        true -> lower_register(reg, removed)
+        false -> LowerRegResult { ok: true, value: register },
+        true -> lower_register(register, removed)
     }
 }
 
@@ -1245,11 +1246,11 @@ machine redensify_successor_bindings_loop(
     transition binding_index >= bindings.length {
         true -> true,
         _ -> {
-            let b: SuccessorBinding = bindings[binding_index];
-            let arg_r: LowerRegResult = redensify_optional_reg(b.has_argument, b.argument_vreg, removed);
-            let param_r: LowerRegResult = redensify_optional_reg(b.has_parameter, b.parameter_vreg, removed);
-            let spill_r: LowerRegResult = redensify_optional_reg(b.has_local_spill_vreg, b.local_spill_vreg, removed);
-            let case_r: LowerRegResult = redensify_optional_reg(b.has_borrowed_case_pointer, b.borrowed_case_pointer_vreg, removed);
+            let right: SuccessorBinding = bindings[binding_index];
+            let arg_r: LowerRegResult = redensify_optional_reg(right.has_argument, right.argument_vreg, removed);
+            let param_r: LowerRegResult = redensify_optional_reg(right.has_parameter, right.parameter_vreg, removed);
+            let spill_r: LowerRegResult = redensify_optional_reg(right.has_local_spill_vreg, right.local_spill_vreg, removed);
+            let case_r: LowerRegResult = redensify_optional_reg(right.has_borrowed_case_pointer, right.borrowed_case_pointer_vreg, removed);
             transition arg_r.ok && param_r.ok && spill_r.ok && case_r.ok {
                 false -> false,
                 true -> {

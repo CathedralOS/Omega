@@ -242,11 +242,11 @@ public machine resolve_decision_mode(
     coord: SiteCoord
 ) -> u8
     requires site_count <= sites.length && site_count <= CHAIN_MAX_SITES {
-    let idx: u64 = find_site(sites, site_count, coord, 0u64);
-    match keep_mask != 0u64 && idx < site_count && (keep_mask & (1u64 << idx)) != 0u64 {
+    let index: u64 = find_site(sites, site_count, coord, 0u64);
+    match keep_mask != 0u64 && index < site_count && (keep_mask & (1u64 << index)) != 0u64 {
         true -> MODE_KEEP,
         false ->
-            match site_count == 0u64 || idx < site_count {
+            match site_count == 0u64 || index < site_count {
                 true -> trial_mode,
                 false -> MODE_OBSERVE
             }

@@ -233,7 +233,7 @@ public machine select_condition_rows(
         out_ranges: @mutable [u64],
         out_predicates: @mutable [u64],
         out_completions: @mutable [u64],
-        i: u64,
+        index: u64,
         rc: u64,
         pc: u64,
         cc: u64
@@ -241,14 +241,14 @@ public machine select_condition_rows(
         requires rows.length <= out_ranges.length
         requires rows.length <= out_predicates.length
         requires rows.length <= out_completions.length
-        requires i <= rows.length
-        requires rc <= i
-        requires pc <= i
-        requires cc <= i
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length
+        requires rc <= index
+        requires pc <= index
+        requires cc <= index
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                let row: ScalarConditionRowView = rows[i];
+                let row: ScalarConditionRowView = rows[index];
                 match condition_row_applies_prechecked(
                         row,
                         scope_kind,
@@ -278,7 +278,7 @@ public machine select_condition_rows(
                             out_ranges,
                             out_predicates,
                             out_completions,
-                            i + 1u64,
+                            index + 1u64,
                             rc,
                             pc,
                             cc
@@ -302,7 +302,7 @@ public machine select_condition_rows(
                                     out_ranges,
                                     out_predicates,
                                     out_completions,
-                                    i + 1u64,
+                                    index + 1u64,
                                     rc + 1u64,
                                     pc,
                                     cc
@@ -327,7 +327,7 @@ public machine select_condition_rows(
                                             out_ranges,
                                             out_predicates,
                                             out_completions,
-                                            i + 1u64,
+                                            index + 1u64,
                                             rc,
                                             pc + 1u64,
                                             cc
@@ -350,7 +350,7 @@ public machine select_condition_rows(
                                             out_ranges,
                                             out_predicates,
                                             out_completions,
-                                            i + 1u64,
+                                            index + 1u64,
                                             rc,
                                             pc,
                                             cc + 1u64
@@ -366,68 +366,68 @@ public machine select_condition_rows(
 }
 
 public machine merge_unique_sorted_u64(
-    a: @[u64],
-    b: @[u64],
+    left_slice: @[u64],
+    bytes: @[u64],
     out: @mutable [u64]
 ) -> u64 {
-    merge_loop(a, b, out, a.length, b.length, 0u64)
+    merge_loop(left_slice, bytes, out, left_slice.length, bytes.length, 0u64)
 
     machine push_if_new(
         out: @mutable [u64],
-        w: u64,
-        val: u64
+        width: u64,
+        value: u64
     ) -> u64
-        requires w <= out.length {
-        transition w > 0u64 {
+        requires width <= out.length {
+        transition width > 0u64 {
             true -> {
-                transition out[w - 1u64] == val {
-                    true -> w,
+                transition out[width - 1u64] == value {
+                    true -> width,
                     false -> {
-                        transition w < out.length {
+                        transition width < out.length {
                             true -> {
-                                out[w] = val;
-                                w + 1u64
+                                out[width] = value;
+                                width + 1u64
                             },
-                            false -> w
+                            false -> width
                         }
                     }
                 }
             },
             false -> {
-                transition w < out.length {
+                transition width < out.length {
                     true -> {
-                        out[w] = val;
-                        w + 1u64
+                        out[width] = value;
+                        width + 1u64
                     },
-                    false -> w
+                    false -> width
                 }
             }
         }
     }
 
     machine merge_loop(
-        a: @[u64],
-        b: @[u64],
+        left_slice: @[u64],
+        bytes: @[u64],
         out: @mutable [u64],
         rem_a: u64,
         rem_b: u64,
         written_count: u64
     ) -> u64
-        requires rem_a <= a.length
-        requires rem_b <= b.length
+        requires rem_a <= left_slice.length
+        requires rem_b <= bytes.length
         requires written_count <= out.length
         terminates by 0u128 + (rem_a as u128) + (rem_b as u128) {
-        let left_index: u64 = a.length - rem_a;
-        let right_index: u64 = b.length - rem_b;
+        let left_index: u64 = left_slice.length - rem_a;
+        let right_index: u64 = bytes.length - rem_b;
         transition rem_a > 0u64 && rem_b > 0u64 {
             true -> {
-                let left_value: u64 = a[left_index];
-                let right_value: u64 = b[right_index];
+                let left_value: u64 = left_slice[left_index];
+                let right_value: u64 = bytes[right_index];
                 match left_value < right_value {
                     true -> {
                         let next_written: u64 = push_if_new(out, written_count, left_value);
                         match next_written <= out.length {
-                            true -> merge_loop(a, b, out, rem_a - 1u64, rem_b, next_written),
+                            true -> merge_loop(left_slice, bytes, out, rem_a - 1u64, rem_b, next_written),
                             false -> written_count
                         }
                     },
@@ -436,66 +436,66 @@ public machine merge_unique_sorted_u64(
                             true -> {
                                 let next_written: u64 = push_if_new(out, written_count, right_value);
                                 match next_written <= out.length {
-                                    true -> merge_loop(a, b, out, rem_a, rem_b - 1u64, next_written),
+                                    true -> merge_loop(left_slice, bytes, out, rem_a, rem_b - 1u64, next_written),
                                     false -> written_count
                                 }
                             },
                             false -> {
                                 let next_written: u64 = push_if_new(out, written_count, left_value);
                                 match next_written <= out.length {
-                                    true -> merge_loop(a, b, out, rem_a - 1u64, rem_b - 1u64, next_written),
+                                    true -> merge_loop(left_slice, bytes, out, rem_a - 1u64, rem_b - 1u64, next_written),
                                     false -> written_count
                                 }
                             }
                         }
                 }
             },
-            false -> drain_a(a, b, out, left_index, right_index, written_count)
+            false -> drain_a(left_slice, bytes, out, left_index, right_index, written_count)
         }
     }
 
     machine drain_a(
-        a: @[u64],
-        b: @[u64],
+        left_slice: @[u64],
+        bytes: @[u64],
         out: @mutable [u64],
         ia: u64,
         ib: u64,
-        w: u64
+        width: u64
     ) -> u64
-        requires ia <= a.length
-        requires ib <= b.length
-        requires w <= out.length
-        terminates by a.length - ia {
-        transition ia < a.length {
+        requires ia <= left_slice.length
+        requires ib <= bytes.length
+        requires width <= out.length
+        terminates by left_slice.length - ia {
+        transition ia < left_slice.length {
             true -> {
-                let nw: u64 = push_if_new(out, w, a[ia]);
+                let nw: u64 = push_if_new(out, width, left_slice[ia]);
                 match nw <= out.length {
-                    true -> drain_a(a, b, out, ia + 1u64, ib, nw),
-                    false -> w
+                    true -> drain_a(left_slice, bytes, out, ia + 1u64, ib, nw),
+                    false -> width
                 }
             },
-            false -> drain_b(b, out, ib, w)
+            false -> drain_b(bytes, out, ib, width)
         }
     }
 
     machine drain_b(
-        b: @[u64],
+        bytes: @[u64],
         out: @mutable [u64],
         ib: u64,
-        w: u64
+        width: u64
     ) -> u64
-        requires ib <= b.length
-        requires w <= out.length
-        terminates by b.length - ib {
-        transition ib < b.length {
+        requires ib <= bytes.length
+        requires width <= out.length
+        terminates by bytes.length - ib {
+        transition ib < bytes.length {
             true -> {
-                let nw: u64 = push_if_new(out, w, b[ib]);
+                let nw: u64 = push_if_new(out, width, bytes[ib]);
                 match nw <= out.length {
-                    true -> drain_b(b, out, ib + 1u64, nw),
-                    false -> w
+                    true -> drain_b(bytes, out, ib + 1u64, nw),
+                    false -> width
                 }
             },
-            false -> w
+            false -> width
         }
     }
 }
@@ -564,26 +564,26 @@ machine cond_u64_probe_contains(
 
 machine cond_u64_probe_insert(
     items: @[u64],
-    idx: u64,
-    val: u64,
+    index: u64,
+    value: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires idx < items.length && idx < COND_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
-    let start: u64 = hash_cond_u64_slot(val, mask);
-    step(items, idx, val, slots, mask, start, 0u64);
+    requires index < items.length && index < COND_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let start: u64 = hash_cond_u64_slot(value, mask);
+    step(items, index, value, slots, mask, start, 0u64);
 
     machine step(
         items: @[u64],
-        idx: u64,
-        val: u64,
+        index: u64,
+        value: u64,
         slots: @mutable [u16],
         mask: u64,
         slot: u64,
         probes: u64
     )
-        requires idx < items.length
-            && idx < COND_PROBE_WIDE_CAP
+        requires index < items.length
+            && index < COND_PROBE_WIDE_CAP
             && slots.length > 0u64
             && mask == slots.length - 1u64
             && slot < slots.length
@@ -594,13 +594,13 @@ machine cond_u64_probe_insert(
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
                     false -> {
-                        slots[slot] = (idx as u16) + 1u16;
+                        slots[slot] = (index as u16) + 1u16;
                     },
                     true -> {
                         let stored: u64 = (enc - 1u16) as u64;
-                        match stored < idx && items[stored] == val {
+                        match stored < index && items[stored] == value {
                             true -> {},
-                            false -> step(items, idx, val, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                            false -> step(items, index, value, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                         }
                     }
                 }
@@ -613,16 +613,16 @@ machine cond_u64_probe_insert(
 machine cond_u64_probe_seed(
     items: @[u64],
     count: u64,
-    idx: u64,
+    index: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires count <= items.length && count <= COND_PROBE_WIDE_CAP && idx <= count && slots.length > 0u64 && mask == slots.length - 1u64
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= items.length && count <= COND_PROBE_WIDE_CAP && index <= count && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by count - index {
+    transition index < count {
         true -> {
-            cond_u64_probe_insert(items, idx, items[idx], slots, mask);
-            cond_u64_probe_seed(items, count, idx + 1u64, slots, mask)
+            cond_u64_probe_insert(items, index, items[index], slots, mask);
+            cond_u64_probe_seed(items, count, index + 1u64, slots, mask)
         },
         false -> {}
     }

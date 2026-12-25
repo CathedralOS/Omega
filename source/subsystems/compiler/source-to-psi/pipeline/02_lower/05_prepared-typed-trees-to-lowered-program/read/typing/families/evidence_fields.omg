@@ -60,20 +60,20 @@ public data CollectOpsOutcome [copy] {
 machine any_evidence_field_loop(
     fields: @[DataFieldRow],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64
 ) -> bool8
     requires start <= fields.length
-    requires len <= fields.length - start
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires byte_length <= fields.length - start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> false,
         false -> {
-            let f: DataFieldRow = fields[start + offset];
-            match f.is_erased && f.names_indexed_data {
+            let field: DataFieldRow = fields[start + offset];
+            match field.is_erased && field.names_indexed_data {
                 true -> true,
-                false -> any_evidence_field_loop(fields, start, len, offset + 1u64)
+                false -> any_evidence_field_loop(fields, start, byte_length, offset + 1u64)
             }
         }
     }
@@ -99,21 +99,21 @@ public machine holds_evidence(
 machine find_evidence_field_loop(
     fields: @[DataFieldRow],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     field_sym: u64
 ) -> EvidenceLookup
     requires start <= fields.length
-    requires len <= fields.length - start
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires byte_length <= fields.length - start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> EvidenceLookup { found: false, family_record_id: 0u64 },
         false -> {
-            let f: DataFieldRow = fields[start + offset];
-            match f.is_erased && f.names_indexed_data && f.symbol == field_sym {
-                true -> EvidenceLookup { found: true, family_record_id: f.family_record_id },
-                false -> find_evidence_field_loop(fields, start, len, offset + 1u64, field_sym)
+            let field: DataFieldRow = fields[start + offset];
+            match field.is_erased && field.names_indexed_data && field.symbol == field_sym {
+                true -> EvidenceLookup { found: true, family_record_id: field.family_record_id },
+                false -> find_evidence_field_loop(fields, start, byte_length, offset + 1u64, field_sym)
             }
         }
     }
@@ -140,16 +140,19 @@ public machine field_evidence_lookup(
 machine find_held_loop(
     held: @[HeldRow],
     sym: u64,
-    pos: u64
+    position: u64
 ) -> EvidenceLookup
-    requires pos <= held.length
-    terminates by held.length - pos {
-    match pos == held.length {
+    requires position <= held.length
+    terminates by held.length - position {
+    match position == held.length {
         true -> EvidenceLookup { found: false, family_record_id: 0u64 },
         false ->
-            match held[pos].symbol == sym {
-                true -> EvidenceLookup { found: true, family_record_id: held[pos].family_record_id },
-                false -> find_held_loop(held, sym, pos + 1u64)
+            match held[position].symbol == sym {
+                true -> EvidenceLookup {
+                        found: true,
+                        family_record_id: held[position].family_record_id
+                    },
+                false -> find_held_loop(held, sym, position + 1u64)
             }
     }
 }
@@ -162,16 +165,16 @@ data FoundHolder [copy] {
 machine find_holder_loop(
     holders: @[HolderRow],
     sym: u64,
-    pos: u64
+    position: u64
 ) -> FoundHolder
-    requires pos <= holders.length
-    terminates by holders.length - pos {
-    match pos == holders.length {
+    requires position <= holders.length
+    terminates by holders.length - position {
+    match position == holders.length {
         true -> FoundHolder { found: false, data_idx: 0u64 },
         false ->
-            match holders[pos].symbol == sym {
-                true -> FoundHolder { found: true, data_idx: holders[pos].data_idx },
-                false -> find_holder_loop(holders, sym, pos + 1u64)
+            match holders[position].symbol == sym {
+                true -> FoundHolder { found: true, data_idx: holders[position].data_idx },
+                false -> find_holder_loop(holders, sym, position + 1u64)
             }
     }
 }
@@ -198,10 +201,10 @@ public machine held_evidence_lookup(
             match expr_kind == EXPR_MEMBER && holders.length > 0u64 && field_sym != 0u64 {
                 false -> EvidenceLookup { found: false, family_record_id: 0u64 },
                 true -> {
-                    let h: FoundHolder = find_holder_loop(holders, sym_or_recv, 0u64);
-                    match h.found && h.data_idx < data_decls.length {
+                    let handle: FoundHolder = find_holder_loop(holders, sym_or_recv, 0u64);
+                    match handle.found && handle.data_idx < data_decls.length {
                         false -> EvidenceLookup { found: false, family_record_id: 0u64 },
-                        true -> field_evidence_lookup(data_decls[h.data_idx], tparams, fields, field_sym)
+                        true -> field_evidence_lookup(data_decls[handle.data_idx], tparams, fields, field_sym)
                     }
                 }
             }
@@ -216,25 +219,25 @@ data PushU64Outcome [copy] {
 machine push_args_loop(
     arg_pool: @[u64],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     type_stack: @mutable [u64],
     tsp: u64
 ) -> PushU64Outcome
     requires start <= arg_pool.length
-    requires len <= arg_pool.length - start
-    requires offset <= len
+    requires byte_length <= arg_pool.length - start
+    requires offset <= byte_length
     requires tsp <= type_stack.length
     ensures result.new_len <= type_stack.length
-    terminates by len - offset {
-    match offset == len {
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> PushU64Outcome { ok: true, new_len: tsp },
         false ->
             match tsp < type_stack.length {
                 false -> PushU64Outcome { ok: false, new_len: tsp },
                 true -> {
                     type_stack[tsp] = arg_pool[start + offset];
-                    push_args_loop(arg_pool, start, len, offset + 1u64, type_stack, tsp + 1u64)
+                    push_args_loop(arg_pool, start, byte_length, offset + 1u64, type_stack, tsp + 1u64)
                 }
             }
     }

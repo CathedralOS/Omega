@@ -91,15 +91,15 @@ public machine validate_region_leaf_projection(
 
 machine find_unique_op_step(
     rows: @[BoundaryOpRow],
-    idx: u64,
+    index: u64,
     boundary: u32,
     found_count: u64,
     found_idx: u64,
     found_kind: u8
 ) -> UniqueOpResult
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition idx == rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index == rows.length {
         true -> {
             transition found_count == 1u64 {
                 true -> UniqueOpResult { ok: true, row_idx: found_idx, op_kind: found_kind },
@@ -107,13 +107,13 @@ machine find_unique_op_step(
             }
         },
         false -> {
-            let r: BoundaryOpRow = rows[idx];
-            transition r.boundary == boundary {
-                false -> find_unique_op_step(rows, idx + 1u64, boundary, found_count, found_idx, found_kind),
+            let row: BoundaryOpRow = rows[index];
+            transition row.boundary == boundary {
+                false -> find_unique_op_step(rows, index + 1u64, boundary, found_count, found_idx, found_kind),
                 true -> {
-                    transition found_count >= 1u64 || (r.op_kind != ACCESSOR_READ && r.op_kind != ACCESSOR_WRITE) {
+                    transition found_count >= 1u64 || (row.op_kind != ACCESSOR_READ && row.op_kind != ACCESSOR_WRITE) {
                         true -> UniqueOpResult { ok: false, row_idx: 0u64, op_kind: 0u8 },
-                        false -> find_unique_op_step(rows, idx + 1u64, boundary, 1u64, idx, r.op_kind)
+                        false -> find_unique_op_step(rows, index + 1u64, boundary, 1u64, index, row.op_kind)
                     }
                 }
             }

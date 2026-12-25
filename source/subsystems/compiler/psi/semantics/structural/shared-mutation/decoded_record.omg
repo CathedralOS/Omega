@@ -187,16 +187,16 @@ machine lookup(
 
 machine resolve_operand(
     rows: @[DecodedFieldRow],
-    op: DecodedOperand
+    operation: DecodedOperand
 ) -> ResolvedVal {
     let missing: ResolvedVal = ResolvedVal { ok: false, value: unsigned(0) };
     transition {
-        op.kind == OPERAND_LITERAL -> ResolvedVal { ok: true, value: op.literal_value },
-        op.kind != OPERAND_DIRECT_FIELD || !op.is_current_root_one -> missing,
+        operation.kind == OPERAND_LITERAL -> ResolvedVal { ok: true, value: operation.literal_value },
+        operation.kind != OPERAND_DIRECT_FIELD || !operation.is_current_root_one -> missing,
         _ -> {
-            let pos: u64 = lookup(rows, op.field_id, 0, rows.length);
-            match pos < rows.length && rows[pos].scalar_type_tag == op.scalar_type_tag {
-                true -> ResolvedVal { ok: true, value: rows[pos].value },
+            let position: u64 = lookup(rows, operation.field_id, 0, rows.length);
+            match position < rows.length && rows[position].scalar_type_tag == operation.scalar_type_tag {
+                true -> ResolvedVal { ok: true, value: rows[position].value },
                 false -> missing
             }
         }
@@ -209,9 +209,9 @@ machine evaluate(
 ) -> u8 {
     let left: ResolvedVal = resolve_operand(rows, requirement.lhs);
     let right: ResolvedVal = resolve_operand(rows, requirement.rhs);
-    let op: u8 = requirement.cmp_op;
+    let operation: u8 = requirement.cmp_op;
     transition {
-        !left.ok || !right.ok || op > CMP_GE -> DECODED_UNSUPPORTED,
+        !left.ok || !right.ok || operation > CMP_GE -> DECODED_UNSUPPORTED,
         _ -> {
             let lhs: DecodedInteger = left.value;
             let rhs: DecodedInteger = right.value;
@@ -223,8 +223,8 @@ machine evaluate(
                 neg_l -> lhs.magnitude > rhs.magnitude,
                 _ -> lhs.magnitude < rhs.magnitude
             };
-            let holds: bool8 = (op == CMP_EQ && equal) || (op == CMP_NE && !equal) || (op == CMP_LT && less) || (op == CMP_LE && (less || equal))
-                || (op == CMP_GT && !less && !equal) || (op == CMP_GE && !less);
+            let holds: bool8 = (operation == CMP_EQ && equal) || (operation == CMP_NE && !equal) || (operation == CMP_LT && less) || (operation == CMP_LE
+                && (less || equal)) || (operation == CMP_GT && !less && !equal) || (operation == CMP_GE && !less);
             match holds {
                 true -> DECODED_OK,
                 false -> DECODED_VIOLATED

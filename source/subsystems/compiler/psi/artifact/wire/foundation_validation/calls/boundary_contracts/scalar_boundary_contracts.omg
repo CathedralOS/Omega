@@ -50,17 +50,17 @@ public data ValueDeclRow [copy] {
 machine find_domain(
     domains: @[ScalarDomainRow],
     id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= domains.length
+    requires index <= domains.length
     ensures result <= domains.length
-    terminates by domains.length - idx {
-    match idx >= domains.length {
+    terminates by domains.length - index {
+    match index >= domains.length {
         true -> domains.length,
         false ->
-            match domains[idx].id == id {
-                true -> idx,
-                false -> find_domain(domains, id, idx + 1u64)
+            match domains[index].id == id {
+                true -> index,
+                false -> find_domain(domains, id, index + 1u64)
             }
     }
 }
@@ -68,17 +68,17 @@ machine find_domain(
 machine find_qual_set(
     sets: @[QualSetRow],
     id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= sets.length
+    requires index <= sets.length
     ensures result <= sets.length
-    terminates by sets.length - idx {
-    match idx >= sets.length {
+    terminates by sets.length - index {
+    match index >= sets.length {
         true -> sets.length,
         false ->
-            match sets[idx].id == id {
-                true -> idx,
-                false -> find_qual_set(sets, id, idx + 1u64)
+            match sets[index].id == id {
+                true -> index,
+                false -> find_qual_set(sets, id, index + 1u64)
             }
     }
 }
@@ -103,22 +103,22 @@ public machine validate_declarations(
         count: u64,
         expected_carrier: u64,
         domains: @[ScalarDomainRow],
-        idx: u64
+        index: u64
     ) -> u32
         requires start <= pool.length
         requires count <= pool.length - start
-        requires idx <= count
-        terminates by count - idx {
-        match idx >= count {
+        requires index <= count
+        terminates by count - index {
+        match index >= count {
             true -> ERR_OK,
             false -> {
-                let d_idx: u64 = find_domain(domains, pool[start + idx], 0u64);
+                let d_idx: u64 = find_domain(domains, pool[start + index], 0u64);
                 match d_idx >= domains.length {
                     true -> ERR_RESULT_CARRIER_MISMATCH,
                     false ->
                         match domains[d_idx].carrier_type != expected_carrier {
                             true -> ERR_RESULT_CARRIER_MISMATCH,
-                            false -> check_result_doms(pool, start, count, expected_carrier, domains, idx + 1u64)
+                            false -> check_result_doms(pool, start, count, expected_carrier, domains, index + 1u64)
                         }
                 }
             }
@@ -130,33 +130,33 @@ public machine validate_declarations(
         domains: @[ScalarDomainRow],
         sets: @[QualSetRow],
         pool: @[u64],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= boundaries.length
-        terminates by boundaries.length - idx {
-        match idx >= boundaries.length {
+        requires index <= boundaries.length
+        terminates by boundaries.length - index {
+        match index >= boundaries.length {
             true -> ERR_OK,
             false -> {
-                let b: BoundaryScalarSpec = boundaries[idx];
-                match !b.has_scalar_result || b.result_qual_set == 0u64 {
-                    true -> check_results(boundaries, domains, sets, pool, idx + 1u64),
+                let right: BoundaryScalarSpec = boundaries[index];
+                match !right.has_scalar_result || right.result_qual_set == 0u64 {
+                    true -> check_results(boundaries, domains, sets, pool, index + 1u64),
                     false -> {
-                        let s_idx: u64 = find_qual_set(sets, b.result_qual_set, 0u64);
+                        let s_idx: u64 = find_qual_set(sets, right.result_qual_set, 0u64);
                         match s_idx >= sets.length {
                             true -> ERR_ABSENT_QUAL_SET,
                             false -> {
                                 let row: QualSetRow = sets[s_idx];
-                                let r: u32 = match row.dom_start > pool.length {
+                                let range_value: u32 = match row.dom_start > pool.length {
                                     true -> ERR_INVALID_SPAN,
                                     false ->
                                         match row.dom_count > pool.length - row.dom_start {
                                             true -> ERR_INVALID_SPAN,
-                                            false -> check_result_doms(pool, row.dom_start, row.dom_count, b.result_scalar_type, domains, 0u64)
+                                            false -> check_result_doms(pool, row.dom_start, row.dom_count, right.result_scalar_type, domains, 0u64)
                                         }
                                 };
-                                match r != ERR_OK {
-                                    true -> r,
-                                    false -> check_results(boundaries, domains, sets, pool, idx + 1u64)
+                                match range_value != ERR_OK {
+                                    true -> range_value,
+                                    false -> check_results(boundaries, domains, sets, pool, index + 1u64)
                                 }
                             }
                         }
@@ -174,18 +174,18 @@ public machine validate_declarations(
         r_start: u64,
         r_count: u64,
         domains: @[ScalarDomainRow],
-        idx: u64
+        index: u64
     ) -> u32
         requires p_start <= param_types.length
         requires p_count <= param_types.length - p_start
         requires r_start <= reqs.length
         requires r_count <= reqs.length - r_start
-        requires idx <= r_count
-        terminates by r_count - idx {
-        match idx >= r_count {
+        requires index <= r_count
+        terminates by r_count - index {
+        match index >= r_count {
             true -> ERR_OK,
             false -> {
-                let req: ScalarReqRow = reqs[r_start + idx];
+                let req: ScalarReqRow = reqs[r_start + index];
                 let arg_idx: u64 = req.argument_index as u64;
                 match arg_idx >= p_count {
                     true -> ERR_REQ_NO_PARAM,
@@ -201,7 +201,7 @@ public machine validate_declarations(
                                     false ->
                                         match domains[d_idx].carrier_type != carrier {
                                             true -> ERR_REQ_CARRIER_MISMATCH,
-                                            false -> check_boundary_reqs(param_types, p_start, p_count, reqs, r_start, r_count, domains, idx + 1u64)
+                                            false -> check_boundary_reqs(param_types, p_start, p_count, reqs, r_start, r_count, domains, index + 1u64)
                                         }
                                 }
                             }
@@ -217,29 +217,39 @@ public machine validate_declarations(
         param_types: @[u64],
         reqs: @[ScalarReqRow],
         domains: @[ScalarDomainRow],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= boundaries.length
-        terminates by boundaries.length - idx {
-        match idx >= boundaries.length {
+        requires index <= boundaries.length
+        terminates by boundaries.length - index {
+        match index >= boundaries.length {
             true -> ERR_OK,
             false -> {
-                let b: BoundaryScalarSpec = boundaries[idx];
-                let r: u32 = match b.param_start > param_types.length || b.req_start > reqs.length {
+                let right: BoundaryScalarSpec = boundaries[index];
+                let range_value: u32 = match right.param_start > param_types.length || right.req_start > reqs.length {
                     true -> ERR_INVALID_SPAN,
                     false ->
-                        match b.param_count > param_types.length - b.param_start || b.req_count > reqs.length - b.req_start {
+                        match right.param_count > param_types.length - right.param_start || right.req_count > reqs.length - right.req_start {
                             true -> ERR_INVALID_SPAN,
                             false ->
-                                match b.req_count == 0u64 {
+                                match right.req_count == 0u64 {
                                     true -> ERR_OK,
-                                    false -> check_boundary_reqs(param_types, b.param_start, b.param_count, reqs, b.req_start, b.req_count, domains, 0u64)
+                                    false ->
+                                        check_boundary_reqs(
+                                            param_types,
+                                            right.param_start,
+                                            right.param_count,
+                                            reqs,
+                                            right.req_start,
+                                            right.req_count,
+                                            domains,
+                                            0u64
+                                        )
                                 }
                         }
                 };
-                match r != ERR_OK {
-                    true -> r,
-                    false -> check_all_reqs(boundaries, param_types, reqs, domains, idx + 1u64)
+                match range_value != ERR_OK {
+                    true -> range_value,
+                    false -> check_all_reqs(boundaries, param_types, reqs, domains, index + 1u64)
                 }
             }
         }
@@ -261,17 +271,17 @@ public machine validate_arguments(
     machine find_val(
         values: @[ValueDeclRow],
         id: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= values.length
+        requires index <= values.length
         ensures result <= values.length
-        terminates by values.length - idx {
-        match idx >= values.length {
+        terminates by values.length - index {
+        match index >= values.length {
             true -> values.length,
             false ->
-                match values[idx].value_id == id {
-                    true -> idx,
-                    false -> find_val(values, id, idx + 1u64)
+                match values[index].value_id == id {
+                    true -> index,
+                    false -> find_val(values, id, index + 1u64)
                 }
         }
     }
@@ -281,18 +291,18 @@ public machine validate_arguments(
         start: u64,
         count: u64,
         needle: u64,
-        idx: u64
+        index: u64
     ) -> bool8
         requires start <= pool.length
         requires count <= pool.length - start
-        requires idx <= count
-        terminates by count - idx {
-        match idx >= count {
+        requires index <= count
+        terminates by count - index {
+        match index >= count {
             true -> false,
             false ->
-                match pool[start + idx] == needle {
+                match pool[start + index] == needle {
                     true -> true,
-                    false -> pool_contains(pool, start, count, needle, idx + 1u64)
+                    false -> pool_contains(pool, start, count, needle, index + 1u64)
                 }
         }
     }
@@ -303,14 +313,14 @@ public machine validate_arguments(
         values: @[ValueDeclRow],
         sets: @[QualSetRow],
         pool: @[u64],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= reqs.length
-        terminates by reqs.length - idx {
-        match idx >= reqs.length {
+        requires index <= reqs.length
+        terminates by reqs.length - index {
+        match index >= reqs.length {
             true -> ERR_OK,
             false -> {
-                let req: ScalarReqRow = reqs[idx];
+                let req: ScalarReqRow = reqs[index];
                 let arg_pos: u64 = req.argument_index as u64;
                 match arg_pos >= arguments.length {
                     true -> ERR_ARG_MISSING_ACTUAL,
@@ -334,7 +344,7 @@ public machine validate_arguments(
                                                     true ->
                                                         match !pool_contains(pool, row.dom_start, row.dom_count, req.domain_id, 0u64) {
                                                             true -> ERR_ARG_LACKS_DOMAIN,
-                                                            false -> walk(reqs, arguments, values, sets, pool, idx + 1u64)
+                                                            false -> walk(reqs, arguments, values, sets, pool, index + 1u64)
                                                         }
                                                 }
                                             }
@@ -362,17 +372,17 @@ public machine validate_provider(
         reqs: @[ScalarReqRow],
         arg_idx: u64,
         domain_id: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= reqs.length
-        terminates by reqs.length - idx {
-        match idx >= reqs.length {
+        requires index <= reqs.length
+        terminates by reqs.length - index {
+        match index >= reqs.length {
             true -> false,
             false -> {
-                let r: ScalarReqRow = reqs[idx];
-                match (r.argument_index as u64) == arg_idx && r.domain_id == domain_id {
+                let row: ScalarReqRow = reqs[index];
+                match (row.argument_index as u64) == arg_idx && row.domain_id == domain_id {
                     true -> true,
-                    false -> req_matches(reqs, arg_idx, domain_id, idx + 1u64)
+                    false -> req_matches(reqs, arg_idx, domain_id, index + 1u64)
                 }
             }
         }
@@ -384,18 +394,18 @@ public machine validate_provider(
         pool: @[u64],
         start: u64,
         count: u64,
-        idx: u64
+        index: u64
     ) -> u32
         requires start <= pool.length
         requires count <= pool.length - start
-        requires idx <= count
-        terminates by count - idx {
-        match idx >= count {
+        requires index <= count
+        terminates by count - index {
+        match index >= count {
             true -> ERR_OK,
             false ->
-                match !req_matches(reqs, arg_idx, pool[start + idx], 0u64) {
+                match !req_matches(reqs, arg_idx, pool[start + index], 0u64) {
                     true -> ERR_PROVIDER_UNDECLARED_DOMAIN,
-                    false -> check_param_doms(reqs, arg_idx, pool, start, count, idx + 1u64)
+                    false -> check_param_doms(reqs, arg_idx, pool, start, count, index + 1u64)
                 }
         }
     }
@@ -405,23 +415,23 @@ public machine validate_provider(
         param_qual_sets: @[u64],
         sets: @[QualSetRow],
         pool: @[u64],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= param_qual_sets.length
-        terminates by param_qual_sets.length - idx {
-        match idx >= param_qual_sets.length {
+        requires index <= param_qual_sets.length
+        terminates by param_qual_sets.length - index {
+        match index >= param_qual_sets.length {
             true -> ERR_OK,
             false -> {
-                let qset: u64 = param_qual_sets[idx];
+                let qset: u64 = param_qual_sets[index];
                 match qset == 0u64 {
-                    true -> walk_params(reqs, param_qual_sets, sets, pool, idx + 1u64),
+                    true -> walk_params(reqs, param_qual_sets, sets, pool, index + 1u64),
                     false -> {
                         let s_idx: u64 = find_qual_set(sets, qset, 0u64);
                         match s_idx >= sets.length {
                             true -> ERR_ABSENT_QUAL_SET,
                             false -> {
                                 let row: QualSetRow = sets[s_idx];
-                                let r: u32 = match row.dom_start <= pool.length && row.dom_count <= pool.length - row.dom_start {
+                                let range_value: u32 = match row.dom_start <= pool.length && row.dom_count <= pool.length - row.dom_start {
                                     false -> ERR_INVALID_SPAN,
                                     true ->
                                         match row.dom_count == 0u64 {
@@ -429,13 +439,13 @@ public machine validate_provider(
                                             false ->
                                                 match reqs.length == 0u64 {
                                                     true -> ERR_PROVIDER_UNDECLARED_DOMAIN,
-                                                    false -> check_param_doms(reqs, idx, pool, row.dom_start, row.dom_count, 0u64)
+                                                    false -> check_param_doms(reqs, index, pool, row.dom_start, row.dom_count, 0u64)
                                                 }
                                         }
                                 };
-                                match r != ERR_OK {
-                                    true -> r,
-                                    false -> walk_params(reqs, param_qual_sets, sets, pool, idx + 1u64)
+                                match range_value != ERR_OK {
+                                    true -> range_value,
+                                    false -> walk_params(reqs, param_qual_sets, sets, pool, index + 1u64)
                                 }
                             }
                         }

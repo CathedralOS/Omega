@@ -122,11 +122,11 @@ machine empty_reached(
 }
 
 machine reached_equal(
-    a: ReachedRow,
-    b: ReachedRow
+    left: ReachedRow,
+    right: ReachedRow
 ) -> bool8 {
-    a.suspends == b.suspends && a.blocks == b.blocks && a.completes_normally == b.completes_normally && a.causes_mask == b.causes_mask && a.reach_mask == b.reach_mask
-        && a.reach_open == b.reach_open && a.entries_mask == b.entries_mask && a.entries_open == b.entries_open
+    left.suspends == right.suspends && left.blocks == right.blocks && left.completes_normally == right.completes_normally && left.causes_mask == right.causes_mask
+        && left.reach_mask == right.reach_mask && left.reach_open == right.reach_open && left.entries_mask == right.entries_mask && left.entries_open == right.entries_open
 }
 
 machine published_causes(
@@ -347,42 +347,42 @@ machine visit_machine(
 // An authored entries ceiling requires a closed contribution. Check the
 // whole table in machine order before writing even the first public row.
 machine check_entries(
-    idx: u64,
+    index: u64,
     specs: @[MachineOutcomeSpec],
     reached: @[ReachedRow],
     summary: SettleSummary
 ) -> SettleSummary
-    requires specs.length <= reached.length && idx <= specs.length
+    requires specs.length <= reached.length && index <= specs.length
     requires specs.length <= 4294967295u64
-    terminates by specs.length - idx {
+    terminates by specs.length - index {
     transition {
-        idx == specs.length -> summary,
-        specs[idx].entries_mode == AXIS_AUTHORED && reached[idx].entries_open ->
+        index == specs.length -> summary,
+        specs[index].entries_mode == AXIS_AUTHORED && reached[index].entries_open ->
             SettleSummary {
                 error_code: SETTLE_ERR_DEFERRED_ENTRIES,
-                refused_node: idx as u32,
+                refused_node: index as u32,
                 visit_count: summary.visit_count
             },
-        _ -> check_entries(idx + 1u64, specs, reached, summary)
+        _ -> check_entries(index + 1u64, specs, reached, summary)
     }
 }
 
 machine publish_rows(
-    idx: u64,
+    index: u64,
     specs: @[MachineOutcomeSpec],
     reached: @[ReachedRow],
     outcomes: @mutable [OutcomeRow]
 )
     requires specs.length <= reached.length && specs.length <=
     outcomes.length
-    requires idx <= specs.length
-    terminates by specs.length - idx {
-    transition idx == specs.length {
+    requires index <= specs.length
+    terminates by specs.length - index {
+    transition index == specs.length {
         true -> {},
         false -> {
-            let spec: MachineOutcomeSpec = specs[idx];
-            let row: ReachedRow = reached[idx];
-            outcomes[idx] = OutcomeRow {
+            let spec: MachineOutcomeSpec = specs[index];
+            let row: ReachedRow = reached[index];
+            outcomes[index] = OutcomeRow {
                 suspends: resolve_operational_flag(spec.suspends_ceiling, row.suspends),
                 blocks: resolve_operational_flag(spec.blocks_ceiling, row.blocks),
                 completes_normally: row.completes_normally,
@@ -390,7 +390,7 @@ machine publish_rows(
                 published_reach_mask: published_reach(spec, row),
                 published_entries_mask: published_entries_unjudged(spec, row)
             };
-            publish_rows(idx + 1u64, specs, reached, outcomes)
+            publish_rows(index + 1u64, specs, reached, outcomes)
         }
     }
 }

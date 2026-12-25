@@ -192,28 +192,28 @@ public data ArrivalPlaceNode [copy] {
 }
 
 machine zero_bool_buf(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires count <= buf.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires count <= buffer.length
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         true -> {
-            buf[idx] = false;
-            zero_bool_buf(buf, count, idx + 1u64)
+            buffer[index] = false;
+            zero_bool_buf(buffer, count, index + 1u64)
         },
-        false -> idx
+        false -> index
     }
 }
 
 machine saturating_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a <= 18446744073709551615u64 - b {
-        true -> a + b,
+    match left <= 18446744073709551615u64 - right {
+        true -> left + right,
         false -> 18446744073709551615u64
     }
 }

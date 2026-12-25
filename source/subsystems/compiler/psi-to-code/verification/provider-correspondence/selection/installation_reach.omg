@@ -67,11 +67,11 @@ machine lower_bound(
 
 machine pub_key_lt(
     rows: @[InstallationRowSpec],
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> bool8 {
-    let ai: u64 = a as u64;
-    let bi: u64 = b as u64;
+    let ai: u64 = left as u64;
+    let bi: u64 = right as u64;
     match ai < rows.length && bi < rows.length {
         true -> {
             let ra: InstallationRowSpec = rows[ai];
@@ -85,22 +85,22 @@ machine pub_key_lt(
 
 machine pub_strict_lt(
     rows: @[InstallationRowSpec],
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> bool8
-    requires a < rows.length && b < rows.length {
-    let ra: InstallationRowSpec = rows[a];
-    let rb: InstallationRowSpec = rows[b];
+    requires left < rows.length && right < rows.length {
+    let ra: InstallationRowSpec = rows[left];
+    let rb: InstallationRowSpec = rows[right];
     ra.requirement_id < rb.requirement_id || (ra.requirement_id == rb.requirement_id && ra.plan_id < rb.plan_id)
 }
 
 machine pub_same_key(
     rows: @[InstallationRowSpec],
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> bool8 {
-    let ai: u64 = a as u64;
-    let bi: u64 = b as u64;
+    let ai: u64 = left as u64;
+    let bi: u64 = right as u64;
     match ai < rows.length && bi < rows.length {
         true -> rows[ai].requirement_id == rows[bi].requirement_id && rows[ai].plan_id == rows[bi].plan_id,
         false -> false
@@ -203,21 +203,21 @@ machine drain_publishers_heap(
 machine dedup_publishers(
     rows: @[InstallationRowSpec],
     publishers: @mutable [u32],
-    len: u64,
+    byte_length: u64,
     read: u64,
     write: u64
 ) -> u64
-    requires len <= publishers.length && read <= len && write <= read && write > 0u64
+    requires byte_length <= publishers.length && read <= byte_length && write <= read && write > 0u64
     ensures result <= publishers.length
-    terminates by len - read {
-    transition read < len {
+    terminates by byte_length - read {
+    transition read < byte_length {
         true -> {
-            let cur: u32 = publishers[read];
-            match pub_same_key(rows, publishers[write - 1u64], cur) {
-                true -> dedup_publishers(rows, publishers, len, read + 1u64, write),
+            let current: u32 = publishers[read];
+            match pub_same_key(rows, publishers[write - 1u64], current) {
+                true -> dedup_publishers(rows, publishers, byte_length, read + 1u64, write),
                 false -> {
-                    publishers[write] = cur;
-                    dedup_publishers(rows, publishers, len, read + 1u64, write + 1u64)
+                    publishers[write] = current;
+                    dedup_publishers(rows, publishers, byte_length, read + 1u64, write + 1u64)
                 }
             }
         },
@@ -231,17 +231,17 @@ machine index_publishers(
 ) -> u64
     requires rows.length <= publishers.length && rows.length < U32_MAX
     ensures result <= publishers.length {
-    let n: u64 = rows.length;
-    match n == 0u64 {
+    let count: u64 = rows.length;
+    match count == 0u64 {
         true -> 0u64,
         false -> {
             let strictly_sorted: bool8 = fill_publishers_and_check_sorted(rows, publishers, 0u64, true);
-            match strictly_sorted || n <= 1u64 {
-                true -> n,
+            match strictly_sorted || count <= 1u64 {
+                true -> count,
                 false -> {
-                    build_publishers_heap(rows, publishers, n, n / 2u64);
-                    drain_publishers_heap(rows, publishers, n);
-                    dedup_publishers(rows, publishers, n, 1u64, 1u64)
+                    build_publishers_heap(rows, publishers, count, count / 2u64);
+                    drain_publishers_heap(rows, publishers, count);
+                    dedup_publishers(rows, publishers, count, 1u64, 1u64)
                 }
             }
         }

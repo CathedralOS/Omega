@@ -52,21 +52,21 @@ public machine mk_slice_push(
     row: KnowledgeRow
 ) -> KnowledgePushSliceResult
     ensures result.state.phase_len <= phase.length || result.id == 0u64 {
-    let b: u64 = state.body_len;
-    let p: u64 = state.phase_len;
-    match b <= body_cap && p < phase.length && p < 18446744073709551615u64 {
+    let right: u64 = state.body_len;
+    let position: u64 = state.phase_len;
+    match right <= body_cap && position < phase.length && position < 18446744073709551615u64 {
         false -> KnowledgePushSliceResult { id: 0u64, state: state },
         true -> {
-            let next_p: u64 = p + 1u64;
-            match next_p <= 18446744073709551615u64 - b {
+            let next_p: u64 = position + 1u64;
+            match next_p <= 18446744073709551615u64 - right {
                 false -> KnowledgePushSliceResult { id: 0u64, state: state },
                 true -> {
-                    phase[p] = row;
+                    phase[position] = row;
                     KnowledgePushSliceResult {
-                        id: b + next_p,
+                        id: right + next_p,
                         state: MachineKnowledgeSliceState {
                             has_shared_body: state.has_shared_body,
-                            body_len: b,
+                            body_len: right,
                             phase_len: next_p
                         }
                     }
@@ -79,15 +79,15 @@ public machine mk_slice_push(
 machine copy_phase_to_body_slice(
     body: @mutable [KnowledgeRow],
     phase: @[KnowledgeRow],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= body.length && n <= phase.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= body.length && count <= phase.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            body[i] = phase[i];
-            copy_phase_to_body_slice(body, phase, i + 1u64, n)
+            body[index] = phase[index];
+            copy_phase_to_body_slice(body, phase, index + 1u64, count)
         },
         false -> {}
     }
@@ -101,14 +101,14 @@ public machine mk_slice_share_body(
     phase: @[KnowledgeRow]
 ) -> KnowledgeShareSliceResult
     ensures result.state.body_len <= body.length || !result.ok {
-    let p: u64 = state.phase_len;
-    transition state.has_shared_body || p > phase.length || p > body.length {
+    let position: u64 = state.phase_len;
+    transition state.has_shared_body || position > phase.length || position > body.length {
         true -> KnowledgeShareSliceResult { ok: false, state: state },
         false -> {
-            copy_phase_to_body_slice(body, phase, 0u64, p);
+            copy_phase_to_body_slice(body, phase, 0u64, position);
             KnowledgeShareSliceResult {
                 ok: true,
-                state: MachineKnowledgeSliceState { has_shared_body: true, body_len: p, phase_len: 0u64 }
+                state: MachineKnowledgeSliceState { has_shared_body: true, body_len: position, phase_len: 0u64 }
             }
         }
     }
@@ -121,17 +121,17 @@ public machine mk_slice_get(
     knowledge_id: u64
 ) -> KnowledgeLookupResult {
     let empty: KnowledgeRow = KnowledgeRow { kind: 0u8, subject_id: 0u64, proposition_id: 0u64 };
-    let b: u64 = state.body_len;
-    let p: u64 = state.phase_len;
-    match knowledge_id == 0u64 || b > body.length || p > phase.length {
+    let right: u64 = state.body_len;
+    let position: u64 = state.phase_len;
+    match knowledge_id == 0u64 || right > body.length || position > phase.length {
         true -> KnowledgeLookupResult { found: false, row: empty },
         false -> {
-            let pos: u64 = knowledge_id - 1u64;
-            match pos < b {
-                true -> KnowledgeLookupResult { found: true, row: body[pos] },
+            let cursor_position: u64 = knowledge_id - 1u64;
+            match cursor_position < right {
+                true -> KnowledgeLookupResult { found: true, row: body[cursor_position] },
                 false -> {
-                    let phase_pos: u64 = pos - b;
-                    match phase_pos < p {
+                    let phase_pos: u64 = cursor_position - right;
+                    match phase_pos < position {
                         true -> KnowledgeLookupResult { found: true, row: phase[phase_pos] },
                         false -> KnowledgeLookupResult { found: false, row: empty }
                     }
@@ -148,20 +148,20 @@ public machine mk_slice_set(
     knowledge_id: u64,
     row: KnowledgeRow
 ) -> bool8 {
-    let b: u64 = state.body_len;
-    let p: u64 = state.phase_len;
-    match knowledge_id == 0u64 || b > body.length || p > phase.length {
+    let right: u64 = state.body_len;
+    let position: u64 = state.phase_len;
+    match knowledge_id == 0u64 || right > body.length || position > phase.length {
         true -> false,
         false -> {
-            let pos: u64 = knowledge_id - 1u64;
-            match pos < b {
+            let cursor_position: u64 = knowledge_id - 1u64;
+            match cursor_position < right {
                 true -> {
-                    body[pos] = row;
+                    body[cursor_position] = row;
                     true
                 },
                 false -> {
-                    let phase_pos: u64 = pos - b;
-                    match phase_pos < p {
+                    let phase_pos: u64 = cursor_position - right;
+                    match phase_pos < position {
                         true -> {
                             phase[phase_pos] = row;
                             true

@@ -756,23 +756,23 @@ public machine validate_scope_summary(
 }
 
 machine copy_u64_into_pool_loop(
-    src: @[u64],
+    source: @[u64],
     src_cursor: u64,
     src_end: u64,
-    dst: @mutable [u64],
+    destination: @mutable [u64],
     dst_cursor: u64
 ) -> u64
     requires src_cursor <= src_end
-    requires src_end <= src.length
+    requires src_end <= source.length
     terminates by src_end - src_cursor {
     match src_cursor >= src_end {
         true -> dst_cursor,
         false ->
-            match dst_cursor < dst.length {
+            match dst_cursor < destination.length {
                 false -> dst_cursor,
                 true -> {
-                    dst[dst_cursor] = src[src_cursor];
-                    copy_u64_into_pool_loop(src, src_cursor + 1u64, src_end, dst, dst_cursor + 1u64)
+                    destination[dst_cursor] = source[src_cursor];
+                    copy_u64_into_pool_loop(source, src_cursor + 1u64, src_end, destination, dst_cursor + 1u64)
                 }
             }
     }
@@ -1073,10 +1073,10 @@ data SumSlotsResult [copy] {
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> SumSlotsResult {
-    let sum: u128 = (a as u128) + (b as u128);
+    let sum: u128 = (left as u128) + (right as u128);
     match sum <= 18446744073709551615u128 {
         true -> SumSlotsResult { ok: true, total: sum as u64 },
         false -> SumSlotsResult { ok: false, total: 0u64 }

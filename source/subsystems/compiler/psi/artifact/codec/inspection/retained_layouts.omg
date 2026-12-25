@@ -362,12 +362,12 @@ machine store_places(
     transition left == 0 {
         true -> {},
         false -> {
-            let i: u64 = left - 1;
-            rows[i].first = layout.first[i];
-            rows[i].element = layout.array_elements[i];
-            rows[i].frame = layout.frame_required[i];
-            rows[i].requirements = layout.place_requirements[i];
-            store_places(rows, layout, i)
+            let index: u64 = left - 1;
+            rows[index].first = layout.first[index];
+            rows[index].element = layout.array_elements[index];
+            rows[index].frame = layout.frame_required[index];
+            rows[index].requirements = layout.place_requirements[index];
+            store_places(rows, layout, index)
         }
     }
 }
@@ -382,12 +382,12 @@ machine load_places(
     transition left == 0 {
         true -> {},
         false -> {
-            let i: u64 = left - 1;
-            layout.first[i] = rows[i].first;
-            layout.array_elements[i] = rows[i].element;
-            layout.frame_required[i] = rows[i].frame;
-            layout.place_requirements[i] = rows[i].requirements;
-            load_places(rows, layout, i)
+            let index: u64 = left - 1;
+            layout.first[index] = rows[index].first;
+            layout.array_elements[index] = rows[index].element;
+            layout.frame_required[index] = rows[index].frame;
+            layout.place_requirements[index] = rows[index].requirements;
+            load_places(rows, layout, index)
         }
     }
 }
@@ -402,12 +402,12 @@ machine store_fields(
     transition left == 0 {
         true -> {},
         false -> {
-            let i: u64 = left - 1;
-            rows[i].ty = layout.fields[i];
-            rows[i].key = layout.field_keys[i];
-            rows[i].source = layout.element_sources[i];
-            rows[i].case_id = layout.field_cases[i];
-            store_fields(rows, layout, i)
+            let index: u64 = left - 1;
+            rows[index].ty = layout.fields[index];
+            rows[index].key = layout.field_keys[index];
+            rows[index].source = layout.element_sources[index];
+            rows[index].case_id = layout.field_cases[index];
+            store_fields(rows, layout, index)
         }
     }
 }
@@ -422,12 +422,12 @@ machine load_fields(
     transition left == 0 {
         true -> {},
         false -> {
-            let i: u64 = left - 1;
-            layout.fields[i] = rows[i].ty;
-            layout.field_keys[i] = rows[i].key;
-            layout.element_sources[i] = rows[i].source;
-            layout.field_cases[i] = rows[i].case_id;
-            load_fields(rows, layout, i)
+            let index: u64 = left - 1;
+            layout.fields[index] = rows[index].ty;
+            layout.field_keys[index] = rows[index].key;
+            layout.element_sources[index] = rows[index].source;
+            layout.field_cases[index] = rows[index].case_id;
+            load_fields(rows, layout, index)
         }
     }
 }
@@ -442,9 +442,9 @@ machine store_domains(
     transition left == 0 {
         true -> {},
         false -> {
-            let i: u64 = left - 1;
-            rows[i] = layout.domains.rows[i];
-            store_domains(rows, layout, i)
+            let index: u64 = left - 1;
+            rows[index] = layout.domains.rows[index];
+            store_domains(rows, layout, index)
         }
     }
 }
@@ -459,9 +459,9 @@ machine load_domains(
     transition left == 0 {
         true -> {},
         false -> {
-            let i: u64 = left - 1;
-            layout.domains.rows[i] = rows[i];
-            load_domains(rows, layout, i)
+            let index: u64 = left - 1;
+            layout.domains.rows[index] = rows[index];
+            load_domains(rows, layout, index)
         }
     }
 }

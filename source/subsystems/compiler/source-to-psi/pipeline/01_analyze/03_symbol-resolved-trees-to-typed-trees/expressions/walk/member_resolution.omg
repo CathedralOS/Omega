@@ -126,11 +126,11 @@ machine atomic_call_return_type(
     callee: |rel|::PageHandle,
     typed: @|tside|::TypedSyntaxSideTable
 ) -> u32 {
-    let idx: u64 = callee.arena_index as u64;
-    transition idx > 0u64 && idx <= tables.expressions.count && idx <= tables.expressions.nodes.length {
+    let index: u64 = callee.arena_index as u64;
+    transition index > 0u64 && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
         false -> |tside|::TYPE_NONE,
         true ->
-            match tables.expressions.nodes[idx - 1u64] {
+            match tables.expressions.nodes[index - 1u64] {
                 |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
                     let value: @|exprs|::TableMemberExpression = @tables.expressions.member_expressions[member_slot as u64];
                     let raw_recv: u32 = |queries|::get_expr_type(typed, value.receiver);
@@ -154,11 +154,11 @@ machine builtin_special_name_type(
     tables: @|trees|::SyntaxTreeTables,
     members: |rel|::PageHandleSpan
 ) -> u32 {
-    let idx: u64 = members.start.arena_index as u64;
-    transition members.count == 1u32 && idx > 0u64 && idx <= (tables.expressions.path_count as u64) && idx <= tables.expressions.path_members.length {
+    let index: u64 = members.start.arena_index as u64;
+    transition members.count == 1u32 && index > 0u64 && index <= (tables.expressions.path_count as u64) && index <= tables.expressions.path_members.length {
         false -> |tside|::TYPE_NONE,
         true -> {
-            let ident: |ids|::Identifier = tables.expressions.path_members[idx - 1u64];
+            let ident: |ids|::Identifier = tables.expressions.path_members[index - 1u64];
             let span: |rel|::SyntaxSpan = ident.source_span.span;
             let start: u64 = ident.owned_start as u64;
             let length: u64 = ident.owned_len as u64;

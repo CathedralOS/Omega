@@ -23,23 +23,23 @@ public machine classify_interval(
 
 machine disjoint_against_prefix_loop(
     ivs: @[HalfOpenInterval],
-    cur: HalfOpenInterval,
-    j: u64,
+    current: HalfOpenInterval,
+    inner_index: u64,
     limit: u64
 ) -> bool8
     requires limit <= ivs.length
-    requires j <= limit
-    terminates by limit - j {
-    transition (j >= limit) {
+    requires inner_index <= limit
+    terminates by limit - inner_index {
+    transition (inner_index >= limit) {
         true -> true,
         false -> {
-            let other: HalfOpenInterval = ivs[j];
+            let other: HalfOpenInterval = ivs[inner_index];
             transition (other.start == other.end) {
-                true -> disjoint_against_prefix_loop(ivs, cur, j + 1u64, limit),
+                true -> disjoint_against_prefix_loop(ivs, current, inner_index + 1u64, limit),
                 false -> {
-                    let sep: bool8 = cur.end <= other.start || other.end <= cur.start;
+                    let sep: bool8 = current.end <= other.start || other.end <= current.start;
                     transition (sep) {
-                        true -> disjoint_against_prefix_loop(ivs, cur, j + 1u64, limit),
+                        true -> disjoint_against_prefix_loop(ivs, current, inner_index + 1u64, limit),
                         false -> false
                     }
                 }
@@ -50,19 +50,19 @@ machine disjoint_against_prefix_loop(
 
 machine pairwise_disjoint_loop(
     ivs: @[HalfOpenInterval],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= ivs.length
-    terminates by ivs.length - idx {
-    transition (idx >= ivs.length) {
+    requires index <= ivs.length
+    terminates by ivs.length - index {
+    transition (index >= ivs.length) {
         true -> true,
         false -> {
-            let cur: HalfOpenInterval = ivs[idx];
-            transition (cur.start == cur.end) {
-                true -> pairwise_disjoint_loop(ivs, idx + 1u64),
+            let current: HalfOpenInterval = ivs[index];
+            transition (current.start == current.end) {
+                true -> pairwise_disjoint_loop(ivs, index + 1u64),
                 false -> {
-                    transition (disjoint_against_prefix_loop(ivs, cur, 0u64, idx)) {
-                        true -> pairwise_disjoint_loop(ivs, idx + 1u64),
+                    transition (disjoint_against_prefix_loop(ivs, current, 0u64, index)) {
+                        true -> pairwise_disjoint_loop(ivs, index + 1u64),
                         false -> false
                     }
                 }
@@ -82,40 +82,40 @@ public machine intervals_pairwise_disjoint(
 machine coverage_change(
     rows: @[HalfOpenInterval],
     point: u64,
-    idx: u64,
+    index: u64,
     starts: u64,
     ends: u64
 ) -> i128
-    requires idx <= rows.length
-    requires starts <= idx
-    requires ends <= idx
-    terminates by rows.length - idx {
+    requires index <= rows.length
+    requires starts <= index
+    requires ends <= index
+    terminates by rows.length - index {
     transition {
-        idx >= rows.length -> (starts as i128) - (ends as i128),
-        rows[idx].start < rows[idx].end && rows[idx].start == point -> coverage_change(rows, point, idx + 1, starts + 1, ends),
-        rows[idx].start < rows[idx].end && rows[idx].end == point -> coverage_change(rows, point, idx + 1, starts, ends + 1),
-        _ -> coverage_change(rows, point, idx + 1, starts, ends)
+        index >= rows.length -> (starts as i128) - (ends as i128),
+        rows[index].start < rows[index].end && rows[index].start == point -> coverage_change(rows, point, index + 1, starts + 1, ends),
+        rows[index].start < rows[index].end && rows[index].end == point -> coverage_change(rows, point, index + 1, starts, ends + 1),
+        _ -> coverage_change(rows, point, index + 1, starts, ends)
     }
 }
 
 machine balanced(
     side: @[HalfOpenInterval],
     other: @[HalfOpenInterval],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= side.length
-    terminates by side.length - idx {
-    transition idx < side.length {
+    requires index <= side.length
+    terminates by side.length - index {
+    transition index < side.length {
         false -> true,
         true -> {
-            let row: HalfOpenInterval = side[idx];
+            let row: HalfOpenInterval = side[index];
             let kind: u64 = classify_interval(row);
             transition {
                 kind == 0 -> false,
-                kind == 1 -> balanced(side, other, idx + 1),
+                kind == 1 -> balanced(side, other, index + 1),
                 coverage_change(side, row.start, 0, 0, 0) != coverage_change(other, row.start, 0, 0, 0) -> false,
                 coverage_change(side, row.end, 0, 0, 0) != coverage_change(other, row.end, 0, 0, 0) -> false,
-                _ -> balanced(side, other, idx + 1)
+                _ -> balanced(side, other, index + 1)
             }
         }
     }

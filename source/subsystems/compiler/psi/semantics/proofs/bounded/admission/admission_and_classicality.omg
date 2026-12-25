@@ -103,19 +103,19 @@ public machine proof_evidence_worst_foundation(
 
     machine scan(
         rules: @[u8],
-        i: u64,
+        index: u64,
         worst: u8
     ) -> u8
-        requires i <= rules.length
-        terminates by rules.length - i {
-        transition i < rules.length {
+        requires index <= rules.length
+        terminates by rules.length - index {
+        transition index < rules.length {
             true -> {
-                let f: u8 = accepted_rule_foundation(rules[i]);
-                let next_worst: u8 = match f > worst {
-                    true -> f,
+                let field_value: u8 = accepted_rule_foundation(rules[index]);
+                let next_worst: u8 = match field_value > worst {
+                    true -> field_value,
                     false -> worst
                 };
-                scan(rules, i + 1u64, next_worst)
+                scan(rules, index + 1u64, next_worst)
             },
             false -> worst
         }
@@ -333,31 +333,31 @@ public data ExcerptResult [copy] {
 // bytes `0x80..=0xBF`), mirroring `str::floor_char_boundary`.
 public machine utf8_floor_char_boundary(
     bytes: @[u8],
-    pos: u64
+    position: u64
 ) -> u64
-    requires pos <= bytes.length
-    ensures result <= pos {
-    match pos == bytes.length {
-        true -> pos,
-        false -> walk_back(bytes, pos)
+    requires position <= bytes.length
+    ensures result <= position {
+    match position == bytes.length {
+        true -> position,
+        false -> walk_back(bytes, position)
     }
 
     machine walk_back(
         bytes: @[u8],
-        p: u64
+        position: u64
     ) -> u64
-        requires p <= bytes.length
-        ensures result <= p
-        terminates by p {
-        transition p > 0u64 && p < bytes.length {
+        requires position <= bytes.length
+        ensures result <= position
+        terminates by position {
+        transition position > 0u64 && position < bytes.length {
             true -> {
-                let b: u8 = bytes[p];
-                match (b & 192u8) == 128u8 {
-                    true -> walk_back(bytes, p - 1u64),
-                    false -> p
+                let byte: u8 = bytes[position];
+                match (byte & 192u8) == 128u8 {
+                    true -> walk_back(bytes, position - 1u64),
+                    false -> position
                 }
             },
-            false -> p
+            false -> position
         }
     }
 }
@@ -365,37 +365,37 @@ public machine utf8_floor_char_boundary(
 // Copies up to `EXCERPT_LIMIT` bytes into `dst` (which must hold at least
 // `EXCERPT_LIMIT + 3` bytes) and appends UTF-8 `…` (`0xE2 0x80 0xA6`) if truncated.
 public machine excerpt_render_bytes(
-    src: @[u8],
-    dst: @mutable [u8]
+    source: @[u8],
+    destination: @mutable [u8]
 ) -> ExcerptResult
-    requires dst.length >= EXCERPT_LIMIT + 3u64 {
-    match src.length <= EXCERPT_LIMIT {
+    requires destination.length >= EXCERPT_LIMIT + 3u64 {
+    match source.length <= EXCERPT_LIMIT {
         true -> {
-            copy_n(src, dst, 0u64, src.length);
-            ExcerptResult { len: src.length, truncated: false }
+            copy_n(source, destination, 0u64, source.length);
+            ExcerptResult { len: source.length, truncated: false }
         },
         false -> {
-            let cut: u64 = utf8_floor_char_boundary(src, EXCERPT_LIMIT);
-            copy_n(src, dst, 0u64, cut);
-            dst[cut] = 226u8;
-            dst[cut + 1u64] = 128u8;
-            dst[cut + 2u64] = 166u8;
+            let cut: u64 = utf8_floor_char_boundary(source, EXCERPT_LIMIT);
+            copy_n(source, destination, 0u64, cut);
+            destination[cut] = 226u8;
+            destination[cut + 1u64] = 128u8;
+            destination[cut + 2u64] = 166u8;
             ExcerptResult { len: cut + 3u64, truncated: true }
         }
     }
 
     machine copy_n(
-        src: @[u8],
-        dst: @mutable [u8],
-        i: u64,
-        n: u64
+        source: @[u8],
+        destination: @mutable [u8],
+        index: u64,
+        count: u64
     )
-        requires n <= src.length && n <= dst.length && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= source.length && count <= destination.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                dst[i] = src[i];
-                copy_n(src, dst, i + 1u64, n)
+                destination[index] = source[index];
+                copy_n(source, destination, index + 1u64, count)
             },
             false -> {}
         }

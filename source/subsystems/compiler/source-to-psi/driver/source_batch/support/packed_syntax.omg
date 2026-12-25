@@ -298,7 +298,7 @@ machine split(
 }
 
 machine copy_roots_to_block(
-    src: @[|parser|::Root],
+    source: @[|parser|::Root],
     block: @mutable Block,
     page: u64,
     src_start: u64,
@@ -306,27 +306,27 @@ machine copy_roots_to_block(
     count: u64
 ) -> bool8 {
     match page % 2 == 0 {
-        true -> |slice|::copy_range::<|parser|::Root>(src, @mutable block.parsed.roots.items[..], src_start, dst_start, count),
-        false -> |slice|::copy_range::<|parser|::Root>(src, @mutable block.extra_roots[..], src_start, dst_start, count)
+        true -> |slice|::copy_range::<|parser|::Root>(source, @mutable block.parsed.roots.items[..], src_start, dst_start, count),
+        false -> |slice|::copy_range::<|parser|::Root>(source, @mutable block.extra_roots[..], src_start, dst_start, count)
     }
 }
 
 machine copy_roots_from_block(
     block: @Block,
     page: u64,
-    dst: @mutable [|parser|::Root],
+    destination: @mutable [|parser|::Root],
     src_start: u64,
     dst_start: u64,
     count: u64
 ) -> bool8 {
     match page % 2 == 0 {
-        true -> |slice|::copy_range::<|parser|::Root>(@block.parsed.roots.items[..], dst, src_start, dst_start, count),
-        false -> |slice|::copy_range::<|parser|::Root>(@block.extra_roots[..], dst, src_start, dst_start, count)
+        true -> |slice|::copy_range::<|parser|::Root>(@block.parsed.roots.items[..], destination, src_start, dst_start, count),
+        false -> |slice|::copy_range::<|parser|::Root>(@block.extra_roots[..], destination, src_start, dst_start, count)
     }
 }
 
 machine copy_members_to_block(
-    src: @[|declarations|::DataMember],
+    source: @[|declarations|::DataMember],
     block: @mutable Block,
     page: u64,
     src_start: u64,
@@ -334,27 +334,27 @@ machine copy_members_to_block(
     count: u64
 ) -> bool8 {
     match page % 2 == 0 {
-        true -> |slice|::copy_range::<|declarations|::DataMember>(src, @mutable block.parsed.roots.tables.data_members[..], src_start, dst_start, count),
-        false -> |slice|::copy_range::<|declarations|::DataMember>(src, @mutable block.extra_members[..], src_start, dst_start, count)
+        true -> |slice|::copy_range::<|declarations|::DataMember>(source, @mutable block.parsed.roots.tables.data_members[..], src_start, dst_start, count),
+        false -> |slice|::copy_range::<|declarations|::DataMember>(source, @mutable block.extra_members[..], src_start, dst_start, count)
     }
 }
 
 machine copy_members_from_block(
     block: @Block,
     page: u64,
-    dst: @mutable [|declarations|::DataMember],
+    destination: @mutable [|declarations|::DataMember],
     src_start: u64,
     dst_start: u64,
     count: u64
 ) -> bool8 {
     match page % 2 == 0 {
-        true -> |slice|::copy_range::<|declarations|::DataMember>(@block.parsed.roots.tables.data_members[..], dst, src_start, dst_start, count),
-        false -> |slice|::copy_range::<|declarations|::DataMember>(@block.extra_members[..], dst, src_start, dst_start, count)
+        true -> |slice|::copy_range::<|declarations|::DataMember>(@block.parsed.roots.tables.data_members[..], destination, src_start, dst_start, count),
+        false -> |slice|::copy_range::<|declarations|::DataMember>(@block.extra_members[..], destination, src_start, dst_start, count)
     }
 }
 
 machine copy_types_to_block(
-    src: @[|types|::TypeReferenceNode],
+    source: @[|types|::TypeReferenceNode],
     block: @mutable Block,
     page: u64,
     src_start: u64,
@@ -363,22 +363,23 @@ machine copy_types_to_block(
 ) -> bool8 {
     match page % 2 == 0 {
         true ->
-            |slice|::copy_range::<|types|::TypeReferenceNode>(src, @mutable block.parsed.roots.tables.type_references.nodes[..], src_start, dst_start, count),
-        false -> |slice|::copy_range::<|types|::TypeReferenceNode>(src, @mutable block.extra_types[..], src_start, dst_start, count)
+            |slice|::copy_range::<|types|::TypeReferenceNode>(source, @mutable block.parsed.roots.tables.type_references.nodes[..], src_start, dst_start, count),
+        false -> |slice|::copy_range::<|types|::TypeReferenceNode>(source, @mutable block.extra_types[..], src_start, dst_start, count)
     }
 }
 
 machine copy_types_from_block(
     block: @Block,
     page: u64,
-    dst: @mutable [|types|::TypeReferenceNode],
+    destination: @mutable [|types|::TypeReferenceNode],
     src_start: u64,
     dst_start: u64,
     count: u64
 ) -> bool8 {
     match page % 2 == 0 {
-        true -> |slice|::copy_range::<|types|::TypeReferenceNode>(@block.parsed.roots.tables.type_references.nodes[..], dst, src_start, dst_start, count),
-        false -> |slice|::copy_range::<|types|::TypeReferenceNode>(@block.extra_types[..], dst, src_start, dst_start, count)
+        true ->
+            |slice|::copy_range::<|types|::TypeReferenceNode>(@block.parsed.roots.tables.type_references.nodes[..], destination, src_start, dst_start, count),
+        false -> |slice|::copy_range::<|types|::TypeReferenceNode>(@block.extra_types[..], destination, src_start, dst_start, count)
     }
 }
 

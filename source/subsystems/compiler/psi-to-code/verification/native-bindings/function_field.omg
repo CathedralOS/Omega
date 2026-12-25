@@ -45,41 +45,41 @@ public machine resolve_function_field_candidate(
         target: u64,
         ptr_bytes: u64,
         req_read: bool8,
-        i: u64,
+        index: u64,
         matches: u64,
         matched_idx: u64
     ) -> FunctionFieldResult
-        requires i <= cs.length
+        requires index <= cs.length
         requires matched_idx <= cs.length
-        terminates by cs.length - i {
-        transition i < cs.length {
+        terminates by cs.length - index {
+        transition index < cs.length {
             true ->
-                match cs[i].member_hash == target {
+                match cs[index].member_hash == target {
                     true ->
                         match matches == 0 {
-                            true -> scan(cs, target, ptr_bytes, req_read, i + 1, 1, i),
+                            true -> scan(cs, target, ptr_bytes, req_read, index + 1, 1, index),
                             false -> FunctionFieldResult { status: FF_MEMBER_NOT_UNIQUE, byte_offset: 0u32 }
                         },
-                    false -> scan(cs, target, ptr_bytes, req_read, i + 1, matches, matched_idx)
+                    false -> scan(cs, target, ptr_bytes, req_read, index + 1, matches, matched_idx)
                 },
             false ->
                 match matches == 1 && matched_idx < cs.length {
                     true -> {
-                        let f: FunctionFieldCandidate = cs[matched_idx];
-                        match !f.is_address || f.is_erased {
+                        let field: FunctionFieldCandidate = cs[matched_idx];
+                        match !field.is_address || field.is_erased {
                             true -> FunctionFieldResult { status: FF_NOT_LIVE_ADDRESS, byte_offset: 0u32 },
                             false ->
-                                match req_read && !f.readable {
+                                match req_read && !field.readable {
                                     true -> FunctionFieldResult { status: FF_NOT_READABLE, byte_offset: 0u32 },
                                     false ->
-                                        match f.is_repeated {
+                                        match field.is_repeated {
                                             true -> FunctionFieldResult { status: FF_REPEATED_STORAGE, byte_offset: 0u32 },
                                             false ->
-                                                match ptr_bytes == 0u64 || f.byte_length != ptr_bytes {
+                                                match ptr_bytes == 0u64 || field.byte_length != ptr_bytes {
                                                     true -> FunctionFieldResult { status: FF_POINTER_WIDTH_MISMATCH, byte_offset: 0u32 },
                                                     false ->
-                                                        match f.byte_offset <= U32_MAX_AS_U64 {
-                                                            true -> FunctionFieldResult { status: FF_OK, byte_offset: f.byte_offset as u32 },
+                                                        match field.byte_offset <= U32_MAX_AS_U64 {
+                                                            true -> FunctionFieldResult { status: FF_OK, byte_offset: field.byte_offset as u32 },
                                                             false -> FunctionFieldResult { status: FF_OFFSET_OVERFLOW, byte_offset: 0u32 }
                                                         }
                                                 }
@@ -231,36 +231,36 @@ public machine verify_wrapper_closure_ops(
 
     machine scan(
         ops: @[WrapperClosureOp],
-        i: u64,
+        index: u64,
         invoked_view: bool8
     ) -> bool8
-        requires i <= ops.length
-        terminates by ops.length - i {
-        transition i < ops.length {
+        requires index <= ops.length
+        terminates by ops.length - index {
+        transition index < ops.length {
             true -> {
-                let op: WrapperClosureOp = ops[i];
-                match op.is_indirect_call_or_borrow_at || op.constructs_extent {
+                let operation: WrapperClosureOp = ops[index];
+                match operation.is_indirect_call_or_borrow_at || operation.constructs_extent {
                     true -> false,
                     false ->
-                        match op.is_boundary_call {
+                        match operation.is_boundary_call {
                             true ->
-                                match op.boundary_returns_extent {
+                                match operation.boundary_returns_extent {
                                     true -> false,
                                     false ->
-                                        match op.boundary_returns_carrier {
+                                        match operation.boundary_returns_carrier {
                                             true ->
-                                                match op.boundary_is_allowed_view {
-                                                    true -> scan(ops, i + 1u64, true),
+                                                match operation.boundary_is_allowed_view {
+                                                    true -> scan(ops, index + 1u64, true),
                                                     false -> false
                                                 },
                                             false ->
-                                                match op.boundary_is_allowed_view {
-                                                    true -> scan(ops, i + 1u64, true),
-                                                    false -> scan(ops, i + 1u64, invoked_view)
+                                                match operation.boundary_is_allowed_view {
+                                                    true -> scan(ops, index + 1u64, true),
+                                                    false -> scan(ops, index + 1u64, invoked_view)
                                                 }
                                         }
                                 },
-                            false -> scan(ops, i + 1u64, invoked_view)
+                            false -> scan(ops, index + 1u64, invoked_view)
                         }
                 }
             },
@@ -288,28 +288,28 @@ public machine admits_sealed_table_domain(
     }
 
     machine route_admitted(
-        r: SealedIssuerRoute
+        range_value: SealedIssuerRoute
     ) -> bool8 {
-        match r.kind {
-            0u8 -> r.native_binding_admitted,
-            1u8 -> !r.authorizes_checked_body && r.external_entry_supplies,
-            2u8 -> !r.authorizes_checked_body && r.extent_provenance_admitted,
-            3u8 -> r.extent_provenance_admitted && r.wrapper_closure_valid,
+        match range_value.kind {
+            0u8 -> range_value.native_binding_admitted,
+            1u8 -> !range_value.authorizes_checked_body && range_value.external_entry_supplies,
+            2u8 -> !range_value.authorizes_checked_body && range_value.extent_provenance_admitted,
+            3u8 -> range_value.extent_provenance_admitted && range_value.wrapper_closure_valid,
             _ -> false
         }
     }
 
     machine all_routes_admitted(
         routes: @[SealedIssuerRoute],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= routes.length
-        terminates by routes.length - i {
-        transition i < routes.length {
+        requires index <= routes.length
+        terminates by routes.length - index {
+        transition index < routes.length {
             true ->
-                match route_admitted(routes[i]) {
+                match route_admitted(routes[index]) {
                     false -> false,
-                    true -> all_routes_admitted(routes, i + 1u64)
+                    true -> all_routes_admitted(routes, index + 1u64)
                 },
             false -> true
         }

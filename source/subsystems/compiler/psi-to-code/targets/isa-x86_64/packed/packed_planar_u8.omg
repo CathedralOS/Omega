@@ -176,12 +176,12 @@ public machine encode_load_xmm_const_via_gpr(
         false -> |sfe|::AppendResult { ok: false, next_len: position },
         true -> {
             let mov_lo: [u8; 10] = |ps|::encode_movabs_gpr_imm64(scratch_gpr, low_qword);
-            let r1: |sfe|::AppendResult = append_fixed_10(output, position, mov_lo);
-            transition r1.ok {
-                false -> r1,
+            let second_value: |sfe|::AppendResult = append_fixed_10(output, position, mov_lo);
+            transition second_value.ok {
+                false -> second_value,
                 true -> {
                     let vmovq: |ps|::VexSpec = |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, true, 110u8, destination_xmm, 0u8, scratch_gpr);
-                    let r2: |sfe|::AppendResult = |ps|::append_vex_spec(output, r1.next_len, vmovq);
+                    let r2: |sfe|::AppendResult = |ps|::append_vex_spec(output, second_value.next_len, vmovq);
                     transition r2.ok {
                         false -> r2,
                         true -> {
@@ -299,8 +299,8 @@ public machine encode_widen_add_u8_to_i16x8(
 
 // Mirrors `planar_u8::deinterleave3_channels` (23 VEX instructions).
 public machine encode_deinterleave3_channels(
-    p0: u8,
-    p1: u8,
+    first_param: u8,
+    second_param: u8,
     p2: u8,
     o0: u8,
     o1: u8,
@@ -311,31 +311,31 @@ public machine encode_deinterleave3_channels(
 ) -> |sfe|::AppendResult
     requires position <= output.length
     ensures result.next_len <= output.length {
-    transition p0 < 16u8 && p1 < 16u8 && p2 < 16u8 && o0 < 16u8 && o1 < 16u8 && o2 < 16u8 && scratch_xmm < 16u8 {
+    transition first_param < 16u8 && second_param < 16u8 && p2 < 16u8 && o0 < 16u8 && o1 < 16u8 && o2 < 16u8 && scratch_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: position },
         true -> {
             let specs: [|ps|::VexSpec; 23] = [
                 // Channel 0: p0[0..6], p1[11..16], p2[6..11]
-                vex_vpslldq(o0, p0, 10u8),
+                vex_vpslldq(o0, first_param, 10u8),
                 vex_vpsrldq(o0, o0, 10u8),
-                vex_vpsrldq(scratch_xmm, p1, 11u8),
+                vex_vpsrldq(scratch_xmm, second_param, 11u8),
                 vex_vpslldq(scratch_xmm, scratch_xmm, 6u8),
                 vex_vpor(o0, o0, scratch_xmm),
                 vex_vpsrldq(scratch_xmm, p2, 6u8),
                 vex_vpslldq(scratch_xmm, scratch_xmm, 11u8),
                 vex_vpor(o0, o0, scratch_xmm),
                 // Channel 1: p0[6..11], p1[0..6], p2[11..16]
-                vex_vpslldq(o1, p0, 5u8),
+                vex_vpslldq(o1, first_param, 5u8),
                 vex_vpsrldq(o1, o1, 11u8),
-                vex_vpslldq(scratch_xmm, p1, 10u8),
+                vex_vpslldq(scratch_xmm, second_param, 10u8),
                 vex_vpsrldq(scratch_xmm, scratch_xmm, 5u8),
                 vex_vpor(o1, o1, scratch_xmm),
                 vex_vpsrldq(scratch_xmm, p2, 11u8),
                 vex_vpslldq(scratch_xmm, scratch_xmm, 11u8),
                 vex_vpor(o1, o1, scratch_xmm),
                 // Channel 2: p0[11..16], p1[6..11], p2[0..6]
-                vex_vpsrldq(o2, p0, 11u8),
-                vex_vpslldq(scratch_xmm, p1, 5u8),
+                vex_vpsrldq(o2, first_param, 11u8),
+                vex_vpslldq(scratch_xmm, second_param, 5u8),
                 vex_vpsrldq(scratch_xmm, scratch_xmm, 11u8),
                 vex_vpslldq(scratch_xmm, scratch_xmm, 5u8),
                 vex_vpor(o2, o2, scratch_xmm),
@@ -471,10 +471,10 @@ public machine encode_interleave3_chunk(
 }
 
 machine pick_next_scratch_excluding_4(
-    a: u8,
-    b: u8,
-    c: u8,
-    d: u8,
+    first_byte: u8,
+    byte: u8,
+    char_byte: u8,
+    depth: u8,
     start_reg: u8,
     limit_reg: u8
 ) -> u8
@@ -484,9 +484,9 @@ machine pick_next_scratch_excluding_4(
     transition start_reg < limit_reg {
         false -> limit_reg,
         true ->
-            match start_reg != a && start_reg != b && start_reg != c && start_reg != d {
+            match start_reg != first_byte && start_reg != byte && start_reg != char_byte && start_reg != depth {
                 true -> start_reg,
-                false -> pick_next_scratch_excluding_4(a, b, c, d, start_reg + 1u8, limit_reg)
+                false -> pick_next_scratch_excluding_4(first_byte, byte, char_byte, depth, start_reg + 1u8, limit_reg)
             }
     }
 }
@@ -550,31 +550,31 @@ public machine encode_deinterleave4_mem_to_regs(
 public machine encode_interleave4_regs_to_mem(
     is_u8x8: bool8,
     base_gpr: u8,
-    r: u8,
-    g: u8,
-    b: u8,
-    a: u8,
+    range_value: u8,
+    group: u8,
+    byte: u8,
+    first_byte: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
     ensures result.next_len <= output.length {
-    transition base_gpr < 16u8 && r < 16u8 && g < 16u8 && b < 16u8 && a < 16u8 {
+    transition base_gpr < 16u8 && range_value < 16u8 && group < 16u8 && byte < 16u8 && first_byte < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
-            let t0: u8 = pick_next_scratch_excluding_4(r, g, b, a, 0u8, 7u8);
+            let t0: u8 = pick_next_scratch_excluding_4(range_value, group, byte, first_byte, 0u8, 7u8);
             transition t0 < 7u8 {
                 false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
                 true -> {
-                    let t1: u8 = pick_next_scratch_excluding_4(r, g, b, a, t0 + 1u8, 7u8);
+                    let t1: u8 = pick_next_scratch_excluding_4(range_value, group, byte, first_byte, t0 + 1u8, 7u8);
                     transition t1 < 7u8 {
                         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
                         true -> {
-                            let t2: u8 = pick_next_scratch_excluding_4(r, g, b, a, t1 + 1u8, 7u8);
+                            let t2: u8 = pick_next_scratch_excluding_4(range_value, group, byte, first_byte, t1 + 1u8, 7u8);
                             transition t2 < 7u8 {
                                 false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
                                 true -> {
                                     let low_specs: [|ps|::VexSpec; 6] = [
-                                        vex_vpunpcklbw(t0, r, b),
-                                        vex_vpunpcklbw(t1, g, a),
+                                        vex_vpunpcklbw(t0, range_value, byte),
+                                        vex_vpunpcklbw(t1, group, first_byte),
                                         vex_vpunpcklbw(t2, t0, t1),
                                         vex_vmovdqu_store(base_gpr, 0i32, t2),
                                         vex_vpunpckhbw(t2, t0, t1),
@@ -588,8 +588,8 @@ public machine encode_interleave4_regs_to_mem(
                                                 true -> r_low,
                                                 false -> {
                                                     let high_specs: [|ps|::VexSpec; 6] = [
-                                                        vex_vpunpckhbw(t0, r, b),
-                                                        vex_vpunpckhbw(t1, g, a),
+                                                        vex_vpunpckhbw(t0, range_value, byte),
+                                                        vex_vpunpckhbw(t1, group, first_byte),
                                                         vex_vpunpcklbw(t2, t0, t1),
                                                         vex_vmovdqu_store(base_gpr, 32i32, t2),
                                                         vex_vpunpckhbw(t2, t0, t1),

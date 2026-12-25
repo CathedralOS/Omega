@@ -82,12 +82,12 @@ public machine declared_call_consumer(
 }
 
 machine inc_capped_u8(
-    v: u8
+    value: u8
 ) -> u8 {
-    transition v >= 3u8 {
+    transition value >= 3u8 {
         true -> 3u8,
         _ -> {
-            v + 1u8
+            value + 1u8
         }
     }
 }
@@ -133,13 +133,14 @@ machine admits_roster_loop(
             }
         },
         _ -> {
-            let op: |cr|::SelectedOperand = operands[op_index];
-            let pos: u64 = op_index - start;
-            let meta_ok: bool8 = (op.operand as u64) == pos && !op.has_tied_to && !op.early_clobber && (!require_fixed_views || op.has_fixed_view);
+            let operation: |cr|::SelectedOperand = operands[op_index];
+            let position: u64 = op_index - start;
+            let meta_ok: bool8 = (operation.operand as u64) == position && !operation.has_tied_to && !operation.early_clobber && (!require_fixed_views
+                || operation.has_fixed_view);
             transition !meta_ok {
                 true -> false,
                 _ -> {
-                    transition op.access == |cr|::ACCESS_USE {
+                    transition operation.access == |cr|::ACCESS_USE {
                         true -> {
                             transition seen_def {
                                 true -> false,
@@ -147,7 +148,7 @@ machine admits_roster_loop(
                             }
                         },
                         _ -> {
-                            transition op.access == |cr|::ACCESS_DEF {
+                            transition operation.access == |cr|::ACCESS_DEF {
                                 true ->
                                     admits_roster_loop(
                                         operands,
@@ -172,13 +173,13 @@ machine admits_roster_loop(
 public machine admits_roster_shape(
     operands: @[|cr|::SelectedOperand],
     start: u64,
-    len: u64,
+    byte_length: u64,
     roster_kind: u8,
     require_fixed_views: bool8
 ) -> bool8 {
-    transition start > operands.length || len > operands.length - start {
+    transition start > operands.length || byte_length > operands.length - start {
         true -> false,
-        _ -> admits_roster_loop(operands, start, start + len, start, false, 0u8, roster_kind, require_fixed_views)
+        _ -> admits_roster_loop(operands, start, start + byte_length, start, false, 0u8, roster_kind, require_fixed_views)
     }
 }
 
@@ -242,8 +243,8 @@ machine inst_defines_vreg(
     transition op_index >= op_end {
         true -> false,
         _ -> {
-            let op: |cr|::SelectedOperand = operands[op_index];
-            transition op.access != |cr|::ACCESS_USE && op.virtual_register == vreg {
+            let operation: |cr|::SelectedOperand = operands[op_index];
+            transition operation.access != |cr|::ACCESS_USE && operation.virtual_register == vreg {
                 true -> true,
                 _ -> inst_defines_vreg(operands, op_end, op_index + 1u64, vreg)
             }
@@ -271,11 +272,11 @@ machine has_def_between(
                 true -> has_def_between(insts, operands, block_index, after_pos, before_pos, vreg, inst_index + 1u64),
                 _ -> {
                     let start: u64 = inst.operands_start as u64;
-                    let len: u64 = inst.operands_len as u64;
-                    transition start > operands.length || len > operands.length - start {
+                    let byte_length: u64 = inst.operands_len as u64;
+                    transition start > operands.length || byte_length > operands.length - start {
                         true -> true,
                         _ -> {
-                            transition inst_defines_vreg(operands, start + len, start, vreg) {
+                            transition inst_defines_vreg(operands, start + byte_length, start, vreg) {
                                 true -> true,
                                 _ -> has_def_between(insts, operands, block_index, after_pos, before_pos, vreg, inst_index + 1u64)
                             }
@@ -294,16 +295,20 @@ data SingleViewAcc [copy] {
 }
 
 machine observe_view(
-    acc: SingleViewAcc,
+    accumulator: SingleViewAcc,
     has_v: bool8,
-    v: u16
+    value: u16
 ) -> SingleViewAcc {
-    transition !acc.ok || !has_v {
-        true -> acc,
+    transition !accumulator.ok || !has_v {
+        true -> accumulator,
         _ -> {
-            transition !acc.has_view {
-                true -> SingleViewAcc { ok: true, has_view: true, view: v },
-                _ -> SingleViewAcc { ok: acc.view == v, has_view: true, view: acc.view }
+            transition !accumulator.has_view {
+                true -> SingleViewAcc { ok: true, has_view: true, view: value },
+                _ -> SingleViewAcc {
+                        ok: accumulator.view == value,
+                        has_view: true,
+                        view: accumulator.view
+                    }
             }
         }
     }
@@ -317,25 +322,29 @@ machine scan_consumer_dest_views(
     dest_vreg: u32,
     source_class: u16,
     seen_use: bool8,
-    acc: SingleViewAcc
+    accumulator: SingleViewAcc
 ) -> SingleViewAcc
     requires op_index <= op_end
     requires op_end <= operands.length
     terminates by op_end - op_index {
     transition op_index >= op_end {
         true -> SingleViewAcc {
-                ok: acc.ok && seen_use,
-                has_view: acc.has_view,
-                view: acc.view
+                ok: accumulator.ok && seen_use,
+                has_view: accumulator.has_view,
+                view: accumulator.view
             },
         _ -> {
-            let op: |cr|::SelectedOperand = operands[op_index];
-            transition op.access == |cr|::ACCESS_USE && op.virtual_register == dest_vreg {
+            let operation: |cr|::SelectedOperand = operands[op_index];
+            transition operation.access == |cr|::ACCESS_USE && operation.virtual_register == dest_vreg {
                 true -> {
-                    transition op.reg_class != source_class {
-                        true -> SingleViewAcc { ok: false, has_view: acc.has_view, view: acc.view },
+                    transition operation.reg_class != source_class {
+                        true -> SingleViewAcc {
+                                ok: false,
+                                has_view: accumulator.has_view,
+                                view: accumulator.view
+                            },
                         _ -> {
-                            let next_acc: SingleViewAcc = observe_view(acc, op.has_fixed_view, op.fixed_view);
+                            let next_acc: SingleViewAcc = observe_view(accumulator, operation.has_fixed_view, operation.fixed_view);
                             transition !next_acc.ok {
                                 true -> next_acc,
                                 _ -> scan_consumer_dest_views(operands, op_end, op_index + 1u64, dest_vreg, source_class, true, next_acc)
@@ -343,7 +352,7 @@ machine scan_consumer_dest_views(
                         }
                     }
                 },
-                _ -> scan_consumer_dest_views(operands, op_end, op_index + 1u64, dest_vreg, source_class, seen_use, acc)
+                _ -> scan_consumer_dest_views(operands, op_end, op_index + 1u64, dest_vreg, source_class, seen_use, accumulator)
             }
         }
     }
@@ -353,15 +362,15 @@ machine scan_source_views_all(
     operands: @[|cr|::SelectedOperand],
     source_vreg: u32,
     op_index: u64,
-    acc: SingleViewAcc
+    accumulator: SingleViewAcc
 ) -> SingleViewAcc
     requires op_index <= operands.length
     terminates by operands.length - op_index {
-    transition !acc.ok || op_index >= operands.length {
-        true -> acc,
+    transition !accumulator.ok || op_index >= operands.length {
+        true -> accumulator,
         _ -> {
-            let op: |cr|::SelectedOperand = operands[op_index];
-            let next_acc: SingleViewAcc = observe_view(acc, op.virtual_register == source_vreg && op.has_fixed_view, op.fixed_view);
+            let operation: |cr|::SelectedOperand = operands[op_index];
+            let next_acc: SingleViewAcc = observe_view(accumulator, operation.virtual_register == source_vreg && operation.has_fixed_view, operation.fixed_view);
             scan_source_views_all(operands, source_vreg, op_index + 1u64, next_acc)
         }
     }
@@ -379,8 +388,8 @@ machine collect_def_fixed_unit_mask(
     transition op_index >= op_end {
         true -> mask,
         _ -> {
-            let op: |cr|::SelectedOperand = operands[op_index];
-            let next_mask: u64 = transition_add_mask(mask, op.access != |cr|::ACCESS_USE && op.has_fixed_view, op.fixed_view);
+            let operation: |cr|::SelectedOperand = operands[op_index];
+            let next_mask: u64 = transition_add_mask(mask, operation.access != |cr|::ACCESS_USE && operation.has_fixed_view, operation.fixed_view);
             collect_def_fixed_unit_mask(operands, op_end, op_index + 1u64, next_mask)
         }
     }
@@ -412,9 +421,9 @@ machine dest_pinned_overlaps_mask(
     transition op_index >= op_end {
         true -> false,
         _ -> {
-            let op: |cr|::SelectedOperand = operands[op_index];
-            let hit: bool8 = op.access == |cr|::ACCESS_USE && op.virtual_register == dest_vreg && op.has_fixed_view && (op.fixed_view >= 64u16
-                || (bit_u64(op.fixed_view) & written_mask) != 0u64);
+            let operation: |cr|::SelectedOperand = operands[op_index];
+            let hit: bool8 = operation.access == |cr|::ACCESS_USE && operation.virtual_register == dest_vreg && operation.has_fixed_view && (operation.fixed_view >= 64u16
+                || (bit_u64(operation.fixed_view) & written_mask) != 0u64);
             transition hit {
                 true -> true,
                 _ -> dest_pinned_overlaps_mask(operands, op_end, op_index + 1u64, dest_vreg, written_mask)
@@ -462,11 +471,11 @@ machine mentioned_after_call_insts(
                 true -> mentioned_after_call_insts(insts, operands, call_block, call_pos, vreg, inst_index + 1u64),
                 _ -> {
                     let start: u64 = inst.operands_start as u64;
-                    let len: u64 = inst.operands_len as u64;
-                    transition start > operands.length || len > operands.length - start {
+                    let byte_length: u64 = inst.operands_len as u64;
+                    transition start > operands.length || byte_length > operands.length - start {
                         true -> true,
                         _ -> {
-                            transition inst_mentions_vreg(operands, start + len, start, vreg) {
+                            transition inst_mentions_vreg(operands, start + byte_length, start, vreg) {
                                 true -> true,
                                 _ -> mentioned_after_call_insts(insts, operands, call_block, call_pos, vreg, inst_index + 1u64)
                             }
@@ -712,8 +721,8 @@ machine rewrite_call_operands_loop(
     transition op_index >= op_end {
         true -> CALL_FOLD_OK,
         _ -> {
-            let op: |cr|::SelectedOperand = operands[op_index];
-            transition op.access == |cr|::ACCESS_USE && op.virtual_register == dest_vreg {
+            let operation: |cr|::SelectedOperand = operands[op_index];
+            transition operation.access == |cr|::ACCESS_USE && operation.virtual_register == dest_vreg {
                 true -> {
                     operands[op_index].virtual_register = source_vreg;
                     rewrite_call_operands_loop(operands, op_end, op_index + 1u64, dest_vreg, source_vreg)
@@ -730,9 +739,9 @@ public machine apply_copied_call_operand(
     operands: @mutable [|cr|::SelectedOperand]
 ) -> u8 {
     let start: u64 = consumer.operands_start as u64;
-    let len: u64 = consumer.operands_len as u64;
-    transition admitted.status != CALL_FOLD_OK || start > operands.length || len > operands.length - start {
+    let byte_length: u64 = consumer.operands_len as u64;
+    transition admitted.status != CALL_FOLD_OK || start > operands.length || byte_length > operands.length - start {
         true -> CALL_FOLD_ERR_SOURCE_MISMATCH,
-        _ -> rewrite_call_operands_loop(operands, start + len, start, admitted.destination_vreg, admitted.source_vreg)
+        _ -> rewrite_call_operands_loop(operands, start + byte_length, start, admitted.destination_vreg, admitted.source_vreg)
     }
 }

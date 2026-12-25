@@ -57,23 +57,23 @@ public machine scalar_unknown(
 }
 
 public machine scalar_int(
-    v: i64
+    value: i64
 ) -> ScalarValue {
-    ScalarValue { kind: SCALAR_INTEGER, int_val: v, bool_val: false }
+    ScalarValue { kind: SCALAR_INTEGER, int_val: value, bool_val: false }
 }
 
 public machine scalar_bool(
-    v: bool8
+    value: bool8
 ) -> ScalarValue {
-    ScalarValue { kind: SCALAR_BOOLEAN, int_val: 0i64, bool_val: v }
+    ScalarValue { kind: SCALAR_BOOLEAN, int_val: 0i64, bool_val: value }
 }
 
 public machine pred_op_compare_i64(
-    op: u8,
+    operation: u8,
     left: i64,
     right: i64
 ) -> EvalScalarResult {
-    match op {
+    match operation {
         2u8 -> EvalScalarResult { some: true, value: scalar_bool(left == right) },
         3u8 -> EvalScalarResult { some: true, value: scalar_bool(left != right) },
         4u8 -> EvalScalarResult { some: true, value: scalar_bool(left < right) },
@@ -197,17 +197,17 @@ public machine evaluate_predicate_nodes_with_scratch(
 
     machine active_contains(
         active: @[u32],
-        len: u64,
+        byte_length: u64,
         target: u32,
         active_index: u64
     ) -> bool8
-        requires active_index <= len && len <= active.length
-        terminates by len - active_index {
-        transition active_index < len {
+        requires active_index <= byte_length && byte_length <= active.length
+        terminates by byte_length - active_index {
+        transition active_index < byte_length {
             true ->
                 match active[active_index] == target {
                     true -> true,
-                    false -> active_contains(active, len, target, active_index + 1u64)
+                    false -> active_contains(active, byte_length, target, active_index + 1u64)
                 },
             false -> false
         }
@@ -250,13 +250,13 @@ public machine evaluate_predicate_nodes_with_scratch(
                 match sk {
                     0u8 -> {
                         // Enter(sref)
-                        let idx: u64 = sref as u64;
-                        match idx >= nodes.length || active_contains(@active[..], ap, sref, 0u64) || ap >= active.length || top + 3u64 > st_kind.length {
+                        let index: u64 = sref as u64;
+                        match index >= nodes.length || active_contains(@active[..], ap, sref, 0u64) || ap >= active.length || top + 3u64 > st_kind.length {
                             true -> EvalScalarResult { some: false, value: scalar_unknown() },
                             false -> {
                                 active[ap] = sref;
                                 st_kind[top] = PSTEP_LEAVE;
-                                let nd: PredicateNode = nodes[idx];
+                                let nd: PredicateNode = nodes[index];
                                 match nd.kind {
                                     1u8 ->
                                         step_loop(

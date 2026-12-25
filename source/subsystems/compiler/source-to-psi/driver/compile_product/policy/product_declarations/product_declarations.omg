@@ -354,15 +354,15 @@ machine contains_sorted_u64(
                     false -> false,
                     true -> {
                         let mid: u64 = lo + half;
-                        let v: u64 = values[mid];
-                        transition v == target {
+                        let value: u64 = values[mid];
+                        transition value == target {
                             true -> true,
                             false ->
-                                match v < target {
+                                match value < target {
                                     true -> {
-                                        let rem: u64 = span - half;
-                                        transition rem >= 1u64 {
-                                            true -> walk(values, mid + 1u64, rem - 1u64, target),
+                                        let remaining: u64 = span - half;
+                                        transition remaining >= 1u64 {
+                                            true -> walk(values, mid + 1u64, remaining - 1u64, target),
                                             false -> false
                                         }
                                     },
@@ -379,18 +379,18 @@ machine contains_sorted_u64(
 machine is_sorted_nondecreasing_u64(
     values: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     reaches none
     requires count <= values.length
-    requires idx >= 1u64
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires index >= 1u64
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match values[idx - 1u64] <= values[idx] {
-                true -> is_sorted_nondecreasing_u64(values, count, idx + 1u64),
+            match values[index - 1u64] <= values[index] {
+                true -> is_sorted_nondecreasing_u64(values, count, index + 1u64),
                 false -> false
             }
     }
@@ -489,11 +489,11 @@ machine dedup_sorted_u64(
     transition read_idx < count {
         false -> write_len,
         true -> {
-            let cur: u64 = values[read_idx];
-            transition values[write_len - 1u64] == cur {
+            let current: u64 = values[read_idx];
+            transition values[write_len - 1u64] == current {
                 true -> dedup_sorted_u64(values, count, read_idx + 1u64, write_len),
                 false -> {
-                    values[write_len] = cur;
+                    values[write_len] = current;
                     dedup_sorted_u64(values, count, read_idx + 1u64, write_len + 1u64)
                 }
             }
@@ -839,15 +839,15 @@ public machine admit_test_groups(
     ) -> u64
         reaches none
         ensures result <= mask {
-        let r0: u64 = req & 65535u64;
-        let r1: u64 = (req >> 16u64) & 65535u64;
+        let first_value: u64 = req & 65535u64;
+        let second_value: u64 = (req >> 16u64) & 65535u64;
         let r2: u64 = (req >> 32u64) & 65535u64;
         let r3: u64 = (req >> 48u64) & 65535u64;
         let c0: u64 = closed & 65535u64;
         let c1: u64 = (closed >> 16u64) & 65535u64;
         let c2: u64 = (closed >> 32u64) & 65535u64;
         let c3: u64 = (closed >> 48u64) & 65535u64;
-        let folded: u64 = (r0 + (r1 * 37u64) + (r2 * 131u64) + (r3 * 257u64) + (c0 * 521u64) + (c1 * 1031u64) + (c2 * 2053u64) + (c3 * 4099u64)) & 65535u64;
+        let folded: u64 = (first_value + (second_value * 37u64) + (r2 * 131u64) + (r3 * 257u64) + (c0 * 521u64) + (c1 * 1031u64) + (c2 * 2053u64) + (c3 * 4099u64)) & 65535u64;
         let mixed: u64 = folded * 40503u64;
         (mixed ^ (mixed >> 16u64)) & mask
     }
@@ -899,20 +899,20 @@ public machine admit_test_groups(
 
     machine group_probe_insert(
         groups: @[AdmittedTestGroupRow],
-        idx: u64,
+        index: u64,
         req: u64,
         closed: u64,
         slots: @mutable [u16],
         mask: u64
     )
-        requires idx < groups.length && idx < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
+        requires index < groups.length && index < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
         reaches none {
         let start: u64 = hash_group_req_slot(req, closed, mask);
-        step(groups, idx, req, closed, slots, mask, start, 0u64);
+        step(groups, index, req, closed, slots, mask, start, 0u64);
 
         machine step(
             groups: @[AdmittedTestGroupRow],
-            idx: u64,
+            index: u64,
             req: u64,
             closed: u64,
             slots: @mutable [u16],
@@ -920,7 +920,12 @@ public machine admit_test_groups(
             slot: u64,
             probes: u64
         )
-            requires idx < groups.length && idx < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+            requires index < groups.length
+                && index < 2048u64
+                && slots.length > 0u64
+                && mask == slots.length - 1u64
+                && slot < slots.length
+                && probes <= slots.length
             reaches none
             terminates by slots.length - probes {
             transition probes < slots.length {
@@ -928,13 +933,13 @@ public machine admit_test_groups(
                     let enc: u16 = slots[slot];
                     match enc > 0u16 {
                         false -> {
-                            slots[slot] = (idx as u16) + 1u16;
+                            slots[slot] = (index as u16) + 1u16;
                         },
                         true -> {
                             let stored: u64 = (enc - 1u16) as u64;
-                            match stored < idx && groups[stored].requirement_symbol_id == req && groups[stored].closed_requirement_symbol_id == closed {
+                            match stored < index && groups[stored].requirement_symbol_id == req && groups[stored].closed_requirement_symbol_id == closed {
                                 true -> {},
-                                false -> step(groups, idx, req, closed, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                                false -> step(groups, index, req, closed, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                             }
                         }
                     }

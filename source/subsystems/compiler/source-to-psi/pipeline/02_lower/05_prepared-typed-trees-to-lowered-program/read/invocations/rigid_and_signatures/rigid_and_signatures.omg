@@ -45,7 +45,7 @@ public machine read_callable_parameter_arguments(
 
 public machine evaluate_rigid_call(
     inv: |r|::StaticInvocation,
-    ctx: |r|::RigidLookupContext,
+    context: |r|::RigidLookupContext,
     params: @[|r|::StaticParamDecl],
     param_count: u64,
     app: |r|::StaticApplication,
@@ -56,7 +56,7 @@ public machine evaluate_rigid_call(
     scope: @mutable [|r|::ScopeEntry],
     scope_count: @mutable u64
 ) -> |r|::RigidCallResult {
-    |r|::evaluate_rigid_call(inv, ctx, params, param_count, app, bindings, binding_count, metas, meta_count, scope, scope_count)
+    |r|::evaluate_rigid_call(inv, context, params, param_count, app, bindings, binding_count, metas, meta_count, scope, scope_count)
 }
 
 // signatures.omg
@@ -68,10 +68,10 @@ public machine check_visible_declaration(
 }
 
 public machine region_eq(
-    a: |s|::Region,
-    b: |s|::Region
+    left: |s|::Region,
+    right: |s|::Region
 ) -> bool8 {
-    |s|::region_eq(a, b)
+    |s|::region_eq(left, right)
 }
 
 public machine substitute_region(

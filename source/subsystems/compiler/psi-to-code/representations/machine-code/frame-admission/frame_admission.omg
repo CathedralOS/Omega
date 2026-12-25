@@ -86,11 +86,11 @@ public machine unit_bit(
 }
 
 machine safe_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a <= 1000000000000u64 && b <= 1000000000000u64 {
-        true -> a + b,
+    match left <= 1000000000000u64 && right <= 1000000000000u64 {
+        true -> left + right,
         false -> 18446744073709551615u64
     }
 }
@@ -113,18 +113,18 @@ data ModifiedUnitsScanResult [copy] {
 machine catalog_disjoint_and_union_loop(
     groups: @[StorageGroupSpec],
     group_limit: u64,
-    idx: u64,
+    index: u64,
     seen_mask: u64
 ) -> CatalogScanResult
-    requires idx <= group_limit && group_limit <= groups.length
-    terminates by group_limit - idx {
-    transition (idx < group_limit) {
+    requires index <= group_limit && group_limit <= groups.length
+    terminates by group_limit - index {
+    transition (index < group_limit) {
         false -> CatalogScanResult { disjoint: true, union_mask: seen_mask },
         true -> {
-            let m: u64 = groups[idx].preserved_units_mask;
-            match (seen_mask & m) != 0u64 {
+            let mask: u64 = groups[index].preserved_units_mask;
+            match (seen_mask & mask) != 0u64 {
                 true -> CatalogScanResult { disjoint: false, union_mask: 0u64 },
-                false -> catalog_disjoint_and_union_loop(groups, group_limit, idx + 1u64, seen_mask | m)
+                false -> catalog_disjoint_and_union_loop(groups, group_limit, index + 1u64, seen_mask | mask)
             }
         }
     }
@@ -134,19 +134,27 @@ machine scan_modified_units_loop(
     modified_units: @[u16],
     mod_limit: u64,
     catalog_mask: u64,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> ModifiedUnitsScanResult
-    requires idx <= mod_limit && mod_limit <= modified_units.length
-    terminates by mod_limit - idx {
-    transition (idx < mod_limit) {
-        false -> ModifiedUnitsScanResult { has_unknown: false, unknown_unit: 0u16, modified_mask: acc },
+    requires index <= mod_limit && mod_limit <= modified_units.length
+    terminates by mod_limit - index {
+    transition (index < mod_limit) {
+        false -> ModifiedUnitsScanResult {
+                has_unknown: false,
+                unknown_unit: 0u16,
+                modified_mask: accumulator
+            },
         true -> {
-            let u: u16 = modified_units[idx];
-            let bit: u64 = unit_bit(u);
+            let unit_value: u16 = modified_units[index];
+            let bit: u64 = unit_bit(unit_value);
             match (catalog_mask & bit) == 0u64 {
-                true -> ModifiedUnitsScanResult { has_unknown: true, unknown_unit: u, modified_mask: 0u64 },
-                false -> scan_modified_units_loop(modified_units, mod_limit, catalog_mask, idx + 1u64, acc | bit)
+                true -> ModifiedUnitsScanResult {
+                        has_unknown: true,
+                        unknown_unit: unit_value,
+                        modified_mask: 0u64
+                    },
+                false -> scan_modified_units_loop(modified_units, mod_limit, catalog_mask, index + 1u64, accumulator | bit)
             }
         }
     }
@@ -157,14 +165,14 @@ machine emit_storage_slots_loop(
     group_limit: u64,
     modified_mask: u64,
     slots_out: @mutable [CalleeSaveSlotOut],
-    idx: u64,
+    index: u64,
     slot_count: u64,
     extent: u64,
     max_align: u64
 ) -> StorageLayoutResult
-    requires idx <= group_limit && group_limit <= groups.length
-    terminates by group_limit - idx {
-    transition (idx < group_limit) {
+    requires index <= group_limit && group_limit <= groups.length
+    terminates by group_limit - index {
+    transition (index < group_limit) {
         false -> StorageLayoutResult {
                 status: FA_OK,
                 slot_count: slot_count,
@@ -173,12 +181,12 @@ machine emit_storage_slots_loop(
                 bad_unit: 0u16
             },
         true -> {
-            let g: StorageGroupSpec = groups[idx];
-            let hit: u64 = g.preserved_units_mask & modified_mask;
+            let group: StorageGroupSpec = groups[index];
+            let hit: u64 = group.preserved_units_mask & modified_mask;
             match hit == 0u64 {
-                true -> emit_storage_slots_loop(groups, group_limit, modified_mask, slots_out, idx + 1u64, slot_count, extent, max_align),
+                true -> emit_storage_slots_loop(groups, group_limit, modified_mask, slots_out, index + 1u64, slot_count, extent, max_align),
                 false -> {
-                    let align: u64 = g.alignment_bytes;
+                    let align: u64 = group.alignment_bytes;
                     match align == 0u64 || align > 4096u64 || (align & (align - 1u64)) != 0u64 {
                         true ->
                             StorageLayoutResult {
@@ -202,7 +210,7 @@ machine emit_storage_slots_loop(
                                     },
                                 false -> {
                                     let offset: u64 = rounded_sum & (~mask);
-                                    let next_extent: u64 = safe_add_u64(offset, g.size_bytes);
+                                    let next_extent: u64 = safe_add_u64(offset, group.size_bytes);
                                     match next_extent == 18446744073709551615u64 {
                                         true ->
                                             StorageLayoutResult {
@@ -229,10 +237,10 @@ machine emit_storage_slots_loop(
                                                     };
                                                     slots_out[slot_count] = CalleeSaveSlotOut {
                                                         slot_id: slot_count as u16,
-                                                        storage_group: g.group_id,
-                                                        storage_view: g.storage_view,
+                                                        storage_group: group.group_id,
+                                                        storage_view: group.storage_view,
                                                         abstract_offset_bytes: offset,
-                                                        size_bytes: g.size_bytes,
+                                                        size_bytes: group.size_bytes,
                                                         alignment_bytes: align,
                                                         modified_units_mask: hit
                                                     };
@@ -241,7 +249,7 @@ machine emit_storage_slots_loop(
                                                         group_limit,
                                                         modified_mask,
                                                         slots_out,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         slot_count + 1u64,
                                                         next_extent,
                                                         next_align
@@ -324,21 +332,21 @@ machine check_reverse_restores_loop(
     cs_count: u64,
     actual: @[UnwindRestoreRow],
     actual_offset: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= cs_count && cs_count <= callee_saves.length && actual_offset <= actual.length && cs_count <= actual.length - actual_offset
-    terminates by cs_count - idx {
-    transition (idx < cs_count) {
+    requires index <= cs_count && cs_count <= callee_saves.length && actual_offset <= actual.length && cs_count <= actual.length - actual_offset
+    terminates by cs_count - index {
+    transition (index < cs_count) {
         false -> true,
         true -> {
-            let cs_idx: u64 = (cs_count - 1u64) - idx;
-            let act_idx: u64 = actual_offset + idx;
-            let s: FrameCalleeSaveRow = callee_saves[cs_idx];
-            let r: UnwindRestoreRow = actual[act_idx];
-            let eq: bool8 = r.view == s.storage_view && r.frame_offset_bytes == s.frame_offset_bytes && r.size_bytes == s.size_bytes;
+            let cs_idx: u64 = (cs_count - 1u64) - index;
+            let act_idx: u64 = actual_offset + index;
+            let state: FrameCalleeSaveRow = callee_saves[cs_idx];
+            let row: UnwindRestoreRow = actual[act_idx];
+            let eq: bool8 = row.view == state.storage_view && row.frame_offset_bytes == state.frame_offset_bytes && row.size_bytes == state.size_bytes;
             match eq {
                 false -> false,
-                true -> check_reverse_restores_loop(callee_saves, cs_count, actual, actual_offset, idx + 1u64)
+                true -> check_reverse_restores_loop(callee_saves, cs_count, actual, actual_offset, index + 1u64)
             }
         }
     }
@@ -390,16 +398,16 @@ public machine unwind_restores_match(
 machine all_locals_are_spills_loop(
     local_slot_kinds: @[u8],
     limit: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= limit && limit <= local_slot_kinds.length
-    terminates by limit - idx {
-    transition (idx < limit) {
+    requires index <= limit && limit <= local_slot_kinds.length
+    terminates by limit - index {
+    transition (index < limit) {
         false -> true,
         true ->
-            match local_slot_kinds[idx] == LOCAL_SLOT_SPILL {
+            match local_slot_kinds[index] == LOCAL_SLOT_SPILL {
                 false -> false,
-                true -> all_locals_are_spills_loop(local_slot_kinds, limit, idx + 1u64)
+                true -> all_locals_are_spills_loop(local_slot_kinds, limit, index + 1u64)
             }
     }
 }
@@ -442,9 +450,9 @@ public machine committed_extent(
 
 // 2. frame_layout.omg
 public machine fa_is_power_of_two(
-    n: u64
+    count: u64
 ) -> bool8 {
-    |fl|::is_power_of_two(n)
+    |fl|::is_power_of_two(count)
 }
 
 // 3. frame_protocol.omg

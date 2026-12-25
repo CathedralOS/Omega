@@ -27,14 +27,14 @@ public machine trees_snapshot_path_is_canonical(
 public machine trees_admit_namespace_entry(
     pool: @[u8],
     rows: @mutable [|nmt|::NamespaceEntry],
-    len: u64,
+    byte_length: u64,
     path: |nmt|::PathSpan,
     kind: u8
 ) -> |nmt|::NamespaceInsertResult
-    requires len <= rows.length
+    requires byte_length <= rows.length
     requires path.start <= pool.length
     requires path.len <= pool.length - path.start {
-    |nmt|::admit_namespace_entry(pool, rows, len, path, kind)
+    |nmt|::admit_namespace_entry(pool, rows, byte_length, path, kind)
 }
 
 // 3. portable_paths.omg

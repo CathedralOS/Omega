@@ -52,19 +52,19 @@ data NumericScanResult [copy] {
 
 machine scan_numeric_contracts_loop(
     contracts: @[NumericContractRow],
-    idx: u64,
+    index: u64,
     req_count: u64,
     req_hash: u64,
     ens_count: u64,
     route_count: u64,
     route_hash: u64
 ) -> NumericScanResult
-    requires idx <= contracts.length
+    requires index <= contracts.length
     requires req_count <= 1000000u64
     requires ens_count <= 1000000u64
     requires route_count <= 1000000u64
-    terminates by contracts.length - idx {
-    match idx >= contracts.length {
+    terminates by contracts.length - index {
+    match index >= contracts.length {
         true ->
             NumericScanResult {
                 status: |dpf|::STATUS_OK,
@@ -75,8 +75,8 @@ machine scan_numeric_contracts_loop(
                 routes_hash: route_hash
             },
         false -> {
-            let c: NumericContractRow = contracts[idx];
-            match c.has_binding || !c.facts_span_valid {
+            let count: NumericContractRow = contracts[index];
+            match count.has_binding || !count.facts_span_valid {
                 true ->
                     NumericScanResult {
                         status: |dpf|::STATUS_FOREIGN,
@@ -87,30 +87,30 @@ machine scan_numeric_contracts_loop(
                         routes_hash: 0u64
                     },
                 false ->
-                    match c.kind == CONTRACT_REQUIRES {
+                    match count.kind == CONTRACT_REQUIRES {
                         true -> {
-                            let add_r: u64 = match c.fact_count <= 1000000u64 - req_count {
-                                true -> req_count + c.fact_count,
+                            let add_r: u64 = match count.fact_count <= 1000000u64 - req_count {
+                                true -> req_count + count.fact_count,
                                 false -> 1000000u64
                             };
-                            scan_numeric_contracts_loop(contracts, idx + 1u64, add_r, req_hash ^ c.clauses_hash, ens_count, route_count, route_hash)
+                            scan_numeric_contracts_loop(contracts, index + 1u64, add_r, req_hash ^ count.clauses_hash, ens_count, route_count, route_hash)
                         },
                         false ->
-                            match c.kind == CONTRACT_ENSURES {
+                            match count.kind == CONTRACT_ENSURES {
                                 true -> {
-                                    let add_e: u64 = match c.fact_count <= 1000000u64 - ens_count {
-                                        true -> ens_count + c.fact_count,
+                                    let add_e: u64 = match count.fact_count <= 1000000u64 - ens_count {
+                                        true -> ens_count + count.fact_count,
                                         false -> 1000000u64
                                     };
-                                    scan_numeric_contracts_loop(contracts, idx + 1u64, req_count, req_hash, add_e, route_count, route_hash)
+                                    scan_numeric_contracts_loop(contracts, index + 1u64, req_count, req_hash, add_e, route_count, route_hash)
                                 },
                                 false ->
-                                    match c.kind == CONTRACT_CRASHES {
+                                    match count.kind == CONTRACT_CRASHES {
                                         true -> {
                                             // Empty facts produce a single Truth crash route.
-                                            let delta: u64 = match c.fact_count == 0u64 {
+                                            let delta: u64 = match count.fact_count == 0u64 {
                                                 true -> 1u64,
-                                                false -> c.fact_count
+                                                false -> count.fact_count
                                             };
                                             let add_rt: u64 = match delta <= 1000000u64 - route_count {
                                                 true -> route_count + delta,
@@ -118,12 +118,12 @@ machine scan_numeric_contracts_loop(
                                             };
                                             scan_numeric_contracts_loop(
                                                 contracts,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 req_count,
                                                 req_hash,
                                                 ens_count,
                                                 add_rt,
-                                                route_hash ^ c.clauses_hash ^ c.cause_id
+                                                route_hash ^ count.clauses_hash ^ count.cause_id
                                             )
                                         },
                                         false ->

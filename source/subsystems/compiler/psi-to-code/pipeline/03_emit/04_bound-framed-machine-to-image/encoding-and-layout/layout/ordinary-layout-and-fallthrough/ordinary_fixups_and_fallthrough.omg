@@ -252,14 +252,14 @@ machine validate_callbacks_loop(
     bytes: @[u8],
     opcode_row_offset: u64,
     callbacks: @[CallbackMaterializationRow],
-    idx: u64,
+    index: u64,
     cursor: u64
 ) -> u8
-    requires idx <= callbacks.length
-    terminates by callbacks.length - idx {
-    transition idx < callbacks.length {
+    requires index <= callbacks.length
+    terminates by callbacks.length - index {
+    transition index < callbacks.length {
         true -> {
-            let cb: CallbackMaterializationRow = callbacks[idx];
+            let cb: CallbackMaterializationRow = callbacks[index];
             let code_off: u64 = cb.code_row_offset as u64;
             let code_len: u64 = cb.code_byte_count as u64;
             let mat_end: u64 = code_off + code_len;
@@ -273,7 +273,7 @@ machine validate_callbacks_loop(
                                     && p_off + 4u64 <= mat_end && p_off + 4u64 <= bytes.length {
                                 true ->
                                     match read_le_u32(bytes, p_off) == 0u32 {
-                                        true -> validate_callbacks_loop(arch, bytes, opcode_row_offset, callbacks, idx + 1u64, mat_end),
+                                        true -> validate_callbacks_loop(arch, bytes, opcode_row_offset, callbacks, index + 1u64, mat_end),
                                         false -> OL_ERR_UNEXPECTED
                                     },
                                 _ -> OL_ERR_UNEXPECTED
@@ -291,7 +291,7 @@ machine validate_callbacks_loop(
                                             let page_word: u32 = read_le_u32(bytes, cursor);
                                             let off_word: u32 = read_le_u32(bytes, cursor + 4u64);
                                             match (page_word & AARCH64_ADRP_IMM_MASK) == 0u32 && (off_word & AARCH64_ADD_IMM12_MASK) == 0u32 {
-                                                true -> validate_callbacks_loop(arch, bytes, opcode_row_offset, callbacks, idx + 1u64, mat_end),
+                                                true -> validate_callbacks_loop(arch, bytes, opcode_row_offset, callbacks, index + 1u64, mat_end),
                                                 false -> OL_ERR_UNEXPECTED
                                             }
                                         },
@@ -354,16 +354,16 @@ public machine validate_foreign_fixup(
 // Read-only preflight pass verifying budget and malformed-branch conditions before mutating blocks.
 machine preflight_elide_blocks_loop(
     blocks: @[FallthroughBlock],
-    idx: u64,
+    index: u64,
     budget: WorkBudget,
     usage: WorkUsage,
     needs_reflow: bool8
 ) -> ElideResult
-    requires idx >= 1u64 && idx <=
+    requires index >= 1u64 && index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    transition idx < blocks.length {
+    blocks.length - index {
+    transition index < blocks.length {
         true -> {
             transition usage.rule_evaluations < MAX_U64 {
                 true -> {
@@ -377,10 +377,10 @@ machine preflight_elide_blocks_loop(
                     match next_evals > budget.rule_evaluations {
                         true -> ElideResult { error: OL_ERR_BUDGET_EVALS, usage: u1, needs_reflow: false },
                         false -> {
-                            let next_id: u32 = blocks[idx].block_id;
-                            let prev: FallthroughBlock = blocks[idx - 1u64];
+                            let next_id: u32 = blocks[index].block_id;
+                            let prev: FallthroughBlock = blocks[index - 1u64];
                             match !prev.has_last_jump || prev.jump_bytes_len == 0u64 || prev.jump_target_block != next_id {
-                                true -> preflight_elide_blocks_loop(blocks, idx + 1u64, budget, u1, needs_reflow),
+                                true -> preflight_elide_blocks_loop(blocks, index + 1u64, budget, u1, needs_reflow),
                                 false -> {
                                     transition u1.candidates < MAX_U64 {
                                         true -> {
@@ -416,7 +416,7 @@ machine preflight_elide_blocks_loop(
                                                                     };
                                                                     match next_comm > budget.commits {
                                                                         true -> ElideResult { error: OL_ERR_BUDGET_COMMITS, usage: u3, needs_reflow: false },
-                                                                        false -> preflight_elide_blocks_loop(blocks, idx + 1u64, budget, u3, true)
+                                                                        false -> preflight_elide_blocks_loop(blocks, index + 1u64, budget, u3, true)
                                                                     }
                                                                 },
                                                                 false -> ElideResult { error: OL_ERR_BUDGET_COMMITS, usage: u2, needs_reflow: false }
@@ -449,20 +449,20 @@ machine preflight_elide_blocks_loop(
 
 machine commit_elide_blocks_loop(
     blocks: @mutable [FallthroughBlock],
-    idx: u64
+    index: u64
 )
-    requires idx >= 1u64 && idx <=
+    requires index >= 1u64 && index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    transition idx < blocks.length {
+    blocks.length - index {
+    transition index < blocks.length {
         true -> {
-            let next_id: u32 = blocks[idx].block_id;
-            let prev: FallthroughBlock = blocks[idx - 1u64];
+            let next_id: u32 = blocks[index].block_id;
+            let prev: FallthroughBlock = blocks[index - 1u64];
             match !prev.has_last_jump || prev.jump_bytes_len == 0u64 || prev.jump_target_block != next_id {
                 true -> {},
                 false -> {
-                    blocks[idx - 1u64] = FallthroughBlock {
+                    blocks[index - 1u64] = FallthroughBlock {
                         block_id: prev.block_id,
                         has_last_jump: prev.has_last_jump,
                         jump_bytes_len: 0u64,
@@ -474,7 +474,7 @@ machine commit_elide_blocks_loop(
                     };
                 }
             };
-            commit_elide_blocks_loop(blocks, idx + 1u64)
+            commit_elide_blocks_loop(blocks, index + 1u64)
         },
         false -> {}
     }
@@ -517,14 +517,14 @@ public machine classify_ordinary_block_ids(
 
     machine scan_order(
         ids: @[u32],
-        idx: u64,
+        index: u64,
         is_dense: bool8,
         is_strictly_sorted: bool8,
         prev_id: u32
     ) -> u8
-        requires idx <= ids.length
-        terminates by ids.length - idx {
-        transition idx < ids.length {
+        requires index <= ids.length
+        terminates by ids.length - index {
+        transition index < ids.length {
             false ->
                 match is_dense {
                     true -> BLOCK_ORDER_DENSE,
@@ -535,13 +535,13 @@ public machine classify_ordinary_block_ids(
                         }
                 },
             true -> {
-                let curr: u32 = ids[idx];
-                let next_dense: bool8 = is_dense && (curr as u64 == idx);
-                let next_sorted: bool8 = match idx == 0u64 {
+                let curr: u32 = ids[index];
+                let next_dense: bool8 = is_dense && (curr as u64 == index);
+                let next_sorted: bool8 = match index == 0u64 {
                     true -> is_strictly_sorted,
                     false -> is_strictly_sorted && prev_id < curr
                 };
-                scan_order(ids, idx + 1u64, next_dense, next_sorted, curr)
+                scan_order(ids, index + 1u64, next_dense, next_sorted, curr)
             }
         }
     }
@@ -567,11 +567,11 @@ public machine find_ordinary_block_position(
         false ->
             match order_kind == BLOCK_ORDER_STRICTLY_SORTED {
                 true -> {
-                    let pos: u64 = lower_bound_block(block_ids, target_block, 0u64, block_ids.length);
-                    match pos < block_ids.length {
+                    let position: u64 = lower_bound_block(block_ids, target_block, 0u64, block_ids.length);
+                    match position < block_ids.length {
                         true ->
-                            match block_ids[pos] == target_block {
-                                true -> pos,
+                            match block_ids[position] == target_block {
+                                true -> position,
                                 false -> block_ids.length
                             },
                         false -> block_ids.length
@@ -585,21 +585,21 @@ public machine find_ordinary_block_position(
         ids: @[u32],
         target: u32,
         lo: u64,
-        len: u64
+        byte_length: u64
     ) -> u64
-        requires lo <= ids.length && len <= ids.length - lo
+        requires lo <= ids.length && byte_length <= ids.length - lo
         ensures result <= ids.length
-        terminates by len {
-        match len == 0u64 {
+        terminates by byte_length {
+        match byte_length == 0u64 {
             true -> lo,
             false -> {
-                let half: u64 = len / 2u64;
-                match half < len && half < ids.length - lo {
+                let half: u64 = byte_length / 2u64;
+                match half < byte_length && half < ids.length - lo {
                     false -> lo,
                     true -> {
                         let mid: u64 = lo + half;
                         match ids[mid] < target {
-                            true -> lower_bound_block(ids, target, mid + 1u64, len - half - 1u64),
+                            true -> lower_bound_block(ids, target, mid + 1u64, byte_length - half - 1u64),
                             false -> lower_bound_block(ids, target, lo, half)
                         }
                     }
@@ -611,17 +611,17 @@ public machine find_ordinary_block_position(
     machine scan_block_linear(
         ids: @[u32],
         target: u32,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= ids.length
+        requires index <= ids.length
         ensures result <= ids.length
-        terminates by ids.length - idx {
-        transition idx < ids.length {
+        terminates by ids.length - index {
+        transition index < ids.length {
             false -> ids.length,
             true ->
-                match ids[idx] == target {
-                    true -> idx,
-                    false -> scan_block_linear(ids, target, idx + 1u64)
+                match ids[index] == target {
+                    true -> index,
+                    false -> scan_block_linear(ids, target, index + 1u64)
                 }
         }
     }

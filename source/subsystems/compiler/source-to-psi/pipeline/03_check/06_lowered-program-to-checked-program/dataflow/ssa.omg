@@ -23,29 +23,29 @@ data CorrelatedFacts [copy] {
 }
 
 machine flip_scalar_cmp(
-    op: u8
+    operation: u8
 ) -> u8 {
     match {
-        op == |lpir|::OP_EQ -> |lpir|::OP_NE,
-        op == |lpir|::OP_NE -> |lpir|::OP_EQ,
-        op == |lpir|::OP_LT -> |lpir|::OP_GE,
-        op == |lpir|::OP_LE -> |lpir|::OP_GT,
-        op == |lpir|::OP_GT -> |lpir|::OP_LE,
-        op == |lpir|::OP_GE -> |lpir|::OP_LT,
+        operation == |lpir|::OP_EQ -> |lpir|::OP_NE,
+        operation == |lpir|::OP_NE -> |lpir|::OP_EQ,
+        operation == |lpir|::OP_LT -> |lpir|::OP_GE,
+        operation == |lpir|::OP_LE -> |lpir|::OP_GT,
+        operation == |lpir|::OP_GT -> |lpir|::OP_LE,
+        operation == |lpir|::OP_GE -> |lpir|::OP_LT,
         _ -> |lpir|::OP_NONE
     }
 }
 
 machine swap_scalar_cmp(
-    op: u8
+    operation: u8
 ) -> u8 {
     match {
-        op == |lpir|::OP_EQ -> |lpir|::OP_EQ,
-        op == |lpir|::OP_NE -> |lpir|::OP_NE,
-        op == |lpir|::OP_LT -> |lpir|::OP_GT,
-        op == |lpir|::OP_LE -> |lpir|::OP_GE,
-        op == |lpir|::OP_GT -> |lpir|::OP_LT,
-        op == |lpir|::OP_GE -> |lpir|::OP_LE,
+        operation == |lpir|::OP_EQ -> |lpir|::OP_EQ,
+        operation == |lpir|::OP_NE -> |lpir|::OP_NE,
+        operation == |lpir|::OP_LT -> |lpir|::OP_GT,
+        operation == |lpir|::OP_LE -> |lpir|::OP_GE,
+        operation == |lpir|::OP_GT -> |lpir|::OP_LT,
+        operation == |lpir|::OP_GE -> |lpir|::OP_LE,
         _ -> |lpir|::OP_NONE
     }
 }
@@ -59,7 +59,7 @@ machine extract_scalar_branch_fact(
     transition !is_cmp || branch.left.float_kind != 0u8 || branch.right.float_kind != 0u8 {
         true -> ScalarBranchFact { .. },
         false -> {
-            let op: u8 = match positive {
+            let operation: u8 = match positive {
                 true -> branch.op,
                 false -> flip_scalar_cmp(branch.op)
             };
@@ -71,7 +71,7 @@ machine extract_scalar_branch_fact(
                         valid: true,
                         local: branch.left.local,
                         ssa_value: branch.left_value,
-                        op: op,
+                        op: operation,
                         value: branch.right.range.minimum
                     },
                 branch.right.local != 0u32 && branch.right.delta == 0i128 && left_const ->
@@ -79,7 +79,7 @@ machine extract_scalar_branch_fact(
                         valid: true,
                         local: branch.right.local,
                         ssa_value: branch.right_value,
-                        op: swap_scalar_cmp(op),
+                        op: swap_scalar_cmp(operation),
                         value: branch.left.range.minimum
                     },
                 branch.left.local == 0u32 && branch.left_value != 0u32 && branch.left.delta == 0i128 && right_const ->
@@ -87,7 +87,7 @@ machine extract_scalar_branch_fact(
                         valid: true,
                         local: 0u32,
                         ssa_value: branch.left_value,
-                        op: op,
+                        op: operation,
                         value: branch.right.range.minimum
                     },
                 branch.right.local == 0u32 && branch.right_value != 0u32 && branch.right.delta == 0i128 && left_const ->
@@ -95,7 +95,7 @@ machine extract_scalar_branch_fact(
                         valid: true,
                         local: 0u32,
                         ssa_value: branch.right_value,
-                        op: swap_scalar_cmp(op),
+                        op: swap_scalar_cmp(operation),
                         value: branch.left.range.minimum
                     },
                 _ -> ScalarBranchFact { .. }
@@ -140,17 +140,18 @@ machine same_immutable_value(
     depth: u64
 ) -> bool8
     terminates by depth {
-    let a: u64 = first_val as u64;
-    let b: u64 = second_val as u64;
+    let left: u64 = first_val as u64;
+    let right: u64 = second_val as u64;
     transition {
         first_val == 0u32 || second_val == 0u32 -> false,
         first_val == second_val -> true,
-        depth == 0u64 || a >(program.inst_count as u64) || a > program.insts.length || b >(program.inst_count as u64) || b > program.insts.length -> false,
+        depth == 0u64 || left >(program.inst_count as u64) || left > program.insts.length || right >(program.inst_count as u64) || right > program.insts.length ->
+            false,
         _ -> {
             let la: u32 = |branch_bounds|::stable_local(program, first_val);
             let lb: u32 = |branch_bounds|::stable_local(program, second_val);
-            let ia: |lpir|::LoweredInst = program.insts[a - 1u64];
-            let ib: |lpir|::LoweredInst = program.insts[b - 1u64];
+            let ia: |lpir|::LoweredInst = program.insts[left - 1u64];
+            let ib: |lpir|::LoweredInst = program.insts[right - 1u64];
             transition {
                 la != 0u32 && la == lb -> true,
                 ia.op == |lpir|::OP_FIELD_READ && ib.op == |lpir|::OP_FIELD_READ && ia.arg_b == ib.arg_b && ia.imm_u64 == ib.imm_u64 ->
@@ -768,7 +769,7 @@ machine narrow_phi_local_from_edge(
     param_type: u16,
     mid_branch: |branch_bounds|::Branch,
     is_pos: bool8,
-    acc: PhiNarrowRange,
+    accumulator: PhiNarrowRange,
     gp_pos: @mutable |branch_bounds|::BlockSet,
     gp_neg: @mutable |branch_bounds|::BlockSet,
     workspace: @|check_workspace|::MachineCheckWorkspace
@@ -776,8 +777,8 @@ machine narrow_phi_local_from_edge(
     requires edge_index <= pred_end && pred_end <= |check_workspace|::MAX_MACHINE_EDGES
     requires join_dest > 0u64 && join_dest <= |check_workspace|::MAX_MACHINE_BLOCKS
     terminates by pred_end - edge_index {
-    transition edge_index >= pred_end || !acc.ok {
-        true -> acc,
+    transition edge_index >= pred_end || !accumulator.ok {
+        true -> accumulator,
         false -> {
             let gp: u64 = workspace.pred_sources[edge_index];
             let gp_global: u64 = block_start +| gp;
@@ -817,10 +818,10 @@ machine narrow_phi_local_from_edge(
                             let infeasible: bool8 = edge_contradicts_branch(program, gp_pos, gp_neg, mid_branch, is_pos, workspace, 0u64, limit);
                             let next_acc: PhiNarrowRange = match infeasible {
                                 true -> PhiNarrowRange {
-                                        ok: acc.ok,
+                                        ok: accumulator.ok,
                                         pruned: true,
-                                        has_live: acc.has_live,
-                                        range: acc.range
+                                        has_live: accumulator.has_live,
+                                        range: accumulator.range
                                     },
                                 false -> {
                                     let arg_range: |cverdict|::Interval = |cverdict|::value_range_at(verdict, arg_val - 1u64);
@@ -829,10 +830,10 @@ machine narrow_phi_local_from_edge(
                                         false ->
                                             PhiNarrowRange {
                                                 ok: true,
-                                                pruned: acc.pruned,
+                                                pruned: accumulator.pruned,
                                                 has_live: true,
-                                                range: match acc.has_live {
-                                                    true -> union_interval(acc.range, arg_range),
+                                                range: match accumulator.has_live {
+                                                    true -> union_interval(accumulator.range, arg_range),
                                                     false -> arg_range
                                                 }
                                             }
@@ -969,7 +970,7 @@ machine narrow_correlated_phi_values(
                                             false -> {},
                                             true -> {
                                                 let seed: PhiNarrowRange = PhiNarrowRange { ok: true, .. };
-                                                let res: PhiNarrowRange = narrow_phi_local_from_edge(
+                                                let outcome: PhiNarrowRange = narrow_phi_local_from_edge(
                                                     program,
                                                     verdict,
                                                     block_start,
@@ -984,12 +985,12 @@ machine narrow_correlated_phi_values(
                                                     gp_neg,
                                                     workspace
                                                 );
-                                                match res.ok && res.pruned && res.has_live && res.range.known {
+                                                match outcome.ok && outcome.pruned && outcome.has_live && outcome.range.known {
                                                     true -> {
                                                         |check_workspace|::set_state_range(
                                                             states,
                                                             slot,
-                                                            intersect_interval(|check_workspace|::state_range_at(states, slot), res.range)
+                                                            intersect_interval(|check_workspace|::state_range_at(states, slot), outcome.range)
                                                         );
                                                     },
                                                     false -> {}
@@ -1298,7 +1299,7 @@ machine narrow_local_by_leaf(
     machine scan_leaf_branches(
         leaf_slot: u64,
         local_id: u64,
-        cur: |cverdict|::Interval,
+        current: |cverdict|::Interval,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         b_slot: u64,
         limit: u64
@@ -1306,15 +1307,15 @@ machine narrow_local_by_leaf(
         requires leaf_slot < |check_workspace|::MAX_MACHINE_BLOCKS && b_slot <= limit && limit <= workspace.branches.length
         terminates by limit - b_slot {
         transition b_slot >= limit {
-            true -> cur,
+            true -> current,
             false -> {
-                let b: |branch_bounds|::Branch = workspace.branches[b_slot];
+                let right: |branch_bounds|::Branch = workspace.branches[b_slot];
                 let iv1: |cverdict|::Interval = match |branch_bounds|::has_block(@workspace.dominators[leaf_slot].positive, b_slot) {
-                    true -> |branch_bounds|::narrow(b, b.positive, local_id, cur),
-                    false -> cur
+                    true -> |branch_bounds|::narrow(right, right.positive, local_id, current),
+                    false -> current
                 };
                 let iv2: |cverdict|::Interval = match |branch_bounds|::has_block(@workspace.dominators[leaf_slot].negative, b_slot) {
-                    true -> |branch_bounds|::narrow(b, b.negative, local_id, iv1),
+                    true -> |branch_bounds|::narrow(right, right.negative, local_id, iv1),
                     false -> iv1
                 };
                 scan_leaf_branches(leaf_slot, local_id, iv2, workspace, b_slot + 1u64, limit)
@@ -1340,24 +1341,24 @@ machine apply_bool_phi_leaves_to_locals(
         base: |cverdict|::Interval,
         leaves: @BoolPhiLeaves,
         workspace: @|check_workspace|::MachineCheckWorkspace,
-        k: u64,
-        acc: |cverdict|::Interval
+        key: u64,
+        accumulator: |cverdict|::Interval
     ) -> |cverdict|::Interval
-        requires k <= leaves.count && leaves.count <= MAX_BOOL_PHI_LEAVES
-        terminates by leaves.count - k {
-        transition k >= leaves.count {
-            true -> acc,
+        requires key <= leaves.count && leaves.count <= MAX_BOOL_PHI_LEAVES
+        terminates by leaves.count - key {
+        transition key >= leaves.count {
+            true -> accumulator,
             false -> {
-                let lslot: u64 = leaves.slots[k];
+                let lslot: u64 = leaves.slots[key];
                 transition lslot >= |check_workspace|::MAX_MACHINE_BLOCKS {
                     true -> |cverdict|::Interval { .. },
                     false -> {
-                        let narrowed: |cverdict|::Interval = narrow_local_by_leaf(lslot, leaves.dests[k], local_id, base, workspace);
-                        let next_acc: |cverdict|::Interval = match k == 0u64 {
+                        let narrowed: |cverdict|::Interval = narrow_local_by_leaf(lslot, leaves.dests[key], local_id, base, workspace);
+                        let next_acc: |cverdict|::Interval = match key == 0u64 {
                             true -> narrowed,
-                            false -> union_interval(acc, narrowed)
+                            false -> union_interval(accumulator, narrowed)
                         };
-                        join_over_leaves(local_id, base, leaves, workspace, k + 1u64, next_acc)
+                        join_over_leaves(local_id, base, leaves, workspace, key + 1u64, next_acc)
                     }
                 }
             }
@@ -1389,11 +1390,11 @@ machine apply_bool_phi_leaves_to_locals(
                 match carrier_ty != |lowered_types|::TYPE_NONE {
                     false -> {},
                     true -> {
-                        let cur: |cverdict|::Interval = |check_workspace|::state_range_at(states, slot);
+                        let current: |cverdict|::Interval = |check_workspace|::state_range_at(states, slot);
                         let width: u32 = |lowered_types|::type_data_b(@facts.pool, carrier_ty);
                         let signed: bool8 = |lowered_types|::type_data_a(@facts.pool, carrier_ty) == 1u32;
-                        let base: |cverdict|::Interval = match cur.known {
-                            true -> cur,
+                        let base: |cverdict|::Interval = match current.known {
+                            true -> current,
                             false -> |branch_bounds|::carrier(width, signed)
                         };
                         let joined: |cverdict|::Interval = match base.known {
@@ -1402,7 +1403,7 @@ machine apply_bool_phi_leaves_to_locals(
                         };
                         match joined.known {
                             true -> {
-                                |check_workspace|::set_state_range(states, slot, intersect_interval(cur, joined));
+                                |check_workspace|::set_state_range(states, slot, intersect_interval(current, joined));
                             },
                             false -> {}
                         };
@@ -1707,33 +1708,33 @@ machine compute_block_dominators_into(
                 true -> compute_block_dominators_large(program, verdict, block_start, block_local_slot, entry_local_slot, workspace, 0u8),
                 false -> {
                     let seed: FastDom = FastDom { ok: true, .. };
-                    let acc: FastDom = match block_local_slot != entry_local_slot && begin <= end && end <= |check_workspace|::MAX_MACHINE_EDGES {
+                    let accumulator: FastDom = match block_local_slot != entry_local_slot && begin <= end && end <= |check_workspace|::MAX_MACHINE_EDGES {
                         true -> intersect_fast(begin, end, block_local_slot + 1u64, seed, workspace),
                         false -> seed
                     };
-                    transition !acc.ok {
+                    transition !accumulator.ok {
                         true -> compute_block_dominators_large(program, verdict, block_start, block_local_slot, entry_local_slot, workspace, 0u8),
                         false -> {
-                            let new_blocks: u64 = acc.blocks_w0 | (1u64 << block_local_slot);
+                            let new_blocks: u64 = accumulator.blocks_w0 | (1u64 << block_local_slot);
                             let block_lim: u64 = match new_blocks == 0u64 {
                                 true -> 0u64,
                                 false -> block_count
                             };
-                            let pos_lim: u64 = match acc.pos_w0 == 0u64 {
+                            let pos_lim: u64 = match accumulator.pos_w0 == 0u64 {
                                 true -> 0u64,
                                 false -> block_count
                             };
-                            let neg_lim: u64 = match acc.neg_w0 == 0u64 {
+                            let neg_lim: u64 = match accumulator.neg_w0 == 0u64 {
                                 true -> 0u64,
                                 false -> block_count
                             };
                             workspace.dominators[block_local_slot].blocks.limit = block_lim;
                             workspace.dominators[block_local_slot].blocks.words[0u64] = new_blocks;
                             workspace.dominators[block_local_slot].positive.limit = pos_lim;
-                            workspace.dominators[block_local_slot].positive.words[0u64] = acc.pos_w0;
+                            workspace.dominators[block_local_slot].positive.words[0u64] = accumulator.pos_w0;
                             workspace.dominators[block_local_slot].negative.limit = neg_lim;
-                            workspace.dominators[block_local_slot].negative.words[0u64] = acc.neg_w0;
-                            workspace.dominators[block_local_slot].effect = acc.effect;
+                            workspace.dominators[block_local_slot].negative.words[0u64] = accumulator.neg_w0;
+                            workspace.dominators[block_local_slot].effect = accumulator.effect;
                             workspace.dominators[block_local_slot].correlated = false;
                         }
                     }
@@ -1785,18 +1786,18 @@ machine compute_block_dominators_into(
         edge_index: u64,
         pred_end: u64,
         destination: u64,
-        acc: FastDom,
+        accumulator: FastDom,
         workspace: @|check_workspace|::MachineCheckWorkspace
     ) -> FastDom
         requires edge_index <= pred_end && pred_end <= |check_workspace|::MAX_MACHINE_EDGES
         requires destination > 0u64 && destination <= FAST_DOM_BLOCKS
         terminates by pred_end - edge_index {
         transition edge_index < pred_end {
-            false -> acc,
+            false -> accumulator,
             true -> {
                 let predecessor: u64 = workspace.pred_sources[edge_index];
                 match predecessor < |check_workspace|::MAX_MACHINE_BLOCKS && workspace.block_checked[predecessor] {
-                    false -> intersect_fast(edge_index + 1u64, pred_end, destination, acc, workspace),
+                    false -> intersect_fast(edge_index + 1u64, pred_end, destination, accumulator, workspace),
                     true -> {
                         let p_blk_lim: u64 = workspace.dominators[predecessor].blocks.limit;
                         let p_pos_lim: u64 = workspace.dominators[predecessor].positive.limit;
@@ -1819,15 +1820,15 @@ machine compute_block_dominators_into(
                                     true -> p_neg_raw | pred_bit,
                                     false -> p_neg_raw
                                 };
-                                let next_acc: FastDom = match acc.has_seed {
+                                let next_acc: FastDom = match accumulator.has_seed {
                                     true ->
                                         FastDom {
                                             ok: true,
                                             has_seed: true,
-                                            blocks_w0: acc.blocks_w0 & p_blocks,
-                                            pos_w0: acc.pos_w0 & p_pos,
-                                            neg_w0: acc.neg_w0 & p_neg,
-                                            effect: |projection_bounds|::join(acc.effect, p_effect, destination)
+                                            blocks_w0: accumulator.blocks_w0 & p_blocks,
+                                            pos_w0: accumulator.pos_w0 & p_pos,
+                                            neg_w0: accumulator.neg_w0 & p_neg,
+                                            effect: |projection_bounds|::join(accumulator.effect, p_effect, destination)
                                         },
                                     false -> FastDom {
                                             ok: true,

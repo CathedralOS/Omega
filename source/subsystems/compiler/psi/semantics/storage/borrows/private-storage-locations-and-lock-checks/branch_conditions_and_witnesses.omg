@@ -8,48 +8,48 @@ public data GuardConj [copy] {
 }
 
 public machine is_empty_conj(
-    c: GuardConj
+    count: GuardConj
 ) -> bool8 {
-    c.pos_mask == 0u64 && c.neg_mask == 0u64
+    count.pos_mask == 0u64 && count.neg_mask == 0u64
 }
 
 /// 1:1 port of `conditions::compatible`.
 public machine compatible(
-    a: GuardConj,
-    b: GuardConj
+    left: GuardConj,
+    right: GuardConj
 ) -> bool8 {
-    ((a.pos_mask & b.neg_mask) == 0u64) && ((a.neg_mask & b.pos_mask) == 0u64)
+    ((left.pos_mask & right.neg_mask) == 0u64) && ((left.neg_mask & right.pos_mask) == 0u64)
 }
 
 /// True iff every guard in `a` is contained in `b` (`a` subsumes `b`).
 public machine subsumes(
-    a: GuardConj,
-    b: GuardConj
+    left: GuardConj,
+    right: GuardConj
 ) -> bool8 {
-    ((a.pos_mask & b.pos_mask) == a.pos_mask) && ((a.neg_mask & b.neg_mask) == a.neg_mask)
+    ((left.pos_mask & right.pos_mask) == left.pos_mask) && ((left.neg_mask & right.neg_mask) == left.neg_mask)
 }
 
 machine is_power_of_two(
-    x: u64
+    first_value: u64
 ) -> bool8 {
-    x != 0u64 && ((x & (x - 1u64)) == 0u64)
+    first_value != 0u64 && ((first_value & (first_value - 1u64)) == 0u64)
 }
 
 /// True iff `a` and `b` have identical guard sets except for a single guard `g`
 /// that appears positively in one and negatively in the other.
 public machine complementary_single_diff(
-    a: GuardConj,
-    b: GuardConj
+    left: GuardConj,
+    right: GuardConj
 ) -> u64 {
-    let pos_diff: u64 = a.pos_mask ^ b.pos_mask;
-    let neg_diff: u64 = a.neg_mask ^ b.neg_mask;
+    let pos_diff: u64 = left.pos_mask ^ right.pos_mask;
+    let neg_diff: u64 = left.neg_mask ^ right.neg_mask;
     transition (pos_diff == neg_diff && is_power_of_two(pos_diff)) {
         true -> {
             // Confirm that the single differing bit is strictly opposite between a and b.
-            let a_has_pos: bool8 = (a.pos_mask & pos_diff) != 0u64;
-            let b_has_neg: bool8 = (b.neg_mask & pos_diff) != 0u64;
-            let a_has_neg: bool8 = (a.neg_mask & pos_diff) != 0u64;
-            let b_has_pos: bool8 = (b.pos_mask & pos_diff) != 0u64;
+            let a_has_pos: bool8 = (left.pos_mask & pos_diff) != 0u64;
+            let b_has_neg: bool8 = (right.neg_mask & pos_diff) != 0u64;
+            let a_has_neg: bool8 = (left.neg_mask & pos_diff) != 0u64;
+            let b_has_pos: bool8 = (right.pos_mask & pos_diff) != 0u64;
             transition ((a_has_pos && b_has_neg) || (a_has_neg && b_has_pos)) {
                 true -> pos_diff,
                 false -> 0u64

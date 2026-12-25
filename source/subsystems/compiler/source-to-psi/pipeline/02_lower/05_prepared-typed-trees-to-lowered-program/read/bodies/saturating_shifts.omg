@@ -59,13 +59,13 @@ machine emit_nodes(
         index >= nodes.length || index >= (plan.node_count as u64) || slot >= values.length -> refused(program, carrier),
         _ -> {
             let node: |policy|::ShiftDagNode = nodes[index];
-            let a: u64 = node.left as u64;
-            let b: u64 = node.right as u64;
-            transition a < slot && b < slot && a < values.length && b < values.length {
+            let first: u64 = node.left as u64;
+            let second: u64 = node.right as u64;
+            transition first < slot && second < slot && first < values.length && second < values.length {
                 false -> refused(program, carrier),
                 true -> {
-                    let left: u32 = values[a];
-                    let right: u32 = values[b];
+                    let left: u32 = values[first];
+                    let right: u32 = values[second];
                     let literal: u8 = match signed {
                         true -> |ir|::OP_CONST_INT,
                         false -> |ir|::OP_CONST_UINT

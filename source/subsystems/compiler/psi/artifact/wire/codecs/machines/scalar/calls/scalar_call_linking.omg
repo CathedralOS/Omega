@@ -20,7 +20,7 @@ public machine forwards_result(
     block: |scalar|::ScalarBlock,
     record_results: @|scalar|::RecordResultPool,
     ops: @[|scalar|::ScalarOperation],
-    op: |scalar|::ScalarOperation,
+    operation: |scalar|::ScalarOperation,
     index: u64
 ) -> bool8 {
     let end: u64 = block.first_op +| block.op_count;
@@ -30,13 +30,11 @@ public machine forwards_result(
         !only_releases(ops, next, end) -> false,
         _ ->
             match block.exit {
-                |scalar|::ScalarExit::Return { edge, value } -> op.kind == |scalar|::SCALAR_CALL && value == op.result.id,
-                |scalar|::ScalarExit::ReturnUnit { edge } -> op.kind == |scalar|::UNIT_CALL,
+                |scalar|::ScalarExit::Return { edge, value } -> operation.kind == |scalar|::SCALAR_CALL && value == operation.result.id,
+                |scalar|::ScalarExit::ReturnUnit { edge } -> operation.kind == |scalar|::UNIT_CALL,
                 |scalar|::ScalarExit::ReturnStructural { edge, source } ->
-                    op.kind == |scalar|::SCALAR_CALL && |scalar|::get_record_result(record_results, op.record_result_slot).storage != 0 && source == |scalar|::get_record_result(
-                        record_results,
-                        op.record_result_slot
-                    ).place,
+                    operation.kind == |scalar|::SCALAR_CALL && |scalar|::get_record_result(record_results, operation.record_result_slot).storage != 0
+                        && source == |scalar|::get_record_result(record_results, operation.record_result_slot).place,
                 _ -> false
             }
     }
@@ -59,18 +57,16 @@ public machine forwards_result(
 // InvokeNoNormal has no output binder, even when the target declares a
 // scalar result. Keep its checked crash route and input obligations.
 machine call_result(
-    op: |scalar|::ScalarOperation,
+    operation: |scalar|::ScalarOperation,
     callee: @|scalar|::ScalarBodyResult
 ) -> bool8 {
     transition {
-        op.invoke_no_normal ->
-            callee.declared_must_crash && callee.record_result.storage == 0 && op.kind == |scalar|::UNIT_CALL && op.result.id == 0 && |scalar|::same_qualified_type(
-                op.result.scalar_type,
-                |scalar|::unit_result_type()
-            ),
+        operation.invoke_no_normal ->
+            callee.declared_must_crash && callee.record_result.storage == 0 && operation.kind == |scalar|::UNIT_CALL && operation.result.id == 0
+                && |scalar|::same_qualified_type(operation.result.scalar_type, |scalar|::unit_result_type()),
         _ ->
-            |scalar|::direct_call(op.kind) && (op.kind == |scalar|::UNIT_CALL) == (callee.result.id == 0 && callee.record_result.storage == 0)
-                && |scalar|::same_qualified_type(op.result.scalar_type, callee.result.scalar_type)
+            |scalar|::direct_call(operation.kind) && (operation.kind == |scalar|::UNIT_CALL) == (callee.result.id == 0 && callee.record_result.storage == 0)
+                && |scalar|::same_qualified_type(operation.result.scalar_type, callee.result.scalar_type)
     }
 }
 
@@ -445,11 +441,11 @@ public machine substitute(
                 _ -> |conditions|::Term::Invalid
             },
         |conditions|::Term::Additive { left, right, subtract } -> {
-            let a: |conditions|::Operand = bind(left, params, args, table, caller, arguments, inputs, prior);
-            let b: |conditions|::Operand = bind(right, params, args, table, caller, arguments, inputs, prior);
-            transition a in |conditions|::Operand::Invalid || b in |conditions|::Operand::Invalid {
+            let first: |conditions|::Operand = bind(left, params, args, table, caller, arguments, inputs, prior);
+            let second: |conditions|::Operand = bind(right, params, args, table, caller, arguments, inputs, prior);
+            transition first in |conditions|::Operand::Invalid || second in |conditions|::Operand::Invalid {
                 true -> |conditions|::Term::Invalid,
-                false -> |conditions|::Term::Additive { left: a, right: b, subtract: subtract }
+                false -> |conditions|::Term::Additive { left: first, right: second, subtract: subtract }
             }
         },
         _ -> |conditions|::Term::Invalid
@@ -478,7 +474,8 @@ public machine substitute(
                 let original: |conditions|::Term = actual_field(table, caller, block, arguments, inputs, prior, place, slot);
                 match original {
                     |conditions|::Term::Value { id } -> |conditions|::Operand::Widened { id: id, width: width },
-                    |conditions|::Term::Field { place as p, slot as field } -> |conditions|::Operand::Field { place: p, slot: field, width: width },
+                    |conditions|::Term::Field { place as place_id, slot as field } ->
+                        |conditions|::Operand::Field { place: place_id, slot: field, width: width },
                     |conditions|::Term::Constant { bits } -> |conditions|::Operand::Constant { bits: bits },
                     _ -> |conditions|::Operand::Invalid
                 }
@@ -564,24 +561,24 @@ machine proves_call(
     }
 
     machine is_add_op(
-        op: |scalar|::ScalarOperation
+        operation: |scalar|::ScalarOperation
     ) -> bool8 {
-        op.kind == |structural|::OP_EXACT_INTEGER_ADD || (op.kind == |structural|::OP_TRAPPING_INTEGER && op.constant == |structural|::TRAPPING_ADD as u64)
+        operation.kind == |structural|::OP_EXACT_INTEGER_ADD || (operation.kind == |structural|::OP_TRAPPING_INTEGER && operation.constant == |structural|::TRAPPING_ADD as u64)
     }
 
     machine is_sub_op(
-        op: |scalar|::ScalarOperation
+        operation: |scalar|::ScalarOperation
     ) -> bool8 {
-        op.kind == |structural|::OP_EXACT_INTEGER_SUBTRACT || (op.kind == |structural|::OP_TRAPPING_INTEGER && op.constant == |structural|::TRAPPING_SUBTRACT as u64)
+        operation.kind == |structural|::OP_EXACT_INTEGER_SUBTRACT || (operation.kind == |structural|::OP_TRAPPING_INTEGER && operation.constant == |structural|::TRAPPING_SUBTRACT as u64)
     }
 
     machine const_bits_of(
         prior: @[|scalar|::ScalarOperation],
         id: u64
     ) -> i128 {
-        let idx: u64 = |crash_guards|::producer(prior, prior.length, id);
-        match idx < prior.length && prior[idx].kind == |scalar|::INTEGER_CONSTANT && !prior[idx].result.scalar_type.signed {
-            true -> prior[idx].constant as i128,
+        let index: u64 = |crash_guards|::producer(prior, prior.length, id);
+        match index < prior.length && prior[index].kind == |scalar|::INTEGER_CONSTANT && !prior[index].result.scalar_type.signed {
+            true -> prior[index].constant as i128,
             false -> -1i128
         }
     }
@@ -613,9 +610,9 @@ machine proves_call(
                                         let step_ok: bool8 = match ai < prior.length && fi < prior.length && is_sub_op(prior[ai]) && is_add_op(prior[fi])
                                                 && prior[ai].left == pa && prior[fi].left == pf && ps == scale && pw == width && pep <= endpoint {
                                             true -> {
-                                                let k: i128 = const_bits_of(prior, prior[ai].right);
-                                                let q: i128 = const_bits_of(prior, prior[fi].right);
-                                                k >= 0i128 && q >= 0i128 && scale > 0u64 && (q as u128) <= (k as u128) / (scale as u128)
+                                                let key: i128 = const_bits_of(prior, prior[ai].right);
+                                                let quotient: i128 = const_bits_of(prior, prior[fi].right);
+                                                key >= 0i128 && quotient >= 0i128 && scale > 0u64 && (quotient as u128) <= (key as u128) / (scale as u128)
                                             },
                                             false -> false
                                         };

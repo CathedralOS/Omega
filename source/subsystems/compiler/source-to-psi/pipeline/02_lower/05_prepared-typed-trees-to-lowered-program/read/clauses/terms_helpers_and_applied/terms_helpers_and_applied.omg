@@ -10,9 +10,9 @@ use applied_operations.omg as ao;
 use helpers.omg as hlp;
 
 public machine check_requirement_vouches(
-    env: @|ao|::RequirementEnvelopeSpec
+    environment: @|ao|::RequirementEnvelopeSpec
 ) -> bool8 {
-    |ao|::check_requirement_vouches(env)
+    |ao|::check_requirement_vouches(environment)
 }
 
 public machine plan_callback_result_relation(

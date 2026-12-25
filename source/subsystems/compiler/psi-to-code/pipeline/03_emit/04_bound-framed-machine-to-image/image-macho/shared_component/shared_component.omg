@@ -56,28 +56,28 @@ public data SharedLibraryExportBuildResult [copy] {
 
 machine read_le_u32(
     bytes: @[u8],
-    off: u64
+    offset: u64
 ) -> u32
-    requires bytes.length >= 4u64 && off <= bytes.length - 4u64
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
     reaches none {
-    |cb|::u32_from_le_bytes(bytes[off], bytes[off + 1u64], bytes[off + 2u64], bytes[off + 3u64])
+    |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
 }
 
 machine read_le_u64(
     bytes: @[u8],
-    off: u64
+    offset: u64
 ) -> u64
-    requires bytes.length >= 8u64 && off <= bytes.length - 8u64
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
     reaches none {
     |cb|::u64_from_le_bytes(
-        bytes[off],
-        bytes[off + 1u64],
-        bytes[off + 2u64],
-        bytes[off + 3u64],
-        bytes[off + 4u64],
-        bytes[off + 5u64],
-        bytes[off + 6u64],
-        bytes[off + 7u64]
+        bytes[offset],
+        bytes[offset + 1u64],
+        bytes[offset + 2u64],
+        bytes[offset + 3u64],
+        bytes[offset + 4u64],
+        bytes[offset + 5u64],
+        bytes[offset + 6u64],
+        bytes[offset + 7u64]
     )
 }
 
@@ -93,19 +93,19 @@ machine span_contains_zero(
 
     machine scan(
         pool: @[u8],
-        pos: u64,
-        len: u64,
-        i: u64
+        position: u64,
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires i <= len && pos <= pool.length
+        requires index <= byte_length && position <= pool.length
         reaches none
-        terminates by len - i {
-        transition i < len && pos < pool.length {
+        terminates by byte_length - index {
+        transition index < byte_length && position < pool.length {
             false -> false,
             true ->
-                match pool[pos] == 0u8 {
+                match pool[position] == 0u8 {
                     true -> true,
-                    false -> scan(pool, pos + 1u64, len, i + 1u64)
+                    false -> scan(pool, position + 1u64, byte_length, index + 1u64)
                 }
         }
     }
@@ -113,31 +113,31 @@ machine span_contains_zero(
 
 machine span_eq(
     pool: @[u8],
-    a: |mimp|::TextSpan,
-    b: |mimp|::TextSpan
+    left: |mimp|::TextSpan,
+    right: |mimp|::TextSpan
 ) -> bool8
     reaches none {
-    match a.len != b.len || a.len > pool.length || a.start > pool.length - a.len || b.start > pool.length - b.len {
+    match left.len != right.len || left.len > pool.length || left.start > pool.length - left.len || right.start > pool.length - right.len {
         true -> false,
-        false -> cmp(pool, a.start, b.start, a.len, 0u64)
+        false -> cmp(pool, left.start, right.start, left.len, 0u64)
     }
 
     machine cmp(
         pool: @[u8],
         pa: u64,
         pb: u64,
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires i <= len && pa <= pool.length && pb <= pool.length
+        requires index <= byte_length && pa <= pool.length && pb <= pool.length
         reaches none
-        terminates by len - i {
-        transition i < len && pa < pool.length && pb < pool.length {
+        terminates by byte_length - index {
+        transition index < byte_length && pa < pool.length && pb < pool.length {
             false -> true,
             true ->
                 match pool[pa] != pool[pb] {
                     true -> false,
-                    false -> cmp(pool, pa + 1u64, pb + 1u64, len, i + 1u64)
+                    false -> cmp(pool, pa + 1u64, pb + 1u64, byte_length, index + 1u64)
                 }
         }
     }
@@ -145,18 +145,18 @@ machine span_eq(
 
 machine span_lt(
     pool: @[u8],
-    a: |mimp|::TextSpan,
-    b: |mimp|::TextSpan
+    left: |mimp|::TextSpan,
+    right: |mimp|::TextSpan
 ) -> bool8
     reaches none {
-    match a.len > pool.length || a.start > pool.length - a.len || b.len > pool.length || b.start > pool.length - b.len {
+    match left.len > pool.length || left.start > pool.length - left.len || right.len > pool.length || right.start > pool.length - right.len {
         true -> false,
         false -> {
-            let min_len: u64 = match a.len < b.len {
-                true -> a.len,
-                false -> b.len
+            let min_len: u64 = match left.len < right.len {
+                true -> left.len,
+                false -> right.len
             };
-            cmp(pool, a.start, b.start, min_len, a.len < b.len, 0u64)
+            cmp(pool, left.start, right.start, min_len, left.len < right.len, 0u64)
         }
     }
 
@@ -164,98 +164,98 @@ machine span_lt(
         pool: @[u8],
         pa: u64,
         pb: u64,
-        len: u64,
+        byte_length: u64,
         a_shorter: bool8,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= len && pa <= pool.length && pb <= pool.length
+        requires index <= byte_length && pa <= pool.length && pb <= pool.length
         reaches none
-        terminates by len - i {
-        transition i < len && pa < pool.length && pb < pool.length {
+        terminates by byte_length - index {
+        transition index < byte_length && pa < pool.length && pb < pool.length {
             false -> a_shorter,
             true ->
                 match pool[pa] != pool[pb] {
                     true -> pool[pa] < pool[pb],
-                    false -> cmp(pool, pa + 1u64, pb + 1u64, len, a_shorter, i + 1u64)
+                    false -> cmp(pool, pa + 1u64, pb + 1u64, byte_length, a_shorter, index + 1u64)
                 }
         }
     }
 }
 
 machine commit_is_zero(
-    c: @[u8; 32]
+    count: @[u8; 32]
 ) -> bool8
     reaches none {
-    scan(c, 0u64)
+    scan(count, 0u64)
 
     machine scan(
-        c: @[u8; 32],
-        i: u64
+        count: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32u64
+        requires index <= 32u64
         reaches none
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             false -> true,
             true ->
-                match c[i] != 0u8 {
+                match count[index] != 0u8 {
                     true -> false,
-                    false -> scan(c, i + 1u64)
+                    false -> scan(count, index + 1u64)
                 }
         }
     }
 }
 
 machine commit_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8
     reaches none {
-    cmp(a, b, 0u64)
+    cmp(left_slice, bytes, 0u64)
 
     machine cmp(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        i: u64
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32u64
+        requires index <= 32u64
         reaches none
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             false -> true,
             true ->
-                match a[i] != b[i] {
+                match left_slice[index] != bytes[index] {
                     true -> false,
-                    false -> cmp(a, b, i + 1u64)
+                    false -> cmp(left_slice, bytes, index + 1u64)
                 }
         }
     }
 }
 
 machine copy_slice_at(
-    src: @[u8],
-    dst: @mutable [u8],
-    pos: u64
+    source: @[u8],
+    destination: @mutable [u8],
+    position: u64
 ) -> u64
-    requires src.length <= dst.length && pos <= dst.length - src.length
-    ensures src.length <= dst.length && pos <= dst.length - src.length && result == pos + src.length
+    requires source.length <= destination.length && position <= destination.length - source.length
+    ensures source.length <= destination.length && position <= destination.length - source.length && result == position + source.length
     reaches none {
-    loop (src, dst, pos, 0u64);
-    pos + src.length
+    loop (source, destination, position, 0u64);
+    position + source.length
 
     machine loop(
-        src: @[u8],
-        dst: @mutable [u8],
+        source: @[u8],
+        destination: @mutable [u8],
         dst_pos: u64,
-        i: u64
+        index: u64
     )
-        requires i <= src.length && dst_pos <= dst.length
+        requires index <= source.length && dst_pos <= destination.length
         reaches none
-        terminates by src.length - i {
-        transition i < src.length && dst_pos < dst.length {
+        terminates by source.length - index {
+        transition index < source.length && dst_pos < destination.length {
             true -> {
-                dst[dst_pos] = src[i];
-                loop (src, dst, dst_pos + 1u64, i + 1u64)
+                destination[dst_pos] = source[index];
+                loop (source, destination, dst_pos + 1u64, index + 1u64)
             },
             false -> {}
         }
@@ -263,26 +263,26 @@ machine copy_slice_at(
 }
 
 machine zero_range(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     start: u64,
     end: u64
 )
-    requires start <= end && end <= dst.length
+    requires start <= end && end <= destination.length
     reaches none {
-    loop (dst, start, end)
+    loop (destination, start, end)
 
     machine loop(
-        dst: @mutable [u8],
-        i: u64,
+        destination: @mutable [u8],
+        index: u64,
         end: u64
     )
-        requires i <= end && end <= dst.length
+        requires index <= end && end <= destination.length
         reaches none
-        terminates by end - i {
-        transition i < end {
+        terminates by end - index {
+        transition index < end {
             true -> {
-                dst[i] = 0u8;
-                loop (dst, i + 1u64, end)
+                destination[index] = 0u8;
+                loop (destination, index + 1u64, end)
             },
             false -> {}
         }
@@ -300,18 +300,18 @@ machine all_zero(
 
     machine loop(
         bytes: @[u8],
-        i: u64,
+        index: u64,
         end: u64
     ) -> bool8
-        requires i <= end && end <= bytes.length
+        requires index <= end && end <= bytes.length
         reaches none
-        terminates by end - i {
-        transition i < end {
+        terminates by end - index {
+        transition index < end {
             false -> true,
             true ->
-                match bytes[i] != 0u8 {
+                match bytes[index] != 0u8 {
                     true -> false,
-                    false -> loop (bytes, i + 1u64, end)
+                    false -> loop (bytes, index + 1u64, end)
                 }
         }
     }
@@ -322,46 +322,46 @@ machine bytes_eq_at(
     start_a: u64,
     buf_b: @[u8],
     start_b: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
     reaches none {
-    match len <= buf_a.length && start_a <= buf_a.length - len && len <= buf_b.length && start_b <= buf_b.length - len {
+    match byte_length <= buf_a.length && start_a <= buf_a.length - byte_length && byte_length <= buf_b.length && start_b <= buf_b.length - byte_length {
         false -> false,
-        true -> cmp(buf_a, start_a, buf_b, start_b, len, 0u64)
+        true -> cmp(buf_a, start_a, buf_b, start_b, byte_length, 0u64)
     }
 
     machine cmp(
-        a: @[u8],
+        left_slice: @[u8],
         pa: u64,
-        b: @[u8],
+        bytes: @[u8],
         pb: u64,
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires i <= len && pa <= a.length && pb <= b.length
+        requires index <= byte_length && pa <= left_slice.length && pb <= bytes.length
         reaches none
-        terminates by len - i {
-        transition i < len && pa < a.length && pb < b.length {
+        terminates by byte_length - index {
+        transition index < byte_length && pa < left_slice.length && pb < bytes.length {
             false -> true,
             true ->
-                match a[pa] != b[pb] {
+                match left_slice[pa] != bytes[pb] {
                     true -> false,
-                    false -> cmp(a, pa + 1u64, b, pb + 1u64, len, i + 1u64)
+                    false -> cmp(left_slice, pa + 1u64, bytes, pb + 1u64, byte_length, index + 1u64)
                 }
         }
     }
 }
 
 machine commit_lt(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8
     reaches none {
-    cmp(a, b, 0u64)
+    cmp(left_slice, bytes, 0u64)
 
     machine cmp(
-        a: @[u8; 32],
-        b: @[u8; 32],
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
@@ -370,9 +370,9 @@ machine commit_lt(
         transition byte_index < 32u64 {
             false -> false,
             true ->
-                match a[byte_index] != b[byte_index] {
-                    true -> a[byte_index] < b[byte_index],
-                    false -> cmp(a, b, byte_index + 1u64)
+                match left_slice[byte_index] != bytes[byte_index] {
+                    true -> left_slice[byte_index] < bytes[byte_index],
+                    false -> cmp(left_slice, bytes, byte_index + 1u64)
                 }
         }
     }
@@ -396,36 +396,37 @@ public machine validate_component_exports(
         pool: @[u8],
         exports: @[MachoComponentExportInput],
         text_len: u64,
-        idx: u64,
+        index: u64,
         names_strict: bool8,
         commits_strict: bool8
     ) -> u8
-        requires idx <= exports.length
+        requires index <= exports.length
         reaches none
-        terminates by exports.length - idx {
-        transition idx < exports.length {
+        terminates by exports.length - index {
+        transition index < exports.length {
             false ->
                 match (!names_strict && has_dup_name(pool, exports, 0u64)) || (!commits_strict && has_dup_commit(exports, 0u64)) {
                     true -> SC_ERR_INVALID,
                     false -> SC_OK
                 },
             true -> {
-                let e: MachoComponentExportInput = exports[idx];
-                let invalid_entry: bool8 = e.name.len == 0u64 || span_contains_zero(pool, e.name) || commit_is_zero(@e.slot_commitment) || !e.is_function
-                    || e.section != |mreb|::SECTION_TEXT || e.symbol_size == 0u64 || e.symbol_size > text_len || e.symbol_offset > text_len - e.symbol_size;
+                let entry: MachoComponentExportInput = exports[index];
+                let invalid_entry: bool8 = entry.name.len == 0u64 || span_contains_zero(pool, entry.name) || commit_is_zero(@entry.slot_commitment)
+                    || !entry.is_function || entry.section != |mreb|::SECTION_TEXT || entry.symbol_size == 0u64 || entry.symbol_size > text_len
+                    || entry.symbol_offset > text_len - entry.symbol_size;
                 match invalid_entry {
                     true -> SC_ERR_INVALID,
                     false ->
-                        match idx == 0u64 {
+                        match index == 0u64 {
                             true -> check_each(pool, exports, text_len, 1u64, names_strict, commits_strict),
                             false -> {
-                                let previous: MachoComponentExportInput = exports[idx - 1u64];
-                                match span_eq(pool, previous.name, e.name) || commit_eq(@previous.slot_commitment, @e.slot_commitment) {
+                                let previous: MachoComponentExportInput = exports[index - 1u64];
+                                match span_eq(pool, previous.name, entry.name) || commit_eq(@previous.slot_commitment, @entry.slot_commitment) {
                                     true -> SC_ERR_INVALID,
                                     false -> {
-                                        let next_names_strict: bool8 = names_strict && span_lt(pool, previous.name, e.name);
-                                        let next_commits_strict: bool8 = commits_strict && commit_lt(@previous.slot_commitment, @e.slot_commitment);
-                                        check_each(pool, exports, text_len, idx + 1u64, next_names_strict, next_commits_strict)
+                                        let next_names_strict: bool8 = names_strict && span_lt(pool, previous.name, entry.name);
+                                        let next_commits_strict: bool8 = commits_strict && commit_lt(@previous.slot_commitment, @entry.slot_commitment);
+                                        check_each(pool, exports, text_len, index + 1u64, next_names_strict, next_commits_strict)
                                     }
                                 }
                             }
@@ -580,17 +581,17 @@ public machine compute_shared_component_identity(
     machine all_export_spans_valid(
         pool: @[u8],
         exports: @[MachoComponentExportInput],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= exports.length
+        requires index <= exports.length
         reaches none
-        terminates by exports.length - i {
-        transition i < exports.length {
+        terminates by exports.length - index {
+        transition index < exports.length {
             false -> true,
             true -> {
-                let sp: |mimp|::TextSpan = exports[i].name;
+                let sp: |mimp|::TextSpan = exports[index].name;
                 match sp.len > 0u64 && !span_contains_zero(pool, sp) {
-                    true -> all_export_spans_valid(pool, exports, i + 1u64),
+                    true -> all_export_spans_valid(pool, exports, index + 1u64),
                     false -> false
                 }
             }
@@ -600,17 +601,17 @@ public machine compute_shared_component_identity(
     machine exports_sorted_by_name(
         pool: @[u8],
         exports: @[MachoComponentExportInput],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i >= 1u64 && i <= exports.length
+        requires index >= 1u64 && index <= exports.length
         reaches none
-        terminates by exports.length - i {
-        transition i < exports.length {
+        terminates by exports.length - index {
+        transition index < exports.length {
             false -> true,
             true ->
-                match span_lt(pool, exports[i].name, exports[i - 1u64].name) {
+                match span_lt(pool, exports[index].name, exports[index - 1u64].name) {
                     true -> false,
-                    false -> exports_sorted_by_name(pool, exports, i + 1u64)
+                    false -> exports_sorted_by_name(pool, exports, index + 1u64)
                 }
         }
     }
@@ -626,11 +627,11 @@ public machine compute_shared_component_identity(
         transition export_index < exports.length {
             false -> {},
             true -> {
-                let e: MachoComponentExportInput = exports[export_index];
-                match e.name.len <= pool.length && e.name.start <= pool.length - e.name.len {
+                let entry: MachoComponentExportInput = exports[export_index];
+                match entry.name.len <= pool.length && entry.name.start <= pool.length - entry.name.len {
                     true -> {
-                        |dde|::dde_bytes(enc, @pool[e.name.start..e.name.start + e.name.len]);
-                        |dde|::dde_raw(enc, @e.slot_commitment[..]);
+                        |dde|::dde_bytes(enc, @pool[entry.name.start..entry.name.start + entry.name.len]);
+                        |dde|::dde_raw(enc, @entry.slot_commitment[..]);
                     },
                     false -> {}
                 };
@@ -641,17 +642,17 @@ public machine compute_shared_component_identity(
 
     machine init_order(
         order: @mutable [u64],
-        n: u64,
-        i: u64
+        count: u64,
+        index: u64
     )
-        requires n <= order.length && i <= n
+        requires count <= order.length && index <= count
         reaches none
-        terminates by n - i {
-        transition i < n {
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                order[i] = i;
-                init_order(order, n, i + 1u64)
+                order[index] = index;
+                init_order(order, count, index + 1u64)
             }
         }
     }
@@ -660,15 +661,15 @@ public machine compute_shared_component_identity(
         pool: @[u8],
         exports: @[MachoComponentExportInput],
         order: @mutable [u64],
-        n: u64,
+        count: u64,
         _i: u64
     )
-        requires n == exports.length && n <= order.length
+        requires count == exports.length && count <= order.length
         reaches none {
-        match n > 1u64 && !is_sorted(pool, exports, @order[..], n, 1u64) {
+        match count > 1u64 && !is_sorted(pool, exports, @order[..], count, 1u64) {
             true -> {
-                build_heap(pool, exports, order, n, n / 2u64);
-                drain_heap(pool, exports, order, n)
+                build_heap(pool, exports, order, count, count / 2u64);
+                drain_heap(pool, exports, order, count)
             },
             false -> {}
         }
@@ -690,18 +691,18 @@ public machine compute_shared_component_identity(
             pool: @[u8],
             exports: @[MachoComponentExportInput],
             order: @[u64],
-            n: u64,
-            idx: u64
+            count: u64,
+            index: u64
         ) -> bool8
-            requires n == exports.length && n <= order.length && idx >= 1u64 && idx <= n
+            requires count == exports.length && count <= order.length && index >= 1u64 && index <= count
             reaches none
-            terminates by n - idx {
-            transition idx < n {
+            terminates by count - index {
+            transition index < count {
                 false -> true,
                 true ->
-                    match order_lt(pool, exports, order[idx], order[idx - 1u64]) {
+                    match order_lt(pool, exports, order[index], order[index - 1u64]) {
                         true -> false,
-                        false -> is_sorted(pool, exports, order, n, idx + 1u64)
+                        false -> is_sorted(pool, exports, order, count, index + 1u64)
                     }
             }
         }
@@ -733,9 +734,9 @@ public machine compute_shared_component_identity(
                     };
                     transition heap_count - best_child < heap_count - root_index && order_lt(pool, exports, order[root_index], order[best_child]) {
                         true -> {
-                            let tmp: u64 = order[root_index];
+                            let temporary: u64 = order[root_index];
                             order[root_index] = order[best_child];
-                            order[best_child] = tmp;
+                            order[best_child] = temporary;
                             sift_down(pool, exports, order, heap_count, best_child)
                         },
                         false -> {}
@@ -801,14 +802,14 @@ public machine compute_shared_component_identity(
         transition export_index < export_count {
             false -> {},
             true -> {
-                let idx: u64 = order[export_index];
-                match idx < exports.length {
+                let index: u64 = order[export_index];
+                match index < exports.length {
                     true -> {
-                        let e: MachoComponentExportInput = exports[idx];
-                        match e.name.len <= pool.length && e.name.start <= pool.length - e.name.len {
+                        let entry: MachoComponentExportInput = exports[index];
+                        match entry.name.len <= pool.length && entry.name.start <= pool.length - entry.name.len {
                             true -> {
-                                |dde|::dde_bytes(enc, @pool[e.name.start..e.name.start + e.name.len]);
-                                |dde|::dde_raw(enc, @e.slot_commitment[..]);
+                                |dde|::dde_bytes(enc, @pool[entry.name.start..entry.name.start + entry.name.len]);
+                                |dde|::dde_raw(enc, @entry.slot_commitment[..]);
                             },
                             false -> {}
                         };
@@ -884,39 +885,47 @@ public machine emit_macho_dylib_image(
         symtab_size: 0u64,
         strtab_size: 0u64
     };
-    let p: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp);
+    let position: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp);
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
-    match !dylibs_valid || !names_valid || !p.ok || (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || id_cmd_sz_raw > |mplan|::MAX_MACHO_IDENTITY_COMMAND_SIZE {
+    match !dylibs_valid || !names_valid || !position.ok || (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || id_cmd_sz_raw > |mplan|::MAX_MACHO_IDENTITY_COMMAND_SIZE {
         true -> |memit|::MachoEmitResult {
                 status: |memit|::EMIT_ERR_INVALID_INPUT,
                 bytes_written: 0u64,
-                plan: p
+                plan: position
             },
         false ->
-            match p.code_signature_size > out.length || p.code_signature_offset > out.length - p.code_signature_size || p.code_signature_size > sig_scratch.length
-                    || p.command_count > 4294967295u64 || p.sizeofcmds > 4294967295u64 || p.text_offset > 2147483648u64 || p.data_offset > 2147483648u64
-                    || p.text_file_size > 2147483648u64 || p.rebase_offset > 4294967295u64 || p.bind_offset > 4294967295u64 || p.export_offset > 4294967295u64
-                    || p.code_signature_offset > 4294967295u64 || p.code_signature_size > 4294967295u64 || out.length < 1024u64 {
+            match position.code_signature_size > out.length || position.code_signature_offset > out.length - position.code_signature_size || position.code_signature_size > sig_scratch.length
+                    || position.command_count > 4294967295u64 || position.sizeofcmds > 4294967295u64 || position.text_offset > 2147483648u64 || position.data_offset > 2147483648u64
+                    || position.text_file_size > 2147483648u64 || position.rebase_offset > 4294967295u64 || position.bind_offset > 4294967295u64
+                    || position.export_offset > 4294967295u64 || position.code_signature_offset > 4294967295u64 || position.code_signature_size > 4294967295u64
+                    || out.length < 1024u64 {
                 true -> |memit|::MachoEmitResult {
                         status: |memit|::EMIT_ERR_BUFFER_TOO_SMALL,
                         bytes_written: 0u64,
-                        plan: p
+                        plan: position
                     },
                 false -> {
-                    let file_size: u64 = p.code_signature_offset + p.code_signature_size;
+                    let file_size: u64 = position.code_signature_offset + position.code_signature_size;
                     zero_range(out, 0u64, file_size);
-                    let h0: u64 = |mlc|::write_macho_dylib_header(out, 0u64, p.command_count as u32, p.sizeofcmds as u32, isa);
-                    let h1: u64 = |mlc|::write_macho_executable_text_segment(out, h0, p.text_offset, text_bytes.length, p.text_file_size, page_size);
-                    let h2: u64 = match p.has_data_segment {
+                    let h0: u64 = |mlc|::write_macho_dylib_header(out, 0u64, position.command_count as u32, position.sizeofcmds as u32, isa);
+                    let h1: u64 = |mlc|::write_macho_executable_text_segment(
+                        out,
+                        h0,
+                        position.text_offset,
+                        text_bytes.length,
+                        position.text_file_size,
+                        page_size
+                    );
+                    let h2: u64 = match position.has_data_segment {
                         true ->
                             |mlc|::write_macho_executable_data_segment(
                                 out,
                                 h1,
-                                p.data_offset,
+                                position.data_offset,
                                 data_bytes.length,
-                                p.bss_address,
+                                position.bss_address,
                                 bss_size,
-                                p.data_vm_size,
+                                position.data_vm_size,
                                 bss_alignment
                             ),
                         false -> h1
@@ -930,78 +939,88 @@ public machine emit_macho_dylib_image(
                         false -> |memit|::MachoEmitResult {
                                 status: |memit|::EMIT_ERR_BUFFER_TOO_SMALL,
                                 bytes_written: 0u64,
-                                plan: p
+                                plan: position
                             },
                         true -> {
-                            let h7: u64 = match p.has_dyld_info {
+                            let h7: u64 = match position.has_dyld_info {
                                 true ->
                                     |mlc|::write_macho_dyld_info_command(
                                         out,
                                         h6,
-                                        p.rebase_offset as u32,
+                                        position.rebase_offset as u32,
                                         rebase_bytes.length as u32,
-                                        p.bind_offset as u32,
+                                        position.bind_offset as u32,
                                         bind_bytes.length as u32
                                     ),
                                 false -> h6
                             };
-                            let h8: u64 = |mlc|::write_macho_exports_trie_command(out, h7, p.export_offset as u32, export_bytes.length as u32);
+                            let h8: u64 = |mlc|::write_macho_exports_trie_command(out, h7, position.export_offset as u32, export_bytes.length as u32);
                             let h9: u64 = |mlc|::write_macho_linkedit_segment(
                                 out,
                                 h8,
-                                p.linkedit_vmaddr,
-                                p.linkedit_offset,
-                                p.linkedit_filesize,
-                                p.linkedit_vmsize
+                                position.linkedit_vmaddr,
+                                position.linkedit_offset,
+                                position.linkedit_filesize,
+                                position.linkedit_vmsize
                             );
                             let h10: u64 = |mlc|::write_macho_symtab_command(out, h9, 0u32, 0u32, 0u32, 0u32);
                             let h11: u64 = |mlc|::write_macho_dysymtab_command(out, h10, 0u32);
-                            let h12: u64 = |mlc|::write_macho_code_signature_command(out, h11, p.code_signature_offset as u32, p.code_signature_size as u32);
-                            match h12 != 32u64 + p.sizeofcmds || h12 > p.text_offset || text_bytes.length > out.length || p.text_offset > out.length - text_bytes.length
-                                    || data_bytes.length > out.length || p.data_offset > out.length - data_bytes.length || rebase_bytes.length > out.length
-                                    || p.rebase_offset > out.length - rebase_bytes.length || bind_bytes.length > out.length || p.bind_offset > out.length - bind_bytes.length
-                                    || export_bytes.length > out.length || p.export_offset > out.length - export_bytes.length {
+                            let h12: u64 = |mlc|::write_macho_code_signature_command(
+                                out,
+                                h11,
+                                position.code_signature_offset as u32,
+                                position.code_signature_size as u32
+                            );
+                            match h12 != 32u64 + position.sizeofcmds || h12 > position.text_offset || text_bytes.length > out.length || position.text_offset > out.length - text_bytes.length
+                                    || data_bytes.length > out.length || position.data_offset > out.length - data_bytes.length || rebase_bytes.length > out.length
+                                    || position.rebase_offset > out.length - rebase_bytes.length || bind_bytes.length > out.length || position.bind_offset > out.length - bind_bytes.length
+                                    || export_bytes.length > out.length || position.export_offset > out.length - export_bytes.length {
                                 true -> |memit|::MachoEmitResult {
                                         status: |memit|::EMIT_ERR_BUFFER_TOO_SMALL,
                                         bytes_written: 0u64,
-                                        plan: p
+                                        plan: position
                                     },
                                 false -> {
-                                    _ = copy_slice_at(text_bytes, out, p.text_offset);
-                                    match p.has_data_segment && data_bytes.length > 0u64 {
+                                    _ = copy_slice_at(text_bytes, out, position.text_offset);
+                                    match position.has_data_segment && data_bytes.length > 0u64 {
                                         true -> {
-                                            _ = copy_slice_at(data_bytes, out, p.data_offset);
+                                            _ = copy_slice_at(data_bytes, out, position.data_offset);
                                         },
                                         false -> {}
                                     };
-                                    _ = copy_slice_at(rebase_bytes, out, p.rebase_offset);
-                                    _ = copy_slice_at(bind_bytes, out, p.bind_offset);
-                                    _ = copy_slice_at(export_bytes, out, p.export_offset);
-                                    match p.code_signature_offset <= 268435456u64 {
+                                    _ = copy_slice_at(rebase_bytes, out, position.rebase_offset);
+                                    _ = copy_slice_at(bind_bytes, out, position.bind_offset);
+                                    _ = copy_slice_at(export_bytes, out, position.export_offset);
+                                    match position.code_signature_offset <= 268435456u64 {
                                         false -> |memit|::MachoEmitResult {
                                                 status: |memit|::EMIT_ERR_SIGNATURE_FAILED,
                                                 bytes_written: 0u64,
-                                                plan: p
+                                                plan: position
                                             },
                                         true -> {
                                             let sig_written: u64 = |cs|::write_ad_hoc_code_signature(
                                                 sha_state,
-                                                @out[0..p.code_signature_offset],
-                                                p.text_file_size,
+                                                @out[0..position.code_signature_offset],
+                                                position.text_file_size,
                                                 code_sig_identifier,
                                                 isa,
                                                 false,
                                                 sig_scratch
                                             );
-                                            match sig_written == p.code_signature_size && sig_written <= sig_scratch.length {
+                                            match sig_written == position.code_signature_size && sig_written <= sig_scratch.length {
                                                 true -> {
-                                                    _ = copy_slice_at(@sig_scratch[0..sig_written], out, p.code_signature_offset);
-                                                    |memit|::MachoEmitResult { status: |memit|::EMIT_OK, bytes_written: file_size, plan: p }
+                                                    _ = copy_slice_at(@sig_scratch[0..sig_written], out, position.code_signature_offset);
+                                                    |memit|::MachoEmitResult {
+                                                        status: |memit|::EMIT_OK,
+                                                        bytes_written: file_size,
+                                                        plan: position
+                                                    }
                                                 },
-                                                false -> |memit|::MachoEmitResult {
+                                                false ->
+                                                    |memit|::MachoEmitResult {
                                                         status: |memit|::EMIT_ERR_SIGNATURE_FAILED,
                                                         bytes_written: 0u64,
-                                                        plan: p
+                                                        plan: position
                                                     }
                                             }
                                         }
@@ -1016,17 +1035,17 @@ public machine emit_macho_dylib_image(
 
     machine slice_contains_zero(
         bytes: @[u8],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= bytes.length
+        requires index <= bytes.length
         reaches none
-        terminates by bytes.length - i {
-        transition i < bytes.length {
+        terminates by bytes.length - index {
+        transition index < bytes.length {
             false -> false,
             true ->
-                match bytes[i] == 0u8 {
+                match bytes[index] == 0u8 {
                     true -> true,
-                    false -> slice_contains_zero(bytes, i + 1u64)
+                    false -> slice_contains_zero(bytes, index + 1u64)
                 }
         }
     }
@@ -1034,17 +1053,17 @@ public machine emit_macho_dylib_image(
     machine all_dylib_spans_valid(
         pool: @[u8],
         dylibs: @[|mimp|::TextSpan],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= dylibs.length
+        requires index <= dylibs.length
         reaches none
-        terminates by dylibs.length - idx {
-        transition idx < dylibs.length {
+        terminates by dylibs.length - index {
+        transition index < dylibs.length {
             false -> true,
             true -> {
-                let sp: |mimp|::TextSpan = dylibs[idx];
+                let sp: |mimp|::TextSpan = dylibs[index];
                 match sp.len >= 1u64 && sp.len <= |mplan|::MAX_MACHO_DYLIB_PATH_LEN && !span_contains_zero(pool, sp) {
-                    true -> all_dylib_spans_valid(pool, dylibs, idx + 1u64),
+                    true -> all_dylib_spans_valid(pool, dylibs, index + 1u64),
                     false -> false
                 }
             }
@@ -1053,53 +1072,53 @@ public machine emit_macho_dylib_image(
 
     machine sum_dylib_cmd_sizes(
         dylibs: @[|mimp|::TextSpan],
-        idx: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires dylibs.length <= 15u64 && idx <= dylibs.length && acc <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
+        requires dylibs.length <= 15u64 && index <= dylibs.length && accumulator <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
         ensures result <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
         reaches none
-        terminates by dylibs.length - idx {
-        transition idx < dylibs.length {
-            false -> acc,
+        terminates by dylibs.length - index {
+        transition index < dylibs.length {
+            false -> accumulator,
             true -> {
-                let len: u64 = dylibs[idx].len;
-                let clamped: u64 = match len <= |mplan|::MAX_MACHO_DYLIB_PATH_LEN {
-                    true -> len,
+                let byte_length: u64 = dylibs[index].len;
+                let clamped: u64 = match byte_length <= |mplan|::MAX_MACHO_DYLIB_PATH_LEN {
+                    true -> byte_length,
                     false -> |mplan|::MAX_MACHO_DYLIB_PATH_LEN
                 };
-                let sz: u64 = |mplan|::macho_dylib_command_size(clamped);
-                let next_acc: u64 = match sz <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE && acc <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE - sz {
-                    true -> acc + sz,
+                let size: u64 = |mplan|::macho_dylib_command_size(clamped);
+                let next_acc: u64 = match size <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE && accumulator <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE - size {
+                    true -> accumulator + size,
                     false -> |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
                 };
-                sum_dylib_cmd_sizes(dylibs, idx + 1u64, next_acc)
+                sum_dylib_cmd_sizes(dylibs, index + 1u64, next_acc)
             }
         }
     }
 
     machine write_dylibs(
         out: @mutable [u8],
-        pos: u64,
+        position: u64,
         pool: @[u8],
         dylibs: @[|mimp|::TextSpan],
-        idx: u64
+        index: u64
     ) -> u64
-        requires pos <= out.length && idx <= dylibs.length
+        requires position <= out.length && index <= dylibs.length
         ensures result <= out.length
         reaches none
-        terminates by dylibs.length - idx {
-        transition idx < dylibs.length {
-            false -> pos,
+        terminates by dylibs.length - index {
+        transition index < dylibs.length {
+            false -> position,
             true -> {
-                let sp: |mimp|::TextSpan = dylibs[idx];
+                let sp: |mimp|::TextSpan = dylibs[index];
                 match sp.len <= |mplan|::MAX_MACHO_DYLIB_PATH_LEN && sp.len <= pool.length && sp.start <= pool.length - sp.len {
                     false -> out.length,
                     true -> {
                         let path: @[u8] = @pool[sp.start..sp.start + sp.len];
                         let meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(|runtime_imports|::darwin_runtime(), path);
-                        let next_pos: u64 = |mlc|::write_macho_load_dylib_command(out, pos, path, meta);
-                        write_dylibs(out, next_pos, pool, dylibs, idx + 1u64)
+                        let next_pos: u64 = |mlc|::write_macho_load_dylib_command(out, position, path, meta);
+                        write_dylibs(out, next_pos, pool, dylibs, index + 1u64)
                     }
                 }
             }
@@ -1162,26 +1181,26 @@ public machine validate_macho_export_trie_interval(
                                 true -> scanned.fixup_end,
                                 false -> scanned.linkedit_off
                             };
-                            let off: u64 = scanned.trie_off;
+                            let offset: u64 = scanned.trie_off;
                             let count: u64 = scanned.trie_len;
                             let sig_end: u64 = scanned.sig_off;
-                            match count == 0u64 || start < scanned.linkedit_off || off < start || off - start >= 8u64 || (off & 7u64) != 0u64
-                                    || count > bytes.length || off > bytes.length - count || sig_end > bytes.length || sig_end > scanned.linkedit_end {
+                            match count == 0u64 || start < scanned.linkedit_off || offset < start || offset - start >= 8u64 || (offset & 7u64) != 0u64
+                                    || count > bytes.length || offset > bytes.length - count || sig_end > bytes.length || sig_end > scanned.linkedit_end {
                                 true -> ExportIntervalResult { status: SC_ERR_INVALID, terminal_count: 0u64 },
                                 false -> {
-                                    let end: u64 = off + count;
-                                    match end > sig_end || !all_zero(bytes, start, off) || !all_zero(bytes, end, sig_end) {
+                                    let end: u64 = offset + count;
+                                    match end > sig_end || !all_zero(bytes, start, offset) || !all_zero(bytes, end, sig_end) {
                                         true -> ExportIntervalResult { status: SC_ERR_INVALID, terminal_count: 0u64 },
                                         false -> {
-                                            let res: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(
-                                                @bytes[off..end],
+                                            let outcome: |mexp|::ExportValidateResult = |mexp|::validate_export_trie_structure(
+                                                @bytes[offset..end],
                                                 visited,
                                                 stack,
                                                 extents,
                                                 first_bytes
                                             );
-                                            match res.status {
-                                                |mexp|::EXPORT_OK -> ExportIntervalResult { status: SC_OK, terminal_count: res.terminal_count },
+                                            match outcome.status {
+                                                |mexp|::EXPORT_OK -> ExportIntervalResult { status: SC_OK, terminal_count: outcome.terminal_count },
                                                 |mexp|::EXPORT_ERR_CAPACITY -> ExportIntervalResult { status: SC_ERR_BUFFER_TOO_SMALL, terminal_count: 0u64 },
                                                 _ -> ExportIntervalResult { status: SC_ERR_INVALID, terminal_count: 0u64 }
                                             }
@@ -1217,15 +1236,15 @@ public machine validate_macho_export_trie_interval(
     machine scan(
         bytes: @[u8],
         cmd_count: u64,
-        idx: u64,
+        index: u64,
         cursor: u64,
         cmds_end: u64,
         st: TrieIntervalScan
     ) -> TrieIntervalScan
-        requires idx <= cmd_count && cursor <= cmds_end && cmds_end <= bytes.length
+        requires index <= cmd_count && cursor <= cmds_end && cmds_end <= bytes.length
         reaches none
-        terminates by cmd_count - idx {
-        transition idx < cmd_count {
+        terminates by cmd_count - index {
+        transition index < cmd_count {
             false ->
                 match cursor == cmds_end {
                     true -> st,
@@ -1236,20 +1255,20 @@ public machine validate_macho_export_trie_interval(
                     false -> fail_scan(),
                     true -> {
                         let cmd: u32 = read_le_u32(bytes, cursor);
-                        let sz: u64 = read_le_u32(bytes, cursor + 4u64) as u64;
-                        match sz < 8u64 || (sz & 7u64) != 0u64 || sz > cmds_end - cursor || sz > bytes.length || cursor > bytes.length - sz {
+                        let size: u64 = read_le_u32(bytes, cursor + 4u64) as u64;
+                        match size < 8u64 || (size & 7u64) != 0u64 || size > cmds_end - cursor || size > bytes.length || cursor > bytes.length - size {
                             true -> fail_scan(),
                             false -> {
-                                let next_cur: u64 = cursor + sz;
+                                let next_cur: u64 = cursor + size;
                                 match cmd {
                                     0x80000033u32 ->
-                                        match sz != 16u64 || st.has_trie || bytes.length < 16u64 || cursor > bytes.length - 16u64 {
+                                        match size != 16u64 || st.has_trie || bytes.length < 16u64 || cursor > bytes.length - 16u64 {
                                             true -> fail_scan(),
                                             false ->
                                                 scan(
                                                     bytes,
                                                     cmd_count,
-                                                    idx + 1u64,
+                                                    index + 1u64,
                                                     next_cur,
                                                     cmds_end,
                                                     TrieIntervalScan {
@@ -1268,7 +1287,7 @@ public machine validate_macho_export_trie_interval(
                                                 )
                                         },
                                     0x80000022u32 ->
-                                        match sz != 48u64 || st.has_fixup_end || bytes.length < 48u64 || cursor > bytes.length - 48u64 {
+                                        match size != 48u64 || st.has_fixup_end || bytes.length < 48u64 || cursor > bytes.length - 48u64 {
                                             true -> fail_scan(),
                                             false -> {
                                                 let reb_off: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
@@ -1291,7 +1310,7 @@ public machine validate_macho_export_trie_interval(
                                                 scan(
                                                     bytes,
                                                     cmd_count,
-                                                    idx + 1u64,
+                                                    index + 1u64,
                                                     next_cur,
                                                     cmds_end,
                                                     TrieIntervalScan {
@@ -1312,9 +1331,9 @@ public machine validate_macho_export_trie_interval(
                                         },
                                     0x19u32 ->
                                         match bytes_eq_at(bytes, cursor + 8u64, "__LINKEDIT\0\0\0\0\0\0", 0u64, 16u64) {
-                                            false -> scan(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, st),
+                                            false -> scan(bytes, cmd_count, index + 1u64, next_cur, cmds_end, st),
                                             true ->
-                                                match sz < 72u64 || st.has_linkedit || bytes.length < 72u64 || cursor > bytes.length - 72u64 {
+                                                match size < 72u64 || st.has_linkedit || bytes.length < 72u64 || cursor > bytes.length - 72u64 {
                                                     true -> fail_scan(),
                                                     false -> {
                                                         let le_off: u64 = read_le_u64(bytes, cursor + 40u64);
@@ -1325,7 +1344,7 @@ public machine validate_macho_export_trie_interval(
                                                                 scan(
                                                                     bytes,
                                                                     cmd_count,
-                                                                    idx + 1u64,
+                                                                    index + 1u64,
                                                                     next_cur,
                                                                     cmds_end,
                                                                     TrieIntervalScan {
@@ -1347,7 +1366,7 @@ public machine validate_macho_export_trie_interval(
                                                 }
                                         },
                                     0x1du32 ->
-                                        match sz != 16u64 || st.has_sig || bytes.length < 16u64 || cursor > bytes.length - 16u64 {
+                                        match size != 16u64 || st.has_sig || bytes.length < 16u64 || cursor > bytes.length - 16u64 {
                                             true -> fail_scan(),
                                             false -> {
                                                 let sig_off: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
@@ -1358,7 +1377,7 @@ public machine validate_macho_export_trie_interval(
                                                         scan(
                                                             bytes,
                                                             cmd_count,
-                                                            idx + 1u64,
+                                                            index + 1u64,
                                                             next_cur,
                                                             cmds_end,
                                                             TrieIntervalScan {
@@ -1378,7 +1397,7 @@ public machine validate_macho_export_trie_interval(
                                                 }
                                             }
                                         },
-                                    _ -> scan(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, st)
+                                    _ -> scan(bytes, cmd_count, index + 1u64, next_cur, cmds_end, st)
                                 }
                             }
                         }
@@ -1409,20 +1428,20 @@ public machine validate_shared_library_exports(
         exports: @[MachoSharedLibraryExportInput],
         text_len: u64,
         data_len: u64,
-        idx: u64,
+        index: u64,
         names_strict: bool8
     ) -> u8
-        requires idx <= exports.length
+        requires index <= exports.length
         reaches none
-        terminates by exports.length - idx {
-        transition idx < exports.length {
+        terminates by exports.length - index {
+        transition index < exports.length {
             false ->
                 match !names_strict && has_dup_name(pool, exports, 0u64) {
                     true -> SC_ERR_INVALID,
                     false -> SC_OK
                 },
             true -> {
-                let entry: MachoSharedLibraryExportInput = exports[idx];
+                let entry: MachoSharedLibraryExportInput = exports[index];
                 let text_ok: bool8 = entry.section == |mreb|::SECTION_TEXT && entry.is_function && entry.symbol_size > 0u64 && entry.symbol_size <= text_len
                     && entry.symbol_offset <= text_len - entry.symbol_size;
                 let data_ok: bool8 = entry.section == |mreb|::SECTION_DATA && !entry.is_function && entry.symbol_size > 0u64 && entry.symbol_size <= data_len
@@ -1431,15 +1450,15 @@ public machine validate_shared_library_exports(
                 match invalid_entry {
                     true -> SC_ERR_INVALID,
                     false ->
-                        match idx == 0u64 {
+                        match index == 0u64 {
                             true -> check_each(pool, exports, text_len, data_len, 1u64, names_strict),
                             false -> {
-                                let previous: MachoSharedLibraryExportInput = exports[idx - 1u64];
+                                let previous: MachoSharedLibraryExportInput = exports[index - 1u64];
                                 match span_eq(pool, previous.name, entry.name) {
                                     true -> SC_ERR_INVALID,
                                     false -> {
                                         let next_strict: bool8 = names_strict && span_lt(pool, previous.name, entry.name);
-                                        check_each(pool, exports, text_len, data_len, idx + 1u64, next_strict)
+                                        check_each(pool, exports, text_len, data_len, index + 1u64, next_strict)
                                     }
                                 }
                             }
@@ -1516,16 +1535,16 @@ public machine build_shared_library_export_entries(
         text_offset: u64,
         data_offset: u64,
         out_entries: @mutable [|mexp|::ExportEntry],
-        idx: u64
+        index: u64
     ) -> SharedLibraryExportBuildResult
-        requires exports.length <= out_entries.length && idx <= exports.length
+        requires exports.length <= out_entries.length && index <= exports.length
         ensures result.entry_count <= out_entries.length
         reaches none
-        terminates by exports.length - idx {
-        transition idx < exports.length {
+        terminates by exports.length - index {
+        transition index < exports.length {
             false -> SharedLibraryExportBuildResult { status: SC_OK, entry_count: exports.length },
             true -> {
-                let entry: MachoSharedLibraryExportInput = exports[idx];
+                let entry: MachoSharedLibraryExportInput = exports[index];
                 let section_offset: u64 = match entry.section == |mreb|::SECTION_TEXT {
                     true -> text_offset,
                     false -> data_offset
@@ -1533,12 +1552,12 @@ public machine build_shared_library_export_entries(
                 match entry.symbol_offset > 18446744073709551615u64 - section_offset {
                     true -> SharedLibraryExportBuildResult { status: SC_ERR_INVALID, entry_count: 0u64 },
                     false -> {
-                        out_entries[idx] = |mexp|::ExportEntry {
+                        out_entries[index] = |mexp|::ExportEntry {
                             name_start: entry.name.start,
                             name_len: entry.name.len,
                             address: section_offset + entry.symbol_offset
                         };
-                        fill(exports, text_offset, data_offset, out_entries, idx + 1u64)
+                        fill(exports, text_offset, data_offset, out_entries, index + 1u64)
                     }
                 }
             }

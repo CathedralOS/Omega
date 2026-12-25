@@ -110,22 +110,22 @@ public data CsrCompletionReceipt [copy] {
 }
 
 machine csr_is_power_of_two(
-    v: u64
+    value: u64
 ) -> bool8 {
-    v > 0u64 && (v & (v - 1u64)) == 0u64
+    value > 0u64 && (value & (value - 1u64)) == 0u64
 }
 
 machine csr_zero_u64(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= buf.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= buffer.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         true -> {
-            buf[idx] = 0u64;
-            csr_zero_u64(buf, limit, idx + 1u64)
+            buffer[index] = 0u64;
+            csr_zero_u64(buffer, limit, index + 1u64)
         },
         false -> {}
     }
@@ -134,28 +134,28 @@ machine csr_zero_u64(
 machine csr_path_has_absent_field(
     segments: @[CsrPathSegment],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8 {
-    match start <= segments.length && len <= segments.length - start {
+    match start <= segments.length && byte_length <= segments.length - start {
         false -> true,
-        true -> scan(segments, start, len, 0u64)
+        true -> scan(segments, start, byte_length, 0u64)
     }
 
     machine scan(
         segments: @[CsrPathSegment],
         start: u64,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires start <= segments.length && len <= segments.length - start && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires start <= segments.length && byte_length <= segments.length - start && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> false,
             true -> {
-                let seg: CsrPathSegment = segments[start + idx];
+                let seg: CsrPathSegment = segments[start + index];
                 transition !is_valid_path_segment_kind(seg.kind) || (seg.kind == PATH_SEG_FIELD && seg.identity_or_index == 0u64) {
                     true -> true,
-                    false -> scan(segments, start, len, idx + 1u64)
+                    false -> scan(segments, start, byte_length, index + 1u64)
                 }
             }
         }
@@ -165,29 +165,29 @@ machine csr_path_has_absent_field(
 machine csr_content_segments_nonempty(
     segments: @[CsrPathSegment],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8 {
-    match start <= segments.length && len <= segments.length - start {
+    match start <= segments.length && byte_length <= segments.length - start {
         false -> false,
-        true -> scan(segments, start, len, 0u64)
+        true -> scan(segments, start, byte_length, 0u64)
     }
 
     machine scan(
         segments: @[CsrPathSegment],
         start: u64,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires start <= segments.length && len <= segments.length - start && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires start <= segments.length && byte_length <= segments.length - start && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true -> {
-                let seg: CsrPathSegment = segments[start + idx];
+                let seg: CsrPathSegment = segments[start + index];
                 let bad: bool8 = !is_valid_path_segment_kind(seg.kind) || ((seg.kind == PATH_SEG_CASE || seg.kind == PATH_SEG_FIELD) && seg.name_is_empty != 0u32);
                 transition bad {
                     true -> false,
-                    false -> scan(segments, start, len, idx + 1u64)
+                    false -> scan(segments, start, byte_length, index + 1u64)
                 }
             }
         }
@@ -197,33 +197,33 @@ machine csr_content_segments_nonempty(
 machine csr_projections_canonical(
     projections: @[CsrContentProjection],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8 {
-    match len > 0u64 && start <= projections.length && len <= projections.length - start {
+    match byte_length > 0u64 && start <= projections.length && byte_length <= projections.length - start {
         false -> false,
-        true -> scan(projections, start, len, 0u64)
+        true -> scan(projections, start, byte_length, 0u64)
     }
 
     machine scan(
         projections: @[CsrContentProjection],
         start: u64,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires start <= projections.length && len <= projections.length - start && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires start <= projections.length && byte_length <= projections.length - start && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true -> {
-                let proj: CsrContentProjection = projections[start + idx];
+                let proj: CsrContentProjection = projections[start + index];
                 let entry_ok: bool8 = proj.report_fingerprint != 0u64 && proj.parameter_is_empty == 0u64;
-                let order_ok: bool8 = match idx == 0u64 {
+                let order_ok: bool8 = match index == 0u64 {
                     true -> true,
-                    false -> projections[start + idx - 1u64].sort_key < proj.sort_key
+                    false -> projections[start + index - 1u64].sort_key < proj.sort_key
                 };
                 transition entry_ok && order_ok {
                     false -> false,
-                    true -> scan(projections, start, len, idx + 1u64)
+                    true -> scan(projections, start, byte_length, index + 1u64)
                 }
             }
         }
@@ -247,23 +247,23 @@ machine csr_paths_equal(
         segments: @[CsrPathSegment],
         left_start: u64,
         right_start: u64,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
         requires left_start <= segments.length
-            && len <= segments.length - left_start
+            && byte_length <= segments.length - left_start
             && right_start <= segments.length
-            && len <= segments.length - right_start
-            && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+            && byte_length <= segments.length - right_start
+            && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true -> {
-                let lhs: CsrPathSegment = segments[left_start + idx];
-                let rhs: CsrPathSegment = segments[right_start + idx];
+                let lhs: CsrPathSegment = segments[left_start + index];
+                let rhs: CsrPathSegment = segments[right_start + index];
                 transition is_valid_path_segment_kind(lhs.kind) && lhs.kind == rhs.kind && lhs.identity_or_index == rhs.identity_or_index {
                     false -> false,
-                    true -> scan(segments, left_start, right_start, len, idx + 1u64)
+                    true -> scan(segments, left_start, right_start, byte_length, index + 1u64)
                 }
             }
         }
@@ -287,27 +287,27 @@ machine csr_paired_paths_match(
         segments: @[CsrPathSegment],
         entry_start: u64,
         content_start: u64,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
         requires entry_start <= segments.length
-            && len <= segments.length - entry_start
+            && byte_length <= segments.length - entry_start
             && content_start <= segments.length
-            && len <= segments.length - content_start
-            && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+            && byte_length <= segments.length - content_start
+            && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true -> {
-                let es: CsrPathSegment = segments[entry_start + idx];
-                let cs: CsrPathSegment = segments[content_start + idx];
+                let es: CsrPathSegment = segments[entry_start + index];
+                let cs: CsrPathSegment = segments[content_start + index];
                 let seg_ok: bool8 = match es.kind == PATH_SEG_FIELD && cs.kind == PATH_SEG_FIELD {
                     true -> es.resolved_text_hash != 0u64 && es.resolved_text_hash == cs.resolved_text_hash,
                     false -> es.kind == PATH_SEG_FIXED_INDEX && cs.kind == PATH_SEG_FIXED_INDEX && es.identity_or_index == cs.identity_or_index
                 };
                 transition seg_ok {
                     false -> false,
-                    true -> scan(segments, entry_start, content_start, len, idx + 1u64)
+                    true -> scan(segments, entry_start, content_start, byte_length, index + 1u64)
                 }
             }
         }
@@ -405,25 +405,25 @@ machine csr_sources_valid_and_unique(
         projections: @[CsrContentProjection],
         buckets: @mutable [u64],
         mask: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= sources.length && buckets.length > 0u64 && mask == buckets.length - 1u64
-        terminates by sources.length - idx {
-        transition idx < sources.length {
+        requires index <= sources.length && buckets.length > 0u64 && mask == buckets.length - 1u64
+        terminates by sources.length - index {
+        transition index < sources.length {
             false -> true,
             true -> {
-                let order_ok: bool8 = match idx == 0u64 {
+                let order_ok: bool8 = match index == 0u64 {
                     true -> true,
-                    false -> sources[idx - 1u64].source_sort_key < sources[idx].source_sort_key
+                    false -> sources[index - 1u64].source_sort_key < sources[index].source_sort_key
                 };
-                match order_ok && claim_source_is_canonical_csr(@sources[idx], segments, projections) {
+                match order_ok && claim_source_is_canonical_csr(@sources[index], segments, projections) {
                     false -> false,
                     true -> {
-                        let claim: u64 = sources[idx].claim;
+                        let claim: u64 = sources[index].claim;
                         let slot: u64 = (claim ^ (claim >> 32u64) ^ (claim >> 16u64)) & mask;
-                        match slot < buckets.length && csr_source_claims_unique_probe(sources, buckets, mask, slot, buckets.length, idx, claim) {
+                        match slot < buckets.length && csr_source_claims_unique_probe(sources, buckets, mask, slot, buckets.length, index, claim) {
                             false -> false,
-                            true -> check_hashed(sources, segments, projections, buckets, mask, idx + 1u64)
+                            true -> check_hashed(sources, segments, projections, buckets, mask, index + 1u64)
                         }
                     }
                 }
@@ -435,25 +435,25 @@ machine csr_sources_valid_and_unique(
         sources: @[CsrCompletionClaimSource],
         segments: @[CsrPathSegment],
         projections: @[CsrContentProjection],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= sources.length
-        terminates by sources.length - idx {
-        transition idx < sources.length {
+        requires index <= sources.length
+        terminates by sources.length - index {
+        transition index < sources.length {
             false -> true,
             true -> {
-                let order_ok: bool8 = match idx == 0u64 {
+                let order_ok: bool8 = match index == 0u64 {
                     true -> true,
-                    false -> sources[idx - 1u64].source_sort_key < sources[idx].source_sort_key
+                    false -> sources[index - 1u64].source_sort_key < sources[index].source_sort_key
                 };
-                match order_ok && claim_source_is_canonical_csr(@sources[idx], segments, projections) && !dup_claim_before(
+                match order_ok && claim_source_is_canonical_csr(@sources[index], segments, projections) && !dup_claim_before(
                         sources,
-                        idx,
-                        sources[idx].claim,
+                        index,
+                        sources[index].claim,
                         0u64
                     ) {
                     false -> false,
-                    true -> check_linear(sources, segments, projections, idx + 1u64)
+                    true -> check_linear(sources, segments, projections, index + 1u64)
                 }
             }
         }
@@ -534,25 +534,25 @@ machine csr_receipts_valid_and_indexed(
         receipts: @[CsrCompletionReceipt],
         buckets: @mutable [u64],
         mask: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= receipts.length && buckets.length > 0u64 && mask == buckets.length - 1u64
-        terminates by receipts.length - idx {
-        transition idx < receipts.length {
+        requires index <= receipts.length && buckets.length > 0u64 && mask == buckets.length - 1u64
+        terminates by receipts.length - index {
+        transition index < receipts.length {
             false -> true,
             true -> {
-                let order_ok: bool8 = match idx == 0u64 {
+                let order_ok: bool8 = match index == 0u64 {
                     true -> true,
-                    false -> receipts[idx - 1u64].receipt_sort_key < receipts[idx].receipt_sort_key
+                    false -> receipts[index - 1u64].receipt_sort_key < receipts[index].receipt_sort_key
                 };
                 match order_ok {
                     false -> false,
                     true -> {
-                        let claim: u64 = receipts[idx].claim;
+                        let claim: u64 = receipts[index].claim;
                         let slot: u64 = (claim ^ (claim >> 32u64) ^ (claim >> 16u64)) & mask;
-                        match slot < buckets.length && csr_receipt_claims_probe_insert(receipts, buckets, mask, slot, buckets.length, idx, claim) {
+                        match slot < buckets.length && csr_receipt_claims_probe_insert(receipts, buckets, mask, slot, buckets.length, index, claim) {
                             false -> false,
-                            true -> check_hashed(receipts, buckets, mask, idx + 1u64)
+                            true -> check_hashed(receipts, buckets, mask, index + 1u64)
                         }
                     }
                 }
@@ -562,20 +562,20 @@ machine csr_receipts_valid_and_indexed(
 
     machine check_linear(
         receipts: @[CsrCompletionReceipt],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= receipts.length
-        terminates by receipts.length - idx {
-        transition idx < receipts.length {
+        requires index <= receipts.length
+        terminates by receipts.length - index {
+        transition index < receipts.length {
             false -> true,
             true -> {
-                let order_ok: bool8 = match idx == 0u64 {
+                let order_ok: bool8 = match index == 0u64 {
                     true -> true,
-                    false -> receipts[idx - 1u64].receipt_sort_key < receipts[idx].receipt_sort_key
+                    false -> receipts[index - 1u64].receipt_sort_key < receipts[index].receipt_sort_key
                 };
-                match order_ok && !dup_claim_before(receipts, idx, receipts[idx].claim, 0u64) {
+                match order_ok && !dup_claim_before(receipts, index, receipts[index].claim, 0u64) {
                     false -> false,
-                    true -> check_linear(receipts, idx + 1u64)
+                    true -> check_linear(receipts, index + 1u64)
                 }
             }
         }
@@ -659,16 +659,16 @@ machine csr_receipt_lookup_matches(
         receipts: @[CsrCompletionReceipt],
         claim: u64,
         expected_arg: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= receipts.length
-        terminates by receipts.length - idx {
-        transition idx < receipts.length {
+        requires index <= receipts.length
+        terminates by receipts.length - index {
+        transition index < receipts.length {
             false -> false,
             true ->
-                match receipts[idx].claim == claim {
-                    true -> receipts[idx].argument_index == expected_arg,
-                    false -> linear_find(receipts, claim, expected_arg, idx + 1u64)
+                match receipts[index].claim == claim {
+                    true -> receipts[index].argument_index == expected_arg,
+                    false -> linear_find(receipts, claim, expected_arg, index + 1u64)
                 }
         }
     }
@@ -777,7 +777,7 @@ public machine completion_receipts_have_exact_custody_csr(
                             match !csr_receipts_valid_and_indexed(receipts, true, claim_buckets) {
                                 true -> false,
                                 false -> {
-                                    let res: CsrBijectionResult = csr_verify_bijection_args(
+                                    let outcome: CsrBijectionResult = csr_verify_bijection_args(
                                         arguments,
                                         sources,
                                         receipts,
@@ -787,14 +787,14 @@ public machine completion_receipts_have_exact_custody_csr(
                                         0u64,
                                         0u64
                                     );
-                                    res.ok != 0u64 && res.matched_count == receipts.length
+                                    outcome.ok != 0u64 && outcome.matched_count == receipts.length
                                 }
                             },
                         false ->
                             match !csr_receipts_valid_and_indexed(receipts, false, claim_buckets) {
                                 true -> false,
                                 false -> {
-                                    let res: CsrBijectionResult = csr_verify_bijection_args(
+                                    let computed: CsrBijectionResult = csr_verify_bijection_args(
                                         arguments,
                                         sources,
                                         receipts,
@@ -804,7 +804,7 @@ public machine completion_receipts_have_exact_custody_csr(
                                         0u64,
                                         0u64
                                     );
-                                    res.ok != 0u64 && res.matched_count == receipts.length
+                                    computed.ok != 0u64 && computed.matched_count == receipts.length
                                 }
                             }
                     }
@@ -815,17 +815,17 @@ public machine completion_receipts_have_exact_custody_csr(
 machine csr_any_argument_has_absent_field(
     arguments: @[CsrStructuralArgument],
     segments: @[CsrPathSegment],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= arguments.length
-    terminates by arguments.length - idx {
-    transition idx < arguments.length {
+    requires index <= arguments.length
+    terminates by arguments.length - index {
+    transition index < arguments.length {
         false -> false,
         true -> {
-            let arg: CsrStructuralArgument = arguments[idx];
+            let arg: CsrStructuralArgument = arguments[index];
             match csr_path_has_absent_field(segments, arg.path_start, arg.path_len) {
                 true -> true,
-                false -> csr_any_argument_has_absent_field(arguments, segments, idx + 1u64)
+                false -> csr_any_argument_has_absent_field(arguments, segments, index + 1u64)
             }
         }
     }
@@ -834,16 +834,16 @@ machine csr_any_argument_has_absent_field(
 machine csr_any_receipt_index_out_of_bounds(
     receipts: @[CsrCompletionReceipt],
     argument_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= receipts.length
-    terminates by receipts.length - idx {
-    transition idx < receipts.length {
+    requires index <= receipts.length
+    terminates by receipts.length - index {
+    transition index < receipts.length {
         false -> false,
         true ->
-            match receipts[idx].argument_index >= argument_count {
+            match receipts[index].argument_index >= argument_count {
                 true -> true,
-                false -> csr_any_receipt_index_out_of_bounds(receipts, argument_count, idx + 1u64)
+                false -> csr_any_receipt_index_out_of_bounds(receipts, argument_count, index + 1u64)
             }
     }
 }

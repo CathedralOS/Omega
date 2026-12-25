@@ -14,16 +14,16 @@ use publication/identities/structural_identities.omg;
 machine find_service_by_id(
     input: @|canon|::CanonicalPublishInput,
     target: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= input.service_count, input.service_count <= |canon|::CANONICAL_MAX_SERVICES
+    requires index <= input.service_count, input.service_count <= |canon|::CANONICAL_MAX_SERVICES
     ensures result <= input.service_count
-    terminates by input.service_count - idx {
+    terminates by input.service_count - index {
     transition {
-        idx == 0u64 && target > 0u64 && target <= input.service_count && input.services[target -1u64].id == target -> target -1u64,
-        idx == input.service_count -> input.service_count,
-        target != 0u64 && input.services[idx].id == target -> idx,
-        _ -> find_service_by_id(input, target, idx + 1u64)
+        index == 0u64 && target > 0u64 && target <= input.service_count && input.services[target -1u64].id == target -> target -1u64,
+        index == input.service_count -> input.service_count,
+        target != 0u64 && input.services[index].id == target -> index,
+        _ -> find_service_by_id(input, target, index + 1u64)
     }
 }
 
@@ -56,9 +56,9 @@ machine validate_service_parent_slice(
     transition offset == count {
         true -> true,
         _ -> {
-            let p: u64 = input.service_parents[first + offset];
-            transition p > prev_parent && p != self_id && find_service_by_id(input, p, 0u64) < input.service_count {
-                true -> validate_service_parent_slice(input, self_id, first, count, offset + 1u64, p),
+            let position: u64 = input.service_parents[first + offset];
+            transition position > prev_parent && position != self_id && find_service_by_id(input, position, 0u64) < input.service_count {
+                true -> validate_service_parent_slice(input, self_id, first, count, offset + 1u64, position),
                 _ -> false
             }
         }
@@ -182,13 +182,9 @@ machine validate_service_graph(
         transition svc_index == input.service_count {
             true -> true,
             _ -> {
-                let s: |canon|::PublishedServiceSpec = input.services[svc_index];
-                transition s.first_parent <= input.service_parent_count && s.parent_count <= input.service_parent_count - s.first_parent && check_service_parents_closed(
-                        input,
-                        s.first_parent,
-                        s.parent_count,
-                        0u64
-                    ) {
+                let state: |canon|::PublishedServiceSpec = input.services[svc_index];
+                transition state.first_parent <= input.service_parent_count && state.parent_count <= input.service_parent_count - state.first_parent
+                        && check_service_parents_closed(input, state.first_parent, state.parent_count, 0u64) {
                     true -> check_all_service_closure(input, svc_index + 1u64),
                     _ -> false
                 }
@@ -212,9 +208,9 @@ machine validate_service_graph(
                 transition p_slot < input.service_count {
                     false -> false,
                     _ -> {
-                        let p: |canon|::PublishedServiceSpec = input.services[p_slot];
-                        transition p.first_parent <= input.service_parent_count && p.parent_count <= input.service_parent_count - p.first_parent
-                                && check_ancestors_present(input, decl_first, decl_count, p.first_parent, p.parent_count, 0u64) {
+                        let position: |canon|::PublishedServiceSpec = input.services[p_slot];
+                        transition position.first_parent <= input.service_parent_count && position.parent_count <= input.service_parent_count - position.first_parent
+                                && check_ancestors_present(input, decl_first, decl_count, position.first_parent, position.parent_count, 0u64) {
                             true -> check_service_parents_closed(input, decl_first, decl_count, offset + 1u64),
                             _ -> false
                         }
@@ -250,31 +246,31 @@ machine validate_service_graph(
 machine find_domain_by_id(
     input: @|canon|::CanonicalPublishInput,
     target: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= input.structural_domain_count, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
+    requires index <= input.structural_domain_count, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
     ensures result <= input.structural_domain_count
-    terminates by input.structural_domain_count - idx {
+    terminates by input.structural_domain_count - index {
     transition {
-        idx == 0u64 && target > 0u64 && target <= input.structural_domain_count && input.structural_domains[target -1u64].id == target -> target -1u64,
-        idx == input.structural_domain_count -> input.structural_domain_count,
-        target != 0u64 && input.structural_domains[idx].id == target -> idx,
-        _ -> find_domain_by_id(input, target, idx + 1u64)
+        index == 0u64 && target > 0u64 && target <= input.structural_domain_count && input.structural_domains[target -1u64].id == target -> target -1u64,
+        index == input.structural_domain_count -> input.structural_domain_count,
+        target != 0u64 && input.structural_domains[index].id == target -> index,
+        _ -> find_domain_by_id(input, target, index + 1u64)
     }
 }
 
 machine find_u32_slot(
     table: @[u32],
     target: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= table.length
+    requires index <= table.length
     ensures result <= table.length
-    terminates by table.length - idx {
+    terminates by table.length - index {
     transition {
-        idx == table.length -> table.length,
-        target != 0u32 && table[idx] == target -> idx,
-        _ -> find_u32_slot(table, target, idx + 1u64)
+        index == table.length -> table.length,
+        target != 0u32 && table[index] == target -> index,
+        _ -> find_u32_slot(table, target, index + 1u64)
     }
 }
 
@@ -369,11 +365,11 @@ machine validate_boundary_struct_params(
     transition offset == count {
         true -> true,
         _ -> {
-            let p: |canon|::PublishedBoundaryStructuralParam = input.boundary_struct_params[first + offset];
-            let mult_ok: bool8 = |decl_tags|::decode_multiplicity_tag(p.multiplicity).status == |decl_err|::CODEC_OK;
-            let acc_ok: bool8 = |decl_tags|::decode_structural_access_tag(p.access).status == |decl_err|::CODEC_OK;
-            transition p.place_id != 0u64 && !has_duplicate_struct_place(input, first, first + offset, p.place_id) && (p.position as u64) == offset
-                    && |structural_identities|::has_structural_type_id(input, p.structural_type, 0u64) && mult_ok && acc_ok {
+            let parameter: |canon|::PublishedBoundaryStructuralParam = input.boundary_struct_params[first + offset];
+            let mult_ok: bool8 = |decl_tags|::decode_multiplicity_tag(parameter.multiplicity).status == |decl_err|::CODEC_OK;
+            let acc_ok: bool8 = |decl_tags|::decode_structural_access_tag(parameter.access).status == |decl_err|::CODEC_OK;
+            transition parameter.place_id != 0u64 && !has_duplicate_struct_place(input, first, first + offset, parameter.place_id) && (parameter.position as u64) == offset
+                    && |structural_identities|::has_structural_type_id(input, parameter.structural_type, 0u64) && mult_ok && acc_ok {
                 true -> validate_boundary_struct_params(input, first, count, offset + 1u64),
                 _ -> false
             }
@@ -383,14 +379,14 @@ machine validate_boundary_struct_params(
 
 machine validate_boundary_result(
     input: @|canon|::CanonicalPublishInput,
-    res: |acall|::BoundaryCallResultWire
+    outcome: |acall|::BoundaryCallResultWire
 ) -> bool8
     requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
     transition {
-        res.tag == |decl_tags|::CALL_RESULT_UNIT -> true,
-        res.tag == |decl_tags|::CALL_RESULT_SCALAR -> |structural_identities|::validate_boundary_scalar_type(res.scalar_type),
-        res.tag == |decl_tags|::CALL_RESULT_STRUCTURAL ->
-            |structural_identities|::has_structural_type_id(input, res.structural_type, 0u64) && |decl_tags|::decode_multiplicity_tag(res.multiplicity).status == |decl_err|::CODEC_OK,
+        outcome.tag == |decl_tags|::CALL_RESULT_UNIT -> true,
+        outcome.tag == |decl_tags|::CALL_RESULT_SCALAR -> |structural_identities|::validate_boundary_scalar_type(outcome.scalar_type),
+        outcome.tag == |decl_tags|::CALL_RESULT_STRUCTURAL ->
+            |structural_identities|::has_structural_type_id(input, outcome.structural_type, 0u64) && |decl_tags|::decode_multiplicity_tag(outcome.multiplicity).status == |decl_err|::CODEC_OK,
         _ -> false
     }
 }
@@ -672,17 +668,17 @@ machine validate_root_service_reach(
 
     machine scan_root_reach(
         input: @|canon|::CanonicalPublishInput,
-        idx: u64,
+        index: u64,
         prev_id: u64
     ) -> bool8
-        requires idx <= input.root_service_reach_concrete_count, input.root_service_reach_concrete_count <= |canon|::CANONICAL_MAX_ROOT_REACH, input.service_count <= |canon|::CANONICAL_MAX_SERVICES
-        terminates by input.root_service_reach_concrete_count - idx {
-        transition idx == input.root_service_reach_concrete_count {
+        requires index <= input.root_service_reach_concrete_count, input.root_service_reach_concrete_count <= |canon|::CANONICAL_MAX_ROOT_REACH, input.service_count <= |canon|::CANONICAL_MAX_SERVICES
+        terminates by input.root_service_reach_concrete_count - index {
+        transition index == input.root_service_reach_concrete_count {
             true -> true,
             _ -> {
-                let sid: u64 = input.root_service_reach_concrete[idx];
+                let sid: u64 = input.root_service_reach_concrete[index];
                 transition sid > prev_id && find_service_by_id(input, sid, 0u64) < input.service_count {
-                    true -> scan_root_reach(input, idx + 1u64, sid),
+                    true -> scan_root_reach(input, index + 1u64, sid),
                     _ -> false
                 }
             }
@@ -697,20 +693,20 @@ machine checked_execution(
     input: @|canon|::CanonicalPublishInput,
     spec: |canon|::PublishedBoundaryMachineSpec
 ) -> bool8 {
-    let op: |execution|::Execution = spec.source.execution;
+    let op_entry: |execution|::Execution = spec.source.execution;
     transition {
-        op.id != 0 -> false,
-        op.tag == |execution|::CORE_RESIDENT ->
-            (op.operation == 10u8 || op.operation == 11u8 || op.operation == 12u8 || op.operation == 14u8) && spec.source.present && !spec.has_attachment
-                && !spec.has_owning_service && spec.role == |acall|::BOUNDARY_ROLE_CALLABLE && spec.kind == |acall|::BOUNDARY_REQUIREMENT_MACHINE
+        op_entry.id != 0 -> false,
+        op_entry.tag == |execution|::CORE_RESIDENT ->
+            (op_entry.operation == 10u8 || op_entry.operation == 11u8 || op_entry.operation == 12u8 || op_entry.operation == 14u8) && spec.source.present
+                && !spec.has_attachment && !spec.has_owning_service && spec.role == |acall|::BOUNDARY_ROLE_CALLABLE && spec.kind == |acall|::BOUNDARY_REQUIREMENT_MACHINE
                 && spec.completion == |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN && !spec.source.may_suspend && !spec.source.may_block && spec.fixed_reach_count == 0
                 && spec.service_ceiling_count == 0,
-        op.operation != 0 -> false,
-        op.tag == |execution|::PROVIDER -> true,
-        !|execution|::is_alpha_stream(op) || !spec.source.present || spec.has_attachment || spec.has_owning_service -> false,
+        op_entry.operation != 0 -> false,
+        op_entry.tag == |execution|::PROVIDER -> true,
+        !|execution|::is_alpha_stream(op_entry) || !spec.source.present || spec.has_attachment || spec.has_owning_service -> false,
         spec.role != |acall|::BOUNDARY_ROLE_CALLABLE || spec.kind != |acall|::BOUNDARY_REQUIREMENT_MACHINE -> false,
         spec.completion != |acall|::BOUNDARY_COMPLETION_NORMAL_RETURN || spec.source.may_suspend || spec.struct_param_count != 0 -> false,
-        op.tag == |execution|::ALPHA_CONSOLE_READ_BYTE ->
+        op_entry.tag == |execution|::ALPHA_CONSOLE_READ_BYTE ->
             spec.source.may_block && spec.param_order_count == 0 && spec.scalar_param_count == 0 && spec.result.tag == |decl_tags|::CALL_RESULT_SCALAR
                 && integer(spec.result.scalar_type, |types|::INT_WIRE_SIGNED, 32),
         _ ->

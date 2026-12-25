@@ -20,16 +20,16 @@ public machine scalar_width(
 public machine indexed_memory(
     desc: |ii|::SelectedInstructionKindDesc
 ) -> IndexedMemory {
-    let t: u16 = desc.tag;
+    let target: u16 = desc.tag;
     transition {
-        t == |ii|::SIK_LOAD8_INDEXED -> natural(1),
-        t == |ii|::SIK_LOAD16_INDEXED -> natural(2),
-        t == |ii|::SIK_LOAD32_INDEXED -> natural(4),
-        t == |ii|::SIK_LOAD64_INDEXED -> natural(8),
-        (t == |ii|::SIK_LOAD_INDEXED || t == |ii|::SIK_STORE_INDEXED) && scalar_width(desc.byte_size) && scalar_width(desc.scale) && (!desc.signed || (t == |ii|::SIK_LOAD_INDEXED && desc.byte_size != 8)) ->
+        target == |ii|::SIK_LOAD8_INDEXED -> natural(1),
+        target == |ii|::SIK_LOAD16_INDEXED -> natural(2),
+        target == |ii|::SIK_LOAD32_INDEXED -> natural(4),
+        target == |ii|::SIK_LOAD64_INDEXED -> natural(8),
+        (target == |ii|::SIK_LOAD_INDEXED || target == |ii|::SIK_STORE_INDEXED) && scalar_width(desc.byte_size) && scalar_width(desc.scale) && (!desc.signed || (target == |ii|::SIK_LOAD_INDEXED && desc.byte_size != 8)) ->
             IndexedMemory {
                 present: true,
-                store: t == |ii|::SIK_STORE_INDEXED,
+                store: target == |ii|::SIK_STORE_INDEXED,
                 byte_offset: desc.displacement,
                 byte_size: desc.byte_size,
                 scale: desc.scale,

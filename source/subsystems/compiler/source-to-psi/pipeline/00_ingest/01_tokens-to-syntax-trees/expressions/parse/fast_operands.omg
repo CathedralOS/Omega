@@ -119,12 +119,12 @@ public machine fast_qualified_path_leaf(
     generation: u32,
     table: @mutable |values|::ExpressionTable,
     stack: @mutable |st|::ExpressionStack,
-    pos: u64,
+    position: u64,
     tok_start_u32: u32,
     depth: u64
 ) -> u8
-    requires pos < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && pos + 4u64 < limit {
-    let after_item: u64 = |st|::fast_next_pos(stream, pos + 4u64, limit);
+    requires position < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && position + 4u64 < limit {
+    let after_item: u64 = |st|::fast_next_pos(stream, position + 4u64, limit);
     let tail_code: u8 = match after_item < limit {
         true -> stream.kinds[after_item],
         false -> |tokens|::TAG_INVALID
@@ -138,9 +138,9 @@ public machine fast_qualified_path_leaf(
                     && expr_slot < table.spans.length {
                 false -> |st|::FAST_LEAF_INCOMPLETE,
                 true -> {
-                    let alias_start: u64 = stream.starts[pos + 1u64] as u64;
-                    let alias_end: u64 = stream.starts[pos + 2u64] as u64;
-                    let item_end: u64 = stream.starts[pos + 5u64] as u64;
+                    let alias_start: u64 = stream.starts[position + 1u64] as u64;
+                    let alias_end: u64 = stream.starts[position + 2u64] as u64;
+                    let item_end: u64 = stream.starts[position + 5u64] as u64;
                     table.qualifiers[qual_slot] = |values|::ExpressionQualifier {
                         offset: tok_start_u32 as u64,
                         alias: |rel|::SyntaxSpan { start: alias_start as u32, end: alias_end as u32 }
@@ -181,9 +181,9 @@ public machine fast_qualified_path_leaf(
             transition qual_slot < table.qualifiers.length {
                 false -> |st|::FAST_LEAF_INCOMPLETE,
                 true -> {
-                    let alias_start: u64 = stream.starts[pos + 1u64] as u64;
-                    let alias_end: u64 = stream.starts[pos + 2u64] as u64;
-                    let item_end: u64 = stream.starts[pos + 5u64] as u64;
+                    let alias_start: u64 = stream.starts[position + 1u64] as u64;
+                    let alias_end: u64 = stream.starts[position + 2u64] as u64;
+                    let item_end: u64 = stream.starts[position + 5u64] as u64;
                     let full_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                         source_id: source_id as u32,
                         span: |rel|::SyntaxSpan { start: tok_start_u32 as u32, end: item_end as u32 }
@@ -209,8 +209,8 @@ public machine fast_qualified_path_leaf(
                 }
             }
         },
-        pos + 6u64 < limit && stream.kinds[pos + 5u64] == |input|::PUNCT_COLON_COLON && |tokens|::compact_is_identifier_for_parser(stream.kinds[pos + 6u64]) -> {
-            let after_bar: u64 = |st|::fast_next_pos(stream, pos + 6u64, limit);
+        position + 6u64 < limit && stream.kinds[position + 5u64] == |input|::PUNCT_COLON_COLON && |tokens|::compact_is_identifier_for_parser(stream.kinds[position + 6u64]) -> {
+            let after_bar: u64 = |st|::fast_next_pos(stream, position + 6u64, limit);
             let bar_tail: u8 = match after_bar < limit {
                 true -> stream.kinds[after_bar],
                 false -> |tokens|::TAG_INVALID
@@ -224,11 +224,11 @@ public machine fast_qualified_path_leaf(
                             && expr_slot < table.nodes.length && expr_slot < table.spans.length {
                         false -> |st|::FAST_LEAF_INCOMPLETE,
                         true -> {
-                            let alias_start: u64 = stream.starts[pos + 1u64] as u64;
-                            let alias_end: u64 = stream.starts[pos + 2u64] as u64;
-                            let foo_end: u64 = stream.starts[pos + 5u64] as u64;
-                            let bar_start: u64 = stream.starts[pos + 6u64] as u64;
-                            let bar_end: u64 = stream.starts[pos + 7u64] as u64;
+                            let alias_start: u64 = stream.starts[position + 1u64] as u64;
+                            let alias_end: u64 = stream.starts[position + 2u64] as u64;
+                            let foo_end: u64 = stream.starts[position + 5u64] as u64;
+                            let bar_start: u64 = stream.starts[position + 6u64] as u64;
+                            let bar_end: u64 = stream.starts[position + 7u64] as u64;
                             let sid: u64 = source_id as u64;
                             table.qualifiers[qual_slot] = |values|::ExpressionQualifier {
                                 offset: tok_start_u32 as u64,
@@ -298,9 +298,9 @@ public machine fast_qualified_path_leaf(
                     transition qual_slot < table.qualifiers.length {
                         false -> |st|::FAST_LEAF_INCOMPLETE,
                         true -> {
-                            let alias_start: u64 = stream.starts[pos + 1u64] as u64;
-                            let alias_end: u64 = stream.starts[pos + 2u64] as u64;
-                            let bar_end: u64 = stream.starts[pos + 7u64] as u64;
+                            let alias_start: u64 = stream.starts[position + 1u64] as u64;
+                            let alias_end: u64 = stream.starts[position + 2u64] as u64;
+                            let bar_end: u64 = stream.starts[position + 7u64] as u64;
                             let full_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                                 source_id: source_id as u32,
                                 span: |rel|::SyntaxSpan { start: tok_start_u32 as u32, end: bar_end as u32 }
@@ -344,15 +344,15 @@ public machine fast_struct_literal_leaf(
     literal_frame: |constructors|::StructLiteralFrame,
     handle: |rel|::PageHandle,
     code: u8,
-    pos: u64
+    position: u64
 ) -> u8
-    requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
+    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
     transition {
         code == |input|::PUNCT_COMMA -> {
             transition |constructors|::finish_field(literal_frame, table, handle) {
                 false -> |st|::FAST_LEAF_INCOMPLETE,
                 true -> {
-                    let next_field: u64 = |st|::fast_next_pos(stream, pos, limit);
+                    let next_field: u64 = |st|::fast_next_pos(stream, position, limit);
                     let next_field_code: u8 = match next_field < limit {
                         true -> stream.kinds[next_field],
                         false -> |tokens|::TAG_INVALID
@@ -432,18 +432,18 @@ public machine fast_struct_literal_leaf(
                 }
             }
         },
-        code == |input|::PUNCT_RIGHT_BRACE && pos < limit -> {
+        code == |input|::PUNCT_RIGHT_BRACE && position < limit -> {
             transition |constructors|::finish_field(literal_frame, table, handle) {
                 false -> |st|::FAST_LEAF_INCOMPLETE,
                 true -> {
                     mutable full_loc: |rel|::SyntaxSourceSpan = literal_frame.constructor_name.source_span;
-                    full_loc.span.end = stream.starts[pos + 1u64] as u32;
+                    full_loc.span.end = stream.starts[position + 1u64] as u32;
                     let built: |rel|::PageHandle = |constructors|::close_literal(literal_frame, table, generation, false, full_loc);
                     transition built.arena_index == 0u32 {
                         true -> |st|::FAST_LEAF_INCOMPLETE,
                         false -> {
                             stack.fast_handle = built;
-                            stack.fast_pos = |st|::fast_next_pos(stream, pos, limit);
+                            stack.fast_pos = |st|::fast_next_pos(stream, position, limit);
                             |st|::FAST_LEAF_VALUE
                         }
                     }
@@ -542,12 +542,12 @@ public machine fast_match_close_leaf(
     parent_depth: u64,
     handle: |rel|::PageHandle,
     code: u8,
-    pos: u64
+    position: u64
 ) -> u8
-    requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && parent_depth < stack.match_frames.length {
+    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && parent_depth < stack.match_frames.length {
     let after_pos: u64 = match code == |input|::PUNCT_COMMA {
-        true -> |st|::fast_next_pos(stream, pos, limit),
-        false -> pos
+        true -> |st|::fast_next_pos(stream, position, limit),
+        false -> position
     };
     let after_code: u8 = match after_pos < limit {
         true -> stream.kinds[after_pos],
@@ -556,7 +556,7 @@ public machine fast_match_close_leaf(
     transition {
         code != |input|::PUNCT_COMMA && code != |input|::PUNCT_RIGHT_BRACE -> {
             stack.fast_error = |st|::ExpressionError::ArmComma;
-            stack.fast_pos = pos;
+            stack.fast_pos = position;
             |st|::FAST_LEAF_REFUSED
         },
         after_code == |input|::PUNCT_COMMA -> {
@@ -566,7 +566,7 @@ public machine fast_match_close_leaf(
         },
         _ -> {
             mutable rest_cursor: |input|::ParserCursor = stack.fast_cursor;
-            rest_cursor.pos = (pos) as u32;
+            rest_cursor.pos = (position) as u32;
             transition |arms|::push(
                     stream,
                     table,
@@ -623,12 +623,12 @@ public machine fast_unary_word_leaf(
     stream: @|tokens|::CompactTokenStream,
     limit: u64,
     stack: @mutable |st|::ExpressionStack,
-    pos: u64,
+    position: u64,
     depth: u64
 ) -> u8
-    requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
+    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
     mutable cursor: |input|::ParserCursor = stack.fast_cursor;
-    cursor.pos = (pos) as u32;
+    cursor.pos = (position) as u32;
     transition |unary|::take_unary_prefix(
             source,
             stream,
@@ -665,13 +665,13 @@ public machine fast_plain_identifier_leaf(
     generation: u32,
     table: @mutable |values|::ExpressionTable,
     stack: @mutable |st|::ExpressionStack,
-    pos: u64,
+    position: u64,
     start_offset: u32,
     end_offset: u32,
     depth: u64
 ) -> u8
-    requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
-    let next_pos: u64 = |st|::fast_next_pos(stream, pos, limit);
+    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
+    let next_pos: u64 = |st|::fast_next_pos(stream, position, limit);
     let next_code: u8 = match next_pos < limit {
         true -> stream.kinds[next_pos],
         false -> |tokens|::TAG_INVALID
@@ -713,8 +713,8 @@ public machine fast_plain_identifier_leaf(
                 }
             }
         },
-        pos + 2u64 < limit && stream.kinds[pos + 1u64] == |input|::PUNCT_COLON_COLON && |tokens|::compact_is_identifier_for_parser(stream.kinds[pos + 2u64]) ->
-            fast_two_segment_ident_leaf(stream, limit, source_id, generation, table, stack, pos, start_offset, end_offset, depth),
+        position + 2u64 < limit && stream.kinds[position + 1u64] == |input|::PUNCT_COLON_COLON && |tokens|::compact_is_identifier_for_parser(stream.kinds[position + 2u64]) ->
+            fast_two_segment_ident_leaf(stream, limit, source_id, generation, table, stack, position, start_offset, end_offset, depth),
         next_code == |input|::PUNCT_LEFT_BRACE && |prim|::allows_constructor(stack, depth) -> {
             let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                 source_id: source_id as u32,
@@ -739,13 +739,13 @@ machine fast_two_segment_ident_leaf(
     generation: u32,
     table: @mutable |values|::ExpressionTable,
     stack: @mutable |st|::ExpressionStack,
-    pos: u64,
+    position: u64,
     start_offset: u32,
     end_offset: u32,
     depth: u64
 ) -> u8
-    requires pos < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && pos + 2u64 < limit {
-    let after_bar: u64 = |st|::fast_next_pos(stream, pos + 2u64, limit);
+    requires position < limit && limit <= |tokens|::COMPACT_MAX_TOKENS && position + 2u64 < limit {
+    let after_bar: u64 = |st|::fast_next_pos(stream, position + 2u64, limit);
     let tail_code: u8 = match after_bar < limit {
         true -> stream.kinds[after_bar],
         false -> |tokens|::TAG_INVALID
@@ -757,8 +757,8 @@ machine fast_two_segment_ident_leaf(
             transition path_slot < 4294967294u32 && (path_slot as u64) + 1u64 < table.path_members.length && expr_slot < table.nodes.length && expr_slot < table.spans.length {
                 false -> |st|::FAST_LEAF_INCOMPLETE,
                 true -> {
-                    let bar_start: u64 = stream.starts[pos + 2u64] as u64;
-                    let bar_end: u64 = stream.starts[pos + 3u64] as u64;
+                    let bar_start: u64 = stream.starts[position + 2u64] as u64;
+                    let bar_end: u64 = stream.starts[position + 3u64] as u64;
                     let sid: u64 = source_id as u64;
                     let first_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                         source_id: sid as u32,
@@ -819,7 +819,7 @@ machine fast_two_segment_ident_leaf(
             }
         },
         tail_code == |input|::PUNCT_LEFT_BRACE && |prim|::allows_constructor(stack, depth) -> {
-            let bar_end: u64 = stream.starts[pos + 3u64] as u64;
+            let bar_end: u64 = stream.starts[position + 3u64] as u64;
             let full_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                 source_id: source_id as u32,
                 span: |rel|::SyntaxSpan { start: start_offset, end: bar_end as u32 }
@@ -845,12 +845,12 @@ public machine fast_integer_operand_leaf(
     table: @mutable |values|::ExpressionTable,
     stack: @mutable |st|::ExpressionStack,
     code: u8,
-    pos: u64,
+    position: u64,
     tok_start_u32: u32,
     tok_end_u32: u32
 ) -> u8
-    requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE {
-    let next_pos: u64 = |st|::fast_next_pos(stream, pos, limit);
+    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE {
+    let next_pos: u64 = |st|::fast_next_pos(stream, position, limit);
     let start_offset: u64 = tok_start_u32 as u64;
     let end_offset: u64 = tok_end_u32 as u64;
     let int_offset: u8 = code - |tokens|::INT_BASE;
@@ -860,13 +860,13 @@ public machine fast_integer_operand_leaf(
     let expr_slot: u64 = table.count;
     transition base_code == |tokens|::NUM_BASE_DECIMAL && !empty_digits && end_offset > start_offset && end_offset <= source.length && expr_slot < table.nodes.length
             && expr_slot < table.spans.length {
-        false -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, pos, next_pos, tok_start_u32, tok_end_u32),
+        false -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, position, next_pos, tok_start_u32, tok_end_u32),
         true -> {
             let span_len: u64 = end_offset - start_offset;
             let first_byte: u8 = source[start_offset];
             transition {
                 !has_suffix && span_len == 1u64 && first_byte >= 48u8 && first_byte <= 57u8 -> {
-                    let val: u64 = (first_byte - 48u8) as u64;
+                    let value: u64 = (first_byte - 48u8) as u64;
                     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                         source_id: source_id as u32,
                         span: |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 }
@@ -875,7 +875,7 @@ public machine fast_integer_operand_leaf(
                         table,
                         |numbers|::IntegerLiteral {
                             is_large: false,
-                            magnitude: val,
+                            magnitude: value,
                             radix: |numbers|::RADIX_DECIMAL,
                             negative: false,
                             has_landing: false,
@@ -905,13 +905,14 @@ public machine fast_integer_operand_leaf(
                 !has_suffix && span_len == 2u64 && first_byte >= 48u8 && first_byte <= 57u8 -> {
                     let lexeme: @[u8] = @source[start_offset..end_offset];
                     transition lexeme.length == 2u64 {
-                        false -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, pos, next_pos, tok_start_u32, tok_end_u32),
+                        false -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, position, next_pos, tok_start_u32, tok_end_u32),
                         true -> {
                             let second_byte: u8 = lexeme[1u64];
                             transition second_byte >= 48u8 && second_byte <= 57u8 {
-                                false -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, pos, next_pos, tok_start_u32, tok_end_u32),
+                                false ->
+                                    fast_integer_general_leaf(source, source_id, generation, table, stack, code, position, next_pos, tok_start_u32, tok_end_u32),
                                 true -> {
-                                    let val: u64 = ((first_byte - 48u8) as u64) * 10u64 + ((second_byte - 48u8) as u64);
+                                    let item_value: u64 = ((first_byte - 48u8) as u64) * 10u64 + ((second_byte - 48u8) as u64);
                                     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                                         source_id: source_id as u32,
                                         span: |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 }
@@ -920,7 +921,7 @@ public machine fast_integer_operand_leaf(
                                         table,
                                         |numbers|::IntegerLiteral {
                                             is_large: false,
-                                            magnitude: val,
+                                            magnitude: item_value,
                                             radix: |numbers|::RADIX_DECIMAL,
                                             negative: false,
                                             has_landing: false,
@@ -954,7 +955,7 @@ public machine fast_integer_operand_leaf(
                 has_suffix && (span_len == 3u64 || span_len == 4u64) && first_byte >= 48u8 && first_byte <= 57u8 -> {
                     let lexeme: @[u8] = @source[start_offset..end_offset];
                     transition lexeme.length >= 3u64 && (lexeme[1u64] == 117u8 || lexeme[1u64] == 105u8) {
-                        false -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, pos, next_pos, tok_start_u32, tok_end_u32),
+                        false -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, position, next_pos, tok_start_u32, tok_end_u32),
                         true -> {
                             let sign: u8 = match lexeme[1u64] == 117u8 {
                                 true -> |carriers|::SIGN_UNSIGNED,
@@ -979,9 +980,10 @@ public machine fast_integer_operand_leaf(
                                 _ -> 0u64
                             };
                             transition width == 0u64 {
-                                true -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, pos, next_pos, tok_start_u32, tok_end_u32),
+                                true ->
+                                    fast_integer_general_leaf(source, source_id, generation, table, stack, code, position, next_pos, tok_start_u32, tok_end_u32),
                                 false -> {
-                                    let val: u64 = (first_byte - 48u8) as u64;
+                                    let scalar_value: u64 = (first_byte - 48u8) as u64;
                                     let common_carrier: |numbers|::LandedIntegerType = |numbers|::landed_fixed(|carriers|::FixedInteger {
                                         sign: sign,
                                         width: width
@@ -994,7 +996,7 @@ public machine fast_integer_operand_leaf(
                                         table,
                                         |numbers|::IntegerLiteral {
                                             is_large: false,
-                                            magnitude: val,
+                                            magnitude: scalar_value,
                                             radix: |numbers|::RADIX_DECIMAL,
                                             negative: false,
                                             has_landing: true,
@@ -1034,7 +1036,7 @@ public machine fast_integer_operand_leaf(
                     let digit_count: u64 = digit_end - start_offset;
                     transition {
                         !has_suffix && digit_count > 0u64 && digit_end == end_offset -> {
-                            let val: u64 = |st|::fast_scan_decimal(source, start_offset, digit_end, 0u64);
+                            let entry_value: u64 = |st|::fast_scan_decimal(source, start_offset, digit_end, 0u64);
                             let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                                 source_id: source_id as u32,
                                 span: |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 }
@@ -1043,7 +1045,7 @@ public machine fast_integer_operand_leaf(
                                 table,
                                 |numbers|::IntegerLiteral {
                                     is_large: false,
-                                    magnitude: val,
+                                    magnitude: entry_value,
                                     radix: |numbers|::RADIX_DECIMAL,
                                     negative: false,
                                     has_landing: false,
@@ -1073,9 +1075,10 @@ public machine fast_integer_operand_leaf(
                         has_suffix && digit_count > 0u64 && digit_end < end_offset && source[digit_end] != 95u8 && !(source[digit_end] >= 48u8 && source[digit_end] <= 57u8) -> {
                             let common_carrier: |numbers|::LandedIntegerType = |st|::fast_common_int_suffix(@source[digit_end..end_offset]);
                             transition common_carrier.kind == |numbers|::LANDED_FIXED {
-                                false -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, pos, next_pos, tok_start_u32, tok_end_u32),
+                                false ->
+                                    fast_integer_general_leaf(source, source_id, generation, table, stack, code, position, next_pos, tok_start_u32, tok_end_u32),
                                 true -> {
-                                    let val: u64 = |st|::fast_scan_decimal(source, start_offset, digit_end, 0u64);
+                                    let current_value: u64 = |st|::fast_scan_decimal(source, start_offset, digit_end, 0u64);
                                     let location: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
                                         source_id: source_id as u32,
                                         span: |rel|::SyntaxSpan { start: tok_start_u32, end: tok_end_u32 }
@@ -1084,7 +1087,7 @@ public machine fast_integer_operand_leaf(
                                         table,
                                         |numbers|::IntegerLiteral {
                                             is_large: false,
-                                            magnitude: val,
+                                            magnitude: current_value,
                                             radix: |numbers|::RADIX_DECIMAL,
                                             negative: false,
                                             has_landing: true,
@@ -1110,7 +1113,7 @@ public machine fast_integer_operand_leaf(
                                 }
                             }
                         },
-                        _ -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, pos, next_pos, tok_start_u32, tok_end_u32)
+                        _ -> fast_integer_general_leaf(source, source_id, generation, table, stack, code, position, next_pos, tok_start_u32, tok_end_u32)
                     }
                 }
             }
@@ -1125,7 +1128,7 @@ machine fast_integer_general_leaf(
     table: @mutable |values|::ExpressionTable,
     stack: @mutable |st|::ExpressionStack,
     code: u8,
-    pos: u64,
+    position: u64,
     next_pos: u64,
     tok_start_u32: u32,
     tok_end_u32: u32
@@ -1141,12 +1144,12 @@ machine fast_integer_general_leaf(
         ) {
         |literals|::IntegerResult::Invalid -> {
             stack.fast_error = |st|::ExpressionError::InvalidInteger;
-            stack.fast_pos = pos;
+            stack.fast_pos = position;
             |st|::FAST_LEAF_REFUSED
         },
         |literals|::IntegerResult::UnknownSuffix -> {
             stack.fast_error = |st|::ExpressionError::UnknownIntegerSuffix;
-            stack.fast_pos = pos;
+            stack.fast_pos = position;
             |st|::FAST_LEAF_REFUSED
         },
         |literals|::IntegerResult::Taken { value, digits,.. } -> {
@@ -1186,19 +1189,19 @@ public machine fast_at_operand_leaf(
     limit: u64,
     source_id: u32,
     stack: @mutable |st|::ExpressionStack,
-    pos: u64,
+    position: u64,
     tok_start_u32: u32,
     tok_end_u32: u32,
     depth: u64
 ) -> u8
-    requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
-    let after_at: u64 = |st|::fast_next_pos(stream, pos, limit);
+    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
+    let after_at: u64 = |st|::fast_next_pos(stream, position, limit);
     let after_code: u8 = match after_at < limit {
         true -> stream.kinds[after_at],
         false -> |tokens|::TAG_INVALID
     };
     transition {
-        after_code == |st|::FAST_APOSTROPHE -> fast_unary_word_leaf(source, stream, limit, stack, pos, depth),
+        after_code == |st|::FAST_APOSTROPHE -> fast_unary_word_leaf(source, stream, limit, stack, position, depth),
         depth >= stack.frames.length -> |st|::FAST_LEAF_INCOMPLETE,
         _ -> {
             let access_mode: u8 = match after_code == |tokens|::KIND_IDENTIFIER && after_at < limit {
@@ -1244,10 +1247,10 @@ public machine fast_member_leaf(
     table: @mutable |values|::ExpressionTable,
     stack: @mutable |st|::ExpressionStack,
     handle: |rel|::PageHandle,
-    pos: u64
+    position: u64
 ) -> u8
-    requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
-    let member_pos: u64 = |st|::fast_next_pos(stream, pos, limit);
+    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
+    let member_pos: u64 = |st|::fast_next_pos(stream, position, limit);
     let member_code: u8 = match member_pos < limit {
         true -> stream.kinds[member_pos],
         false -> |tokens|::TAG_INVALID
@@ -1262,13 +1265,13 @@ public machine fast_member_leaf(
         true -> stream.kinds[after_member],
         false -> |tokens|::TAG_INVALID
     };
-    transition plain_member && after_code != |input|::PUNCT_COLON_COLON && pos < limit {
+    transition plain_member && after_code != |input|::PUNCT_COLON_COLON && position < limit {
         true -> {
             let expr_slot: u64 = table.count;
             transition expr_slot < table.nodes.length && expr_slot < table.spans.length {
                 false -> |st|::FAST_LEAF_INCOMPLETE,
                 true -> {
-                    let dot_start: u64 = stream.starts[pos] as u64;
+                    let dot_start: u64 = stream.starts[position] as u64;
                     let m_start: u64 = stream.starts[member_pos] as u64;
                     let m_end: u64 = stream.starts[member_pos + 1u64] as u64;
                     let sid: u64 = source_id as u64;
@@ -1313,7 +1316,7 @@ public machine fast_member_leaf(
         },
         false -> {
             mutable dot_cursor: |input|::ParserCursor = stack.fast_cursor;
-            dot_cursor.pos = (pos) as u32;
+            dot_cursor.pos = (position) as u32;
             transition |st|::member(source, stream, table, handle, dot_cursor) {
                 |st|::ExpressionResult::Parsed { handle as next_handle, rest as next_rest } -> {
                     stack.fast_handle = next_handle;
@@ -1348,19 +1351,19 @@ public machine fast_cast_leaf(
     types: @mutable |types|::TypeReferenceTable,
     stack: @mutable |st|::ExpressionStack,
     handle: |rel|::PageHandle,
-    pos: u64,
+    position: u64,
     depth: u64
 ) -> u8
-    requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
-    let target_pos: u64 = |st|::fast_next_pos(stream, pos, limit);
+    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS {
+    let target_pos: u64 = |st|::fast_next_pos(stream, position, limit);
     let target_code: u8 = match target_pos < limit {
         true -> stream.kinds[target_pos],
         false -> |tokens|::TAG_INVALID
     };
-    transition target_code == |tokens|::KIND_IDENTIFIER && target_pos < limit && pos < limit {
+    transition target_code == |tokens|::KIND_IDENTIFIER && target_pos < limit && position < limit {
         false -> {
             mutable as_cursor: |input|::ParserCursor = stack.fast_cursor;
-            as_cursor.pos = (pos) as u32;
+            as_cursor.pos = (position) as u32;
             stack.handoff = |st|::Step::Cast { value: handle, cursor: as_cursor, depth: depth };
             |st|::FAST_LEAF_HANDOFF
         },
@@ -1403,7 +1406,7 @@ public machine fast_cast_leaf(
             transition simple_after {
                 false -> {
                     mutable as_cursor: |input|::ParserCursor = stack.fast_cursor;
-                    as_cursor.pos = (pos) as u32;
+                    as_cursor.pos = (position) as u32;
                     stack.handoff = |st|::Step::Cast { value: handle, cursor: as_cursor, depth: depth };
                     |st|::FAST_LEAF_HANDOFF
                 },
@@ -1463,8 +1466,8 @@ public machine fast_cast_leaf(
                                     table.spans[expr_slot] = |rel|::SyntaxSourceSpan {
                                         source_id: sid as u32,
                                         span: |rel|::SyntaxSpan {
-                                            start: stream.starts[pos] as u32,
-                                            end: stream.starts[pos + 1u64] as u32
+                                            start: stream.starts[position] as u32,
+                                            end: stream.starts[position + 1u64] as u32
                                         }
                                     };
                                     table.count = expr_slot + 1u64;

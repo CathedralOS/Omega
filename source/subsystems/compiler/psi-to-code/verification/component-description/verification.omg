@@ -24,47 +24,47 @@ public const VER_SMUGGLED_PROVIDER_REQUIREMENT: u8 = 15u8;
 public const VER_CAPACITY_EXCEEDED: u8 = 16u8;
 
 public machine digest32_is_zero(
-    d: @[u8]
+    depth: @[u8]
 ) -> bool8
-    requires d.length == 32u64 {
-    check(d, 0u64)
+    requires depth.length == 32u64 {
+    check(depth, 0u64)
 
     machine check(
-        d: @[u8],
-        idx: u64
+        depth: @[u8],
+        index: u64
     ) -> bool8
-        requires d.length == 32u64 && idx <= 32u64
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        requires depth.length == 32u64 && index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             false -> true,
             true ->
-                match d[idx] != 0u8 {
+                match depth[index] != 0u8 {
                     true -> false,
-                    false -> check(d, idx + 1u64)
+                    false -> check(depth, index + 1u64)
                 }
         }
     }
 }
 
 public machine digest32_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
-    requires a.length == 32u64 && b.length == 32u64 {
-    cmp(a, b, 0u64)
+    requires left_slice.length == 32u64 && bytes.length == 32u64 {
+    cmp(left_slice, bytes, 0u64)
 
     machine cmp(
-        a: @[u8],
-        b: @[u8],
-        idx: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires a.length == 32u64 && b.length == 32u64 && idx <= 32u64
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        requires left_slice.length == 32u64 && bytes.length == 32u64 && index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             false -> true,
             true ->
-                match a[idx] == b[idx] {
-                    true -> cmp(a, b, idx + 1u64),
+                match left_slice[index] == bytes[index] {
+                    true -> cmp(left_slice, bytes, index + 1u64),
                     false -> false
                 }
         }
@@ -1268,16 +1268,16 @@ machine opt_package_eq(
 
 machine ver_rows_reqs_strictly_sorted(
     rows: @[|rp|::RetainedPlanRow],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= rows.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= rows.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0u64 && rows[i - 1u64].requirement_id >= rows[i].requirement_id {
+            match index > 0u64 && rows[index - 1u64].requirement_id >= rows[index].requirement_id {
                 true -> false,
-                false -> ver_rows_reqs_strictly_sorted(rows, i + 1u64, n)
+                false -> ver_rows_reqs_strictly_sorted(rows, index + 1u64, count)
             },
         false -> true
     }
@@ -1297,11 +1297,11 @@ machine ver_bsearch_row_req_direct(
             let mid: u64 = lo + (hi - lo) / 2u64;
             match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
                 true -> {
-                    let cur: u64 = rows[mid].requirement_id;
-                    match cur == needle {
+                    let current: u64 = rows[mid].requirement_id;
+                    match current == needle {
                         true -> true,
                         false ->
-                            match cur < needle {
+                            match current < needle {
                                 true -> ver_bsearch_row_req_direct(rows, needle, mid + 1u64, hi),
                                 false -> ver_bsearch_row_req_direct(rows, needle, lo, mid)
                             }
@@ -1315,27 +1315,27 @@ machine ver_bsearch_row_req_direct(
 
 machine ver_copy_row_reqs(
     rows: @[|rp|::RetainedPlanRow],
-    dst: @mutable [u64],
-    i: u64,
-    n: u64
+    destination: @mutable [u64],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= rows.length && n <= dst.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= rows.length && count <= destination.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = rows[i].requirement_id;
-            ver_copy_row_reqs(rows, dst, i + 1u64, n)
+            destination[index] = rows[index].requirement_id;
+            ver_copy_row_reqs(rows, destination, index + 1u64, count)
         },
         false -> {}
     }
 }
 
 machine ver_u64_sift_down(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     root_index: u64,
     heap_size: u64
 )
-    requires root_index < heap_size && heap_size <= arr.length
+    requires root_index < heap_size && heap_size <= array.length
     terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -1345,19 +1345,19 @@ machine ver_u64_sift_down(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match arr[left_child] < arr[right_child] {
+                    match array[left_child] < array[right_child] {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && arr[root_index] < arr[largest_child] {
+            transition heap_size - largest_child < heap_size - root_index && array[root_index] < array[largest_child] {
                 true -> {
-                    let saved_root: u64 = arr[root_index];
-                    arr[root_index] = arr[largest_child];
-                    arr[largest_child] = saved_root;
-                    ver_u64_sift_down(arr, largest_child, heap_size)
+                    let saved_root: u64 = array[root_index];
+                    array[root_index] = array[largest_child];
+                    array[largest_child] = saved_root;
+                    ver_u64_sift_down(array, largest_child, heap_size)
                 },
                 false -> {}
             }
@@ -1367,50 +1367,50 @@ machine ver_u64_sift_down(
 }
 
 machine ver_u64_heapify(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     remaining: u64,
-    n: u64
+    count: u64
 )
-    requires remaining <= n && n <= arr.length
+    requires remaining <= count && count <= array.length
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
-            let pos: u64 = remaining - 1u64;
-            ver_u64_sift_down(arr, pos, n);
-            ver_u64_heapify(arr, pos, n)
+            let position: u64 = remaining - 1u64;
+            ver_u64_sift_down(array, position, count);
+            ver_u64_heapify(array, position, count)
         },
         false -> {}
     }
 }
 
 machine ver_u64_drain(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     end: u64
 )
-    requires end <= arr.length
+    requires end <= array.length
     terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: u64 = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = tmp;
-            ver_u64_sift_down(arr, 0u64, last);
-            ver_u64_drain(arr, last)
+            let temporary: u64 = array[0u64];
+            array[0u64] = array[last];
+            array[last] = temporary;
+            ver_u64_sift_down(array, 0u64, last);
+            ver_u64_drain(array, last)
         },
         false -> {}
     }
 }
 
 machine ver_heapsort_u64(
-    arr: @mutable [u64],
-    n: u64
+    array: @mutable [u64],
+    count: u64
 )
-    requires n <= arr.length {
-    match n > 1u64 {
+    requires count <= array.length {
+    match count > 1u64 {
         true -> {
-            ver_u64_heapify(arr, n / 2u64, n);
-            ver_u64_drain(arr, n)
+            ver_u64_heapify(array, count / 2u64, count);
+            ver_u64_drain(array, count)
         },
         false -> {}
     }
@@ -1429,16 +1429,16 @@ machine ver_claimed_subset_unbounded(
     transition claim_index < claimed_requirements.length {
         false -> true,
         true -> {
-            let cur: u64 = claimed_requirements[claim_index];
+            let current: u64 = claimed_requirements[claim_index];
             let strictly_ascending: bool8 = match claim_index > 0u64 {
-                true -> claimed_requirements[claim_index - 1u64] < cur,
+                true -> claimed_requirements[claim_index - 1u64] < current,
                 false -> true
             };
             let in_plan: bool8 = match rows_direct {
-                true -> ver_bsearch_row_req_direct(plan_rows, cur, 0u64, row_count),
-                false -> binary_search_u64_sorted(sorted_plan_reqs, cur, 0u64, row_count)
+                true -> ver_bsearch_row_req_direct(plan_rows, current, 0u64, row_count),
+                false -> binary_search_u64_sorted(sorted_plan_reqs, current, 0u64, row_count)
             };
-            match cur == 0u64 || !strictly_ascending || !in_plan {
+            match current == 0u64 || !strictly_ascending || !in_plan {
                 true -> false,
                 false -> ver_claimed_subset_unbounded(plan_rows, row_count, rows_direct, sorted_plan_reqs, claimed_requirements, claim_index + 1u64)
             }
@@ -1448,16 +1448,16 @@ machine ver_claimed_subset_unbounded(
 
 machine ver_sealed_strictly_sorted(
     rows: @[SealedRequirementRow],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= rows.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= rows.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0u64 && rows[i - 1u64].requirement_id >= rows[i].requirement_id {
+            match index > 0u64 && rows[index - 1u64].requirement_id >= rows[index].requirement_id {
                 true -> false,
-                false -> ver_sealed_strictly_sorted(rows, i + 1u64, n)
+                false -> ver_sealed_strictly_sorted(rows, index + 1u64, count)
             },
         false -> true
     }

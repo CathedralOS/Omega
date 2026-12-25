@@ -41,13 +41,13 @@ public machine segment_tag_from_byte(
 public machine encode_canonical_structural_path_segment(
     segment: CanonicalStructuralPathSegment,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> |cb|::WriteResult {
     match segment {
-        CanonicalStructuralPathSegment::Field { id } -> identity(SEG_TAG_FIELD, id, out, pos),
-        CanonicalStructuralPathSegment::Case { id } -> identity(SEG_TAG_CASE, id, out, pos),
-        CanonicalStructuralPathSegment::FixedIndex { index } -> encode_word(SEG_TAG_FIXED_INDEX, index, out, pos),
-        CanonicalStructuralPathSegment::Referent -> |cb|::write_byte(out, pos, SEG_TAG_REFERENT)
+        CanonicalStructuralPathSegment::Field { id } -> identity(SEG_TAG_FIELD, id, out, position),
+        CanonicalStructuralPathSegment::Case { id } -> identity(SEG_TAG_CASE, id, out, position),
+        CanonicalStructuralPathSegment::FixedIndex { index } -> encode_word(SEG_TAG_FIXED_INDEX, index, out, position),
+        CanonicalStructuralPathSegment::Referent -> |cb|::write_byte(out, position, SEG_TAG_REFERENT)
     }
 }
 
@@ -57,11 +57,11 @@ machine identity(
     tag: u8,
     id: u64,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> |cb|::WriteResult {
     match id != 0u64 {
-        true -> encode_word(tag, id, out, pos),
-        false -> |cb|::WriteResult { ok: false, next_pos: pos }
+        true -> encode_word(tag, id, out, position),
+        false -> |cb|::WriteResult { ok: false, next_pos: position }
     }
 }
 
@@ -69,13 +69,13 @@ machine encode_word(
     tag: u8,
     word: u64,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> |cb|::WriteResult {
-    match pos < out.length && out.length - pos >= 9u64 {
+    match position < out.length && out.length - position >= 9u64 {
         true -> {
-            out[pos] = tag;
-            |cb|::write_u64(out, pos + 1u64, word)
+            out[position] = tag;
+            |cb|::write_u64(out, position + 1u64, word)
         },
-        false -> |cb|::WriteResult { ok: false, next_pos: pos }
+        false -> |cb|::WriteResult { ok: false, next_pos: position }
     }
 }

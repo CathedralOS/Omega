@@ -260,15 +260,15 @@ machine write_service_string_items(
     semantic_out: @mutable [u8],
     offset: u64,
     ids: @[u32],
-    idx: u64,
+    index: u64,
     remaining: u64
 ) -> |codec_bytes|::WriteResult
-    requires idx <= ids.length, remaining <= ids.length - idx
+    requires index <= ids.length, remaining <= ids.length - index
     terminates by remaining {
-    transition remaining == 0u64 || idx >= ids.length {
+    transition remaining == 0u64 || index >= ids.length {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         false -> {
-            let slot: |prefix|::IdentitySlot = |publication_lists|::identity_slot(scratch, ids[idx]);
+            let slot: |prefix|::IdentitySlot = |publication_lists|::identity_slot(scratch, ids[index]);
             transition slot.start < slot.end && slot.end <= |canon|::CANONICAL_MAX_ID_TEXT {
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 true -> {
@@ -279,7 +279,7 @@ machine write_service_string_items(
                         true -> {
                             let w1: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(semantic_out, w0.next_pos, text);
                             transition w1.ok {
-                                true -> write_service_string_items(scratch, semantic_out, w1.next_pos, ids, idx + 1u64, remaining - 1u64),
+                                true -> write_service_string_items(scratch, semantic_out, w1.next_pos, ids, index + 1u64, remaining - 1u64),
                                 false -> w1
                             }
                         }

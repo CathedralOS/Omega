@@ -154,15 +154,15 @@ public machine normalize_element_loans(
     loans: @mutable [u64]
 ) -> u64
     ensures result <= loans.length {
-    let n: u64 = loans.length;
-    match n <= 1u64 {
-        true -> n,
+    let total_count: u64 = loans.length;
+    match total_count <= 1u64 {
+        true -> total_count,
         false ->
-            match is_strictly_sorted_loans(loans, n, 1u64) {
-                true -> n,
+            match is_strictly_sorted_loans(loans, total_count, 1u64) {
+                true -> total_count,
                 false -> {
-                    heapify_loans(loans, n, n / 2u64);
-                    extract_loans(loans, n);
+                    heapify_loans(loans, total_count, total_count / 2u64);
+                    extract_loans(loans, total_count);
                     let first_loan: u64 = loans[0u64];
                     dedup_sorted(loans, 1u64, 1u64, first_loan)
                 }
@@ -172,18 +172,18 @@ public machine normalize_element_loans(
     machine is_strictly_sorted_loans(
         loans: @[u64],
         count: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires count <= loans.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= loans.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> true,
             true ->
-                match idx > 0u64 {
-                    false -> is_strictly_sorted_loans(loans, count, idx + 1u64),
+                match index > 0u64 {
+                    false -> is_strictly_sorted_loans(loans, count, index + 1u64),
                     true ->
-                        match loans[idx - 1u64] < loans[idx] {
-                            true -> is_strictly_sorted_loans(loans, count, idx + 1u64),
+                        match loans[index - 1u64] < loans[index] {
+                            true -> is_strictly_sorted_loans(loans, count, index + 1u64),
                             false -> false
                         }
                 }
@@ -214,9 +214,9 @@ public machine normalize_element_loans(
                 };
                 match largest > root && heap_len - largest < heap_len - root && loans[largest] > loans[root] {
                     true -> {
-                        let tmp: u64 = loans[root];
+                        let temporary: u64 = loans[root];
                         loans[root] = loans[largest];
-                        loans[largest] = tmp;
+                        loans[largest] = temporary;
                         sift_down_loans(loans, largest, heap_len)
                     },
                     false -> {}
@@ -236,9 +236,9 @@ public machine normalize_element_loans(
         transition remaining > 0u64 {
             false -> {},
             true -> {
-                let idx: u64 = remaining - 1u64;
-                sift_down_loans(loans, idx, count);
-                heapify_loans(loans, count, idx)
+                let index: u64 = remaining - 1u64;
+                sift_down_loans(loans, index, count);
+                heapify_loans(loans, count, index)
             }
         }
     }

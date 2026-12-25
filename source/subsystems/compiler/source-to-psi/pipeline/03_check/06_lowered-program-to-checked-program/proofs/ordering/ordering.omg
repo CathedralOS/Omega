@@ -10,10 +10,10 @@ use counterexample.omg as ce;
 use premise_order.omg as po;
 
 public machine ordering_checked_add_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> |po|::OptI64 {
-    |po|::checked_add_i64(a, b)
+    |po|::checked_add_i64(left, right)
 }
 
 public machine ordering_carrier_min_i64(

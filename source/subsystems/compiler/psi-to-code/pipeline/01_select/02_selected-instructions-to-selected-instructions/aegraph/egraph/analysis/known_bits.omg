@@ -59,21 +59,21 @@ public machine sanitize(
 }
 
 public machine add(
-    a: KnownBits,
-    b: KnownBits
+    left: KnownBits,
+    right: KnownBits
 ) -> KnownBits {
-    transition is_consistent(a) && is_consistent(b) {
+    transition is_consistent(left) && is_consistent(right) {
         false -> unknown(),
         true -> {
             // Incoming carries are monotone in the lower operand bits.
-            let lo_a: u64 = a.known_ones;
-            let lo_b: u64 = b.known_ones;
-            let hi_a: u64 = a.known_zeros ^ ALL_BITS;
-            let hi_b: u64 = b.known_zeros ^ ALL_BITS;
+            let lo_a: u64 = left.known_ones;
+            let lo_b: u64 = right.known_ones;
+            let hi_a: u64 = left.known_zeros ^ ALL_BITS;
+            let hi_b: u64 = right.known_zeros ^ ALL_BITS;
             let sum: u64 = lo_a +% lo_b;
             let carry_lo: u64 = sum ^ lo_a ^ lo_b;
             let carry_hi: u64 = (hi_a +% hi_b) ^ hi_a ^ hi_b;
-            let fixed: u64 = (a.known_zeros | lo_a) & (b.known_zeros | lo_b) & ((carry_hi ^ carry_lo) ^ ALL_BITS);
+            let fixed: u64 = (left.known_zeros | lo_a) & (right.known_zeros | lo_b) & ((carry_hi ^ carry_lo) ^ ALL_BITS);
             KnownBits {
                 known_zeros: (sum ^ ALL_BITS) & fixed,
                 known_ones: sum & fixed
@@ -106,24 +106,24 @@ machine shifted(
 }
 
 machine binary_op(
-    op: u8,
-    a: KnownBits,
-    b: KnownBits
+    operation: u8,
+    left: KnownBits,
+    right: KnownBits
 ) -> KnownBits {
-    transition op {
-        0u8 -> add(a, b),
+    transition operation {
+        0u8 -> add(left, right),
         2u8 -> KnownBits {
-                known_zeros: a.known_zeros | b.known_zeros,
-                known_ones: a.known_ones & b.known_ones
+                known_zeros: left.known_zeros | right.known_zeros,
+                known_ones: left.known_ones & right.known_ones
             },
         3u8 -> KnownBits {
-                known_zeros: a.known_zeros & b.known_zeros,
-                known_ones: a.known_ones | b.known_ones
+                known_zeros: left.known_zeros & right.known_zeros,
+                known_ones: left.known_ones | right.known_ones
             },
         4u8 ->
             KnownBits {
-                known_zeros: (a.known_zeros & b.known_zeros) | (a.known_ones & b.known_ones),
-                known_ones: (a.known_zeros & b.known_ones) | (a.known_ones & b.known_zeros)
+                known_zeros: (left.known_zeros & right.known_zeros) | (left.known_ones & right.known_ones),
+                known_ones: (left.known_zeros & right.known_ones) | (left.known_ones & right.known_zeros)
             },
         _ -> unknown()
     }
@@ -138,11 +138,11 @@ machine is_low_projection(
 
 public machine transfer(
     node: |en|::ENode,
-    a: KnownBits,
-    b: KnownBits
+    left: KnownBits,
+    right: KnownBits
 ) -> KnownBits {
-    let sa: KnownBits = sanitize(a);
-    let sb: KnownBits = sanitize(b);
+    let sa: KnownBits = sanitize(left);
+    let sb: KnownBits = sanitize(right);
     transition {
         node.kind == |en|::ENODE_CONST -> constant(node.imm),
         node.kind == |en|::ENODE_ADD -> add(sa, sb),
@@ -195,40 +195,40 @@ public data Rewrite [copy] {
 }
 
 machine identity(
-    op: u8,
-    x: KnownBits,
-    y: KnownBits
+    operation: u8,
+    first_value: KnownBits,
+    second_value: KnownBits
 ) -> bool8 {
-    transition op {
-        14u8 -> (((x.known_zeros ^ ALL_BITS) & (y.known_ones ^ ALL_BITS)) == 0u64),
-        15u8 -> (((y.known_zeros ^ ALL_BITS) & (x.known_ones ^ ALL_BITS)) == 0u64),
-        _ -> (y.known_zeros == ALL_BITS)
+    transition operation {
+        14u8 -> (((first_value.known_zeros ^ ALL_BITS) & (second_value.known_ones ^ ALL_BITS)) == 0u64),
+        15u8 -> (((second_value.known_zeros ^ ALL_BITS) & (first_value.known_ones ^ ALL_BITS)) == 0u64),
+        _ -> (second_value.known_zeros == ALL_BITS)
     }
 }
 
 public machine rewrite(
     node: |en|::ENode,
-    a: KnownBits,
-    b: KnownBits
+    left: KnownBits,
+    right: KnownBits
 ) -> Rewrite {
-    let sa: KnownBits = sanitize(a);
-    let sb: KnownBits = sanitize(b);
-    let op: u8 = node.kind;
+    let sa: KnownBits = sanitize(left);
+    let sb: KnownBits = sanitize(right);
+    let operation: u8 = node.kind;
     let unchanged: Rewrite = Rewrite { union_operand: false, operand: 0u64, offer_or: false };
     transition {
-        op == |en|::ENODE_ADD || op == |en|::ENODE_AND || op == |en|::ENODE_OR || op == |en|::ENODE_XOR -> {
+        operation == |en|::ENODE_ADD || operation == |en|::ENODE_AND || operation == |en|::ENODE_OR || operation == |en|::ENODE_XOR -> {
             transition {
-                identity(op, sa, sb) -> Rewrite { union_operand: true, operand: node.a, offer_or: false },
-                identity(op, sb, sa) -> Rewrite { union_operand: true, operand: node.b, offer_or: false },
+                identity(operation, sa, sb) -> Rewrite { union_operand: true, operand: node.a, offer_or: false },
+                identity(operation, sb, sa) -> Rewrite { union_operand: true, operand: node.b, offer_or: false },
                 _ ->
                     Rewrite {
                         union_operand: false,
                         operand: 0u64,
-                        offer_or: (op == |en|::ENODE_ADD || op == |en|::ENODE_XOR) && (sa.known_zeros | sb.known_zeros) == ALL_BITS
+                        offer_or: (operation == |en|::ENODE_ADD || operation == |en|::ENODE_XOR) && (sa.known_zeros | sb.known_zeros) == ALL_BITS
                     }
             }
         },
-        is_low_projection(op, node.imm) && node.imm > 0u64 && node.imm < 64u64 ->
+        is_low_projection(operation, node.imm) && node.imm > 0u64 && node.imm < 64u64 ->
             Rewrite {
                 union_operand: ((sa.known_zeros ^ ALL_BITS) >> node.imm) == 0u64,
                 operand: node.a,
@@ -263,8 +263,8 @@ machine scan_nodes(
     transition remaining == 0u64 || id >= nodes.length || id >= next.length {
         true -> result,
         _ -> {
-            let n: |en|::ENode = nodes[id];
-            let bits: KnownBits = transfer(n, facts_at(parent, facts, n.a), facts_at(parent, facts, n.b));
+            let count: |en|::ENode = nodes[id];
+            let bits: KnownBits = transfer(count, facts_at(parent, facts, count.a), facts_at(parent, facts, count.b));
             scan_nodes(
                 parent,
                 facts,
@@ -298,14 +298,14 @@ public machine analyze(
 
 machine clear(
     facts: @mutable [KnownBits],
-    i: u64
+    index: u64
 )
-    requires i <= facts.length
-    terminates by facts.length - i {
-    transition i < facts.length {
+    requires index <= facts.length
+    terminates by facts.length - index {
+    transition index < facts.length {
         true -> {
-            facts[i] = unknown();
-            clear(facts, i + 1u64)
+            facts[index] = unknown();
+            clear(facts, index + 1u64)
         },
         false -> {}
     }
@@ -319,32 +319,32 @@ machine analyze_class(
     next: @[u64],
     ranges: @[|eg|::ValueRange],
     facts: @mutable [KnownBits],
-    i: u64
+    index: u64
 )
-    requires i <= topo.length
-    terminates by topo.length - i {
-    transition i < topo.length {
+    requires index <= topo.length
+    terminates by topo.length - index {
+    transition index < topo.length {
         true -> {
-            let c: u64 = topo[i];
-            match c < head.length && c < ranges.length && c < facts.length {
+            let count: u64 = topo[index];
+            match count < head.length && count < ranges.length && count < facts.length {
                 true -> {
-                    let n: u64 = head[c];
-                    match n < nodes.length && |en|::enode_reg_class(nodes[n].kind) == |en|::REG_FILE_GPR {
+                    let total_count: u64 = head[count];
+                    match total_count < nodes.length && |en|::enode_reg_class(nodes[total_count].kind) == |en|::REG_FILE_GPR {
                         true -> {
-                            let r: |eg|::ValueRange = ranges[c];
-                            let seed: KnownBits = match r.has && r.min_v >= 0i64 && r.max_v >= r.min_v {
-                                true -> from_bounds(r.min_v as u64, r.max_v as u64),
+                            let range_value: |eg|::ValueRange = ranges[count];
+                            let seed: KnownBits = match range_value.has && range_value.min_v >= 0i64 && range_value.max_v >= range_value.min_v {
+                                true -> from_bounds(range_value.min_v as u64, range_value.max_v as u64),
                                 _ -> unknown()
                             };
-                            let bits: KnownBits = sanitize(scan_nodes(parent, facts, nodes, next, n, nodes.length, seed));
-                            facts[c] = bits;
+                            let bits: KnownBits = sanitize(scan_nodes(parent, facts, nodes, next, total_count, nodes.length, seed));
+                            facts[count] = bits;
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            analyze_class(parent, topo, head, nodes, next, ranges, facts, i + 1u64)
+            analyze_class(parent, topo, head, nodes, next, ranges, facts, index + 1u64)
         },
         false -> {}
     }
@@ -366,10 +366,10 @@ public machine class_rewrite(
     node: |en|::ENode
 ) -> ClassRewrite {
     let result: KnownBits = facts_at(parent, facts, class_id);
-    let a: KnownBits = facts_at(parent, facts, node.a);
-    let b: KnownBits = facts_at(parent, facts, node.b);
+    let left: KnownBits = facts_at(parent, facts, node.a);
+    let right: KnownBits = facts_at(parent, facts, node.b);
     ClassRewrite {
-        identity: rewrite(node, a, b),
+        identity: rewrite(node, left, right),
         offer_constant: !already_constant && |en|::enode_reg_class(node.kind) == |en|::REG_FILE_GPR && (result.known_zeros | result.known_ones) == ALL_BITS
             && (result.known_zeros & result.known_ones) == 0u64,
         constant_value: result.known_ones

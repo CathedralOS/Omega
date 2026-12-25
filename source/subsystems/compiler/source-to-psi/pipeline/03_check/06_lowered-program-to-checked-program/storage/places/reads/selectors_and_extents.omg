@@ -203,10 +203,10 @@ public machine is_single_activation_leaf(
 }
 
 public machine read_coordinate_eq(
-    a: ReadCoordinate,
-    b: ReadCoordinate
+    left: ReadCoordinate,
+    right: ReadCoordinate
 ) -> bool8 {
-    a.kind == b.kind && a.payload == b.payload
+    left.kind == right.kind && left.payload == right.payload
 }
 
 // Mirrors read_selectors.rs::read_coordinate lines 99-119.
@@ -239,17 +239,17 @@ machine resolve_observation_key_step(
     values: @[ValueOriginInfo],
     out_coords: @mutable [ReadCoordinate],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires count <= segments.length
     requires count <= out_coords.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> count,
         true -> {
-            out_coords[idx] = resolve_read_coordinate(segments[idx], values);
-            resolve_observation_key_step(segments, values, out_coords, count, idx + 1u64)
+            out_coords[index] = resolve_read_coordinate(segments[index], values);
+            resolve_observation_key_step(segments, values, out_coords, count, index + 1u64)
         }
     }
 }
@@ -278,21 +278,21 @@ machine captured_read_selector_step(
     candidates: @[CapturedSelectorCandidate],
     values: @[ValueOriginInfo],
     expected: ReadCoordinate,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= candidates.length
-    terminates by candidates.length - idx {
-    match idx < candidates.length {
+    requires index <= candidates.length
+    terminates by candidates.length - index {
+    match index < candidates.length {
         false -> NO_ID,
         true -> {
-            let cand: CapturedSelectorCandidate = candidates[idx];
+            let cand: CapturedSelectorCandidate = candidates[index];
             match cand.dominates_use && is_selector_capturing_op(cand.op_kind) {
-                false -> captured_read_selector_step(candidates, values, expected, idx + 1u64),
+                false -> captured_read_selector_step(candidates, values, expected, index + 1u64),
                 true -> {
                     let actual: ReadCoordinate = resolve_read_coordinate(ReadCoordinate { kind: SEG_RUNTIME_INDEX, payload: cand.selector_value }, values);
                     match read_coordinate_eq(actual, expected) {
                         true -> cand.selector_value,
-                        false -> captured_read_selector_step(candidates, values, expected, idx + 1u64)
+                        false -> captured_read_selector_step(candidates, values, expected, index + 1u64)
                     }
                 }
             }

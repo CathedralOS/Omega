@@ -11,21 +11,21 @@ public const CLAUSE_TYPE_PROJECTION: u8 = 2u8;
 machine type_params_strictly_ascending_step(
     params: @[u32],
     param_index: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires param_index <= len
-    requires len <= params.length
-    terminates by len - param_index {
-    transition param_index == len {
+    requires param_index <= byte_length
+    requires byte_length <= params.length
+    terminates by byte_length - param_index {
+    transition param_index == byte_length {
         true -> true,
         false -> {
             let next: u64 = param_index + 1u64;
-            transition next == len {
+            transition next == byte_length {
                 true -> true,
                 false -> {
                     transition params[param_index] < params[next] {
                         false -> false,
-                        true -> type_params_strictly_ascending_step(params, next, len)
+                        true -> type_params_strictly_ascending_step(params, next, byte_length)
                     }
                 }
             }
@@ -51,11 +51,11 @@ machine contains_u32_sorted_step(
                     let mid_index: u64 = low_index + half_span;
                     transition mid_index < params.length {
                         true -> {
-                            let v: u32 = params[mid_index];
-                            transition v == target {
+                            let value: u32 = params[mid_index];
+                            transition value == target {
                                 true -> true,
                                 false -> {
-                                    transition v < target {
+                                    transition value < target {
                                         true -> {
                                             let next_low: u64 = mid_index + 1u64;
                                             let consumed_span: u64 = half_span + 1u64;
@@ -154,9 +154,9 @@ public data EvidenceArgumentSubject [copy] {
 }
 
 public machine subject_argument_position(
-    s: EvidenceArgumentSubject
+    state: EvidenceArgumentSubject
 ) -> u32 {
-    s.argument_position
+    state.argument_position
 }
 
 // Mirrors `ProofApplicationScope::declaration` (1-based `ProofDeclarationId` -> 0-based slot).

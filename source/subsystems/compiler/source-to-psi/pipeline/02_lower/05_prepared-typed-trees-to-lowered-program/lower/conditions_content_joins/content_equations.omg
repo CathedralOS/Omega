@@ -48,18 +48,18 @@ machine find_projection_loop(
     rows: @[StructuralProjectionRow],
     row_count: u64,
     algebra_id: u64,
-    op: ContentOperand,
-    idx: u64
+    operation: ContentOperand,
+    index: u64
 ) -> u64
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match (idx < row_count) && (idx < rows.length) {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match (index < row_count) && (index < rows.length) {
         false -> 0u64,
         true -> {
-            let row: StructuralProjectionRow = rows[idx];
-            match (row.domain_id == op.domain_id) && (row.carrier_id == op.carrier_id) && (row.algebra_id == algebra_id) && (row.expression_id == op.expression_id) {
+            let row: StructuralProjectionRow = rows[index];
+            match (row.domain_id == operation.domain_id) && (row.carrier_id == operation.carrier_id) && (row.algebra_id == algebra_id) && (row.expression_id == operation.expression_id) {
                 true -> row.projection_identity,
-                false -> find_projection_loop(rows, row_count, algebra_id, op, idx + 1u64)
+                false -> find_projection_loop(rows, row_count, algebra_id, operation, index + 1u64)
             }
         }
     }
@@ -70,26 +70,26 @@ machine resolve_side(
     row_count: u64,
     algebra_id: u64,
     is_separate: bool8,
-    a: ContentOperand,
-    b: ContentOperand,
+    left: ContentOperand,
+    right: ContentOperand,
     out_sig: @mutable u64
 ) -> u64 {
-    let proj_a: u64 = find_projection_loop(rows, row_count, algebra_id, a, 0u64);
+    let proj_a: u64 = find_projection_loop(rows, row_count, algebra_id, left, 0u64);
     match proj_a == 0u64 {
         true -> 2u64,
         false -> {
-            let key_a: u64 = ((proj_a % 1000u64) * 1000u64) + (a.subject_id % 1000u64);
+            let key_a: u64 = ((proj_a % 1000u64) * 1000u64) + (left.subject_id % 1000u64);
             match !is_separate {
                 true -> {
                     $out_sig = key_a;
                     0u64
                 },
                 false -> {
-                    let proj_b: u64 = find_projection_loop(rows, row_count, algebra_id, b, 0u64);
+                    let proj_b: u64 = find_projection_loop(rows, row_count, algebra_id, right, 0u64);
                     match proj_b == 0u64 {
                         true -> 2u64,
                         false -> {
-                            let key_b: u64 = ((proj_b % 1000u64) * 1000u64) + (b.subject_id % 1000u64);
+                            let key_b: u64 = ((proj_b % 1000u64) * 1000u64) + (right.subject_id % 1000u64);
                             // ContentTerm::separate refuses duplicate operands with Violation.
                             match key_a == key_b {
                                 true -> 1u64,
@@ -118,18 +118,18 @@ machine resolve_side(
 machine has_existing_conservation(
     ensures: @[QualifiedEnsureClause],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <=
+    requires index <=
     ensures.length
     terminates by
-    ensures.length - idx {
-    match (idx < count) && (idx < ensures.length) {
+    ensures.length - index {
+    match (index < count) && (index < ensures.length) {
         false -> false,
         true ->
-            match ensures [idx].is_content_conservation {
+            match ensures [index].is_content_conservation {
                 true -> true,
-                false -> has_existing_conservation(ensures, count, idx + 1u64)
+                false -> has_existing_conservation(ensures, count, index + 1u64)
             }
     }
 }
@@ -137,22 +137,22 @@ machine has_existing_conservation(
 machine max_obligation_loop(
     ensures: @[QualifiedEnsureClause],
     count: u64,
-    idx: u64,
+    index: u64,
     best: u64
 ) -> u64
-    requires idx <=
+    requires index <=
     ensures.length
     terminates by
-    ensures.length - idx {
-    match (idx < count) && (idx < ensures.length) {
+    ensures.length - index {
+    match (index < count) && (index < ensures.length) {
         false -> best,
         true -> {
-            let cur: u64 = ensures [idx].obligation_id;
-            let next_best: u64 = match cur > best {
-                true -> cur,
+            let current: u64 = ensures [index].obligation_id;
+            let next_best: u64 = match current > best {
+                true -> current,
                 false -> best
             };
-            max_obligation_loop(ensures, count, idx + 1u64, next_best)
+            max_obligation_loop(ensures, count, index + 1u64, next_best)
         }
     }
 }
@@ -163,19 +163,19 @@ machine has_duplicate_guarantee(
     algebra_id: u64,
     left_sig: u64,
     right_sig: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <=
+    requires index <=
     ensures.length
     terminates by
-    ensures.length - idx {
-    match (idx < count) && (idx < ensures.length) {
+    ensures.length - index {
+    match (index < count) && (index < ensures.length) {
         false -> false,
         true -> {
-            let clause: QualifiedEnsureClause = ensures [idx];
+            let clause: QualifiedEnsureClause = ensures [index];
             match clause.is_content_conservation && (clause.algebra_id == algebra_id) && (clause.left_sig == left_sig) && (clause.right_sig == right_sig) {
                 true -> true,
-                false -> has_duplicate_guarantee(ensures, count, algebra_id, left_sig, right_sig, idx + 1u64)
+                false -> has_duplicate_guarantee(ensures, count, algebra_id, left_sig, right_sig, index + 1u64)
             }
         }
     }
@@ -191,14 +191,14 @@ machine qualify_equations_loop(
     ensures: @mutable [QualifiedEnsureClause],
     ensures_count: @mutable u64,
     last_ob: @mutable u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= equations.length
-    terminates by equations.length - idx {
-    match (idx < eq_count) && (idx < equations.length) {
+    requires index <= equations.length
+    terminates by equations.length - index {
+    match (index < eq_count) && (index < equations.length) {
         false -> 0u64,
         true -> {
-            let eq: ContentEquationSpec = equations[idx];
+            let eq: ContentEquationSpec = equations[index];
             mutable left_sig: u64 = 0u64;
             mutable right_sig: u64 = 0u64;
             let l_err: u64 = resolve_side(rows, row_count, eq.algebra_id, eq.left_is_separate, eq.left_a, eq.left_b, @mutable left_sig);
@@ -229,8 +229,8 @@ machine qualify_equations_loop(
                                         false -> {
                                             match ($ensures_count < published_count) && ($ensures_count < published.length) {
                                                 true -> {
-                                                    let pos: u64 = $ensures_count;
-                                                    ob = published[pos];
+                                                    let position: u64 = $ensures_count;
+                                                    ob = published[position];
                                                 },
                                                 false -> {
                                                     ob_err = 2u64;
@@ -244,15 +244,15 @@ machine qualify_equations_loop(
                                             match $ensures_count < ensures.length {
                                                 false -> 2u64,
                                                 true -> {
-                                                    let pos: u64 = $ensures_count;
-                                                    ensures [pos] = QualifiedEnsureClause {
+                                                    let cursor_position: u64 = $ensures_count;
+                                                    ensures [cursor_position] = QualifiedEnsureClause {
                                                         obligation_id: ob,
                                                         is_content_conservation: true,
                                                         algebra_id: eq.algebra_id,
                                                         left_sig: left_sig,
                                                         right_sig: right_sig
                                                     };
-                                                    $ensures_count = pos + 1u64;
+                                                    $ensures_count = cursor_position + 1u64;
                                                     qualify_equations_loop(
                                                         equations,
                                                         eq_count,
@@ -263,7 +263,7 @@ machine qualify_equations_loop(
                                                         ensures,
                                                         ensures_count,
                                                         last_ob,
-                                                        idx + 1u64
+                                                        index + 1u64
                                                     )
                                                 }
                                             }
@@ -310,7 +310,7 @@ public machine qualify_content_equations(
                         true -> max_obligation_loop(@ensures [..], $ensures_count, 0u64, 0u64),
                         false -> 0u64
                     };
-                    let err: u64 = qualify_equations_loop(
+                    let error: u64 = qualify_equations_loop(
                         equations,
                         eq_count,
                         rows,
@@ -323,7 +323,7 @@ public machine qualify_content_equations(
                         0u64
                     );
                     QualifyContentResult {
-                        error_code: err,
+                        error_code: error,
                         ensures_count: $ensures_count,
                         scanned_existing_ensures: true,
                         computed_max_obligation: need_max
@@ -344,36 +344,36 @@ machine slices_lex_greater_loop(
     left_len: u64,
     right: @[u64],
     right_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires left_len <= left.length
     requires right_len <= right.length
-    requires idx <= left_len
-    terminates by left_len - idx {
-    match (idx >= left_len) || (idx >= right_len) {
+    requires index <= left_len
+    terminates by left_len - index {
+    match (index >= left_len) || (index >= right_len) {
         true -> left_len > right_len,
         false ->
-            match left[idx] != right[idx] {
-                true -> left[idx] > right[idx],
-                false -> slices_lex_greater_loop(left, left_len, right, right_len, idx + 1u64)
+            match left[index] != right[index] {
+                true -> left[index] > right[index],
+                false -> slices_lex_greater_loop(left, left_len, right, right_len, index + 1u64)
             }
     }
 }
 
 machine hash_part_slice(
     parts: @[u64],
-    len: u64,
-    idx: u64,
-    acc: u64
+    byte_length: u64,
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires len <= parts.length
-    requires idx <= len
-    terminates by len - idx {
-    transition idx >= len {
-        true -> acc,
+    requires byte_length <= parts.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
+        true -> accumulator,
         false -> {
-            let next: u64 = ((acc % 1000000007u64) * 131u64) + (parts[idx] % 1000000007u64);
-            hash_part_slice(parts, len, idx + 1u64, next)
+            let next: u64 = ((accumulator % 1000000007u64) * 131u64) + (parts[index] % 1000000007u64);
+            hash_part_slice(parts, byte_length, index + 1u64, next)
         }
     }
 }
@@ -428,11 +428,11 @@ public machine is_machine_covered_sorted(
             true -> false,
             false -> {
                 let mid: u64 = low + (high - low) / 2u64;
-                let cur: u64 = covered[mid];
-                match cur == machine_id {
+                let current: u64 = covered[mid];
+                match current == machine_id {
                     true -> true,
                     false ->
-                        match cur < machine_id {
+                        match current < machine_id {
                             true -> {
                                 let next_low: u64 = mid + 1u64;
                                 match high - next_low < high - low {

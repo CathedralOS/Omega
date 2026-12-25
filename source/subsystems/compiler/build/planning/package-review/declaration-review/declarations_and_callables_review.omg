@@ -97,19 +97,19 @@ public data ToolchainLookupResult [copy] {
 
 machine toolchain_sources_strictly_sorted(
     sources: @[ToolchainSourceRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= sources.length
-    terminates by sources.length - idx {
-    match idx < sources.length {
+    requires index <= sources.length
+    terminates by sources.length - index {
+    match index < sources.length {
         false -> true,
         true ->
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> toolchain_sources_strictly_sorted(sources, 1u64),
                 false ->
-                    match sources[idx - 1u64].source_id < sources[idx].source_id {
+                    match sources[index - 1u64].source_id < sources[index].source_id {
                         false -> false,
-                        true -> toolchain_sources_strictly_sorted(sources, idx + 1u64)
+                        true -> toolchain_sources_strictly_sorted(sources, index + 1u64)
                     }
             }
     }
@@ -175,16 +175,16 @@ public machine lookup_toolchain_source(
                 let half: u64 = span / 2u64;
                 match half < span {
                     true -> {
-                        let rem: u64 = span - half;
-                        match rem > 0u64 && half <= rows.length - lo {
+                        let remaining: u64 = span - half;
+                        match remaining > 0u64 && half <= rows.length - lo {
                             true -> {
                                 let mid: u64 = lo + half;
-                                let cur: u32 = rows[mid].source_id;
-                                match cur == target {
+                                let current: u32 = rows[mid].source_id;
+                                match current == target {
                                     true -> ToolchainLookupResult { status: DC_OK, slot: mid },
                                     false ->
-                                        match cur < target {
-                                            true -> search(rows, target, mid + 1u64, rem - 1u64),
+                                        match current < target {
+                                            true -> search(rows, target, mid + 1u64, remaining - 1u64),
                                             false -> search(rows, target, lo, half)
                                         }
                                 }
@@ -435,16 +435,16 @@ public data MathParamInput [copy] {
 machine math_param_seen_before(
     params: @[MathParamInput],
     symbol_id: u32,
-    idx: u64,
+    index: u64,
     limit: u64
 ) -> bool8
-    requires idx <= limit && limit <= params.length
-    terminates by limit - idx {
-    transition idx < limit {
+    requires index <= limit && limit <= params.length
+    terminates by limit - index {
+    transition index < limit {
         true ->
-            match params[idx].symbol_id == symbol_id {
+            match params[index].symbol_id == symbol_id {
                 true -> true,
-                false -> math_param_seen_before(params, symbol_id, idx + 1u64, limit)
+                false -> math_param_seen_before(params, symbol_id, index + 1u64, limit)
             },
         false -> false
     }
@@ -485,20 +485,25 @@ public machine validate_public_math_definition(
     machine check_params(
         def_sym: u32,
         ps: @[MathParamInput],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= ps.length
-        terminates by ps.length - idx {
-        transition idx < ps.length {
+        requires index <= ps.length
+        terminates by ps.length - index {
+        transition index < ps.length {
             true -> {
-                let p: MathParamInput = ps[idx];
-                let bad_param: bool8 = !p.is_relevant || !p.symbol_valid || p.parent_symbol != def_sym || math_param_seen_before(ps, p.symbol_id, 0u64, idx);
+                let parameter: MathParamInput = ps[index];
+                let bad_param: bool8 = !parameter.is_relevant || !parameter.symbol_valid || parameter.parent_symbol != def_sym || math_param_seen_before(
+                    ps,
+                    parameter.symbol_id,
+                    0u64,
+                    index
+                );
                 match bad_param {
                     true -> DC_ERR_MATH_INVALID_PARAM,
                     false ->
-                        match !p.is_ordinary_type {
+                        match !parameter.is_ordinary_type {
                             true -> DC_ERR_MATH_HIGHER_ORDER_TYPE,
-                            false -> check_params(def_sym, ps, idx + 1u64)
+                            false -> check_params(def_sym, ps, index + 1u64)
                         }
                 }
             },
@@ -683,24 +688,24 @@ public data CrashReconcileOutcome [copy] {
 }
 
 machine crash_key_less(
-    a: CrashRouteSummary,
-    b: CrashRouteSummary
+    left: CrashRouteSummary,
+    right: CrashRouteSummary
 ) -> bool8 {
-    match a.cause < b.cause {
+    match left.cause < right.cause {
         true -> true,
         false ->
-            match a.cause > b.cause {
+            match left.cause > right.cause {
                 true -> false,
-                false -> !a.contains_truth && b.contains_truth
+                false -> !left.contains_truth && right.contains_truth
             }
     }
 }
 
 machine crash_key_eq(
-    a: CrashRouteSummary,
-    b: CrashRouteSummary
+    left: CrashRouteSummary,
+    right: CrashRouteSummary
 ) -> bool8 {
-    a.cause == b.cause && a.contains_truth == b.contains_truth
+    left.cause == right.cause && left.contains_truth == right.contains_truth
 }
 
 machine heapsort_crash_keys(
@@ -791,27 +796,27 @@ machine heapsort_crash_keys(
 
 machine dedup_crash_keys(
     rows: @mutable [CrashRouteSummary],
-    n: u64,
+    count: u64,
     read_idx: u64,
     write_len: u64
 ) -> u64
-    requires n <= rows.length && read_idx <= n && write_len <= read_idx
-    terminates by n - read_idx {
-    transition read_idx < n {
+    requires count <= rows.length && read_idx <= count && write_len <= read_idx
+    terminates by count - read_idx {
+    transition read_idx < count {
         true -> {
-            let cur: CrashRouteSummary = rows[read_idx];
+            let current: CrashRouteSummary = rows[read_idx];
             match write_len == 0u64 {
                 true -> {
-                    rows[0u64] = cur;
-                    dedup_crash_keys(rows, n, read_idx + 1u64, 1u64)
+                    rows[0u64] = current;
+                    dedup_crash_keys(rows, count, read_idx + 1u64, 1u64)
                 },
                 false -> {
                     let prev_idx: u64 = write_len - 1u64;
-                    match crash_key_eq(rows[prev_idx], cur) {
-                        true -> dedup_crash_keys(rows, n, read_idx + 1u64, write_len),
+                    match crash_key_eq(rows[prev_idx], current) {
+                        true -> dedup_crash_keys(rows, count, read_idx + 1u64, write_len),
                         false -> {
-                            rows[write_len] = cur;
-                            dedup_crash_keys(rows, n, read_idx + 1u64, write_len + 1u64)
+                            rows[write_len] = current;
+                            dedup_crash_keys(rows, count, read_idx + 1u64, write_len + 1u64)
                         }
                     }
                 }
@@ -823,14 +828,14 @@ machine dedup_crash_keys(
 
 machine crash_causes_valid(
     rs: @[CrashRouteSummary],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rs.length
-    terminates by rs.length - idx {
-    transition idx < rs.length {
+    requires index <= rs.length
+    terminates by rs.length - index {
+    transition index < rs.length {
         true ->
-            match rs[idx].cause == REVIEW_CRASH_TRAP || rs[idx].cause == REVIEW_CRASH_ABORT {
-                true -> crash_causes_valid(rs, idx + 1u64),
+            match rs[index].cause == REVIEW_CRASH_TRAP || rs[index].cause == REVIEW_CRASH_ABORT {
+                true -> crash_causes_valid(rs, index + 1u64),
                 false -> false
             },
         false -> true
@@ -897,14 +902,14 @@ public machine reconcile_published_crash_routes(
 
     machine all_truth_only(
         rs: @[CrashRouteSummary],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= rs.length
-        terminates by rs.length - idx {
-        transition idx < rs.length {
+        requires index <= rs.length
+        terminates by rs.length - index {
+        transition index < rs.length {
             true ->
-                match rs[idx].is_truth_only {
-                    true -> all_truth_only(rs, idx + 1u64),
+                match rs[index].is_truth_only {
+                    true -> all_truth_only(rs, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -912,16 +917,16 @@ public machine reconcile_published_crash_routes(
     }
 
     machine copy_checked(
-        src: @[CrashRouteSummary],
-        dst: @mutable [CrashRouteSummary],
-        idx: u64
+        source: @[CrashRouteSummary],
+        destination: @mutable [CrashRouteSummary],
+        index: u64
     )
-        requires idx <= src.length && src.length <= dst.length
-        terminates by src.length - idx {
-        transition idx < src.length {
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[idx] = src[idx];
-                copy_checked(src, dst, idx + 1u64)
+                destination[index] = source[index];
+                copy_checked(source, destination, index + 1u64)
             },
             false -> {}
         }
@@ -930,15 +935,15 @@ public machine reconcile_published_crash_routes(
     machine matches_source(
         chk: @[CrashRouteSummary],
         rev: @[CrashRouteSummary],
-        n: u64,
-        idx: u64
+        count: u64,
+        index: u64
     ) -> bool8
-        requires idx <= n && n <= chk.length && n <= rev.length
-        terminates by n - idx {
-        transition idx < n {
+        requires index <= count && count <= chk.length && count <= rev.length
+        terminates by count - index {
+        transition index < count {
             true ->
-                match chk[idx].cause == rev[idx].cause && chk[idx].contains_truth == rev[idx].is_truth_only {
-                    true -> matches_source(chk, rev, n, idx + 1u64),
+                match chk[index].cause == rev[index].cause && chk[index].contains_truth == rev[index].is_truth_only {
+                    true -> matches_source(chk, rev, count, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -980,11 +985,11 @@ machine search_u32_sorted(
         true -> U32SlotLookup { found: false, slot: low_index },
         false -> {
             let mid: u64 = low_index + (high_index - low_index) / 2u64;
-            let cur: u32 = values[mid];
-            match cur == target {
+            let current: u32 = values[mid];
+            match current == target {
                 true -> U32SlotLookup { found: true, slot: mid },
                 false ->
-                    match cur < target {
+                    match current < target {
                         true -> {
                             let next_low: u64 = mid + 1u64;
                             match high_index - next_low < high_index - low_index {
@@ -1064,23 +1069,23 @@ machine shift_u32_right(
 }
 
 machine copy_u32_slice(
-    src: @[u32],
+    source: @[u32],
     src_start: u64,
-    dst: @mutable [u32],
+    destination: @mutable [u32],
     dst_start: u64,
     count: u64,
     copied: u64
 )
-    requires src_start <= src.length
-    requires count <= src.length - src_start
-    requires dst_start <= dst.length
-    requires count <= dst.length - dst_start
+    requires src_start <= source.length
+    requires count <= source.length - src_start
+    requires dst_start <= destination.length
+    requires count <= destination.length - dst_start
     requires copied <= count
     terminates by count - copied {
     match copied < count {
         true -> {
-            dst[dst_start + copied] = src[src_start + copied];
-            copy_u32_slice(src, src_start, dst, dst_start, count, copied + 1u64)
+            destination[dst_start + copied] = source[src_start + copied];
+            copy_u32_slice(source, src_start, destination, dst_start, count, copied + 1u64)
         },
         false -> {}
     }
@@ -1171,10 +1176,10 @@ public machine expand_instruction_service_reach(
         false -> ServiceReachOutcome { status: DC_ERR_CAPACITY, reach_count: 0u64 },
         true -> {
             copy_u32_slice(direct_services, 0u64, pending_scratch, 0u64, direct_services.length, 0u64);
-            let res: ServiceReachOutcome = expand_service_reach_dfs(services, parent_pool, pending_scratch, direct_services.length, out_reach, 0u64);
-            match res.status == DC_OK && res.reach_count <= out_reach.length {
-                false -> ServiceReachOutcome { status: res.status, reach_count: 0u64 },
-                true -> res
+            let outcome: ServiceReachOutcome = expand_service_reach_dfs(services, parent_pool, pending_scratch, direct_services.length, out_reach, 0u64);
+            match outcome.status == DC_OK && outcome.reach_count <= out_reach.length {
+                false -> ServiceReachOutcome { status: outcome.status, reach_count: 0u64 },
+                true -> outcome
             }
         }
     }
@@ -1193,14 +1198,14 @@ machine hash_u64_key(
 
 machine clear_u64_slots(
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         true -> {
-            slots[idx] = DC_EMPTY_SLOT;
-            clear_u64_slots(slots, idx + 1u64)
+            slots[index] = DC_EMPTY_SLOT;
+            clear_u64_slots(slots, index + 1u64)
         },
         false -> {}
     }
@@ -1208,15 +1213,15 @@ machine clear_u64_slots(
 
 machine clear_bool_flags(
     flags: @mutable [bool8],
-    idx: u64,
-    len: u64
+    index: u64,
+    byte_length: u64
 )
-    requires idx <= len && len <= flags.length
-    terminates by len - idx {
-    transition idx < len {
+    requires index <= byte_length && byte_length <= flags.length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            flags[idx] = false;
-            clear_bool_flags(flags, idx + 1u64, len)
+            flags[index] = false;
+            clear_bool_flags(flags, index + 1u64, byte_length)
         },
         false -> {}
     }
@@ -1225,19 +1230,19 @@ machine clear_bool_flags(
 machine is_u32_sorted(
     values: @[u32],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= values.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= values.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> is_u32_sorted(values, count, 1u64),
                 false ->
-                    match values[idx - 1u64] <= values[idx] {
+                    match values[index - 1u64] <= values[index] {
                         false -> false,
-                        true -> is_u32_sorted(values, count, idx + 1u64)
+                        true -> is_u32_sorted(values, count, index + 1u64)
                     }
             }
     }
@@ -1357,14 +1362,14 @@ machine insert_service_index_entry(
         transition steps == slots.length {
             true -> false,
             false -> {
-                let cur: u64 = slots[slot];
-                match cur == DC_EMPTY_SLOT {
+                let current: u64 = slots[slot];
+                match current == DC_EMPTY_SLOT {
                     true -> {
                         slots[slot] = node_idx;
                         true
                     },
                     false ->
-                        match cur < services.length && services[cur].service_id == target_id {
+                        match current < services.length && services[current].service_id == target_id {
                             // Preserve first-match semantics of `find_service_parent_node`.
                             true -> true,
                             false -> {
@@ -1384,16 +1389,16 @@ machine insert_service_index_entry(
 machine build_service_index(
     services: @[ServiceParentNode],
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= services.length && services.length <= slots.length
-    terminates by services.length - idx {
-    transition idx == services.length {
+    requires index <= services.length && services.length <= slots.length
+    terminates by services.length - index {
+    transition index == services.length {
         true -> true,
         false ->
-            match insert_service_index_entry(services, slots, idx) {
+            match insert_service_index_entry(services, slots, index) {
                 false -> false,
-                true -> build_service_index(services, slots, idx + 1u64)
+                true -> build_service_index(services, slots, index + 1u64)
             }
     }
 }
@@ -1425,12 +1430,12 @@ machine lookup_service_indexed(
         transition steps == slots.length {
             true -> services.length,
             false -> {
-                let cur: u64 = slots[slot];
-                match cur == DC_EMPTY_SLOT {
+                let current: u64 = slots[slot];
+                match current == DC_EMPTY_SLOT {
                     true -> services.length,
                     false ->
-                        match cur < services.length && services[cur].service_id == target_id {
-                            true -> cur,
+                        match current < services.length && services[current].service_id == target_id {
+                            true -> current,
                             false -> {
                                 let next_slot: u64 = match slot + 1u64 == slots.length {
                                     true -> 0u64,
@@ -1528,7 +1533,7 @@ public machine expand_instruction_service_reach_indexed(
         svc_count: u64,
         slots: @[u64],
         ids: @[u32],
-        idx: u64,
+        index: u64,
         visited: @mutable [bool8],
         pending: @mutable [u64],
         tail: u64,
@@ -1536,15 +1541,15 @@ public machine expand_instruction_service_reach_indexed(
         out_cap: u64,
         reach_count: u64
     ) -> ServiceBfsEnqueueResult
-        requires idx <= ids.length
+        requires index <= ids.length
         requires svc_count == services.length && svc_count <= visited.length && svc_count <= pending.length
         requires tail <= svc_count && out_cap <= staged.length && reach_count <= out_cap
         ensures result.tail <= svc_count && result.reach_count <= out_cap
-        terminates by ids.length - idx {
-        transition idx == ids.length {
+        terminates by ids.length - index {
+        transition index == ids.length {
             true -> ServiceBfsEnqueueResult { status: DC_OK, tail: tail, reach_count: reach_count },
             false -> {
-                let sid: u32 = ids[idx];
+                let sid: u32 = ids[index];
                 let node_idx: u64 = lookup_service_indexed(services, slots, sid);
                 transition node_idx >= svc_count {
                     true -> ServiceBfsEnqueueResult {
@@ -1554,7 +1559,7 @@ public machine expand_instruction_service_reach_indexed(
                         },
                     false ->
                         match visited[node_idx] {
-                            true -> enqueue_slice(services, svc_count, slots, ids, idx + 1u64, visited, pending, tail, staged, out_cap, reach_count),
+                            true -> enqueue_slice(services, svc_count, slots, ids, index + 1u64, visited, pending, tail, staged, out_cap, reach_count),
                             false -> {
                                 transition tail < svc_count && reach_count < out_cap {
                                     false -> ServiceBfsEnqueueResult { status: DC_ERR_CAPACITY, tail: tail, reach_count: 0u64 },
@@ -1567,7 +1572,7 @@ public machine expand_instruction_service_reach_indexed(
                                             svc_count,
                                             slots,
                                             ids,
-                                            idx + 1u64,
+                                            index + 1u64,
                                             visited,
                                             pending,
                                             tail + 1u64,
@@ -1713,32 +1718,32 @@ public machine same_product_source(
 machine scope_has_duplicate_identity_inner(
     rows: @[ScopedPolicyRow],
     key: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match idx < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match index < rows.length {
         false -> false,
         true ->
-            match rows[idx].identity_key == key {
+            match rows[index].identity_key == key {
                 true -> true,
-                false -> scope_has_duplicate_identity_inner(rows, key, idx + 1u64)
+                false -> scope_has_duplicate_identity_inner(rows, key, index + 1u64)
             }
     }
 }
 
 machine scope_has_duplicate_identity(
     rows: @[ScopedPolicyRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match idx < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match index < rows.length {
         false -> false,
         true ->
-            match scope_has_duplicate_identity_inner(rows, rows[idx].identity_key, idx + 1u64) {
+            match scope_has_duplicate_identity_inner(rows, rows[index].identity_key, index + 1u64) {
                 true -> true,
-                false -> scope_has_duplicate_identity(rows, idx + 1u64)
+                false -> scope_has_duplicate_identity(rows, index + 1u64)
             }
     }
 }
@@ -1746,17 +1751,17 @@ machine scope_has_duplicate_identity(
 machine find_scope_row_by_identity(
     rows: @[ScopedPolicyRow],
     key: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= rows.length
+    requires index <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - idx {
-    match idx < rows.length {
+    terminates by rows.length - index {
+    match index < rows.length {
         false -> rows.length,
         true ->
-            match rows[idx].identity_key == key {
-                true -> idx,
-                false -> find_scope_row_by_identity(rows, key, idx + 1u64)
+            match rows[index].identity_key == key {
+                true -> index,
+                false -> find_scope_row_by_identity(rows, key, index + 1u64)
             }
     }
 }
@@ -1769,25 +1774,25 @@ data CrossScopeCheckResult [copy] {
 machine check_build_against_product_loop(
     product_rows: @[ScopedPolicyRow],
     build_rows: @[ScopedPolicyRow],
-    idx: u64,
+    index: u64,
     extra: u64
 ) -> CrossScopeCheckResult
-    requires idx <= build_rows.length
-    requires extra <= idx
+    requires index <= build_rows.length
+    requires extra <= index
     ensures result.extra_build_count <= build_rows.length
-    terminates by build_rows.length - idx {
-    match idx < build_rows.length {
+    terminates by build_rows.length - index {
+    match index < build_rows.length {
         false -> CrossScopeCheckResult { conflict: false, extra_build_count: extra },
         true -> {
-            let b: ScopedPolicyRow = build_rows[idx];
-            let pos: u64 = find_scope_row_by_identity(product_rows, b.identity_key, 0u64);
-            match pos < product_rows.length {
+            let right: ScopedPolicyRow = build_rows[index];
+            let position: u64 = find_scope_row_by_identity(product_rows, right.identity_key, 0u64);
+            match position < product_rows.length {
                 true ->
-                    match product_rows[pos].record_hash != b.record_hash {
+                    match product_rows[position].record_hash != right.record_hash {
                         true -> CrossScopeCheckResult { conflict: true, extra_build_count: extra },
-                        false -> check_build_against_product_loop(product_rows, build_rows, idx + 1u64, extra)
+                        false -> check_build_against_product_loop(product_rows, build_rows, index + 1u64, extra)
                     },
-                false -> check_build_against_product_loop(product_rows, build_rows, idx + 1u64, extra + 1u64)
+                false -> check_build_against_product_loop(product_rows, build_rows, index + 1u64, extra + 1u64)
             }
         }
     }
@@ -2042,14 +2047,14 @@ machine insert_policy_index_entry(
         transition steps == slots.length {
             true -> 2u8,
             false -> {
-                let cur: u64 = slots[slot];
-                match cur == DC_EMPTY_SLOT {
+                let current: u64 = slots[slot];
+                match current == DC_EMPTY_SLOT {
                     true -> {
                         slots[slot] = row_idx;
                         0u8
                     },
                     false ->
-                        match cur < rows.length && rows[cur].identity_key == target_key {
+                        match current < rows.length && rows[current].identity_key == target_key {
                             true -> 1u8,
                             false -> {
                                 let next_slot: u64 = match slot + 1u64 == slots.length {
@@ -2069,17 +2074,17 @@ machine insert_policy_index_entry(
 machine build_policy_index(
     rows: @[ScopedPolicyRow],
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= rows.length && rows.length <= slots.length
-    terminates by rows.length - idx {
-    transition idx == rows.length {
+    requires index <= rows.length && rows.length <= slots.length
+    terminates by rows.length - index {
+    transition index == rows.length {
         true -> 0u8,
         false -> {
-            let st: u8 = insert_policy_index_entry(rows, slots, idx);
+            let st: u8 = insert_policy_index_entry(rows, slots, index);
             match st != 0u8 {
                 true -> st,
-                false -> build_policy_index(rows, slots, idx + 1u64)
+                false -> build_policy_index(rows, slots, index + 1u64)
             }
         }
     }
@@ -2112,12 +2117,12 @@ machine lookup_policy_indexed(
         transition steps == slots.length {
             true -> rows.length,
             false -> {
-                let cur: u64 = slots[slot];
-                match cur == DC_EMPTY_SLOT {
+                let current: u64 = slots[slot];
+                match current == DC_EMPTY_SLOT {
                     true -> rows.length,
                     false ->
-                        match cur < rows.length && rows[cur].identity_key == target_key {
-                            true -> cur,
+                        match current < rows.length && rows[current].identity_key == target_key {
+                            true -> current,
                             false -> {
                                 let next_slot: u64 = match slot + 1u64 == slots.length {
                                     true -> 0u64,
@@ -2136,24 +2141,24 @@ machine check_build_against_product_indexed(
     product_rows: @[ScopedPolicyRow],
     product_slots: @[u64],
     build_rows: @[ScopedPolicyRow],
-    idx: u64,
+    index: u64,
     extra: u64
 ) -> CrossScopeCheckResult
-    requires idx <= build_rows.length && extra <= idx
+    requires index <= build_rows.length && extra <= index
     ensures result.extra_build_count <= build_rows.length
-    terminates by build_rows.length - idx {
-    transition idx < build_rows.length {
+    terminates by build_rows.length - index {
+    transition index < build_rows.length {
         false -> CrossScopeCheckResult { conflict: false, extra_build_count: extra },
         true -> {
-            let b: ScopedPolicyRow = build_rows[idx];
-            let pos: u64 = lookup_policy_indexed(product_rows, product_slots, b.identity_key);
-            match pos < product_rows.length {
+            let right: ScopedPolicyRow = build_rows[index];
+            let position: u64 = lookup_policy_indexed(product_rows, product_slots, right.identity_key);
+            match position < product_rows.length {
                 true ->
-                    match product_rows[pos].record_hash != b.record_hash {
+                    match product_rows[position].record_hash != right.record_hash {
                         true -> CrossScopeCheckResult { conflict: true, extra_build_count: extra },
-                        false -> check_build_against_product_indexed(product_rows, product_slots, build_rows, idx + 1u64, extra)
+                        false -> check_build_against_product_indexed(product_rows, product_slots, build_rows, index + 1u64, extra)
                     },
-                false -> check_build_against_product_indexed(product_rows, product_slots, build_rows, idx + 1u64, extra + 1u64)
+                false -> check_build_against_product_indexed(product_rows, product_slots, build_rows, index + 1u64, extra + 1u64)
             }
         }
     }

@@ -88,34 +88,34 @@ public machine commitment_domain(
 
 // Unsigned lexicographical byte comparison: -1 (a < b), 0 (a == b), 1 (a > b).
 public machine cmp_bytes(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> i8 {
-    scan(a, b, 0)
+    scan(left_slice, bytes, 0)
 
     machine scan(
-        x: @[u8],
-        y: @[u8],
+        first_value: @[u8],
+        second_value: @[u8],
         byte_index: u64
     ) -> i8
-        requires byte_index <= x.length
-        requires byte_index <= y.length
-        terminates by x.length - byte_index {
-        transition byte_index < x.length && byte_index < y.length {
+        requires byte_index <= first_value.length
+        requires byte_index <= second_value.length
+        terminates by first_value.length - byte_index {
+        transition byte_index < first_value.length && byte_index < second_value.length {
             true ->
-                match x[byte_index] < y[byte_index] {
+                match first_value[byte_index] < second_value[byte_index] {
                     true -> -1i8,
                     false ->
-                        match x[byte_index] > y[byte_index] {
+                        match first_value[byte_index] > second_value[byte_index] {
                             true -> 1i8,
-                            false -> scan(x, y, byte_index + 1)
+                            false -> scan(first_value, second_value, byte_index + 1)
                         }
                 },
             false ->
-                match x.length < y.length {
+                match first_value.length < second_value.length {
                     true -> -1i8,
                     false ->
-                        match x.length > y.length {
+                        match first_value.length > second_value.length {
                             true -> 1i8,
                             false -> 0i8
                         }
@@ -125,22 +125,22 @@ public machine cmp_bytes(
 }
 
 machine digest_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    scan(a, b, 0)
+    scan(left_slice, bytes, 0)
 
     machine scan(
-        x: @[u8; 32],
-        y: @[u8; 32],
+        first_value: @[u8; 32],
+        second_value: @[u8; 32],
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32
         terminates by 32u64 - byte_index {
         transition byte_index < 32 {
             true ->
-                match x[byte_index] == y[byte_index] {
-                    true -> scan(x, y, byte_index + 1),
+                match first_value[byte_index] == second_value[byte_index] {
+                    true -> scan(first_value, second_value, byte_index + 1),
                     false -> false
                 },
             false -> true
@@ -149,9 +149,9 @@ machine digest_eq(
 }
 
 machine rfind_slash(
-    s: @[u8]
+    slice: @[u8]
 ) -> u64 {
-    scan(s, 0, s.length)
+    scan(slice, 0, slice.length)
 
     machine scan(
         bytes: @[u8],
@@ -192,20 +192,20 @@ machine entries_are_strictly_sorted(
     machine scan(
         es: @[TreeEntryRef],
         ps: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1
-        requires idx <= es.length
-        terminates by es.length - idx {
-        transition idx < es.length {
+        requires index >= 1
+        requires index <= es.length
+        terminates by es.length - index {
+        transition index < es.length {
             false -> true,
             true -> {
-                let a: TreeEntryRef = es[idx - 1];
-                let b: TreeEntryRef = es[idx];
-                let aps: u64 = a.path_start;
-                let apl: u64 = a.path_len;
-                let bps: u64 = b.path_start;
-                let bpl: u64 = b.path_len;
+                let left: TreeEntryRef = es[index - 1];
+                let right: TreeEntryRef = es[index];
+                let aps: u64 = left.path_start;
+                let apl: u64 = left.path_len;
+                let bps: u64 = right.path_start;
+                let bpl: u64 = right.path_len;
                 transition aps <= ps.length {
                     false -> false,
                     true -> {
@@ -219,7 +219,7 @@ machine entries_are_strictly_sorted(
                                             false -> false,
                                             true ->
                                                 match cmp_bytes(@ps[aps..aps + apl], @ps[bps..bps + bpl]) < 0i8 {
-                                                    true -> scan(es, ps, idx + 1),
+                                                    true -> scan(es, ps, index + 1),
                                                     false -> false
                                                 }
                                         }
@@ -301,10 +301,10 @@ machine lookup_sorted_prefix(
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
-                let e: TreeEntryRef = es[mid];
-                match e.path_start <= ps.length && e.path_len <= ps.length - e.path_start && e.path_start <= U64_MAX - e.path_len {
+                let entry: TreeEntryRef = es[mid];
+                match entry.path_start <= ps.length && entry.path_len <= ps.length - entry.path_start && entry.path_start <= U64_MAX - entry.path_len {
                     true -> {
-                        let cmp: i8 = cmp_bytes(@ps[e.path_start..e.path_start + e.path_len], target);
+                        let cmp: i8 = cmp_bytes(@ps[entry.path_start..entry.path_start + entry.path_len], target);
                         match cmp == 0i8 {
                             true -> LookupResult { found: true, index: mid },
                             false ->
@@ -359,20 +359,20 @@ machine distinct_contains(
     machine scan(
         ds: @[[u8; 32]],
         ls: @[u64],
-        n: u64,
-        d: @[u8; 32],
-        len: u64,
+        count: u64,
+        depth: @[u8; 32],
+        byte_length: u64,
         entry_index: u64
     ) -> bool8
-        requires n <= ds.length
-        requires n <= ls.length
-        requires entry_index <= n
-        terminates by n - entry_index {
-        transition entry_index < n {
+        requires count <= ds.length
+        requires count <= ls.length
+        requires entry_index <= count
+        terminates by count - entry_index {
+        transition entry_index < count {
             true ->
-                match ls[entry_index] == len && digest_eq(@ds[entry_index], d) {
+                match ls[entry_index] == byte_length && digest_eq(@ds[entry_index], depth) {
                     true -> true,
-                    false -> scan(ds, ls, n, d, len, entry_index + 1)
+                    false -> scan(ds, ls, count, depth, byte_length, entry_index + 1)
                 },
             false -> false
         }
@@ -381,24 +381,24 @@ machine distinct_contains(
 
 machine clear_slots(
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         false -> {},
         true -> {
-            slots[idx] = 0u64;
-            clear_slots(slots, idx + 1u64)
+            slots[index] = 0u64;
+            clear_slots(slots, index + 1u64)
         }
     }
 }
 
 machine digest_slot_hash(
-    d: @[u8; 32],
+    depth: @[u8; 32],
     length: u64
 ) -> u64 {
-    let w0: u64 = (d[0u64] as u64) | ((d[1u64] as u64) << 8u64) | ((d[2u64] as u64) << 16u64) | ((d[3u64] as u64) << 24u64) | ((d[4u64] as u64) << 32u64) | ((d[5u64] as u64) << 40u64) | ((d[6u64] as u64) << 48u64) | ((d[7u64] as u64) << 56u64);
+    let w0: u64 = (depth[0u64] as u64) | ((depth[1u64] as u64) << 8u64) | ((depth[2u64] as u64) << 16u64) | ((depth[3u64] as u64) << 24u64) | ((depth[4u64] as u64) << 32u64) | ((depth[5u64] as u64) << 40u64) | ((depth[6u64] as u64) << 48u64) | ((depth[7u64] as u64) << 56u64);
     w0 ^ length ^ (length >> 17u64)
 }
 
@@ -431,8 +431,8 @@ machine probe_distinct_slot(
             match encoded == 0u64 {
                 true -> SlotProbeResult { found: false, empty_slot: slot_pos, has_empty: true },
                 false -> {
-                    let idx: u64 = encoded - 1u64;
-                    let hit: bool8 = idx < count && lens[idx] == length && digest_eq(@digests[idx], digest);
+                    let index: u64 = encoded - 1u64;
+                    let hit: bool8 = index < count && lens[index] == length && digest_eq(@digests[index], digest);
                     match hit {
                         true -> SlotProbeResult { found: true, empty_slot: slot_pos, has_empty: false },
                         false -> {
@@ -526,10 +526,10 @@ machine checked_retained_commitment_core(
         terminates by es.length - entry_index {
         transition entry_index < es.length {
             true -> {
-                let e: TreeEntryRef = es[entry_index];
-                match e.path_start <= ps.length && e.path_len <= ps.length - e.path_start && e.path_start <= U64_MAX - e.path_len {
+                let entry: TreeEntryRef = es[entry_index];
+                match entry.path_start <= ps.length && entry.path_len <= ps.length - entry.path_start && entry.path_start <= U64_MAX - entry.path_len {
                     true -> {
-                        let path: @[u8] = @ps[e.path_start..e.path_start + e.path_len];
+                        let path: @[u8] = @ps[entry.path_start..entry.path_start + entry.path_len];
                         let ordered: bool8 = match entry_index > 0 {
                             true -> {
                                 let prev: TreeEntryRef = es[entry_index - 1];
@@ -573,14 +573,14 @@ machine checked_retained_commitment_core(
                                                             s_slots,
                                                             entry_index,
                                                             es.length,
-                                                            e,
+                                                            entry,
                                                             pb1.total,
                                                             distinct_count,
                                                             file_bytes
                                                         );
                                                         match hashed.ok {
                                                             true ->
-                                                                match e.kind == ENTRY_DIRECTORY {
+                                                                match entry.kind == ENTRY_DIRECTORY {
                                                                     true ->
                                                                         step(
                                                                             es,
@@ -595,11 +595,11 @@ machine checked_retained_commitment_core(
                                                                             hashed.path_bytes,
                                                                             hashed.distinct_count,
                                                                             hashed.file_bytes,
-                                                                            e.path_start,
-                                                                            e.path_len
+                                                                            entry.path_start,
+                                                                            entry.path_len
                                                                         ),
                                                                     false ->
-                                                                        match sep < e.path_len && sep <= ps.length - e.path_start && e.path_start <= U64_MAX - sep {
+                                                                        match sep < entry.path_len && sep <= ps.length - entry.path_start && entry.path_start <= U64_MAX - sep {
                                                                             true ->
                                                                                 step(
                                                                                     es,
@@ -614,7 +614,7 @@ machine checked_retained_commitment_core(
                                                                                     hashed.path_bytes,
                                                                                     hashed.distinct_count,
                                                                                     hashed.file_bytes,
-                                                                                    e.path_start,
+                                                                                    entry.path_start,
                                                                                     sep
                                                                                 ),
                                                                             false ->
@@ -673,9 +673,9 @@ machine checked_retained_commitment_core(
         parent: @[u8]
     ) -> bool8
         requires entry_index < es.length {
-        let res: LookupResult = lookup_sorted_prefix(@es[0..entry_index], ps, parent);
-        match res.found && res.index < entry_index {
-            true -> es[res.index].kind == ENTRY_DIRECTORY,
+        let outcome: LookupResult = lookup_sorted_prefix(@es[0..entry_index], ps, parent);
+        match outcome.found && outcome.index < entry_index {
+            true -> es[outcome.index].kind == ENTRY_DIRECTORY,
             false -> false
         }
     }
@@ -690,7 +690,7 @@ machine checked_retained_commitment_core(
         s_slots: @mutable [u64],
         entry_index: u64,
         entry_count: u64,
-        e: TreeEntryRef,
+        entry: TreeEntryRef,
         path_bytes: u64,
         distinct_count: u64,
         file_bytes: u64
@@ -700,13 +700,13 @@ machine checked_retained_commitment_core(
         requires entry_count <= s_lens.length
         requires !use_idx || entry_count <= s_slots.length
         requires distinct_count <= entry_index
-        requires e.path_start <= ps.length
-        requires e.path_len <= ps.length - e.path_start
-        requires e.path_start <= U64_MAX - e.path_len
+        requires entry.path_start <= ps.length
+        requires entry.path_len <= ps.length - entry.path_start
+        requires entry.path_start <= U64_MAX - entry.path_len
         ensures result.distinct_count <= entry_index + 1 {
-        let path: @[u8] = @ps[e.path_start..e.path_start + e.path_len];
+        let path: @[u8] = @ps[entry.path_start..entry.path_start + entry.path_len];
         |de|::dde_bytes(enc, path);
-        match e.kind {
+        match entry.kind {
             0u8 -> {
                 |de|::dde_byte(enc, 0u8);
                 |de|::dde_u32(enc, DIRECTORY_MODE);
@@ -719,40 +719,40 @@ machine checked_retained_commitment_core(
                 }
             },
             1u8 ->
-                match e.payload_start <= pl.length && e.payload_len <= pl.length - e.payload_start && e.payload_start <= U64_MAX - e.payload_len {
+                match entry.payload_start <= pl.length && entry.payload_len <= pl.length - entry.payload_start && entry.payload_start <= U64_MAX - entry.payload_len {
                     true ->
-                        match e.payload_len <= MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES {
+                        match entry.payload_len <= MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES {
                             true -> {
-                                let content: @[u8] = @pl[e.payload_start..e.payload_start + e.payload_len];
+                                let content: @[u8] = @pl[entry.payload_start..entry.payload_start + entry.payload_len];
                                 let content_digest: [u8; 32] = |de|::content_identity(content);
                                 let probe: SlotProbeResult = match use_idx {
                                     true -> {
-                                        let start_slot: u64 = digest_slot_hash(@content_digest, e.payload_len) % s_slots.length;
+                                        let start_slot: u64 = digest_slot_hash(@content_digest, entry.payload_len) % s_slots.length;
                                         probe_distinct_slot(
                                             @s_digests[..],
                                             @s_lens[..],
                                             @s_slots[..],
                                             distinct_count,
                                             @content_digest,
-                                            e.payload_len,
+                                            entry.payload_len,
                                             start_slot,
                                             s_slots.length
                                         )
                                     },
                                     false ->
                                         SlotProbeResult {
-                                            found: distinct_contains(@s_digests[..], @s_lens[..], distinct_count, @content_digest, e.payload_len),
+                                            found: distinct_contains(@s_digests[..], @s_lens[..], distinct_count, @content_digest, entry.payload_len),
                                             empty_slot: 0u64,
                                             has_empty: false
                                         }
                                 };
-                                let mode: u32 = match e.executable {
+                                let mode: u32 = match entry.executable {
                                     true -> EXECUTABLE_FILE_MODE,
                                     false -> FILE_MODE
                                 };
                                 |de|::dde_byte(enc, 1u8);
                                 |de|::dde_u32(enc, mode);
-                                |de|::dde_u64(enc, e.payload_len);
+                                |de|::dde_u64(enc, entry.payload_len);
                                 |de|::dde_raw(enc, @content_digest[..]);
                                 match probe.found {
                                     true ->
@@ -764,34 +764,34 @@ machine checked_retained_commitment_core(
                                             file_bytes: file_bytes
                                         },
                                     false ->
-                                        match file_bytes <= MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES && e.payload_len <= MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES - file_bytes {
+                                        match file_bytes <= MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES && entry.payload_len <= MAX_STAGED_OUTPUT_UNIQUE_FILE_BYTES - file_bytes {
                                             true -> {
                                                 match use_idx {
                                                     true ->
                                                         match probe.has_empty && probe.empty_slot < s_slots.length {
                                                             true -> {
                                                                 s_digests[distinct_count] = content_digest;
-                                                                s_lens[distinct_count] = e.payload_len;
+                                                                s_lens[distinct_count] = entry.payload_len;
                                                                 s_slots[probe.empty_slot] = distinct_count + 1u64;
                                                                 EntryHashStep {
                                                                     ok: true,
                                                                     status: TREE_OK,
                                                                     path_bytes: path_bytes,
                                                                     distinct_count: distinct_count + 1,
-                                                                    file_bytes: file_bytes + e.payload_len
+                                                                    file_bytes: file_bytes + entry.payload_len
                                                                 }
                                                             },
                                                             false -> fail_hash_step(TREE_SCRATCH_TOO_SMALL, distinct_count)
                                                         },
                                                     false -> {
                                                         s_digests[distinct_count] = content_digest;
-                                                        s_lens[distinct_count] = e.payload_len;
+                                                        s_lens[distinct_count] = entry.payload_len;
                                                         EntryHashStep {
                                                             ok: true,
                                                             status: TREE_OK,
                                                             path_bytes: path_bytes,
                                                             distinct_count: distinct_count + 1,
-                                                            file_bytes: file_bytes + e.payload_len
+                                                            file_bytes: file_bytes + entry.payload_len
                                                         }
                                                     }
                                                 }
@@ -805,9 +805,9 @@ machine checked_retained_commitment_core(
                     false -> fail_hash_step(TREE_INVALID_ENTRY_RANGE, distinct_count)
                 },
             2u8 ->
-                match e.payload_start <= pl.length && e.payload_len <= pl.length - e.payload_start && e.payload_start <= U64_MAX - e.payload_len {
+                match entry.payload_start <= pl.length && entry.payload_len <= pl.length - entry.payload_start && entry.payload_start <= U64_MAX - entry.payload_len {
                     true -> {
-                        let target: @[u8] = @pl[e.payload_start..e.payload_start + e.payload_len];
+                        let target: @[u8] = @pl[entry.payload_start..entry.payload_start + entry.payload_len];
                         match |pp|::validate_symlink_target(target, path) == |pp|::PATH_OK {
                             true -> {
                                 let pb2: |pp|::ReservePathResult = |pp|::reserve_path_bytes(path_bytes, target.length);

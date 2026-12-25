@@ -72,16 +72,16 @@ public machine store_disposition_required_access(
 }
 
 public machine byte_seq_storage_projection(
-    op: ByteSequenceOperand
+    operation: ByteSequenceOperand
 ) -> OperationProjection {
-    transition op.kind == BYTE_SEQ_FIELD {
+    transition operation.kind == BYTE_SEQ_FIELD {
         true -> OperationProjection {
-                root_place: op.source_place,
+                root_place: operation.source_place,
                 has_field: true,
-                field_id: op.field_id
+                field_id: operation.field_id
             },
         false -> OperationProjection {
-                root_place: op.source_place,
+                root_place: operation.source_place,
                 has_field: false,
                 field_id: 0u32
             }
@@ -89,12 +89,12 @@ public machine byte_seq_storage_projection(
 }
 
 public machine byte_seq_remap_length_add(
-    op: @mutable ByteSequenceOperand,
+    operation: @mutable ByteSequenceOperand,
     delta: u64
 )
     requires delta <= 1000000u64
-    requires op.length_value <= 1000000u64 {
-    op.length_value = op.length_value + delta;
+    requires operation.length_value <= 1000000u64 {
+    operation.length_value = operation.length_value + delta;
 }
 
 public machine ref_view_projection_scalar(
@@ -114,16 +114,16 @@ public machine ref_view_projection_scalar(
 }
 
 public machine record_field_range_obligation(
-    val: RecordFieldValue
+    value: RecordFieldValue
 ) -> OptionalObligation {
-    transition val.kind == FIELD_VAL_SCALAR && val.has_range_obligation {
-        true -> OptionalObligation { present: true, obligation: val.range_obligation },
+    transition value.kind == FIELD_VAL_SCALAR && value.has_range_obligation {
+        true -> OptionalObligation { present: true, obligation: value.range_obligation },
         false -> OptionalObligation { present: false, obligation: 0u32 }
     }
 }
 
 public machine record_field_is_structural(
-    val: RecordFieldValue
+    value: RecordFieldValue
 ) -> bool8 {
-    val.kind == FIELD_VAL_STRUCTURAL
+    value.kind == FIELD_VAL_STRUCTURAL
 }

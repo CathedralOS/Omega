@@ -83,24 +83,24 @@ data CollectResult [copy] {
 }
 
 machine occurrence_less(
-    a: WitnessOccurrence,
-    b: WitnessOccurrence
+    left: WitnessOccurrence,
+    right: WitnessOccurrence
 ) -> bool8 {
-    match a.witness_id < b.witness_id {
+    match left.witness_id < right.witness_id {
         true -> true,
         false ->
-            match a.witness_id > b.witness_id {
+            match left.witness_id > right.witness_id {
                 true -> false,
                 false ->
-                    match a.is_opening == b.is_opening {
-                        false -> !a.is_opening,
+                    match left.is_opening == right.is_opening {
+                        false -> !left.is_opening,
                         true ->
-                            match a.opening_idx < b.opening_idx {
+                            match left.opening_idx < right.opening_idx {
                                 true -> true,
                                 false ->
-                                    match a.opening_idx > b.opening_idx {
+                                    match left.opening_idx > right.opening_idx {
                                         true -> false,
-                                        false -> a.slot < b.slot
+                                        false -> left.slot < right.slot
                                     }
                             }
                     }
@@ -199,14 +199,14 @@ machine sort_occurrences_heapsort(
 machine collect_schema_witnesses(
     witness_pool: @[u64],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     out: @mutable [WitnessOccurrence],
     out_len: u64
 ) -> CollectResult
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> CollectResult { ok: true, len: out_len },
         false ->
             match start <= witness_pool.length && offset < witness_pool.length - start && out_len < out.length {
@@ -217,7 +217,7 @@ machine collect_schema_witnesses(
                         opening_idx: 0u64,
                         slot: 0u64
                     };
-                    collect_schema_witnesses(witness_pool, start, len, offset + 1u64, out, out_len + 1u64)
+                    collect_schema_witnesses(witness_pool, start, byte_length, offset + 1u64, out, out_len + 1u64)
                 },
                 false -> CollectResult { ok: false, len: out_len }
             }
@@ -227,19 +227,19 @@ machine collect_schema_witnesses(
 machine collect_all_schemas(
     schemas: @[SchemaRow],
     witness_pool: @[u64],
-    idx: u64,
+    index: u64,
     out: @mutable [WitnessOccurrence],
     out_len: u64
 ) -> CollectResult
-    requires idx <= schemas.length
-    terminates by schemas.length - idx {
-    match idx == schemas.length {
+    requires index <= schemas.length
+    terminates by schemas.length - index {
+    match index == schemas.length {
         true -> CollectResult { ok: true, len: out_len },
         false -> {
-            let row: SchemaRow = schemas[idx];
+            let row: SchemaRow = schemas[index];
             let step: CollectResult = collect_schema_witnesses(witness_pool, row.witness_start, row.witness_len, 0u64, out, out_len);
             match step.ok {
-                true -> collect_all_schemas(schemas, witness_pool, idx + 1u64, out, step.len),
+                true -> collect_all_schemas(schemas, witness_pool, index + 1u64, out, step.len),
                 false -> step
             }
         }
@@ -250,14 +250,14 @@ machine collect_opening_witnesses(
     witness_pool: @[u64],
     opening_idx: u64,
     start: u64,
-    len: u64,
+    byte_length: u64,
     slot: u64,
     out: @mutable [WitnessOccurrence],
     out_len: u64
 ) -> CollectResult
-    requires slot <= len
-    terminates by len - slot {
-    match slot == len {
+    requires slot <= byte_length
+    terminates by byte_length - slot {
+    match slot == byte_length {
         true -> CollectResult { ok: true, len: out_len },
         false ->
             match start <= witness_pool.length && slot < witness_pool.length - start && out_len < out.length {
@@ -268,7 +268,7 @@ machine collect_opening_witnesses(
                         opening_idx: opening_idx,
                         slot: slot
                     };
-                    collect_opening_witnesses(witness_pool, opening_idx, start, len, slot + 1u64, out, out_len + 1u64)
+                    collect_opening_witnesses(witness_pool, opening_idx, start, byte_length, slot + 1u64, out, out_len + 1u64)
                 },
                 false -> CollectResult { ok: false, len: out_len }
             }
@@ -278,19 +278,19 @@ machine collect_opening_witnesses(
 machine collect_all_openings(
     openings: @[OpeningRow],
     witness_pool: @[u64],
-    idx: u64,
+    index: u64,
     out: @mutable [WitnessOccurrence],
     out_len: u64
 ) -> CollectResult
-    requires idx <= openings.length
-    terminates by openings.length - idx {
-    match idx == openings.length {
+    requires index <= openings.length
+    terminates by openings.length - index {
+    match index == openings.length {
         true -> CollectResult { ok: true, len: out_len },
         false -> {
-            let row: OpeningRow = openings[idx];
-            let step: CollectResult = collect_opening_witnesses(witness_pool, idx, row.witness_start, row.witness_len, 0u64, out, out_len);
+            let row: OpeningRow = openings[index];
+            let step: CollectResult = collect_opening_witnesses(witness_pool, index, row.witness_start, row.witness_len, 0u64, out, out_len);
             match step.ok {
-                true -> collect_all_openings(openings, witness_pool, idx + 1u64, out, step.len),
+                true -> collect_all_openings(openings, witness_pool, index + 1u64, out, step.len),
                 false -> step
             }
         }
@@ -301,18 +301,18 @@ machine init_opening_states(
     states: @mutable [OpeningWitnessState],
     observations: @mutable [AnchorObservation],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> 0u64,
         false ->
-            match idx < states.length && idx < observations.length {
+            match index < states.length && index < observations.length {
                 true -> {
-                    states[idx] = OpeningWitnessState { is_shared: false, group: 0u64, observed: false };
-                    observations[idx] = AnchorObservation { has_anchor: false, opening_idx: 0u64, operation_id: 0u64 };
-                    init_opening_states(states, observations, count, idx + 1u64)
+                    states[index] = OpeningWitnessState { is_shared: false, group: 0u64, observed: false };
+                    observations[index] = AnchorObservation { has_anchor: false, opening_idx: 0u64, operation_id: 0u64 };
+                    init_opening_states(states, observations, count, index + 1u64)
                 },
                 false -> 0u64
             }
@@ -322,34 +322,34 @@ machine init_opening_states(
 machine process_groups(
     occurrences: @[WitnessOccurrence],
     occ_len: u64,
-    idx: u64,
+    index: u64,
     has_group: bool8,
     first: WitnessOccurrence,
     types_out: @mutable [u64],
     type_count: u64,
     states: @mutable [OpeningWitnessState]
 ) -> WitnessBuildResult
-    requires occ_len <= occurrences.length && idx <= occ_len
-    terminates by occ_len - idx {
-    match idx == occ_len {
+    requires occ_len <= occurrences.length && index <= occ_len
+    terminates by occ_len - index {
+    match index == occ_len {
         true -> WitnessBuildResult { error_code: ERR_OK, type_count: type_count },
         false -> {
-            let cur: WitnessOccurrence = occurrences[idx];
-            match !has_group || cur.witness_id != first.witness_id {
+            let current: WitnessOccurrence = occurrences[index];
+            match !has_group || current.witness_id != first.witness_id {
                 true ->
                     match type_count < types_out.length {
                         false -> WitnessBuildResult { error_code: ERR_CAPACITY, type_count: type_count },
                         true -> {
-                            types_out[type_count] = cur.witness_id;
-                            process_groups(occurrences, occ_len, idx + 1u64, true, cur, types_out, type_count + 1u64, states)
+                            types_out[type_count] = current.witness_id;
+                            process_groups(occurrences, occ_len, index + 1u64, true, current, types_out, type_count + 1u64, states)
                         }
                     },
                 false ->
-                    match !first.is_opening || !cur.is_opening {
+                    match !first.is_opening || !current.is_opening {
                         true -> WitnessBuildResult { error_code: ERR_DUPLICATE_WITNESS, type_count: type_count },
                         false -> {
                             let anchor: u64 = first.opening_idx;
-                            let target: u64 = cur.opening_idx;
+                            let target: u64 = current.opening_idx;
                             match anchor < states.length && target < states.length {
                                 false -> WitnessBuildResult { error_code: ERR_CAPACITY, type_count: type_count },
                                 true -> {
@@ -357,13 +357,13 @@ machine process_groups(
                                     let target_state: OpeningWitnessState = states[target];
                                     let bad_anchor: bool8 = anchor_state.is_shared && anchor_state.group != anchor;
                                     let bad_target: bool8 = target_state.is_shared && target_state.group != anchor;
-                                    match anchor == target || cur.slot != first.slot || bad_anchor || bad_target {
+                                    match anchor == target || current.slot != first.slot || bad_anchor || bad_target {
                                         true -> WitnessBuildResult { error_code: ERR_MISMATCHED_TUPLE, type_count: type_count },
                                         false -> {
                                             let shared: OpeningWitnessState = OpeningWitnessState { is_shared: true, group: anchor, observed: false };
                                             states[anchor] = shared;
                                             states[target] = shared;
-                                            process_groups(occurrences, occ_len, idx + 1u64, true, first, types_out, type_count, states)
+                                            process_groups(occurrences, occ_len, index + 1u64, true, first, types_out, type_count, states)
                                         }
                                     }
                                 }
@@ -379,12 +379,12 @@ machine witness_tuples_equal(
     witness_pool: @[u64],
     a_start: u64,
     b_start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64
 ) -> bool8
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> true,
         false ->
             match a_start <= witness_pool.length && offset < witness_pool.length - a_start && b_start <= witness_pool.length && offset < witness_pool.length - b_start {
@@ -392,7 +392,7 @@ machine witness_tuples_equal(
                 true ->
                     match witness_pool[a_start + offset] == witness_pool[b_start + offset] {
                         false -> false,
-                        true -> witness_tuples_equal(witness_pool, a_start, b_start, len, offset + 1u64)
+                        true -> witness_tuples_equal(witness_pool, a_start, b_start, byte_length, offset + 1u64)
                     }
             }
     }
@@ -402,31 +402,31 @@ machine verify_shared_opening_tuples(
     openings: @[OpeningRow],
     witness_pool: @[u64],
     states: @[OpeningWitnessState],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= openings.length
-    terminates by openings.length - idx {
-    match idx == openings.length {
+    requires index <= openings.length
+    terminates by openings.length - index {
+    match index == openings.length {
         true -> ERR_OK,
         false ->
-            match idx < states.length {
+            match index < states.length {
                 false -> ERR_CAPACITY,
                 true -> {
-                    let st: OpeningWitnessState = states[idx];
-                    match !st.is_shared || st.group == idx {
-                        true -> verify_shared_opening_tuples(openings, witness_pool, states, idx + 1u64),
+                    let st: OpeningWitnessState = states[index];
+                    match !st.is_shared || st.group == index {
+                        true -> verify_shared_opening_tuples(openings, witness_pool, states, index + 1u64),
                         false ->
                             match st.group < openings.length {
                                 false -> ERR_CAPACITY,
                                 true -> {
-                                    let row: OpeningRow = openings[idx];
+                                    let row: OpeningRow = openings[index];
                                     let origin: OpeningRow = openings[st.group];
                                     let same_header: bool8 = row.
 
                                     machine == origin.machine && row.record == origin.record && row.witness_len == origin.witness_len;
 
                                     match same_header && witness_tuples_equal(witness_pool, row.witness_start, origin.witness_start, row.witness_len, 0u64) {
-                                        true -> verify_shared_opening_tuples(openings, witness_pool, states, idx + 1u64),
+                                        true -> verify_shared_opening_tuples(openings, witness_pool, states, index + 1u64),
                                         false -> ERR_MISMATCHED_TUPLE
                                     }
                                 }
@@ -467,7 +467,7 @@ public machine build_witness_binders(
                                 opening_idx: 0u64,
                                 slot: 0u64
                             };
-                            let res: WitnessBuildResult = process_groups(
+                            let outcome: WitnessBuildResult = process_groups(
                                 @scratch_occurrences[..],
                                 occ_len,
                                 0u64,
@@ -477,11 +477,11 @@ public machine build_witness_binders(
                                 0u64,
                                 states_out
                             );
-                            match res.error_code != ERR_OK {
-                                true -> res,
+                            match outcome.error_code != ERR_OK {
+                                true -> outcome,
                                 false -> {
                                     let tuple_err: u64 = verify_shared_opening_tuples(openings, witness_pool, @states_out[..], 0u64);
-                                    WitnessBuildResult { error_code: tuple_err, type_count: res.type_count }
+                                    WitnessBuildResult { error_code: tuple_err, type_count: outcome.type_count }
                                 }
                             }
                         }
@@ -542,20 +542,20 @@ public machine check_witness_use(
 machine check_copy_evidence_loop(
     states: @[OpeningWitnessState],
     opening_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= opening_count
-    terminates by opening_count - idx {
-    match idx == opening_count {
+    requires index <= opening_count
+    terminates by opening_count - index {
+    match index == opening_count {
         true -> true,
         false ->
-            match idx < states.length {
+            match index < states.length {
                 false -> false,
                 true -> {
-                    let st: OpeningWitnessState = states[idx];
+                    let st: OpeningWitnessState = states[index];
                     match st.is_shared && !st.observed {
                         true -> false,
-                        false -> check_copy_evidence_loop(states, opening_count, idx + 1u64)
+                        false -> check_copy_evidence_loop(states, opening_count, index + 1u64)
                     }
                 }
             }
@@ -573,16 +573,16 @@ public machine require_copy_evidence(
 machine slice_contains_u64(
     items: @[u64],
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= items.length
-    terminates by items.length - idx {
-    match idx == items.length {
+    requires index <= items.length
+    terminates by items.length - index {
+    match index == items.length {
         true -> false,
         false ->
-            match items[idx] == target {
+            match items[index] == target {
                 true -> true,
-                false -> slice_contains_u64(items, target, idx + 1u64)
+                false -> slice_contains_u64(items, target, index + 1u64)
             }
     }
 }
@@ -591,19 +591,19 @@ machine find_binding_index(
     bindings: @[WitnessBinding],
     count: u64,
     formal: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> count,
         false ->
-            match idx < bindings.length {
+            match index < bindings.length {
                 false -> count,
                 true ->
-                    match bindings[idx].formal == formal {
-                        true -> idx,
-                        false -> find_binding_index(bindings, count, formal, idx + 1u64)
+                    match bindings[index].formal == formal {
+                        true -> index,
+                        false -> find_binding_index(bindings, count, formal, index + 1u64)
                     }
             }
     }
@@ -614,20 +614,20 @@ machine bind_opened_witnesses_loop(
     known_types: @[u64],
     required_params: @[u64],
     supplied_params: @[u64],
-    idx: u64,
+    index: u64,
     bindings_out: @mutable [WitnessBinding],
     binding_count: u64
 ) -> CallableBindResult
-    requires idx <= required_params.length
-    terminates by required_params.length - idx {
-    match idx == required_params.length {
+    requires index <= required_params.length
+    terminates by required_params.length - index {
+    match index == required_params.length {
         true -> CallableBindResult { admitted: true, binding_count: binding_count },
         false ->
-            match idx < supplied_params.length {
+            match index < supplied_params.length {
                 false -> CallableBindResult { admitted: false, binding_count: binding_count },
                 true -> {
-                    let from: u64 = required_params[idx];
-                    let to: u64 = supplied_params[idx];
+                    let from: u64 = required_params[index];
+                    let to: u64 = supplied_params[index];
                     match slice_contains_u64(opened_witnesses, from, 0u64) {
                         false ->
                             match from == to {
@@ -638,7 +638,7 @@ machine bind_opened_witnesses_loop(
                                         known_types,
                                         required_params,
                                         supplied_params,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         bindings_out,
                                         binding_count
                                     )
@@ -658,7 +658,7 @@ machine bind_opened_witnesses_loop(
                                                         known_types,
                                                         required_params,
                                                         supplied_params,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         bindings_out,
                                                         binding_count
                                                     )
@@ -673,7 +673,7 @@ machine bind_opened_witnesses_loop(
                                                         known_types,
                                                         required_params,
                                                         supplied_params,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         bindings_out,
                                                         binding_count + 1u64
                                                     )
@@ -711,26 +711,26 @@ machine hash_pw_u64_slot(
 
 machine pw_u64_probe_insert(
     items: @[u64],
-    idx: u64,
+    index: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires idx < items.length && idx < PW_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
-    let val: u64 = items[idx];
-    let start: u64 = hash_pw_u64_slot(val, mask);
-    step(items, idx, val, slots, mask, start, 0u64);
+    requires index < items.length && index < PW_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let value: u64 = items[index];
+    let start: u64 = hash_pw_u64_slot(value, mask);
+    step(items, index, value, slots, mask, start, 0u64);
 
     machine step(
         items: @[u64],
-        idx: u64,
-        val: u64,
+        index: u64,
+        value: u64,
         slots: @mutable [u16],
         mask: u64,
         slot: u64,
         probes: u64
     )
-        requires idx < items.length
-            && idx < PW_PROBE_WIDE_CAP
+        requires index < items.length
+            && index < PW_PROBE_WIDE_CAP
             && slots.length > 0u64
             && mask == slots.length - 1u64
             && slot < slots.length
@@ -741,13 +741,13 @@ machine pw_u64_probe_insert(
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
                     false -> {
-                        slots[slot] = (idx as u16) + 1u16;
+                        slots[slot] = (index as u16) + 1u16;
                     },
                     true -> {
                         let stored: u64 = (enc - 1u16) as u64;
-                        match stored < idx && items[stored] == val {
+                        match stored < index && items[stored] == value {
                             true -> {},
-                            false -> step(items, idx, val, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                            false -> step(items, index, value, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                         }
                     }
                 }
@@ -759,16 +759,16 @@ machine pw_u64_probe_insert(
 
 machine pw_u64_probe_build(
     items: @[u64],
-    idx: u64,
+    index: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires idx <= items.length && items.length <= PW_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
-    terminates by items.length - idx {
-    transition idx < items.length {
+    requires index <= items.length && items.length <= PW_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by items.length - index {
+    transition index < items.length {
         true -> {
-            pw_u64_probe_insert(items, idx, slots, mask);
-            pw_u64_probe_build(items, idx + 1u64, slots, mask)
+            pw_u64_probe_insert(items, index, slots, mask);
+            pw_u64_probe_build(items, index + 1u64, slots, mask)
         },
         false -> {}
     }
@@ -932,7 +932,7 @@ machine bind_opened_witnesses_with_slots(
         known_mask: u64,
         required_params: @[u64],
         supplied_params: @[u64],
-        idx: u64,
+        index: u64,
         bindings_out: @mutable [WitnessBinding],
         binding_slots: @mutable [u16],
         binding_mask: u64,
@@ -942,16 +942,16 @@ machine bind_opened_witnesses_with_slots(
         requires opened_slots.length > 0u64 && opened_mask == opened_slots.length - 1u64
         requires known_slots.length > 0u64 && known_mask == known_slots.length - 1u64
         requires binding_slots.length > 0u64 && binding_mask == binding_slots.length - 1u64
-        requires idx <= required_params.length
-        terminates by required_params.length - idx {
-        match idx == required_params.length {
+        requires index <= required_params.length
+        terminates by required_params.length - index {
+        match index == required_params.length {
             true -> CallableBindResult { admitted: true, binding_count: binding_count },
             false ->
-                match idx < supplied_params.length {
+                match index < supplied_params.length {
                     false -> CallableBindResult { admitted: false, binding_count: binding_count },
                     true -> {
-                        let from: u64 = required_params[idx];
-                        let to: u64 = supplied_params[idx];
+                        let from: u64 = required_params[index];
+                        let to: u64 = supplied_params[index];
                         match pw_u64_probe_contains(opened_witnesses, opened_slots, opened_mask, from) {
                             false ->
                                 match from == to {
@@ -966,7 +966,7 @@ machine bind_opened_witnesses_with_slots(
                                             known_mask,
                                             required_params,
                                             supplied_params,
-                                            idx + 1u64,
+                                            index + 1u64,
                                             bindings_out,
                                             binding_slots,
                                             binding_mask,
@@ -992,7 +992,7 @@ machine bind_opened_witnesses_with_slots(
                                                             known_mask,
                                                             required_params,
                                                             supplied_params,
-                                                            idx + 1u64,
+                                                            index + 1u64,
                                                             bindings_out,
                                                             binding_slots,
                                                             binding_mask,
@@ -1014,7 +1014,7 @@ machine bind_opened_witnesses_with_slots(
                                                             known_mask,
                                                             required_params,
                                                             supplied_params,
-                                                            idx + 1u64,
+                                                            index + 1u64,
                                                             bindings_out,
                                                             binding_slots,
                                                             binding_mask,

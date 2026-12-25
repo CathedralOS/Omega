@@ -497,18 +497,18 @@ public machine pack_intra_block_float_candidates_with_order(
         intervals: @[IntraBlockFloatInterval],
         order: @[u64],
         count: u64,
-        pos: u64
+        position: u64
     ) -> bool8
-        requires count <= order.length && pos <= count
-        terminates by count - pos {
-        transition (pos < count) {
+        requires count <= order.length && position <= count
+        terminates by count - position {
+        transition (position < count) {
             false -> true,
             true -> {
-                let next_pos: u64 = pos + 1u64;
+                let next_pos: u64 = position + 1u64;
                 transition (next_pos < count) {
                     false -> true,
                     true -> {
-                        let a_idx: u64 = order[pos];
+                        let a_idx: u64 = order[position];
                         let b_idx: u64 = order[next_pos];
                         match a_idx < intervals.length && b_idx < intervals.length {
                             false -> false,
@@ -640,7 +640,7 @@ public machine pack_intra_block_float_candidates_with_order(
 
     machine range_fits_order(
         pressure: @[u64],
-        cap: u64,
+        capacity: u64,
         cursor: u64,
         end_exclusive: u64
     ) -> bool8
@@ -649,9 +649,9 @@ public machine pack_intra_block_float_candidates_with_order(
         transition (cursor < end_exclusive) {
             false -> true,
             true ->
-                match pressure[cursor] < cap {
+                match pressure[cursor] < capacity {
                     false -> false,
-                    true -> range_fits_order(pressure, cap, cursor + 1u64, end_exclusive)
+                    true -> range_fits_order(pressure, capacity, cursor + 1u64, end_exclusive)
                 }
         }
     }
@@ -684,21 +684,21 @@ public machine pack_intra_block_float_candidates_with_order(
         block_inst_count: u64,
         selected_out: @mutable [u32],
         max_selected: u64,
-        pos: u64,
+        position: u64,
         selected_count: u64
     ) -> u64
-        requires eligible_count <= order.length && pos <= eligible_count
+        requires eligible_count <= order.length && position <= eligible_count
         requires max_selected == selected_out.length && selected_count <= max_selected
         ensures result <= max_selected
-        terminates by eligible_count - pos {
-        transition (pos < eligible_count) {
+        terminates by eligible_count - position {
+        transition (position < eligible_count) {
             false -> selected_count,
             true -> {
-                let idx: u64 = order[pos];
-                let next_selected: u64 = match idx < intervals.length {
+                let index: u64 = order[position];
+                let next_selected: u64 = match index < intervals.length {
                     false -> selected_count,
                     true -> {
-                        let item: IntraBlockFloatInterval = intervals[idx];
+                        let item: IntraBlockFloatInterval = intervals[index];
                         let start: u64 = item.def_index as u64;
                         let end: u64 = item.last_use_index as u64;
                         match start <= end && end < block_inst_count && selected_count < max_selected {
@@ -710,7 +710,7 @@ public machine pack_intra_block_float_candidates_with_order(
                         }
                     }
                 };
-                emit_all_valid_ordered(intervals, order, eligible_count, block_inst_count, selected_out, max_selected, pos + 1u64, next_selected)
+                emit_all_valid_ordered(intervals, order, eligible_count, block_inst_count, selected_out, max_selected, position + 1u64, next_selected)
             }
         }
     }
@@ -720,33 +720,33 @@ public machine pack_intra_block_float_candidates_with_order(
         order: @[u64],
         eligible_count: u64,
         block_inst_count: u64,
-        cap: u64,
+        capacity: u64,
         pressure: @mutable [u64],
         selected_out: @mutable [u32],
         max_selected: u64,
-        pos: u64,
+        position: u64,
         selected_count: u64
     ) -> u64
-        requires eligible_count <= order.length && pos <= eligible_count
+        requires eligible_count <= order.length && position <= eligible_count
         requires block_inst_count >= 1u64 && block_inst_count <= 4294967295u64 && block_inst_count <= pressure.length
         requires max_selected == selected_out.length && selected_count <= max_selected
         ensures result <= max_selected
-        terminates by eligible_count - pos {
-        transition (pos < eligible_count) {
+        terminates by eligible_count - position {
+        transition (position < eligible_count) {
             false -> selected_count,
             true -> {
-                let idx: u64 = order[pos];
-                let next_selected: u64 = match idx < intervals.length {
+                let index: u64 = order[position];
+                let next_selected: u64 = match index < intervals.length {
                     false -> selected_count,
                     true -> {
-                        let item: IntraBlockFloatInterval = intervals[idx];
+                        let item: IntraBlockFloatInterval = intervals[index];
                         let start: u64 = item.def_index as u64;
                         let end: u64 = item.last_use_index as u64;
                         let range_valid: bool8 = start <= end && end < block_inst_count && end + 1u64 <= pressure.length;
                         match range_valid {
                             false -> selected_count,
                             true ->
-                                match range_fits_order(@pressure[..], cap, start, end + 1u64) && selected_count < max_selected {
+                                match range_fits_order(@pressure[..], capacity, start, end + 1u64) && selected_count < max_selected {
                                     false -> selected_count,
                                     true -> {
                                         bump_range_order(pressure, start, end + 1u64);
@@ -757,7 +757,18 @@ public machine pack_intra_block_float_candidates_with_order(
                         }
                     }
                 };
-                pack_ordered_loop(intervals, order, eligible_count, block_inst_count, cap, pressure, selected_out, max_selected, pos + 1u64, next_selected)
+                pack_ordered_loop(
+                    intervals,
+                    order,
+                    eligible_count,
+                    block_inst_count,
+                    capacity,
+                    pressure,
+                    selected_out,
+                    max_selected,
+                    position + 1u64,
+                    next_selected
+                )
             }
         }
     }
@@ -1101,16 +1112,16 @@ public machine insert_live_float_with_shadow_cap(
         entries: @[LiveFloatEntry],
         count: u64,
         entry_index: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
-        requires count <= entries.length && entry_index <= count && acc <= entry_index
+        requires count <= entries.length && entry_index <= count && accumulator <= entry_index
         terminates by count - entry_index {
         transition (entry_index < count) {
-            false -> acc,
+            false -> accumulator,
             true -> {
                 let next_acc: u64 = match !entries[entry_index].vec_only {
-                    true -> acc + 1u64,
-                    false -> acc
+                    true -> accumulator + 1u64,
+                    false -> accumulator
                 };
                 count_shadows(entries, count, entry_index + 1u64, next_acc)
             }
@@ -1179,18 +1190,18 @@ public machine insert_live_float_with_shadow_cap(
 machine entry_floats_sorted(
     entries: @[LiveFloatEntry],
     entry_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires entry_count <= entries.length && idx <= entry_count
-    terminates by entry_count - idx {
-    transition idx < entry_count {
+    requires entry_count <= entries.length && index <= entry_count
+    terminates by entry_count - index {
+    transition index < entry_count {
         false -> true,
         true -> {
-            let next: u64 = idx + 1u64;
+            let next: u64 = index + 1u64;
             transition next < entry_count {
                 false -> true,
                 true ->
-                    match entries[idx].value_id <= entries[next].value_id {
+                    match entries[index].value_id <= entries[next].value_id {
                         false -> false,
                         true -> entry_floats_sorted(entries, entry_count, next)
                     }

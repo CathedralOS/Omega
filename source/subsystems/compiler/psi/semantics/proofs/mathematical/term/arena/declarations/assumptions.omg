@@ -19,7 +19,7 @@ public data Result [copy] {
 
 public machine count(
     nodes: @[|tw|::TermNode],
-    len: u32,
+    byte_length: u32,
     declarations: @[|tw|::Declaration],
     prefix: Prefix,
     roots: @[Root],
@@ -28,7 +28,7 @@ public machine count(
     pending: @mutable [Root],
     steps: u64
 ) -> Result {
-    let size: u64 = len as u64;
+    let size: u64 = byte_length as u64;
     transition {
         size > nodes.length || prefix.terms > size || prefix.declarations > declarations.length -> Result { status: |tw|::KERNEL_ERR_INVALID_HANDLE, .. },
         roots.length > pending.length -> Result { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },

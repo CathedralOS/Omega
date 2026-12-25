@@ -153,18 +153,18 @@ public machine validate_optimization_envelope(
 
 machine is_sorted_blocks_loop(
     blocks: @[BlockLayout],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <=
+    requires index >= 1u64 && index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    match idx < blocks.length {
+    blocks.length - index {
+    match index < blocks.length {
         false -> true,
         true ->
-            match blocks[idx - 1u64].block < blocks[idx].block {
+            match blocks[index - 1u64].block < blocks[index].block {
                 false -> false,
-                true -> is_sorted_blocks_loop(blocks, idx + 1u64)
+                true -> is_sorted_blocks_loop(blocks, index + 1u64)
             }
     }
 }
@@ -180,16 +180,16 @@ public machine blocks_sorted_by_id(
 
 machine is_sorted_offsets_loop(
     entries: @[BlockOffsetEntry],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= entries.length
-    terminates by entries.length - idx {
-    match idx < entries.length {
+    requires index >= 1u64 && index <= entries.length
+    terminates by entries.length - index {
+    match index < entries.length {
         false -> true,
         true ->
-            match entries[idx - 1u64].block < entries[idx].block {
+            match entries[index - 1u64].block < entries[index].block {
                 false -> false,
-                true -> is_sorted_offsets_loop(entries, idx + 1u64)
+                true -> is_sorted_offsets_loop(entries, index + 1u64)
             }
     }
 }
@@ -206,36 +206,36 @@ machine offsets_strictly_sorted(
 machine block_id_appears_after(
     blocks: @[BlockLayout],
     target_block: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <=
+    requires index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    match idx >= blocks.length {
+    blocks.length - index {
+    match index >= blocks.length {
         true -> false,
         false ->
-            match blocks[idx].block == target_block {
+            match blocks[index].block == target_block {
                 true -> true,
-                false -> block_id_appears_after(blocks, target_block, idx + 1u64)
+                false -> block_id_appears_after(blocks, target_block, index + 1u64)
             }
     }
 }
 
 machine blocks_have_unique_ids_loop(
     blocks: @[BlockLayout],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <=
+    requires index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    match idx >= blocks.length {
+    blocks.length - index {
+    match index >= blocks.length {
         true -> true,
         false ->
-            match block_id_appears_after(blocks, blocks[idx].block, idx + 1u64) {
+            match block_id_appears_after(blocks, blocks[index].block, index + 1u64) {
                 true -> false,
-                false -> blocks_have_unique_ids_loop(blocks, idx + 1u64)
+                false -> blocks_have_unique_ids_loop(blocks, index + 1u64)
             }
     }
 }
@@ -256,8 +256,8 @@ machine bs_block_offset(
                 false -> LookupResult { found: false, offset: 0u64 },
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
-                    match mid < entries.length && rem >= 1u64 {
+                    let remaining: u64 = span - half;
+                    match mid < entries.length && remaining >= 1u64 {
                         false -> LookupResult { found: false, offset: 0u64 },
                         true -> {
                             let entry: BlockOffsetEntry = entries[mid];
@@ -267,7 +267,7 @@ machine bs_block_offset(
                                     match entry.block < block_id {
                                         true -> {
                                             let right_lo: u64 = mid + 1u64;
-                                            let right_span: u64 = rem - 1u64;
+                                            let right_span: u64 = remaining - 1u64;
                                             match right_lo <= entries.length && right_span <= entries.length - right_lo && right_span < span {
                                                 true -> bs_block_offset(entries, block_id, right_lo, right_span),
                                                 false -> LookupResult { found: false, offset: 0u64 }
@@ -404,17 +404,17 @@ machine find_control_form_loop(
     instruction: u64,
     alternative_id: u64,
     byte_len: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= forms.length
-    terminates by forms.length - idx {
-    match idx >= forms.length {
+    requires index <= forms.length
+    terminates by forms.length - index {
+    match index >= forms.length {
         true -> forms.length,
         false -> {
-            let f: FormAlternative = forms[idx];
-            match f.instruction == instruction && f.alternative_id == alternative_id && f.byte_len == byte_len {
-                true -> idx,
-                false -> find_control_form_loop(forms, instruction, alternative_id, byte_len, idx + 1u64)
+            let field_value: FormAlternative = forms[index];
+            match field_value.instruction == instruction && field_value.alternative_id == alternative_id && field_value.byte_len == byte_len {
+                true -> index,
+                false -> find_control_form_loop(forms, instruction, alternative_id, byte_len, index + 1u64)
             }
         }
     }
@@ -423,19 +423,19 @@ machine find_control_form_loop(
 machine block_ranges_in_bounds(
     blocks: @[BlockLayout],
     rows_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <=
+    requires index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    match idx >= blocks.length {
+    blocks.length - index {
+    match index >= blocks.length {
         true -> true,
         false -> {
-            let blk: BlockLayout = blocks[idx];
-            match blk.inst_start <= rows_len && blk.inst_len <= rows_len - blk.inst_start {
+            let block: BlockLayout = blocks[index];
+            match block.inst_start <= rows_len && block.inst_len <= rows_len - block.inst_start {
                 false -> false,
-                true -> block_ranges_in_bounds(blocks, rows_len, idx + 1u64)
+                true -> block_ranges_in_bounds(blocks, rows_len, index + 1u64)
             }
         }
     }
@@ -444,26 +444,26 @@ machine block_ranges_in_bounds(
 machine fallthrough_commits_loop(
     blocks: @[BlockLayout],
     rows: @[FormRow],
-    idx: u64,
+    index: u64,
     commits: u64
 ) -> u64
-    requires idx <=
+    requires index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    match idx >= blocks.length {
+    blocks.length - index {
+    match index >= blocks.length {
         true -> commits,
         false ->
-            match idx + 1u64 >= blocks.length {
+            match index + 1u64 >= blocks.length {
                 true -> commits,
                 false -> {
-                    let blk: BlockLayout = blocks[idx];
-                    let next_blk: BlockLayout = blocks[idx + 1u64];
-                    let is_commit: bool8 = match blk.inst_len == 0u64 {
+                    let block_id: BlockLayout = blocks[index];
+                    let next_blk: BlockLayout = blocks[index + 1u64];
+                    let is_commit: bool8 = match block_id.inst_len == 0u64 {
                         true -> false,
                         false -> {
-                            let last_off: u64 = blk.inst_len - 1u64;
-                            let start: u64 = blk.inst_start;
+                            let last_off: u64 = block_id.inst_len - 1u64;
+                            let start: u64 = block_id.inst_start;
                             match last_off <= 0xffffffffffffffffu64 - start {
                                 false -> false,
                                 true -> {
@@ -487,7 +487,7 @@ machine fallthrough_commits_loop(
                             },
                         false -> commits
                     };
-                    fallthrough_commits_loop(blocks, rows, idx + 1u64, next_commits)
+                    fallthrough_commits_loop(blocks, rows, index + 1u64, next_commits)
                 }
             }
     }
@@ -642,7 +642,7 @@ machine validate_block_rows_loop(
     before_start: u64,
     after_start: u64,
     inst_len: u64,
-    pos: u64,
+    position: u64,
     output_byte_offset: u64,
     has_next_block: bool8,
     next_block_id: u64,
@@ -650,37 +650,37 @@ machine validate_block_rows_loop(
     control_forms: @[FormAlternative],
     elide_fallthrough: bool8
 ) -> StepResult
-    requires pos <= inst_len
-    terminates by inst_len - pos {
-    match pos >= inst_len {
+    requires position <= inst_len
+    terminates by inst_len - position {
+    match position >= inst_len {
         true -> StepResult { status: STATUS_OK, next_offset: output_byte_offset },
         false ->
-            match pos <= before_rows.length {
+            match position <= before_rows.length {
                 false -> StepResult {
                         status: ERR_ARTIFACT_MISMATCH,
                         next_offset: output_byte_offset
                     },
                 true ->
-                    match before_start <= before_rows.length - pos {
+                    match before_start <= before_rows.length - position {
                         false -> StepResult {
                                 status: ERR_ARTIFACT_MISMATCH,
                                 next_offset: output_byte_offset
                             },
                         true ->
-                            match pos <= after_rows.length {
+                            match position <= after_rows.length {
                                 false -> StepResult {
                                         status: ERR_ARTIFACT_MISMATCH,
                                         next_offset: output_byte_offset
                                     },
                                 true ->
-                                    match after_start <= after_rows.length - pos {
+                                    match after_start <= after_rows.length - position {
                                         false -> StepResult {
                                                 status: ERR_ARTIFACT_MISMATCH,
                                                 next_offset: output_byte_offset
                                             },
                                         true -> {
-                                            let b_idx: u64 = before_start + pos;
-                                            let a_idx: u64 = after_start + pos;
+                                            let b_idx: u64 = before_start + position;
+                                            let a_idx: u64 = after_start + position;
                                             match b_idx < before_rows.length {
                                                 false -> StepResult {
                                                         status: ERR_ARTIFACT_MISMATCH,
@@ -693,12 +693,12 @@ machine validate_block_rows_loop(
                                                                 next_offset: output_byte_offset
                                                             },
                                                         true -> {
-                                                            let src: FormRow = before_rows[b_idx];
-                                                            let dst: FormRow = after_rows[a_idx];
-                                                            let is_last: bool8 = pos + 1u64 == inst_len;
+                                                            let source: FormRow = before_rows[b_idx];
+                                                            let destination: FormRow = after_rows[a_idx];
+                                                            let is_last: bool8 = position + 1u64 == inst_len;
                                                             let step: StepResult = validate_row_pair(
-                                                                src,
-                                                                dst,
+                                                                source,
+                                                                destination,
                                                                 output_byte_offset,
                                                                 has_next_block,
                                                                 next_block_id,
@@ -716,7 +716,7 @@ machine validate_block_rows_loop(
                                                                         before_start,
                                                                         after_start,
                                                                         inst_len,
-                                                                        pos + 1u64,
+                                                                        position + 1u64,
                                                                         step.next_offset,
                                                                         has_next_block,
                                                                         next_block_id,
@@ -844,7 +844,7 @@ public machine validate_function_transition(
     match hdr_ok {
         false -> ERR_ARTIFACT_MISMATCH,
         true -> {
-            let res: StepResult = validate_blocks_loop(
+            let outcome: StepResult = validate_blocks_loop(
                 before_blocks,
                 after_blocks,
                 before_rows,
@@ -855,10 +855,10 @@ public machine validate_function_transition(
                 0u64,
                 0u64
             );
-            match res.status != STATUS_OK {
-                true -> res.status,
+            match outcome.status != STATUS_OK {
+                true -> outcome.status,
                 false ->
-                    match after_hdr.function_byte_count == res.next_offset {
+                    match after_hdr.function_byte_count == outcome.next_offset {
                         true -> STATUS_OK,
                         false -> ERR_ARTIFACT_MISMATCH
                     }

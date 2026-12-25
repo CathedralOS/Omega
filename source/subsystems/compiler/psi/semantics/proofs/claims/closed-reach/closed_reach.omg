@@ -108,20 +108,20 @@ machine has_binder_occurrence(
 machine validate_telescope_loop(
     kinds: @[u8],
     params: @[TelescopeParam],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= kinds.length
-    terminates by kinds.length - idx {
-    match idx < kinds.length && idx < params.length {
+    requires index <= kinds.length
+    terminates by kinds.length - index {
+    match index < kinds.length && index < params.length {
         false -> CR_OK,
         true -> {
-            let p: TelescopeParam = params[idx];
-            match p.kind <= PARAM_MACHINE && kinds[idx] == p.kind {
+            let parameter: TelescopeParam = params[index];
+            match parameter.kind <= PARAM_MACHINE && kinds[index] == parameter.kind {
                 false -> CR_TELESCOPE_MISMATCH,
                 true ->
-                    match p.kind == PARAM_CONST && !p.const_is_canonical {
+                    match parameter.kind == PARAM_CONST && !parameter.const_is_canonical {
                         true -> CR_NON_CANONICAL_CONST,
-                        false -> validate_telescope_loop(kinds, params, idx + 1u64)
+                        false -> validate_telescope_loop(kinds, params, index + 1u64)
                     }
             }
         }
@@ -309,18 +309,18 @@ public machine validate_service_row(
 }
 
 public machine validate_callback_binding(
-    b: CallbackBinding
+    right: CallbackBinding
 ) -> u8 {
-    match (b.selected_may_suspend && !b.upper_bound_may_suspend) || (b.selected_may_block && !b.upper_bound_may_block) {
+    match (right.selected_may_suspend && !right.upper_bound_may_suspend) || (right.selected_may_block && !right.upper_bound_may_block) {
         true -> CR_OP_EXCEEDS_BOUND,
         false ->
-            match (b.selected_trap && !b.upper_bound_trap) || (b.selected_abort && !b.upper_bound_abort) {
+            match (right.selected_trap && !right.upper_bound_trap) || (right.selected_abort && !right.upper_bound_abort) {
                 true -> CR_CRASH_EXCEEDS_BOUND,
                 false ->
-                    match !b.selected_terminates && b.upper_bound_terminates {
+                    match !right.selected_terminates && right.upper_bound_terminates {
                         true -> CR_OMITS_TERMINATES,
                         false ->
-                            match b.has_upper_bound && (b.selected_reach_mask & b.upper_bound_mask) != b.selected_reach_mask {
+                            match right.has_upper_bound && (right.selected_reach_mask & right.upper_bound_mask) != right.selected_reach_mask {
                                 true -> CR_REACH_EXCEEDS_BOUND,
                                 false -> CR_OK
                             }
@@ -371,16 +371,16 @@ public machine evaluate_reach_union_with_occurrences(
 machine is_formal_value_loop(
     formals: @[u64],
     value_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= formals.length
-    terminates by formals.length - idx {
-    match idx < formals.length {
+    requires index <= formals.length
+    terminates by formals.length - index {
+    match index < formals.length {
         false -> false,
         true ->
-            match formals[idx] == value_id {
+            match formals[index] == value_id {
                 true -> true,
-                false -> is_formal_value_loop(formals, value_id, idx + 1u64)
+                false -> is_formal_value_loop(formals, value_id, index + 1u64)
             }
     }
 }

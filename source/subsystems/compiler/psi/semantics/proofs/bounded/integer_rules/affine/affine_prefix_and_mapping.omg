@@ -52,27 +52,27 @@ public data ChainMapResult [copy] {
 }
 
 machine u64_bit_length(
-    x: u64
+    first_value: u64
 ) -> u32
     ensures result <= 64u32 {
-    match x == 0u64 {
+    match first_value == 0u64 {
         true -> 0u32,
-        _ -> scan(x, 64u32)
+        _ -> scan(first_value, 64u32)
     }
 
     machine scan(
-        v: u64,
-        n: u32
+        value: u64,
+        count: u32
     ) -> u32
-        requires n <= 64u32
+        requires count <= 64u32
         ensures result <= 64u32
-        terminates by n {
-        transition n > 0u32 {
+        terminates by count {
+        transition count > 0u32 {
             true -> {
-                let sh: u32 = n - 1u32;
-                match ((v >> sh) & 1u64) != 0u64 {
-                    true -> n,
-                    _ -> scan(v, sh)
+                let sh: u32 = count - 1u32;
+                match ((value >> sh) & 1u64) != 0u64 {
+                    true -> count,
+                    _ -> scan(value, sh)
                 }
             },
             _ -> 0u32
@@ -93,10 +93,10 @@ public machine bitwise_prefix_image(
         true -> PrefixImageResult { ok: false, lower: 0u64, upper: 0u64 },
         _ -> {
             let diff: u64 = lower ^ upper;
-            let k: u32 = u64_bit_length(diff);
-            let low: u64 = match k >= 64u32 {
+            let key: u32 = u64_bit_length(diff);
+            let low: u64 = match key >= 64u32 {
                 true -> 18446744073709551615u64,
-                _ -> (1u64 << k) - 1u64
+                _ -> (1u64 << key) - 1u64
             };
             let not_low: u64 = low ^ 18446744073709551615u64;
             let prefix: u64 = lower & not_low;
@@ -129,15 +129,15 @@ public machine check_relative_translation(
 
     machine walk(
         steps: @[EndpointStep],
-        i: u64,
+        index: u64,
         disp: i64,
         ev: u32
     ) -> RelativeTranslationResult
-        requires i <= steps.length
-        terminates by steps.length - i {
-        transition i < steps.length {
+        requires index <= steps.length
+        terminates by steps.length - index {
+        transition index < steps.length {
             true -> {
-                let st: EndpointStep = steps[i];
+                let st: EndpointStep = steps[index];
                 match disp < -1000000000000i64 || disp > 1000000000000i64 || st.value < -2147483647i64 || st.value > 2147483647i64 {
                     true ->
                         RelativeTranslationResult {
@@ -148,21 +148,21 @@ public machine check_relative_translation(
                         },
                     _ ->
                         match st.kind {
-                            0u8 -> walk(steps, i + 1u64, disp + st.value, ev),
-                            1u8 -> walk(steps, i + 1u64, disp - st.value, ev),
+                            0u8 -> walk(steps, index + 1u64, disp + st.value, ev),
+                            1u8 -> walk(steps, index + 1u64, disp - st.value, ev),
                             8u8 -> {
                                 let next_ev: u32 = match ev < 4294967295u32 {
                                     true -> ev + 1u32,
                                     _ -> ev
                                 };
-                                walk(steps, i + 1u64, disp + st.value, next_ev)
+                                walk(steps, index + 1u64, disp + st.value, next_ev)
                             },
                             9u8 -> {
                                 let next_ev: u32 = match ev < 4294967295u32 {
                                     true -> ev + 1u32,
                                     _ -> ev
                                 };
-                                walk(steps, i + 1u64, disp - st.value, next_ev)
+                                walk(steps, index + 1u64, disp - st.value, next_ev)
                             },
                             _ ->
                                 RelativeTranslationResult {
@@ -201,16 +201,16 @@ machine step_preserves_strict(
 }
 
 machine clamp_i64(
-    v: i64,
+    value: i64,
     lo: i64,
     hi: i64
 ) -> i64 {
-    match v < lo {
+    match value < lo {
         true -> lo,
         _ ->
-            match v > hi {
+            match value > hi {
                 true -> hi,
-                _ -> v
+                _ -> value
             }
     }
 }
@@ -244,16 +244,16 @@ public machine walk_affine_endpoint_steps(
         strict: bool8,
         root_is_lower: bool8,
         steps: @[EndpointStep],
-        i: u64,
+        index: u64,
         mapped: i64,
         rev: bool8,
         ev: u32
     ) -> ChainMapResult
-        requires i <= steps.length && cmin >= -2147483648i64 && cmin <= 4294967295i64 && cmax >= -2147483648i64 && cmax <= 4294967295i64
-        terminates by steps.length - i {
-        transition i < steps.length {
+        requires index <= steps.length && cmin >= -2147483648i64 && cmin <= 4294967295i64 && cmax >= -2147483648i64 && cmax <= 4294967295i64
+        terminates by steps.length - index {
+        transition index < steps.length {
             true -> {
-                let st: EndpointStep = steps[i];
+                let st: EndpointStep = steps[index];
                 let cur_lower: bool8 = root_is_lower != rev;
                 match strict && !step_preserves_strict(st.kind) {
                     true -> ChainMapResult {
@@ -272,8 +272,8 @@ public machine walk_affine_endpoint_steps(
                                 },
                             _ ->
                                 match st.kind {
-                                    0u8 -> walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, mapped + st.value, rev, ev),
-                                    1u8 -> walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, mapped - st.value, rev, ev),
+                                    0u8 -> walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, mapped + st.value, rev, ev),
+                                    1u8 -> walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, mapped - st.value, rev, ev),
                                     2u8 ->
                                         match mapped < -2147483648i64 || mapped > 4294967295i64 {
                                             true -> ChainMapResult {
@@ -290,7 +290,7 @@ public machine walk_affine_endpoint_steps(
                                                     strict,
                                                     root_is_lower,
                                                     steps,
-                                                    i + 1u64,
+                                                    index + 1u64,
                                                     mapped * st.value,
                                                     rev != (st.value < 0i64),
                                                     ev
@@ -312,7 +312,7 @@ public machine walk_affine_endpoint_steps(
                                                     strict,
                                                     root_is_lower,
                                                     steps,
-                                                    i + 1u64,
+                                                    index + 1u64,
                                                     mapped / st.value,
                                                     rev != (st.value < 0i64),
                                                     ev
@@ -351,7 +351,7 @@ public machine walk_affine_endpoint_steps(
                                                                 }
                                                         }
                                                 };
-                                                walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, next_m, rev, ev)
+                                                walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, next_m, rev, ev)
                                             }
                                         },
                                     5u8 ->
@@ -364,7 +364,7 @@ public machine walk_affine_endpoint_steps(
                                                 },
                                             _ -> {
                                                 let scale: i64 = (1u64 << (st.value as u32)) as i64;
-                                                walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, mapped * scale, rev, ev)
+                                                walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, mapped * scale, rev, ev)
                                             }
                                         },
                                     6u8 ->
@@ -381,30 +381,31 @@ public machine walk_affine_endpoint_steps(
                                                     true -> (mapped / div) - 1i64,
                                                     _ -> mapped / div
                                                 };
-                                                walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, next_m, rev, ev)
+                                                walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, next_m, rev, ev)
                                             }
                                         },
-                                    7u8 -> walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, clamp_i64(mapped + st.value, cmin, cmax), rev, ev),
+                                    7u8 ->
+                                        walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, clamp_i64(mapped + st.value, cmin, cmax), rev, ev),
                                     8u8 -> {
                                         let next_ev: u32 = match ev < 4294967295u32 {
                                             true -> ev + 1u32,
                                             _ -> ev
                                         };
-                                        walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, mapped + st.value, rev, next_ev)
+                                        walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, mapped + st.value, rev, next_ev)
                                     },
                                     9u8 -> {
                                         let next_ev: u32 = match ev < 4294967295u32 {
                                             true -> ev + 1u32,
                                             _ -> ev
                                         };
-                                        walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, mapped - st.value, rev, next_ev)
+                                        walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, mapped - st.value, rev, next_ev)
                                     },
                                     10u8 -> {
                                         let next_m: i64 = match cur_lower {
                                             true -> 0i64,
                                             _ -> st.value
                                         };
-                                        walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, next_m, rev, ev)
+                                        walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, next_m, rev, ev)
                                     },
                                     11u8 -> {
                                         let next_m: i64 = match cur_lower {
@@ -415,7 +416,7 @@ public machine walk_affine_endpoint_steps(
                                                     _ -> mapped + st.value
                                                 }
                                         };
-                                        walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, next_m, rev, ev)
+                                        walk(signed, cmin, cmax, strict, root_is_lower, steps, index + 1u64, next_m, rev, ev)
                                     },
                                     _ -> ChainMapResult {
                                             status: AFF_ERR_INVALID_RANGE,

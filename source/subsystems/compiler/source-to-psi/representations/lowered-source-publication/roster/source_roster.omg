@@ -112,7 +112,7 @@ public machine preparation_compilation(
                 true -> 1u64,
                 false -> roster.entries_len
             };
-            let c: |comp|::Compilation = |comp|::Compilation {
+            let count: |comp|::Compilation = |comp|::Compilation {
                 declaration_metadata_start: roster.declaration_metadata_start,
                 declaration_metadata_len: roster.declaration_metadata_len,
                 entries_start: entries_start,
@@ -133,7 +133,7 @@ public machine preparation_compilation(
                 supplies_start: roster.supplies_start,
                 supplies_len: roster.supplies_len
             };
-            PreparationCompilationOutcome { status: ROSTER_OK, compilation: c }
+            PreparationCompilationOutcome { status: ROSTER_OK, compilation: count }
         }
     }
 }

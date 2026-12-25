@@ -98,19 +98,19 @@ public machine analyze_callee_cycles_with_scratch(
 
     machine validate_cfg_blocks(
         blocks: @[CfgBlock],
-        i: u64,
+        index: u64,
         count: u64
     ) -> bool8
         requires count <=
-        blocks.length && i <= count
-        terminates by count - i {
-        transition i < count {
+        blocks.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> true,
             true -> {
-                let blk: CfgBlock = blocks[i];
-                let ok: bool8 = blk.succ_count <= 2u64 && (blk.succ_count < 1u64 || blk.succ_0 < count) && (blk.succ_count < 2u64 || blk.succ_1 < count);
+                let block: CfgBlock = blocks[index];
+                let ok: bool8 = block.succ_count <= 2u64 && (block.succ_count < 1u64 || block.succ_0 < count) && (block.succ_count < 2u64 || block.succ_1 < count);
                 match ok {
-                    true -> validate_cfg_blocks(blocks, i + 1u64, count),
+                    true -> validate_cfg_blocks(blocks, index + 1u64, count),
                     _ -> false
                 }
             }
@@ -146,16 +146,16 @@ public machine analyze_callee_cycles_with_scratch(
     machine zero_outputs(
         out_preds: @mutable [u64],
         out_in_cycle: @mutable [bool8],
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     )
-        requires n <= out_preds.length && n <= out_in_cycle.length && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= out_preds.length && count <= out_in_cycle.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                out_preds[i] = 0u64;
-                out_in_cycle[i] = false;
-                zero_outputs(out_preds, out_in_cycle, i + 1u64, n)
+                out_preds[index] = 0u64;
+                out_in_cycle[index] = false;
+                zero_outputs(out_preds, out_in_cycle, index + 1u64, count)
             },
             false -> {}
         }
@@ -163,15 +163,15 @@ public machine analyze_callee_cycles_with_scratch(
 
     machine clear_visited(
         visited: @mutable [bool8],
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     )
-        requires n <= visited.length && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= visited.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                visited[i] = false;
-                clear_visited(visited, i + 1u64, n)
+                visited[index] = false;
+                clear_visited(visited, index + 1u64, count)
             },
             false -> {}
         }
@@ -186,10 +186,10 @@ public machine analyze_callee_cycles_with_scratch(
         match target >= count {
             true -> false,
             _ -> {
-                let cur: u64 = out_preds[target];
-                match cur < 18446744073709551615u64 {
+                let current: u64 = out_preds[target];
+                match current < 18446744073709551615u64 {
                     true -> {
-                        out_preds[target] = cur + 1u64;
+                        out_preds[target] = current + 1u64;
                         true
                     },
                     _ -> false
@@ -200,27 +200,27 @@ public machine analyze_callee_cycles_with_scratch(
 
     machine count_preds(
         blocks: @[CfgBlock],
-        i: u64,
+        index: u64,
         count: u64,
         out_preds: @mutable [u64]
     ) -> bool8
         requires count <=
-        blocks.length && count <= out_preds.length && i <= count
-        terminates by count - i {
-        transition i < count {
+        blocks.length && count <= out_preds.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                let blk: CfgBlock = blocks[i];
-                let ok0: bool8 = match blk.succ_count >= 1u64 {
-                    true -> inc_pred(blk.succ_0, count, out_preds),
+                let block: CfgBlock = blocks[index];
+                let ok0: bool8 = match block.succ_count >= 1u64 {
+                    true -> inc_pred(block.succ_0, count, out_preds),
                     false -> true
                 };
-                let ok1: bool8 = match ok0 && blk.succ_count >= 2u64 {
-                    true -> inc_pred(blk.succ_1, count, out_preds),
+                let ok1: bool8 = match ok0 && block.succ_count >= 2u64 {
+                    true -> inc_pred(block.succ_1, count, out_preds),
                     _ -> ok0
                 };
                 match !ok1 {
                     true -> false,
-                    _ -> count_preds(blocks, i + 1u64, count, out_preds)
+                    _ -> count_preds(blocks, index + 1u64, count, out_preds)
                 }
             },
             false -> true
@@ -276,30 +276,30 @@ public machine analyze_callee_cycles_with_scratch(
         queue: @mutable [u64],
         q_head: u64,
         q_len: u64,
-        rem: u64
+        remaining: u64
     ) -> bool8
         requires count <=
         blocks.length && count <= visited.length && count <= queue.length && q_head <= q_len && q_len <= count
-        terminates by rem {
-        transition q_head < q_len && rem > 0u64 {
+        terminates by remaining {
+        transition q_head < q_len && remaining > 0u64 {
             true -> {
-                let cur: u64 = queue[q_head];
-                match cur == target_self {
+                let current: u64 = queue[q_head];
+                match current == target_self {
                     true -> true,
                     _ ->
-                        match cur >= count {
+                        match current >= count {
                             true -> false,
                             _ -> {
-                                let blk: CfgBlock = blocks[cur];
-                                let q1: u64 = match blk.succ_count >= 1u64 {
-                                    true -> push_node(blk.succ_0, count, visited, queue, q_len),
+                                let block: CfgBlock = blocks[current];
+                                let q1: u64 = match block.succ_count >= 1u64 {
+                                    true -> push_node(block.succ_0, count, visited, queue, q_len),
                                     _ -> q_len
                                 };
-                                let q2: u64 = match blk.succ_count >= 2u64 {
-                                    true -> push_node(blk.succ_1, count, visited, queue, q1),
+                                let q2: u64 = match block.succ_count >= 2u64 {
+                                    true -> push_node(block.succ_1, count, visited, queue, q1),
                                     _ -> q1
                                 };
-                                bfs_self(blocks, count, target_self, visited, queue, q_head + 1u64, q2, rem - 1u64)
+                                bfs_self(blocks, count, target_self, visited, queue, q_head + 1u64, q2, remaining - 1u64)
                             }
                         }
                 }
@@ -310,19 +310,19 @@ public machine analyze_callee_cycles_with_scratch(
 
     machine mark_cycles(
         blocks: @[CfgBlock],
-        i: u64,
+        index: u64,
         count: u64,
         out_in_cycle: @mutable [bool8],
         visited: @mutable [bool8],
         queue: @mutable [u64]
     )
         requires count <=
-        blocks.length && count <= out_in_cycle.length && count <= visited.length && count <= queue.length && i <= count
-        terminates by count - i {
-        transition i < count {
+        blocks.length && count <= out_in_cycle.length && count <= visited.length && count <= queue.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                out_in_cycle[i] = can_reach_self(blocks, count, i, visited, queue);
-                mark_cycles(blocks, i + 1u64, count, out_in_cycle, visited, queue)
+                out_in_cycle[index] = can_reach_self(blocks, count, index, visited, queue);
+                mark_cycles(blocks, index + 1u64, count, out_in_cycle, visited, queue)
             },
             false -> {}
         }
@@ -347,17 +347,17 @@ public machine analyze_parallel_copy_hazards(
 
     machine is_any_dst(
         pairs: @[EdgeCopyPair],
-        j: u64,
-        n: u64,
-        reg: u32
+        inner_index: u64,
+        count: u64,
+        register: u32
     ) -> bool8
-        requires n <= pairs.length && j <= n
-        terminates by n - j {
-        transition j < n {
+        requires count <= pairs.length && inner_index <= count
+        terminates by count - inner_index {
+        transition inner_index < count {
             true ->
-                match pairs[j].dst_reg == reg {
+                match pairs[inner_index].dst_reg == register {
                     true -> true,
-                    _ -> is_any_dst(pairs, j + 1u64, n, reg)
+                    _ -> is_any_dst(pairs, inner_index + 1u64, count, register)
                 },
             _ -> false
         }
@@ -365,24 +365,24 @@ public machine analyze_parallel_copy_hazards(
 
     machine count_hazards(
         pairs: @[EdgeCopyPair],
-        i: u64,
-        n: u64,
-        acc: u64
+        index: u64,
+        count: u64,
+        accumulator: u64
     ) -> u64
-        requires n <= pairs.length && i <= n && acc <= i
-        ensures result <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= pairs.length && index <= count && accumulator <= index
+        ensures result <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                let p: EdgeCopyPair = pairs[i];
-                let hazard: bool8 = p.src_reg != p.dst_reg && is_any_dst(pairs, 0u64, n, p.src_reg);
+                let position: EdgeCopyPair = pairs[index];
+                let hazard: bool8 = position.src_reg != position.dst_reg && is_any_dst(pairs, 0u64, count, position.src_reg);
                 let next_acc: u64 = match hazard {
-                    true -> acc + 1u64,
-                    _ -> acc
+                    true -> accumulator + 1u64,
+                    _ -> accumulator
                 };
-                count_hazards(pairs, i + 1u64, n, next_acc)
+                count_hazards(pairs, index + 1u64, count, next_acc)
             },
-            _ -> acc
+            _ -> accumulator
         }
     }
 }

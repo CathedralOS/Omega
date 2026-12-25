@@ -37,15 +37,15 @@ machine write_plans(
 // has several obligations. An unused crash allowance contributes none.
 machine owner_count(
     owner_flags: @[u64],
-    i: u64,
+    index: u64,
     count: u64
 ) -> u64
-    requires count <= i && i <= owner_flags.length
-    terminates by owner_flags.length - i {
+    requires count <= index && index <= owner_flags.length
+    terminates by owner_flags.length - index {
     transition {
-        i == owner_flags.length -> count,
-        owner_flags[i] == 0 -> owner_count(owner_flags, i + 1, count),
-        _ -> owner_count(owner_flags, i + 1, count + 1)
+        index == owner_flags.length -> count,
+        owner_flags[index] == 0 -> owner_count(owner_flags, index + 1, count),
+        _ -> owner_count(owner_flags, index + 1, count + 1)
     }
 }
 
@@ -264,20 +264,21 @@ machine write_boundary_envelopes(
                     _ -> {
                         let row: |canon|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
                         let first: u64 = row.first_service_ceiling;
-                        let n: u64 = row.service_ceiling_count;
+                        let total_count: u64 = row.service_ceiling_count;
                         let start: u64 = row.first_sync_entry;
                         let count: u64 = row.sync_entry_count;
                         let used: u64 = input.boundary_service_id_count;
                         let result: |codec_bytes|::WriteResult = match {
                             row.id < id || !row.source.present -> failure,
                             row.id != id -> |codec_bytes|::write_byte(out, offset, 0),
-                            used > input.boundary_service_ids.length || first > used || n > used - first || start > used || count > used - start -> failure,
+                            used > input.boundary_service_ids.length || first > used || total_count > used - first || start > used || count > used - start ->
+                                failure,
                             _ ->
                                 write_envelope(
                                     out,
                                     offset,
                                     id,
-                                    @input.boundary_service_ids[first..first + n],
+                                    @input.boundary_service_ids[first..first + total_count],
                                     @input.boundary_service_ids[start..start + count],
                                     row.source.may_suspend,
                                     row.source.may_block,
@@ -312,18 +313,18 @@ machine write_envelopes(
         _ -> {
             let spec: |canon|::PublishedMachineSpec = input.machines[row_index];
             let fsr: u64 = spec.first_service_reach;
-            let src: u64 = spec.service_reach_count;
+            let source: u64 = spec.service_reach_count;
             let first: u64 = spec.first_synchronous_entry;
             let count: u64 = spec.synchronous_entry_count;
             transition first <= input.machine_service_id_count && count <= input.machine_service_id_count - first && input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
-                    && fsr <= input.machine_service_id_count && src <= input.machine_service_id_count - fsr {
+                    && fsr <= input.machine_service_id_count && source <= input.machine_service_id_count - fsr {
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 _ -> {
                     let w3: |codec_bytes|::WriteResult = write_envelope(
                         out,
                         offset,
                         row_index + 1,
-                        @input.machine_service_ids[fsr..fsr + src],
+                        @input.machine_service_ids[fsr..fsr + source],
                         @input.machine_service_ids[first..first + count],
                         spec.may_suspend,
                         spec.may_block,

@@ -217,32 +217,32 @@ machine has_duplicate_ext_exit_slot(
     input: @|canon|::CanonicalPublishInput,
     limit: u64,
     block_slot: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= limit, limit <= |canon|::CANONICAL_MAX_EXTERNAL_EXITS
-    terminates by limit - idx {
+    requires index <= limit, limit <= |canon|::CANONICAL_MAX_EXTERNAL_EXITS
+    terminates by limit - index {
     transition {
-        idx == limit -> false,
-        input.external_exits[idx].block_slot == block_slot -> true,
-        _ -> has_duplicate_ext_exit_slot(input, limit, block_slot, idx + 1u64)
+        index == limit -> false,
+        input.external_exits[index].block_slot == block_slot -> true,
+        _ -> has_duplicate_ext_exit_slot(input, limit, block_slot, index + 1u64)
     }
 }
 
 machine find_machine_owning_block(
     input: @|canon|::CanonicalPublishInput,
     block_slot: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= input.machine_count, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
+    requires index <= input.machine_count, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
     ensures result <= input.machine_count
-    terminates by input.machine_count - idx {
-    transition idx == input.machine_count {
+    terminates by input.machine_count - index {
+    transition index == input.machine_count {
         true -> input.machine_count,
         false -> {
-            let spec: |canon|::PublishedMachineSpec = input.machines[idx];
+            let spec: |canon|::PublishedMachineSpec = input.machines[index];
             transition block_slot >= spec.first_block && block_slot - spec.first_block < spec.block_count {
-                true -> idx,
-                false -> find_machine_owning_block(input, block_slot, idx + 1u64)
+                true -> index,
+                false -> find_machine_owning_block(input, block_slot, index + 1u64)
             }
         }
     }
@@ -251,16 +251,16 @@ machine find_machine_owning_block(
 machine find_boundary_by_id(
     input: @|canon|::CanonicalPublishInput,
     target: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= input.boundary_machine_count, input.boundary_machine_count <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES
+    requires index <= input.boundary_machine_count, input.boundary_machine_count <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES
     ensures result <= input.boundary_machine_count
-    terminates by input.boundary_machine_count - idx {
+    terminates by input.boundary_machine_count - index {
     transition {
-        idx == 0u64 && target > 0u64 && target <= input.boundary_machine_count && input.boundary_machines[target -1u64].id == target -> target -1u64,
-        idx == input.boundary_machine_count -> input.boundary_machine_count,
-        target != 0u64 && input.boundary_machines[idx].id == target -> idx,
-        _ -> find_boundary_by_id(input, target, idx + 1u64)
+        index == 0u64 && target > 0u64 && target <= input.boundary_machine_count && input.boundary_machines[target -1u64].id == target -> target -1u64,
+        index == input.boundary_machine_count -> input.boundary_machine_count,
+        target != 0u64 && input.boundary_machines[index].id == target -> index,
+        _ -> find_boundary_by_id(input, target, index + 1u64)
     }
 }
 
@@ -331,8 +331,8 @@ machine validate_external_exits(
                                     && bm.param_order_count == 1u64 && sp0 < input.boundary_scalar_param_count && sp0 < |canon|::CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS {
                                 false -> false,
                                 true -> {
-                                    let p0: |places|::ScalarTypeWire = input.boundary_scalar_params[sp0];
-                                    let arg_ty_ok: bool8 = p0.tag == |places|::SCALAR_INTEGER && p0.sub_tag == 1u8 && p0.width_bits == 32u16;
+                                    let first_param: |places|::ScalarTypeWire = input.boundary_scalar_params[sp0];
+                                    let arg_ty_ok: bool8 = first_param.tag == |places|::SCALAR_INTEGER && first_param.sub_tag == 1u8 && first_param.width_bits == 32u16;
                                     let reach_ok: bool8 = bm.first_fixed_reach <= input.boundary_service_id_count && bm.fixed_reach_count <= input.boundary_service_id_count - bm.first_fixed_reach
                                         && spec.first_service_reach <= input.machine_service_id_count && spec.service_reach_count <= input.machine_service_id_count - spec.first_service_reach
                                         && check_bm_reach_in_machine(

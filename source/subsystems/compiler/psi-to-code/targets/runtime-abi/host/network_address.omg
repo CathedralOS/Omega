@@ -6,12 +6,12 @@ public data HostInternetAddress [copy] {
 }
 
 machine swap_bytes_u32(
-    v: u32
+    value: u32
 ) -> u32 {
-    let b0: u32 = (v & 255u32) << 24u32;
-    let b1: u32 = ((v >> 8u32) & 255u32) << 16u32;
-    let b2: u32 = ((v >> 16u32) & 255u32) << 8u32;
-    let b3: u32 = (v >> 24u32) & 255u32;
+    let b0: u32 = (value & 255u32) << 24u32;
+    let b1: u32 = ((value >> 8u32) & 255u32) << 16u32;
+    let b2: u32 = ((value >> 16u32) & 255u32) << 8u32;
+    let b3: u32 = (value >> 24u32) & 255u32;
     b0 | b1 | b2 | b3
 }
 

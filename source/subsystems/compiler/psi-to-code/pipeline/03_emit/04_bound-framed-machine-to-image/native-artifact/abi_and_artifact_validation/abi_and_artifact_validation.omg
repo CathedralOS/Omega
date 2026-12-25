@@ -39,9 +39,9 @@ machine scalar_params_match_loop(
     match index >= declared.length {
         true -> true,
         false -> {
-            let d: ScalarParamRow = declared[index];
-            let r: ScalarParamRow = retained[index];
-            match d.value_id == r.value_id && d.scalar_type_tag == r.scalar_type_tag {
+            let depth: ScalarParamRow = declared[index];
+            let row: ScalarParamRow = retained[index];
+            match depth.value_id == row.value_id && depth.scalar_type_tag == row.scalar_type_tag {
                 false -> false,
                 true -> scalar_params_match_loop(declared, retained, index + 1u64)
             }
@@ -59,10 +59,10 @@ machine structural_params_match_loop(
     match index >= declared.length {
         true -> true,
         false -> {
-            let d: StructuralParamRow = declared[index];
-            let r: StructuralParamRow = retained[index];
-            let eq: bool8 = d.position == index && r.position == index && d.slot_id == r.slot_id && d.structural_type == r.structural_type && d.multiplicity == r.multiplicity
-                && d.access <= ACCESS_WRITE_ONLY_BORROW && d.access == r.access && d.qualifications_hash == r.qualifications_hash;
+            let depth: StructuralParamRow = declared[index];
+            let row: StructuralParamRow = retained[index];
+            let eq: bool8 = depth.position == index && row.position == index && depth.slot_id == row.slot_id && depth.structural_type == row.structural_type
+                && depth.multiplicity == row.multiplicity && depth.access <= ACCESS_WRITE_ONLY_BORROW && depth.access == row.access && depth.qualifications_hash == row.qualifications_hash;
             match eq {
                 false -> false,
                 true -> structural_params_match_loop(declared, retained, index + 1u64)

@@ -81,18 +81,18 @@ machine ancestor_contains_loop(
     depth: u64,
     scope_id: u64,
     ref_idx: u64,
-    pos: u64
+    position: u64
 ) -> bool8
     requires depth <= ancestors.length
-    requires pos <= depth
-    terminates by depth - pos {
-    match pos == depth {
+    requires position <= depth
+    terminates by depth - position {
+    match position == depth {
         true -> false,
         false -> {
-            let row: AncestorEntry = ancestors[pos];
+            let row: AncestorEntry = ancestors[position];
             match row.scope_id == scope_id && row.ref_idx == ref_idx {
                 true -> true,
-                false -> ancestor_contains_loop(ancestors, depth, scope_id, ref_idx, pos + 1u64)
+                false -> ancestor_contains_loop(ancestors, depth, scope_id, ref_idx, position + 1u64)
             }
         }
     }
@@ -106,19 +106,19 @@ data PushCountOutcome [copy] {
 machine append_named_lifetimes_loop(
     lifetime_pool: @[u64],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     ref_idx: u64,
     out_regions: @mutable [RetainedRegionOut],
     out_len: u64
 ) -> PushCountOutcome
     requires start <= lifetime_pool.length
-    requires len <= lifetime_pool.length - start
-    requires offset <= len
+    requires byte_length <= lifetime_pool.length - start
+    requires offset <= byte_length
     requires out_len <= out_regions.length
     ensures result.new_len <= out_regions.length
-    terminates by len - offset {
-    match offset == len {
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> PushCountOutcome { ok: true, new_len: out_len },
         false ->
             match out_len < out_regions.length {
@@ -129,7 +129,7 @@ machine append_named_lifetimes_loop(
                         ref_idx: ref_idx,
                         slot_or_param_id: lifetime_pool[start + offset]
                     };
-                    append_named_lifetimes_loop(lifetime_pool, start, len, offset + 1u64, ref_idx, out_regions, out_len + 1u64)
+                    append_named_lifetimes_loop(lifetime_pool, start, byte_length, offset + 1u64, ref_idx, out_regions, out_len + 1u64)
                 }
             }
     }
@@ -468,26 +468,26 @@ machine collect_elided_from_regions_loop(
     binder_symbol: u64,
     regions: @[RetainedRegionOut],
     region_count: u64,
-    pos: u64,
+    position: u64,
     out_bindings: @mutable [SyntheticRegionBinding],
     bind_len: u64,
     next_ordinal: u64
 ) -> BindElidedOutcome
     requires region_count <= regions.length
-    requires pos <= region_count
+    requires position <= region_count
     requires bind_len <= out_bindings.length
     ensures result.binding_count <= out_bindings.length
-    terminates by region_count - pos {
-    match pos == region_count {
+    terminates by region_count - position {
+    match position == region_count {
         true -> BindElidedOutcome {
                 status: REG_OK,
                 binding_count: bind_len,
                 next_ordinal: next_ordinal
             },
         false -> {
-            let reg: RetainedRegionOut = regions[pos];
-            match reg.kind == REGION_KIND_ELIDED {
-                false -> collect_elided_from_regions_loop(binder_symbol, regions, region_count, pos + 1u64, out_bindings, bind_len, next_ordinal),
+            let register: RetainedRegionOut = regions[position];
+            match register.kind == REGION_KIND_ELIDED {
+                false -> collect_elided_from_regions_loop(binder_symbol, regions, region_count, position + 1u64, out_bindings, bind_len, next_ordinal),
                 true ->
                     match bind_len < out_bindings.length && next_ordinal < 18446744073709551615u64 {
                         false -> BindElidedOutcome {
@@ -498,15 +498,15 @@ machine collect_elided_from_regions_loop(
                         true -> {
                             out_bindings[bind_len] = SyntheticRegionBinding {
                                 binder_symbol: binder_symbol,
-                                ref_idx: reg.ref_idx,
-                                slot: reg.slot_or_param_id,
+                                ref_idx: register.ref_idx,
+                                slot: register.slot_or_param_id,
                                 synthetic_ordinal: next_ordinal
                             };
                             collect_elided_from_regions_loop(
                                 binder_symbol,
                                 regions,
                                 region_count,
-                                pos + 1u64,
+                                position + 1u64,
                                 out_bindings,
                                 bind_len + 1u64,
                                 next_ordinal + 1u64
@@ -520,7 +520,7 @@ machine collect_elided_from_regions_loop(
 
 machine bind_elided_substitutions_loop(
     substitutions: @[SubstitutionRow],
-    pos: u64,
+    position: u64,
     nodes: @[TypeRefNodeRow],
     lifetime_pool: @[u64],
     children_pool: @[u64],
@@ -532,19 +532,19 @@ machine bind_elided_substitutions_loop(
     bind_len: u64,
     next_ordinal: u64
 ) -> BindElidedOutcome
-    requires pos <= substitutions.length
+    requires position <= substitutions.length
     requires bind_len <= out_bindings.length
     ensures result.binding_count <= out_bindings.length
-    terminates by substitutions.length - pos {
-    match pos == substitutions.length {
+    terminates by substitutions.length - position {
+    match position == substitutions.length {
         true -> BindElidedOutcome {
                 status: REG_OK,
                 binding_count: bind_len,
                 next_ordinal: next_ordinal
             },
         false -> {
-            let sub: SubstitutionRow = substitutions[pos];
-            let res: RetainedRegionsOutcome = retained_regions(
+            let sub: SubstitutionRow = substitutions[position];
+            let outcome: RetainedRegionsOutcome = retained_regions(
                 nodes,
                 lifetime_pool,
                 children_pool,
@@ -554,7 +554,7 @@ machine bind_elided_substitutions_loop(
                 region_scratch,
                 step_budget
             );
-            match res.status == REG_OK {
+            match outcome.status == REG_OK {
                 false -> BindElidedOutcome {
                         status: REG_OK,
                         binding_count: 0u64,
@@ -564,7 +564,7 @@ machine bind_elided_substitutions_loop(
                     let step: BindElidedOutcome = collect_elided_from_regions_loop(
                         sub.binder_symbol,
                         region_scratch,
-                        res.region_count,
+                        outcome.region_count,
                         0u64,
                         out_bindings,
                         bind_len,
@@ -575,7 +575,7 @@ machine bind_elided_substitutions_loop(
                         true ->
                             bind_elided_substitutions_loop(
                                 substitutions,
-                                pos + 1u64,
+                                position + 1u64,
                                 nodes,
                                 lifetime_pool,
                                 children_pool,

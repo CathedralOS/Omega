@@ -182,11 +182,11 @@ machine enter_slice(
     current_ref: @mutable |rel|::PageHandle,
     value_ref: @mutable |bn|::BigRational
 ) -> u8 {
-    let cur: |rel|::PageHandle = $current_ref;
-    let index: u64 = cur.arena_index as u64;
+    let current: |rel|::PageHandle = $current_ref;
+    let index: u64 = current.arena_index as u64;
     let depth: u64 = $depth_ref;
     transition {
-        generation == 0 || cur.generation != generation || index == 0 || index > page.count || index > page.nodes.length || index > typed.expr_types.length ->
+        generation == 0 || current.generation != generation || index == 0 || index > page.count || index > page.nodes.length || index > typed.expr_types.length ->
             |prep|::PREP_REFUSAL_INVALID_HANDLE,
         typed.expr_types[index - 1] != |types|::TYPE_UNTYPED_INT -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
         _ ->
@@ -216,7 +216,7 @@ machine enter_slice(
                         depth >= frames.length -> |prep|::PREP_REFUSAL_CAPACITY,
                         _ -> {
                             frames[depth] = Frame {
-                                site: cur,
+                                site: current,
                                 operator: expression.operator,
                                 right: expression.right,
                                 ..

@@ -106,11 +106,11 @@ machine peel_membership_step(
     match remaining == 0u64 {
         true -> PeelTypeOutcome { valid: false, resolved: 0u32 },
         false -> {
-            let idx: u64 = current as u64;
-            match idx < nodes.length {
+            let index: u64 = current as u64;
+            match index < nodes.length {
                 false -> PeelTypeOutcome { valid: false, resolved: 0u32 },
                 true -> {
-                    let node: TypeWrapNode = nodes[idx];
+                    let node: TypeWrapNode = nodes[index];
                     match node.kind {
                         1u8 -> peel_membership_step(nodes, node.inner, remaining - 1u64),
                         2u8 -> peel_membership_step(nodes, node.inner, remaining - 1u64),

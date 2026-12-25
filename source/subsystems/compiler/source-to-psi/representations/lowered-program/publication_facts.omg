@@ -629,12 +629,12 @@ machine pub_sparse_hash(
 }
 
 machine pub_sparse_next(
-    pos: u64,
+    position: u64,
     bucket_len: u64
 ) -> u64
     requires bucket_len > 0u64 {
-    match pos < bucket_len - 1u64 {
-        true -> pos + 1u64,
+    match position < bucket_len - 1u64 {
+        true -> position + 1u64,
         false -> 0u64
     }
 }
@@ -644,18 +644,18 @@ machine pub_probe_find(
     keys: @[u32],
     count: u64,
     key: u32,
-    pos: u64,
+    position: u64,
     remaining: u64
 ) -> u64
     terminates by remaining {
     transition {
-        remaining == 0u64 || pos >= buckets.length || buckets.length == 0u64 -> 0u64,
+        remaining == 0u64 || position >= buckets.length || buckets.length == 0u64 -> 0u64,
         _ -> {
-            let raw: u64 = buckets[pos] as u64;
+            let raw: u64 = buckets[position] as u64;
             transition {
                 raw == 0u64 -> 0u64,
                 raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key -> raw,
-                _ -> pub_probe_find(buckets, keys, count, key, pub_sparse_next(pos, buckets.length), remaining - 1u64)
+                _ -> pub_probe_find(buckets, keys, count, key, pub_sparse_next(position, buckets.length), remaining - 1u64)
             }
         }
     }
@@ -683,21 +683,21 @@ machine pub_probe_insert(
     entry_buckets: @mutable [u16],
     count: u64,
     key: u32,
-    pos: u64,
+    position: u64,
     remaining: u64
 ) -> SparseIndexInsert
     terminates by remaining {
     transition {
-        remaining == 0u64 || pos >= buckets.length || buckets.length == 0u64 -> SparseIndexInsert { .. },
+        remaining == 0u64 || position >= buckets.length || buckets.length == 0u64 -> SparseIndexInsert { .. },
         _ -> {
-            let raw: u64 = buckets[pos] as u64;
+            let raw: u64 = buckets[position] as u64;
             transition {
                 raw == 0u64 -> {
-                    transition count < keys.length && count < entry_buckets.length && count < 65535u64 && pos <= 65535u64 {
+                    transition count < keys.length && count < entry_buckets.length && count < 65535u64 && position <= 65535u64 {
                         true -> {
                             keys[count] = key;
-                            entry_buckets[count] = pos as u16;
-                            buckets[pos] = (count + 1u64) as u16;
+                            entry_buckets[count] = position as u16;
+                            buckets[position] = (count + 1u64) as u16;
                             SparseIndexInsert { entry_index: count, inserted: true, ok: true }
                         },
                         false -> SparseIndexInsert { .. }
@@ -705,7 +705,7 @@ machine pub_probe_insert(
                 },
                 raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key ->
                     SparseIndexInsert { entry_index: raw - 1u64, inserted: false, ok: true },
-                _ -> pub_probe_insert(buckets, keys, entry_buckets, count, key, pub_sparse_next(pos, buckets.length), remaining - 1u64)
+                _ -> pub_probe_insert(buckets, keys, entry_buckets, count, key, pub_sparse_next(position, buckets.length), remaining - 1u64)
             }
         }
     }
@@ -759,18 +759,18 @@ machine pub_probe_find_u32(
     keys: @[u32],
     count: u64,
     key: u32,
-    pos: u64,
+    position: u64,
     remaining: u64
 ) -> u64
     terminates by remaining {
     transition {
-        remaining == 0u64 || pos >= buckets.length || buckets.length == 0u64 -> 0u64,
+        remaining == 0u64 || position >= buckets.length || buckets.length == 0u64 -> 0u64,
         _ -> {
-            let raw: u64 = buckets[pos] as u64;
+            let raw: u64 = buckets[position] as u64;
             transition {
                 raw == 0u64 -> 0u64,
                 raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key -> raw,
-                _ -> pub_probe_find_u32(buckets, keys, count, key, pub_sparse_next(pos, buckets.length), remaining - 1u64)
+                _ -> pub_probe_find_u32(buckets, keys, count, key, pub_sparse_next(position, buckets.length), remaining - 1u64)
             }
         }
     }
@@ -798,21 +798,21 @@ machine pub_probe_insert_u32(
     entry_buckets: @mutable [u32],
     count: u64,
     key: u32,
-    pos: u64,
+    position: u64,
     remaining: u64
 ) -> SparseIndexInsert
     terminates by remaining {
     transition {
-        remaining == 0u64 || pos >= buckets.length || buckets.length == 0u64 -> SparseIndexInsert { .. },
+        remaining == 0u64 || position >= buckets.length || buckets.length == 0u64 -> SparseIndexInsert { .. },
         _ -> {
-            let raw: u64 = buckets[pos] as u64;
+            let raw: u64 = buckets[position] as u64;
             transition {
                 raw == 0u64 -> {
-                    transition count < keys.length && count < entry_buckets.length && count < 4294967295u64 && pos <= 4294967295u64 {
+                    transition count < keys.length && count < entry_buckets.length && count < 4294967295u64 && position <= 4294967295u64 {
                         true -> {
                             keys[count] = key;
-                            entry_buckets[count] = pos as u32;
-                            buckets[pos] = (count + 1u64) as u32;
+                            entry_buckets[count] = position as u32;
+                            buckets[position] = (count + 1u64) as u32;
                             SparseIndexInsert { entry_index: count, inserted: true, ok: true }
                         },
                         false -> SparseIndexInsert { .. }
@@ -820,7 +820,7 @@ machine pub_probe_insert_u32(
                 },
                 raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key ->
                     SparseIndexInsert { entry_index: raw - 1u64, inserted: false, ok: true },
-                _ -> pub_probe_insert_u32(buckets, keys, entry_buckets, count, key, pub_sparse_next(pos, buckets.length), remaining - 1u64)
+                _ -> pub_probe_insert_u32(buckets, keys, entry_buckets, count, key, pub_sparse_next(position, buckets.length), remaining - 1u64)
             }
         }
     }
@@ -1025,11 +1025,11 @@ public machine pub_u32_table_set(
             SparseIndexInsert { entry_index: 0u64, inserted: false, ok: true }
         },
         false -> {
-            let res: SparseIndexInsert = pub_sparse_insert(buckets, keys, entry_buckets, count, slot);
-            match res.ok && res.entry_index < values.length {
+            let outcome: SparseIndexInsert = pub_sparse_insert(buckets, keys, entry_buckets, count, slot);
+            match outcome.ok && outcome.entry_index < values.length {
                 true -> {
-                    values[res.entry_index] = value;
-                    res
+                    values[outcome.entry_index] = value;
+                    outcome
                 },
                 false -> SparseIndexInsert { .. }
             }
@@ -1072,11 +1072,11 @@ public machine pub_u8_table_set(
             SparseIndexInsert { entry_index: 0u64, inserted: false, ok: true }
         },
         false -> {
-            let res: SparseIndexInsert = pub_sparse_insert(buckets, keys, entry_buckets, count, slot);
-            match res.ok && res.entry_index < values.length {
+            let outcome: SparseIndexInsert = pub_sparse_insert(buckets, keys, entry_buckets, count, slot);
+            match outcome.ok && outcome.entry_index < values.length {
                 true -> {
-                    values[res.entry_index] = value;
-                    res
+                    values[outcome.entry_index] = value;
+                    outcome
                 },
                 false -> SparseIndexInsert { .. }
             }
@@ -1144,7 +1144,7 @@ public machine set_parameter_start(
     slot: u64,
     value: u32
 ) -> bool8 {
-    let res: SparseIndexInsert = pub_u32_table_set(
+    let outcome: SparseIndexInsert = pub_u32_table_set(
         @mutable facts.parameter_start.buckets[..],
         @mutable facts.parameter_start.keys[..],
         @mutable facts.parameter_start.entry_buckets[..],
@@ -1153,9 +1153,9 @@ public machine set_parameter_start(
         slot,
         value
     );
-    match res.ok {
+    match outcome.ok {
         true -> {
-            match res.inserted && facts.parameter_start.count < MAX_SPARSE_PARAMETER_STARTS {
+            match outcome.inserted && facts.parameter_start.count < MAX_SPARSE_PARAMETER_STARTS {
                 true -> {
                     facts.parameter_start.count = facts.parameter_start.count + 1u64;
                 },
@@ -1182,7 +1182,7 @@ public machine set_lifetime_count(
     slot: u64,
     value: u32
 ) -> bool8 {
-    let res: SparseIndexInsert = pub_u32_table_set(
+    let outcome: SparseIndexInsert = pub_u32_table_set(
         @mutable facts.lifetime_count.buckets[..],
         @mutable facts.lifetime_count.keys[..],
         @mutable facts.lifetime_count.entry_buckets[..],
@@ -1191,9 +1191,9 @@ public machine set_lifetime_count(
         slot,
         value
     );
-    match res.ok {
+    match outcome.ok {
         true -> {
-            match res.inserted && facts.lifetime_count.count < MAX_SPARSE_LIFETIME_COUNTS {
+            match outcome.inserted && facts.lifetime_count.count < MAX_SPARSE_LIFETIME_COUNTS {
                 true -> {
                     facts.lifetime_count.count = facts.lifetime_count.count + 1u64;
                 },
@@ -1226,7 +1226,7 @@ public machine set_stored_view_owner(
     slot: u64,
     value: u32
 ) -> bool8 {
-    let res: SparseIndexInsert = pub_u32_table_set(
+    let outcome: SparseIndexInsert = pub_u32_table_set(
         @mutable facts.stored_view_owner.buckets[..],
         @mutable facts.stored_view_owner.keys[..],
         @mutable facts.stored_view_owner.entry_buckets[..],
@@ -1235,9 +1235,9 @@ public machine set_stored_view_owner(
         slot,
         value
     );
-    match res.ok {
+    match outcome.ok {
         true -> {
-            match res.inserted && facts.stored_view_owner.count < MAX_SPARSE_STORED_VIEW_OWNERS {
+            match outcome.inserted && facts.stored_view_owner.count < MAX_SPARSE_STORED_VIEW_OWNERS {
                 true -> {
                     facts.stored_view_owner.count = facts.stored_view_owner.count + 1u64;
                 },
@@ -1271,17 +1271,17 @@ public machine set_machine_origin(
     transition value.source_id == 0u64 && value.span.start == 0u64 && value.span.end == 0u64 {
         true -> true,
         false -> {
-            let res: SparseIndexInsert = pub_sparse_insert_u32(
+            let outcome: SparseIndexInsert = pub_sparse_insert_u32(
                 @mutable facts.machine_origin.buckets[..],
                 @mutable facts.machine_origin.keys[..],
                 @mutable facts.machine_origin.entry_buckets[..],
                 facts.machine_origin.count,
                 slot
             );
-            match res.ok && res.entry_index < facts.machine_origin.values.length {
+            match outcome.ok && outcome.entry_index < facts.machine_origin.values.length {
                 true -> {
-                    facts.machine_origin.values[res.entry_index] = value;
-                    match res.inserted && facts.machine_origin.count < facts.machine_origin.keys.length {
+                    facts.machine_origin.values[outcome.entry_index] = value;
+                    match outcome.inserted && facts.machine_origin.count < facts.machine_origin.keys.length {
                         true -> {
                             facts.machine_origin.count = facts.machine_origin.count + 1u64;
                         },
@@ -1306,17 +1306,17 @@ public machine set_module_prefix(
     transition value.used == 0u64 {
         true -> true,
         false -> {
-            let res: SparseIndexInsert = pub_sparse_insert(
+            let outcome: SparseIndexInsert = pub_sparse_insert(
                 @mutable facts.prefix.buckets[..],
                 @mutable facts.prefix.keys[..],
                 @mutable facts.prefix.entry_buckets[..],
                 facts.prefix.count,
                 slot
             );
-            match res.ok && res.entry_index < facts.prefix.values.length {
+            match outcome.ok && outcome.entry_index < facts.prefix.values.length {
                 true -> {
-                    facts.prefix.values[res.entry_index] = value;
-                    match res.inserted && facts.prefix.count < facts.prefix.keys.length {
+                    facts.prefix.values[outcome.entry_index] = value;
+                    match outcome.inserted && facts.prefix.count < facts.prefix.keys.length {
                         true -> {
                             facts.prefix.count = facts.prefix.count + 1u64;
                         },
@@ -1341,17 +1341,17 @@ public machine set_core_vocabulary(
     transition !value.found {
         true -> true,
         false -> {
-            let res: SparseIndexInsert = pub_sparse_insert(
+            let outcome: SparseIndexInsert = pub_sparse_insert(
                 @mutable facts.core_vocabulary.buckets[..],
                 @mutable facts.core_vocabulary.keys[..],
                 @mutable facts.core_vocabulary.entry_buckets[..],
                 facts.core_vocabulary.count,
                 slot
             );
-            match res.ok && res.entry_index < facts.core_vocabulary.values.length {
+            match outcome.ok && outcome.entry_index < facts.core_vocabulary.values.length {
                 true -> {
-                    facts.core_vocabulary.values[res.entry_index] = value;
-                    match res.inserted && facts.core_vocabulary.count < facts.core_vocabulary.keys.length {
+                    facts.core_vocabulary.values[outcome.entry_index] = value;
+                    match outcome.inserted && facts.core_vocabulary.count < facts.core_vocabulary.keys.length {
                         true -> {
                             facts.core_vocabulary.count = facts.core_vocabulary.count + 1u64;
                         },
@@ -1386,7 +1386,7 @@ public machine set_data_lifetime_count(
     slot: u64,
     value: u32
 ) -> bool8 {
-    let res: SparseIndexInsert = pub_u32_table_set(
+    let outcome: SparseIndexInsert = pub_u32_table_set(
         @mutable facts.data_lifetime_count.buckets[..],
         @mutable facts.data_lifetime_count.keys[..],
         @mutable facts.data_lifetime_count.entry_buckets[..],
@@ -1395,9 +1395,9 @@ public machine set_data_lifetime_count(
         slot,
         value
     );
-    match res.ok {
+    match outcome.ok {
         true -> {
-            match res.inserted && facts.data_lifetime_count.count < MAX_SPARSE_PARAMETER_STARTS {
+            match outcome.inserted && facts.data_lifetime_count.count < MAX_SPARSE_PARAMETER_STARTS {
                 true -> {
                     facts.data_lifetime_count.count = facts.data_lifetime_count.count + 1u64;
                 },
@@ -1430,7 +1430,7 @@ public machine set_machine_attached_data(
     slot: u64,
     value: u32
 ) -> bool8 {
-    let res: SparseIndexInsert = pub_u32_table_set(
+    let outcome: SparseIndexInsert = pub_u32_table_set(
         @mutable facts.machine_attached_data.buckets[..],
         @mutable facts.machine_attached_data.keys[..],
         @mutable facts.machine_attached_data.entry_buckets[..],
@@ -1439,9 +1439,9 @@ public machine set_machine_attached_data(
         slot,
         value
     );
-    match res.ok {
+    match outcome.ok {
         true -> {
-            match res.inserted && facts.machine_attached_data.count < MAX_SPARSE_PARAMETER_STARTS {
+            match outcome.inserted && facts.machine_attached_data.count < MAX_SPARSE_PARAMETER_STARTS {
                 true -> {
                     facts.machine_attached_data.count = facts.machine_attached_data.count + 1u64;
                 },
@@ -1489,7 +1489,7 @@ public machine set_build_role(
     slot: u64,
     value: u8
 ) -> bool8 {
-    let res: SparseIndexInsert = pub_u8_table_set(
+    let outcome: SparseIndexInsert = pub_u8_table_set(
         @mutable facts.build_role.buckets[..],
         @mutable facts.build_role.keys[..],
         @mutable facts.build_role.entry_buckets[..],
@@ -1498,9 +1498,9 @@ public machine set_build_role(
         slot,
         value
     );
-    match res.ok {
+    match outcome.ok {
         true -> {
-            match res.inserted && facts.build_role.count < MAX_SPARSE_PUB_U8 {
+            match outcome.inserted && facts.build_role.count < MAX_SPARSE_PUB_U8 {
                 true -> {
                     facts.build_role.count = facts.build_role.count + 1u64;
                 },
@@ -1527,7 +1527,7 @@ public machine set_protocol_id(
     slot: u64,
     value: u8
 ) -> bool8 {
-    let res: SparseIndexInsert = pub_u8_table_set(
+    let outcome: SparseIndexInsert = pub_u8_table_set(
         @mutable facts.protocol_id.buckets[..],
         @mutable facts.protocol_id.keys[..],
         @mutable facts.protocol_id.entry_buckets[..],
@@ -1536,9 +1536,9 @@ public machine set_protocol_id(
         slot,
         value
     );
-    match res.ok {
+    match outcome.ok {
         true -> {
-            match res.inserted && facts.protocol_id.count < MAX_SPARSE_PUB_U8 {
+            match outcome.inserted && facts.protocol_id.count < MAX_SPARSE_PUB_U8 {
                 true -> {
                     facts.protocol_id.count = facts.protocol_id.count + 1u64;
                 },
@@ -1569,7 +1569,7 @@ public machine set_installed_core(
         true -> 1u8,
         false -> 0u8
     };
-    let res: SparseIndexInsert = pub_u8_table_set(
+    let outcome: SparseIndexInsert = pub_u8_table_set(
         @mutable facts.installed_core.buckets[..],
         @mutable facts.installed_core.keys[..],
         @mutable facts.installed_core.entry_buckets[..],
@@ -1578,9 +1578,9 @@ public machine set_installed_core(
         slot,
         encoded
     );
-    match res.ok {
+    match outcome.ok {
         true -> {
-            match res.inserted && facts.installed_core.count < MAX_SPARSE_PUB_U8 {
+            match outcome.inserted && facts.installed_core.count < MAX_SPARSE_PUB_U8 {
                 true -> {
                     facts.installed_core.count = facts.installed_core.count + 1u64;
                 },
@@ -1617,7 +1617,7 @@ public machine set_build_prelude_data(
         true -> 1u8,
         false -> 0u8
     };
-    let res: SparseIndexInsert = pub_u8_table_set(
+    let outcome: SparseIndexInsert = pub_u8_table_set(
         @mutable facts.build_prelude_data.buckets[..],
         @mutable facts.build_prelude_data.keys[..],
         @mutable facts.build_prelude_data.entry_buckets[..],
@@ -1626,9 +1626,9 @@ public machine set_build_prelude_data(
         slot,
         encoded
     );
-    match res.ok {
+    match outcome.ok {
         true -> {
-            match res.inserted && facts.build_prelude_data.count < MAX_SPARSE_PUB_U8 {
+            match outcome.inserted && facts.build_prelude_data.count < MAX_SPARSE_PUB_U8 {
                 true -> {
                     facts.build_prelude_data.count = facts.build_prelude_data.count + 1u64;
                 },

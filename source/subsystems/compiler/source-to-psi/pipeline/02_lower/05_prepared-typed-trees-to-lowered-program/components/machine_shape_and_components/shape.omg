@@ -117,13 +117,13 @@ machine select_served_loop(
     rows: @[DeferredRefusalRow],
     decl_symbol: u64,
     has_alternative: bool8,
-    idx: u64,
+    index: u64,
     has_non_violation: bool8,
     first_non_violation_code: u64
 ) -> ServedResult
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match idx >= rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match index >= rows.length {
         true ->
             match has_non_violation {
                 true -> ServedResult {
@@ -133,17 +133,17 @@ machine select_served_loop(
                 false -> ServedResult { status: STATUS_OK, detail_code: 0u64 }
             },
         false -> {
-            let row: DeferredRefusalRow = rows[idx];
+            let row: DeferredRefusalRow = rows[index];
             let skip: bool8 = row.decl_symbol != decl_symbol || row.request_kind == DEFERRED_LAYOUT_POLICY_STORAGE || (has_alternative && row.request_kind == DEFERRED_UNRESOLVED_CALL_TARGET);
             match skip {
-                true -> select_served_loop(rows, decl_symbol, has_alternative, idx + 1u64, has_non_violation, first_non_violation_code),
+                true -> select_served_loop(rows, decl_symbol, has_alternative, index + 1u64, has_non_violation, first_non_violation_code),
                 false ->
                     match row.is_violation {
                         true -> ServedResult { status: STATUS_VIOLATION, detail_code: row.detail_code },
                         false ->
                             match has_non_violation {
-                                true -> select_served_loop(rows, decl_symbol, has_alternative, idx + 1u64, true, first_non_violation_code),
-                                false -> select_served_loop(rows, decl_symbol, has_alternative, idx + 1u64, true, row.detail_code)
+                                true -> select_served_loop(rows, decl_symbol, has_alternative, index + 1u64, true, first_non_violation_code),
+                                false -> select_served_loop(rows, decl_symbol, has_alternative, index + 1u64, true, row.detail_code)
                             }
                     }
             }
@@ -185,17 +185,17 @@ public machine validate_machine_declaration(
 
 machine scan_params_range_loop(
     params: @[TypeParamRow],
-    cur: u64,
+    current: u64,
     end: u64,
     all_proof: bool8,
     all_ge: bool8,
     all_app: bool8,
     type_count: u64
 ) -> ParamScanResult
-    requires cur <= end && end <= params.length
+    requires current <= end && end <= params.length
     requires type_count <= 1000000u64
-    terminates by end - cur {
-    match cur >= end {
+    terminates by end - current {
+    match current >= end {
         true -> ParamScanResult {
                 all_proof: all_proof,
                 all_generic_entry_supported: all_ge,
@@ -203,33 +203,34 @@ machine scan_params_range_loop(
                 type_param_count: type_count
             },
         false -> {
-            let p: TypeParamRow = params[cur];
-            let is_proof: bool8 = p.kind == PARAM_PROOF;
-            let is_ge_ok: bool8 = p.kind == PARAM_TYPE || p.kind == PARAM_IMPLEMENTATION || p.kind == PARAM_CONST || p.kind == PARAM_PROOF || p.kind == PARAM_VALUE
-                || p.kind == PARAM_MACHINE_SUPPORTED;
-            let is_app_ok: bool8 = p.kind == PARAM_TYPE || p.kind == PARAM_CONST || p.kind == PARAM_PROOF || p.kind == PARAM_VALUE || p.kind == PARAM_MACHINE_SUPPORTED;
-            let next_count: u64 = match p.kind == PARAM_TYPE && type_count < 1000000u64 {
+            let parameter: TypeParamRow = params[current];
+            let is_proof: bool8 = parameter.kind == PARAM_PROOF;
+            let is_ge_ok: bool8 = parameter.kind == PARAM_TYPE || parameter.kind == PARAM_IMPLEMENTATION || parameter.kind == PARAM_CONST || parameter.kind == PARAM_PROOF
+                || parameter.kind == PARAM_VALUE || parameter.kind == PARAM_MACHINE_SUPPORTED;
+            let is_app_ok: bool8 = parameter.kind == PARAM_TYPE || parameter.kind == PARAM_CONST || parameter.kind == PARAM_PROOF || parameter.kind == PARAM_VALUE
+                || parameter.kind == PARAM_MACHINE_SUPPORTED;
+            let next_count: u64 = match parameter.kind == PARAM_TYPE && type_count < 1000000u64 {
                 true -> type_count + 1u64,
                 false -> type_count
             };
-            scan_params_range_loop(params, cur + 1u64, end, all_proof && is_proof, all_ge && is_ge_ok, all_app && is_app_ok, next_count)
+            scan_params_range_loop(params, current + 1u64, end, all_proof && is_proof, all_ge && is_ge_ok, all_app && is_app_ok, next_count)
         }
     }
 }
 
 machine check_enclosing_eligible_loop(
     params: @[TypeParamRow],
-    cur: u64,
+    current: u64,
     end: u64
 ) -> bool8
-    requires cur <= end && end <= params.length
-    terminates by end - cur {
-    match cur >= end {
+    requires current <= end && end <= params.length
+    terminates by end - current {
+    match current >= end {
         true -> true,
         false ->
-            match !params[cur].is_eligible_enclosing {
+            match !params[current].is_eligible_enclosing {
                 true -> false,
-                false -> check_enclosing_eligible_loop(params, cur + 1u64, end)
+                false -> check_enclosing_eligible_loop(params, current + 1u64, end)
             }
     }
 }

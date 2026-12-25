@@ -6,18 +6,18 @@ use static_path.omg as sp;
 // Multiplicity: 0 = Unrestricted, 1 = Affine, 2 = Linear
 machine path_has_referent_loop(
     segs: @[|sp|::PathSegment],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= segs.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= segs.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> false,
         false -> {
-            transition (segs[idx].kind == |sp|::SP_SEG_REFERENT) {
+            transition (segs[index].kind == |sp|::SP_SEG_REFERENT) {
                 true -> true,
-                false -> path_has_referent_loop(segs, len, idx + 1u64)
+                false -> path_has_referent_loop(segs, byte_length, index + 1u64)
             }
         }
     }
@@ -27,10 +27,10 @@ public machine primitive_store_preserves_custody(
     multiplicity: u64,
     has_claims: bool8,
     segs: @[|sp|::PathSegment],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= segs.length {
-    path_has_referent_loop(segs, len, 0u64) || (!has_claims && (multiplicity == 0u64 || (multiplicity == 1u64 && len > 0u64)))
+    requires byte_length <= segs.length {
+    path_has_referent_loop(segs, byte_length, 0u64) || (!has_claims && (multiplicity == 0u64 || (multiplicity == 1u64 && byte_length > 0u64)))
 }
 
 // ByteSequenceCarrierKind: 1 = BoundedOwned, 2 = BorrowedView, 3 = BoundedView

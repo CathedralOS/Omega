@@ -63,9 +63,9 @@ public data ActivationOutcome [copy] {
 
 public machine empty_backing_cache(
 ) -> BackingCache {
-    let e: BackingEntry = BackingEntry { bound: 0u64, record_id: 0u64 };
+    let entry: BackingEntry = BackingEntry { bound: 0u64, record_id: 0u64 };
     BackingCache {
-        entries: [e, e, e, e, e, e, e, e],
+        entries: [entry, entry, entry, entry, entry, entry, entry, entry],
         len: 0u64,
         next_record_id: 100u64
     }
@@ -135,16 +135,16 @@ machine backing_bsearch(
 
 machine shift_backings_right(
     cache: @mutable BackingCache,
-    pos: u64,
-    idx: u64
+    position: u64,
+    index: u64
 ) -> bool8
-    terminates by idx {
-    match (idx > pos) && (idx < 8u64) {
+    terminates by index {
+    match (index > position) && (index < 8u64) {
         false -> true,
         true -> {
-            let prev: u64 = idx - 1u64;
-            cache.entries[idx] = cache.entries[prev];
-            shift_backings_right(cache, pos, prev)
+            let prev: u64 = index - 1u64;
+            cache.entries[index] = cache.entries[prev];
+            shift_backings_right(cache, position, prev)
         }
     }
 }

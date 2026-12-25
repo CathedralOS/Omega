@@ -248,9 +248,9 @@ data LookupOperand [copy] {
 // --- Shared helpers ---
 
 machine is_power_of_two_u32(
-    v: u32
+    value: u32
 ) -> bool8 {
-    v > 0u32 && (v & (v - 1u32)) == 0u32
+    value > 0u32 && (value & (value - 1u32)) == 0u32
 }
 
 machine reads_access(
@@ -274,140 +274,140 @@ machine lookup_operand_slice(
     machine scan(
         operands: @[RegisterOperandConstraint],
         number: u16,
-        idx: u64
+        index: u64
     ) -> LookupOperand
-        requires idx <= operands.length
-        terminates by operands.length - idx {
-        match idx < operands.length {
+        requires index <= operands.length
+        terminates by operands.length - index {
+        match index < operands.length {
             false -> {
                 mutable none: LookupOperand;
                 none
             },
             true ->
-                match operands[idx].operand == number {
-                    true -> LookupOperand { found: true, op: operands[idx] },
-                    false -> scan(operands, number, idx + 1u64)
+                match operands[index].operand == number {
+                    true -> LookupOperand { found: true, op: operands[index] },
+                    false -> scan(operands, number, index + 1u64)
                 }
         }
     }
 }
 
 machine u16_slice_eq(
-    a: @[u16; 16],
+    left_slice: @[u16; 16],
     a_len: u64,
-    b: @[u16; 16],
+    bytes: @[u16; 16],
     b_len: u64
 ) -> bool8 {
     match a_len == b_len && a_len <= CAT_MAX_UNITS {
         false -> false,
-        true -> loop (a, b, a_len, 0u64)
+        true -> loop (left_slice, bytes, a_len, 0u64)
     }
 
     machine loop(
-        a: @[u16; 16],
-        b: @[u16; 16],
-        len: u64,
-        idx: u64
+        left_slice: @[u16; 16],
+        bytes: @[u16; 16],
+        length: u64,
+        index: u64
     ) -> bool8
-        requires len <= CAT_MAX_UNITS
-        requires idx <= len
-        terminates by len - idx {
-        match idx < len {
+        requires length <= CAT_MAX_UNITS
+        requires index <= length
+        terminates by length - index {
+        match index < length {
             false -> true,
             true ->
-                match a[idx] == b[idx] {
+                match left_slice[index] == bytes[index] {
                     false -> false,
-                    true -> loop (a, b, len, idx + 1u64)
+                    true -> loop (left_slice, bytes, length, index + 1u64)
                 }
         }
     }
 }
 
 machine u16_slice_contains(
-    a: @[u16; 16],
-    len: u64,
+    left_slice: @[u16; 16],
+    length: u64,
     target: u16
 ) -> bool8 {
-    match len <= CAT_MAX_UNITS {
+    match length <= CAT_MAX_UNITS {
         false -> false,
-        true -> loop (a, len, target, 0u64)
+        true -> loop (left_slice, length, target, 0u64)
     }
 
     machine loop(
-        a: @[u16; 16],
-        len: u64,
+        left_slice: @[u16; 16],
+        length: u64,
         target: u16,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires len <= CAT_MAX_UNITS
-        requires idx <= len
-        terminates by len - idx {
-        match idx < len {
+        requires length <= CAT_MAX_UNITS
+        requires index <= length
+        terminates by length - index {
+        match index < length {
             false -> false,
             true ->
-                match a[idx] == target {
+                match left_slice[index] == target {
                     true -> true,
-                    false -> loop (a, len, target, idx + 1u64)
+                    false -> loop (left_slice, length, target, index + 1u64)
                 }
         }
     }
 }
 
 machine u16_slice_strictly_sorted(
-    a: @[u16; 16],
-    len: u64
+    left_slice: @[u16; 16],
+    length: u64
 ) -> bool8 {
-    match len <= CAT_MAX_UNITS {
+    match length <= CAT_MAX_UNITS {
         false -> false,
-        true -> loop (a, len, 0u64)
+        true -> loop (left_slice, length, 0u64)
     }
 
     machine loop(
-        a: @[u16; 16],
-        len: u64,
-        idx: u64
+        left_slice: @[u16; 16],
+        length: u64,
+        index: u64
     ) -> bool8
-        requires len <= CAT_MAX_UNITS
-        requires idx <= len
-        terminates by len - idx {
-        match idx + 1u64 < len {
+        requires length <= CAT_MAX_UNITS
+        requires index <= length
+        terminates by length - index {
+        match index + 1u64 < length {
             false -> true,
             true ->
-                match a[idx] < a[idx + 1u64] {
+                match left_slice[index] < left_slice[index + 1u64] {
                     false -> false,
-                    true -> loop (a, len, idx + 1u64)
+                    true -> loop (left_slice, length, index + 1u64)
                 }
         }
     }
 }
 
 machine u16_slice_is_iota(
-    a: @[u16; 16],
-    len: u64,
+    left_slice: @[u16; 16],
+    length: u64,
     start: u64,
     expected_len: u64
 ) -> bool8 {
-    match len == expected_len && len <= CAT_MAX_UNITS && start <= CAT_MAX_UNITS {
+    match length == expected_len && length <= CAT_MAX_UNITS && start <= CAT_MAX_UNITS {
         false -> false,
-        true -> loop (a, len, start, 0u64)
+        true -> loop (left_slice, length, start, 0u64)
     }
 
     machine loop(
-        a: @[u16; 16],
-        len: u64,
+        left_slice: @[u16; 16],
+        length: u64,
         start: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires len <= CAT_MAX_UNITS
+        requires length <= CAT_MAX_UNITS
         requires start <= CAT_MAX_UNITS
-        requires idx <= len
-        terminates by len - idx {
-        match idx < len {
+        requires index <= length
+        terminates by length - index {
+        match index < length {
             false -> true,
             true ->
-                match (a[idx] as u64) == start + idx {
+                match (left_slice[index] as u64) == start + index {
                     false -> false,
-                    true -> loop (a, len, start, idx + 1u64)
+                    true -> loop (left_slice, length, start, index + 1u64)
                 }
         }
     }
@@ -439,23 +439,24 @@ machine positional_roster(
         constraint: @RegisterInstructionConstraint,
         inputs: u64,
         total: u64,
-        idx: u64
+        index: u64
     ) -> bool8
         requires total <= CAT_MAX_OPERANDS
-        requires idx <= total
-        terminates by total - idx {
-        match idx < total {
+        requires index <= total
+        terminates by total - index {
+        match index < total {
             false -> true,
             true -> {
-                let op: RegisterOperandConstraint = constraint.operands[idx];
-                let is_input: bool8 = idx < inputs;
+                let operation: RegisterOperandConstraint = constraint.operands[index];
+                let is_input: bool8 = index < inputs;
                 let exp_access: u8 = match is_input {
                     true -> ACCESS_USE,
                     false -> ACCESS_DEF
                 };
-                match (op.operand as u64) == idx && op.access == exp_access && op.early_clobber == !is_input && !op.has_fixed_view && !op.has_tied_to {
+                match (operation.operand as u64) == index && operation.access == exp_access && operation.early_clobber == !is_input && !operation.has_fixed_view
+                        && !operation.has_tied_to {
                     false -> false,
-                    true -> loop (constraint, inputs, total, idx + 1u64)
+                    true -> loop (constraint, inputs, total, index + 1u64)
                 }
             }
         }
@@ -505,37 +506,37 @@ public machine validate_applicability_slice(
     operands: @[RegisterOperandConstraint],
     applicability: MachineAlternativeApplicability
 ) -> bool8 {
-    let t: u8 = applicability.tag;
-    match t == APP_ALWAYS {
+    let target: u8 = applicability.tag;
+    match target == APP_ALWAYS {
         true -> true,
         false ->
-            match t == APP_RESULT_ALIASES_OPERAND {
+            match target == APP_RESULT_ALIASES_OPERAND {
                 true -> {
-                    let res: LookupOperand = lookup_operand_slice(operands, applicability.op0);
+                    let outcome: LookupOperand = lookup_operand_slice(operands, applicability.op0);
                     let inp: LookupOperand = lookup_operand_slice(operands, applicability.op1);
-                    res.found && inp.found && res.op.operand != inp.op.operand && writes_access(res.op.access) && reads_access(inp.op.access)
-                        && res.op.class == inp.op.class
+                    outcome.found && inp.found && outcome.op.operand != inp.op.operand && writes_access(outcome.op.access) && reads_access(inp.op.access)
+                        && outcome.op.class == inp.op.class
                 },
                 false ->
-                    match t == APP_RESULT_ALIASES_AND_DISTINCT || t == APP_RESULT_ALIASES_OPERANDS || t == APP_RESULT_DISTINCT_FROM_OPERANDS {
+                    match target == APP_RESULT_ALIASES_AND_DISTINCT || target == APP_RESULT_ALIASES_OPERANDS || target == APP_RESULT_DISTINCT_FROM_OPERANDS {
                         true -> {
-                            let res: LookupOperand = lookup_operand_slice(operands, applicability.op0);
-                            let a: LookupOperand = lookup_operand_slice(operands, applicability.op1);
-                            let b: LookupOperand = lookup_operand_slice(operands, applicability.op2);
-                            res.found && a.found && b.found && res.op.operand != a.op.operand && res.op.operand != b.op.operand && a.op.operand != b.op.operand
-                                && writes_access(res.op.access) && reads_access(a.op.access) && reads_access(b.op.access) && res.op.class == a.op.class
-                                && res.op.class == b.op.class
+                            let computed: LookupOperand = lookup_operand_slice(operands, applicability.op0);
+                            let left: LookupOperand = lookup_operand_slice(operands, applicability.op1);
+                            let right: LookupOperand = lookup_operand_slice(operands, applicability.op2);
+                            computed.found && left.found && right.found && computed.op.operand != left.op.operand && computed.op.operand != right.op.operand
+                                && left.op.operand != right.op.operand && writes_access(computed.op.access) && reads_access(left.op.access) && reads_access(right.op.access)
+                                && computed.op.class == left.op.class && computed.op.class == right.op.class
                         },
                         false ->
-                            match t == APP_AT_LEAST_ONE_NOT_ALIAS_VIEW {
+                            match target == APP_AT_LEAST_ONE_NOT_ALIAS_VIEW {
                                 true -> {
-                                    let l: LookupOperand = lookup_operand_slice(operands, applicability.op0);
-                                    let r: LookupOperand = lookup_operand_slice(operands, applicability.op1);
-                                    l.found && r.found && l.op.operand != r.op.operand && reads_access(l.op.access) && reads_access(r.op.access)
-                                        && l.op.class == r.op.class
+                                    let length: LookupOperand = lookup_operand_slice(operands, applicability.op0);
+                                    let range_value: LookupOperand = lookup_operand_slice(operands, applicability.op1);
+                                    length.found && range_value.found && length.op.operand != range_value.op.operand && reads_access(length.op.access)
+                                        && reads_access(range_value.op.access) && length.op.class == range_value.op.class
                                 },
                                 false ->
-                                    match t == APP_OPTIMIZATION_SELECTED {
+                                    match target == APP_OPTIMIZATION_SELECTED {
                                         true -> applicability.opt_phase == OPT_PHASE_POST_ALLOCATION_MACHINE,
                                         false -> false
                                     }
@@ -695,17 +696,17 @@ machine all_alts_are_table_call(
 
     machine loop(
         declaration: @MachineEffectDeclaration,
-        idx: u64
+        index: u64
     ) -> bool8
         requires declaration.alternative_count <= CAT_MAX_ALTS
-        requires idx <= declaration.alternative_count
-        terminates by declaration.alternative_count - idx {
-        match idx < declaration.alternative_count {
+        requires index <= declaration.alternative_count
+        terminates by declaration.alternative_count - index {
+        match index < declaration.alternative_count {
             false -> true,
             true ->
-                match declaration.alternatives[idx].encoded.control.tag == |ee|::CTRL_INDIRECT_EXTERNAL_CALL && declaration.alternatives[idx].encoded.memory.tag == |ee|::MEM_READ_TABLE_FIELD {
+                match declaration.alternatives[index].encoded.control.tag == |ee|::CTRL_INDIRECT_EXTERNAL_CALL && declaration.alternatives[index].encoded.memory.tag == |ee|::MEM_READ_TABLE_FIELD {
                     false -> false,
-                    true -> loop (declaration, idx + 1u64)
+                    true -> loop (declaration, index + 1u64)
                 }
         }
     }
@@ -721,17 +722,17 @@ machine all_alts_are_callback_writes(
 
     machine loop(
         declaration: @MachineEffectDeclaration,
-        idx: u64
+        index: u64
     ) -> bool8
         requires declaration.alternative_count <= CAT_MAX_ALTS
-        requires idx <= declaration.alternative_count
-        terminates by declaration.alternative_count - idx {
-        match idx < declaration.alternative_count {
+        requires index <= declaration.alternative_count
+        terminates by declaration.alternative_count - index {
+        match index < declaration.alternative_count {
             false -> true,
             true ->
-                match declaration.alternatives[idx].encoded.memory.tag == |ee|::MEM_PRIVATE_CALLBACK_MAT {
+                match declaration.alternatives[index].encoded.memory.tag == |ee|::MEM_PRIVATE_CALLBACK_MAT {
                     false -> false,
-                    true -> loop (declaration, idx + 1u64)
+                    true -> loop (declaration, index + 1u64)
                 }
         }
     }
@@ -749,17 +750,17 @@ machine all_alts_match_fence(
     machine loop(
         declaration: @MachineEffectDeclaration,
         mem_tag: u8,
-        idx: u64
+        index: u64
     ) -> bool8
         requires declaration.alternative_count <= CAT_MAX_ALTS
-        requires idx <= declaration.alternative_count
-        terminates by declaration.alternative_count - idx {
-        match idx < declaration.alternative_count {
+        requires index <= declaration.alternative_count
+        terminates by declaration.alternative_count - index {
+        match index < declaration.alternative_count {
             false -> true,
             true ->
-                match is_fence_encoded_effect(@declaration.alternatives[idx].encoded, mem_tag) {
+                match is_fence_encoded_effect(@declaration.alternatives[index].encoded, mem_tag) {
                     false -> false,
-                    true -> loop (declaration, mem_tag, idx + 1u64)
+                    true -> loop (declaration, mem_tag, index + 1u64)
                 }
         }
     }
@@ -871,23 +872,23 @@ machine encoded_operands_match_constraint(
     machine collect_writes(
         constraint: @RegisterInstructionConstraint,
         out: @mutable [u16; 16],
-        idx: u64,
+        index: u64,
         out_len: u64
     ) -> u64
         requires constraint.operand_count <= CAT_MAX_OPERANDS
-        requires idx <= constraint.operand_count
-        requires out_len <= idx
-        terminates by constraint.operand_count - idx {
-        match idx < constraint.operand_count {
+        requires index <= constraint.operand_count
+        requires out_len <= index
+        terminates by constraint.operand_count - index {
+        match index < constraint.operand_count {
             false -> out_len,
             true -> {
-                let op: RegisterOperandConstraint = constraint.operands[idx];
-                match writes_access(op.access) {
+                let operation: RegisterOperandConstraint = constraint.operands[index];
+                match writes_access(operation.access) {
                     true -> {
-                        out[out_len] = op.operand;
-                        collect_writes(constraint, out, idx + 1u64, out_len + 1u64)
+                        out[out_len] = operation.operand;
+                        collect_writes(constraint, out, index + 1u64, out_len + 1u64)
                     },
-                    false -> collect_writes(constraint, out, idx + 1u64, out_len)
+                    false -> collect_writes(constraint, out, index + 1u64, out_len)
                 }
             }
         }
@@ -899,24 +900,24 @@ machine encoded_operands_match_constraint(
         drop_l: u16,
         drop_r: u16,
         out: @mutable [u16; 16],
-        idx: u64,
+        index: u64,
         out_len: u64
     ) -> u64
         requires constraint.operand_count <= CAT_MAX_OPERANDS
-        requires idx <= constraint.operand_count
-        requires out_len <= idx
-        terminates by constraint.operand_count - idx {
-        match idx < constraint.operand_count {
+        requires index <= constraint.operand_count
+        requires out_len <= index
+        terminates by constraint.operand_count - index {
+        match index < constraint.operand_count {
             false -> out_len,
             true -> {
-                let op: RegisterOperandConstraint = constraint.operands[idx];
-                let keep: bool8 = reads_access(op.access) && (!drop_pair || (op.operand != drop_l && op.operand != drop_r));
+                let operation: RegisterOperandConstraint = constraint.operands[index];
+                let keep: bool8 = reads_access(operation.access) && (!drop_pair || (operation.operand != drop_l && operation.operand != drop_r));
                 match keep {
                     true -> {
-                        out[out_len] = op.operand;
-                        collect_reads(constraint, drop_pair, drop_l, drop_r, out, idx + 1u64, out_len + 1u64)
+                        out[out_len] = operation.operand;
+                        collect_reads(constraint, drop_pair, drop_l, drop_r, out, index + 1u64, out_len + 1u64)
                     },
-                    false -> collect_reads(constraint, drop_pair, drop_l, drop_r, out, idx + 1u64, out_len)
+                    false -> collect_reads(constraint, drop_pair, drop_l, drop_r, out, index + 1u64, out_len)
                 }
             }
         }
@@ -927,17 +928,17 @@ machine encoded_operands_match_constraint(
         need_len: u64,
         have: @[u16; 16],
         have_len: u64,
-        idx: u64
+        index: u64
     ) -> bool8
         requires need_len <= CAT_MAX_UNITS
-        requires idx <= need_len
-        terminates by need_len - idx {
-        match idx < need_len {
+        requires index <= need_len
+        terminates by need_len - index {
+        match index < need_len {
             false -> true,
             true ->
-                match u16_slice_contains(have, have_len, need[idx]) {
+                match u16_slice_contains(have, have_len, need[index]) {
                     false -> false,
-                    true -> all_in_slice(need, need_len, have, have_len, idx + 1u64)
+                    true -> all_in_slice(need, need_len, have, have_len, index + 1u64)
                 }
         }
     }
@@ -950,24 +951,24 @@ machine validate_encoded_memory_and_stack(
     encoded: @|ee|::EncodedEffects
 ) -> bool8 {
     let sem: u16 = declaration.semantic;
-    let m: u8 = encoded.memory.tag;
-    let s: u8 = encoded.stack.tag;
+    let mask: u8 = encoded.memory.tag;
+    let state: u8 = encoded.stack.tag;
     let tr: u8 = encoded.trap;
-    let c: u8 = encoded.control.tag;
+    let byte: u8 = encoded.control.tag;
 
     // HostedExitProcessI32 & HostedWriteByteI32
     match {
         sem == SEM_HOSTED_EXIT_PROCESS_I32 ->
-            m == |ee|::MEM_NONE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_HOSTED_EXIT_RETURNED && c == |ee|::CTRL_HOSTED_EXIT_OR_TRAP
+            mask == |ee|::MEM_NONE && state == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_HOSTED_EXIT_RETURNED && byte == |ee|::CTRL_HOSTED_EXIT_OR_TRAP
                 && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 1u64) && encoded.write_count == 0u64 && constraint.operand_count == 1u64
                 && constraint.operands[0u64].access == ACCESS_USE && implicit_roster_matches(encoded, constraint),
         sem == SEM_HOSTED_WRITE_BYTE_I32 ->
-            m == |ee|::MEM_HOSTED_WRITE_BYTE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_HOSTED_WRITE_FAILURE && c == |ee|::CTRL_HOSTED_WRITE_RETURN_OR_TRAP
+            mask == |ee|::MEM_HOSTED_WRITE_BYTE && state == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_HOSTED_WRITE_FAILURE && byte == |ee|::CTRL_HOSTED_WRITE_RETURN_OR_TRAP
                 && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 1u64) && encoded.write_count == 0u64 && constraint.operand_count == 1u64
                 && constraint.operands[0u64].access == ACCESS_USE && implicit_roster_matches(encoded, constraint),
         sem == SEM_COPY_BYTES ->
-            m == |ee|::MEM_COPY_BYTES && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16 && encoded.memory.u16_2 == 2u16 && s == |ee|::STACK_UNCHANGED
-                && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && c == |ee|::CTRL_FALL_THROUGH && u16_slice_is_iota(
+            mask == |ee|::MEM_COPY_BYTES && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16 && encoded.memory.u16_2 == 2u16 && state == |ee|::STACK_UNCHANGED
+                && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && byte == |ee|::CTRL_FALL_THROUGH && u16_slice_is_iota(
                 @encoded.external_operand_reads,
                 encoded.read_count,
                 0u64,
@@ -975,24 +976,24 @@ machine validate_encoded_memory_and_stack(
             ) && u16_slice_is_iota(@encoded.external_operand_writes, encoded.write_count, 3u64, 2u64) && positional_roster(constraint, 3u64, 5u64)
                 && implicit_roster_matches(encoded, constraint),
         sem == SEM_ZERO_BYTES ->
-            m == |ee|::MEM_ZERO_BYTES && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16 && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT
-                && c == |ee|::CTRL_FALL_THROUGH && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 2u64) && u16_slice_is_iota(
+            mask == |ee|::MEM_ZERO_BYTES && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16 && state == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT
+                && byte == |ee|::CTRL_FALL_THROUGH && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 2u64) && u16_slice_is_iota(
                 @encoded.external_operand_writes,
                 encoded.write_count,
                 2u64,
                 1u64
             ) && positional_roster(constraint, 2u64, 3u64) && implicit_roster_matches(encoded, constraint),
         sem == SEM_LOAD_ENCODED_SCALAR ->
-            m == |ee|::MEM_READ_ENCODED_SCALAR && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16 && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT
-                && c == |ee|::CTRL_FALL_THROUGH && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 2u64) && u16_slice_is_iota(
-                @encoded.external_operand_writes,
-                encoded.write_count,
-                2u64,
-                4u64
-            ) && encoded_scalar_constraint(constraint, 2u64),
+            mask == |ee|::MEM_READ_ENCODED_SCALAR && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16 && state == |ee|::STACK_UNCHANGED
+                && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && byte == |ee|::CTRL_FALL_THROUGH && u16_slice_is_iota(
+                @encoded.external_operand_reads,
+                encoded.read_count,
+                0u64,
+                2u64
+            ) && u16_slice_is_iota(@encoded.external_operand_writes, encoded.write_count, 2u64, 4u64) && encoded_scalar_constraint(constraint, 2u64),
         sem == SEM_STORE_ENCODED_SCALAR ->
-            m == |ee|::MEM_WRITE_ENCODED_SCALAR && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16 && s == |ee|::STACK_UNCHANGED
-                && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && c == |ee|::CTRL_FALL_THROUGH && u16_slice_is_iota(
+            mask == |ee|::MEM_WRITE_ENCODED_SCALAR && encoded.memory.u16_0 == 0u16 && encoded.memory.u16_1 == 1u16 && state == |ee|::STACK_UNCHANGED
+                && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && byte == |ee|::CTRL_FALL_THROUGH && u16_slice_is_iota(
                 @encoded.external_operand_reads,
                 encoded.read_count,
                 0u64,
@@ -1030,29 +1031,29 @@ machine validate_non_indexed_memory(
     encoded: @|ee|::EncodedEffects
 ) -> bool8 {
     let sem: u16 = declaration.semantic;
-    let m: u8 = encoded.memory.tag;
-    let s: u8 = encoded.stack.tag;
+    let mask: u8 = encoded.memory.tag;
+    let state: u8 = encoded.stack.tag;
     let tr: u8 = encoded.trap;
-    let c: u8 = encoded.control.tag;
+    let byte: u8 = encoded.control.tag;
 
     match {
-        m == |ee|::MEM_TEMP_STACK_STORAGE && s == |ee|::STACK_TEMPORARY_BYTES && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && encoded.memory.u16_0 == encoded.stack.stack_pointer && encoded.memory.u16_1 == encoded.stack.byte_count && declaration.memory == |ee|::MEM_TEMP_STACK_STORAGE ->
+        mask == |ee|::MEM_TEMP_STACK_STORAGE && state == |ee|::STACK_TEMPORARY_BYTES && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && encoded.memory.u16_0 == encoded.stack.stack_pointer && encoded.memory.u16_1 == encoded.stack.byte_count && declaration.memory == |ee|::MEM_TEMP_STACK_STORAGE ->
             (architecture == ARCH_AARCH64 && sem == SEM_CPU_FEATURE_PROBE && encoded.stack.byte_count == AARCH64_CPU_PROBE_BYTES) || ((sem == SEM_SYSTEM_REGISTER_READ
                 || sem == SEM_SYSTEM_REGISTER_WRITE) && encoded.stack.byte_count == 8u16) || (sem == SEM_NEAREST_FLOAT_DIRECTED_ROUND && encoded.stack.byte_count == 16u16),
-        m == |ee|::MEM_READ_ACTIVATION_STACK && s == |ee|::STACK_POP_BYTES && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT ->
+        mask == |ee|::MEM_READ_ACTIVATION_STACK && state == |ee|::STACK_POP_BYTES && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT ->
             (sem >= SEM_RETURN_SCALAR && sem <= SEM_RETURN_UNIT) && encoded.memory.u16_0 == encoded.stack.stack_pointer && encoded.memory.u16_1 == encoded.stack.byte_count
                 && encoded.stack.byte_count > 0u16,
-        m == |ee|::MEM_WRITE_RETURN_ADDRESS_BELOW_SP && s == |ee|::STACK_CALL_RETURN_LIFECYCLE && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT ->
+        mask == |ee|::MEM_WRITE_RETURN_ADDRESS_BELOW_SP && state == |ee|::STACK_CALL_RETURN_LIFECYCLE && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT ->
             (sem >= SEM_CALL_SCALAR && sem <= SEM_NORMALIZED_FOREIGN_CALL && sem != SEM_TAIL_CALL) && encoded.memory.u16_0 == encoded.stack.stack_pointer
                 && encoded.memory.u16_1 == encoded.stack.byte_count && encoded.stack.byte_count > 0u16,
-        m == |ee|::MEM_READ_POINTER && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && declaration.memory == |ee|::MEM_READ_POINTER ->
+        mask == |ee|::MEM_READ_POINTER && state == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && declaration.memory == |ee|::MEM_READ_POINTER ->
             u16_slice_contains(@encoded.external_operand_reads, encoded.read_count, encoded.memory.u16_0) && ((sem == SEM_LOAD8 && encoded.memory.u16_1 == 1u16)
                 || (sem == SEM_LOAD16 && encoded.memory.u16_1 == 2u16) || (sem == SEM_LOAD32 && encoded.memory.u16_1 == 4u16) || (sem == SEM_LOAD64
                 && encoded.memory.u16_1 == 8u16) || (sem == SEM_LOAD64_PAIR && encoded.memory.u16_1 == 16u16) || (sem == SEM_LOAD_PACKED3 && encoded.memory.u16_1 == 3u16)
                 || (sem == SEM_LOAD_PACKED5 && encoded.memory.u16_1 == 5u16) || (sem == SEM_LOAD_PACKED6 && encoded.memory.u16_1 == 6u16) || (sem == SEM_LOAD_PACKED7
-                && encoded.memory.u16_1 == 7u16) || (sem == SEM_GDT_LOAD && encoded.memory.u16_1 == 10u16 && c == |ee|::CTRL_FALL_THROUGH) || (sem == SEM_FX_STATE_RESTORE
-                && encoded.memory.u16_1 == 512u16 && c == |ee|::CTRL_FALL_THROUGH)),
-        m == |ee|::MEM_WRITE_POINTER && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && declaration.memory == |ee|::MEM_WRITE_POINTER && encoded.memory.u16_0 == 0u16 ->
+                && encoded.memory.u16_1 == 7u16) || (sem == SEM_GDT_LOAD && encoded.memory.u16_1 == 10u16 && byte == |ee|::CTRL_FALL_THROUGH)
+                || (sem == SEM_FX_STATE_RESTORE && encoded.memory.u16_1 == 512u16 && byte == |ee|::CTRL_FALL_THROUGH)),
+        mask == |ee|::MEM_WRITE_POINTER && state == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && declaration.memory == |ee|::MEM_WRITE_POINTER && encoded.memory.u16_0 == 0u16 ->
             (sem == SEM_STORE && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 2u64) && encoded.write_count == 0u64)
                 || (sem == SEM_STORE_PACKED && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 2u64) && u16_slice_is_iota(
                 @encoded.external_operand_writes,
@@ -1060,21 +1061,21 @@ machine validate_non_indexed_memory(
                 2u64,
                 1u64
             )) || (sem == SEM_STORE64_PAIR && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 3u64) && encoded.write_count == 0u64),
-        m == |ee|::MEM_WRITE_FRAME_STORAGE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && declaration.memory == |ee|::MEM_WRITE_FRAME_STORAGE ->
+        mask == |ee|::MEM_WRITE_FRAME_STORAGE && state == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && declaration.memory == |ee|::MEM_WRITE_FRAME_STORAGE ->
             (sem == SEM_SAVE_FLOATING_CONTROL && (encoded.memory.u16_1 == 4u16 || encoded.memory.u16_1 == 8u16)) || (sem == SEM_STORE8_FRAME && encoded.memory.u16_1 == 1u16)
                 || (sem == SEM_STORE16_FRAME && encoded.memory.u16_1 == 2u16) || (sem == SEM_STORE32_FRAME && encoded.memory.u16_1 == 4u16) || ((sem == SEM_STORE64
                 || sem == SEM_STORE_FLOAT64_FRAME) && encoded.memory.u16_1 == 8u16) || (sem == SEM_PACKED_STORE_128_FRAME && encoded.memory.u16_1 == 16u16)
                 || (sem == SEM_PACKED_STORE_128_FRAME_PAIR && encoded.memory.u16_1 == 32u16),
-        m == |ee|::MEM_READ_FRAME_STORAGE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && declaration.memory == |ee|::MEM_READ_FRAME_STORAGE ->
+        mask == |ee|::MEM_READ_FRAME_STORAGE && state == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && declaration.memory == |ee|::MEM_READ_FRAME_STORAGE ->
             (sem == SEM_RESTORE_FLOATING_CONTROL && (encoded.memory.u16_1 == 4u16 || encoded.memory.u16_1 == 8u16)) || (sem == SEM_LOAD8_FRAME
                 && encoded.memory.u16_1 == 1u16) || (sem == SEM_LOAD16_FRAME && encoded.memory.u16_1 == 2u16) || (sem == SEM_LOAD32_FRAME && encoded.memory.u16_1 == 4u16)
                 || ((sem == SEM_LOAD64_FRAME || sem == SEM_LOAD_FLOAT64_FRAME) && encoded.memory.u16_1 == 8u16) || (sem == SEM_PACKED_LOAD_128_FRAME
                 && encoded.memory.u16_1 == 16u16) || (sem == SEM_PACKED_LOAD_128_FRAME_PAIR && encoded.memory.u16_1 == 32u16),
-        m == |ee|::MEM_NONE && s == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_TRAPPING_INTEGER ->
-            has_policy_trap(sem) && declaration.memory == |ee|::MEM_NONE && declaration.trap == |ee|::TRAP_TRAPPING_INTEGER && c == |ee|::CTRL_FALL_THROUGH_OR_TRAP,
-        (m == |ee|::MEM_CATALOG_FENCE && sem == SEM_MEMORY_FENCE) || (m == |ee|::MEM_ATOMIC_FENCE && sem == SEM_ATOMIC_FENCE) ->
-            is_fence_encoded_effect(encoded, m) && constraint.operand_count == 0u64,
-        m == |ee|::MEM_NONE && s == |ee|::STACK_UNCHANGED && (tr == |ee|::TRAP_NEVER || tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT) && declaration.memory == |ee|::MEM_NONE ->
+        mask == |ee|::MEM_NONE && state == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_TRAPPING_INTEGER ->
+            has_policy_trap(sem) && declaration.memory == |ee|::MEM_NONE && declaration.trap == |ee|::TRAP_TRAPPING_INTEGER && byte == |ee|::CTRL_FALL_THROUGH_OR_TRAP,
+        (mask == |ee|::MEM_CATALOG_FENCE && sem == SEM_MEMORY_FENCE) || (mask == |ee|::MEM_ATOMIC_FENCE && sem == SEM_ATOMIC_FENCE) ->
+            is_fence_encoded_effect(encoded, mask) && constraint.operand_count == 0u64,
+        mask == |ee|::MEM_NONE && state == |ee|::STACK_UNCHANGED && (tr == |ee|::TRAP_NEVER || tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT) && declaration.memory == |ee|::MEM_NONE ->
             // Wider trap (MayArchitecturalFaultV1) allowed for NeverV1 row; never narrower.
             tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT || declaration.trap == |ee|::TRAP_NEVER,
         _ -> false
@@ -1135,17 +1136,17 @@ public machine validate_encoded_effects(
 
     machine all_fixed_uses(
         constraint: @RegisterInstructionConstraint,
-        idx: u64
+        index: u64
     ) -> bool8
         requires constraint.operand_count <= CAT_MAX_OPERANDS
-        requires idx <= constraint.operand_count
-        terminates by constraint.operand_count - idx {
-        match idx < constraint.operand_count {
+        requires index <= constraint.operand_count
+        terminates by constraint.operand_count - index {
+        match index < constraint.operand_count {
             false -> true,
             true ->
-                match constraint.operands[idx].access == ACCESS_USE && constraint.operands[idx].has_fixed_view {
+                match constraint.operands[index].access == ACCESS_USE && constraint.operands[index].has_fixed_view {
                     false -> false,
-                    true -> all_fixed_uses(constraint, idx + 1u64)
+                    true -> all_fixed_uses(constraint, index + 1u64)
                 }
         }
     }
@@ -1179,10 +1180,10 @@ public machine validate_encoded_effects(
 // --- 5. Top-level declaration validation (validation.rs) ---
 
 machine alt_key_ge(
-    a: MachineAlternativeKey,
-    b: MachineAlternativeKey
+    left: MachineAlternativeKey,
+    right: MachineAlternativeKey
 ) -> bool8 {
-    a.family > b.family || (a.family == b.family && a.variant >= b.variant)
+    left.family > right.family || (left.family == right.family && left.variant >= right.variant)
 }
 
 public machine validate_declaration(
@@ -1206,17 +1207,17 @@ public machine validate_declaration(
 
     machine check_canonical_keys(
         declaration: @MachineEffectDeclaration,
-        idx: u64
+        index: u64
     ) -> bool8
         requires declaration.alternative_count <= CAT_MAX_ALTS
-        requires idx <= declaration.alternative_count
-        terminates by declaration.alternative_count - idx {
-        match idx + 1u64 < declaration.alternative_count {
+        requires index <= declaration.alternative_count
+        terminates by declaration.alternative_count - index {
+        match index + 1u64 < declaration.alternative_count {
             false -> true,
             true ->
-                match alt_key_ge(declaration.alternatives[idx].key, declaration.alternatives[idx + 1u64].key) {
+                match alt_key_ge(declaration.alternatives[index].key, declaration.alternatives[index + 1u64].key) {
                     true -> false,
-                    false -> check_canonical_keys(declaration, idx + 1u64)
+                    false -> check_canonical_keys(declaration, index + 1u64)
                 }
         }
     }
@@ -1225,15 +1226,15 @@ public machine validate_declaration(
         architecture: u8,
         constraint: @RegisterInstructionConstraint,
         declaration: @MachineEffectDeclaration,
-        idx: u64
+        index: u64
     ) -> u8
         requires declaration.alternative_count <= CAT_MAX_ALTS
-        requires idx <= declaration.alternative_count
-        terminates by declaration.alternative_count - idx {
-        match idx < declaration.alternative_count {
+        requires index <= declaration.alternative_count
+        terminates by declaration.alternative_count - index {
+        match index < declaration.alternative_count {
             false -> CAT_OK,
             true -> {
-                let alt: @MachineAlternative = @declaration.alternatives[idx];
+                let alt: @MachineAlternative = @declaration.alternatives[index];
                 match alt.key.family == declaration.semantic {
                     false -> CAT_ERR_ALTERNATIVE_FAMILY_MISMATCH,
                     true ->
@@ -1246,10 +1247,10 @@ public machine validate_declaration(
                                 match validate_encoded_effects(architecture, constraint, declaration, alt.applicability, @alt.encoded) {
                                     false -> CAT_ERR_INVALID_ENCODED_EFFECTS,
                                     true -> {
-                                        let sz: u8 = validate_size_knowledge(declaration.semantic, alt.size);
-                                        match sz == CAT_OK {
-                                            false -> sz,
-                                            true -> check_alternatives(architecture, constraint, declaration, idx + 1u64)
+                                        let byte_size: u8 = validate_size_knowledge(declaration.semantic, alt.size);
+                                        match byte_size == CAT_OK {
+                                            false -> byte_size,
+                                            true -> check_alternatives(architecture, constraint, declaration, index + 1u64)
                                         }
                                     }
                                 }
@@ -1281,16 +1282,16 @@ machine u32_slice_contains(
         keys: @[u32],
         count: u64,
         key: u32,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires count <= keys.length && idx <= count
-        terminates by count - idx {
-        match idx < count {
+        requires count <= keys.length && index <= count
+        terminates by count - index {
+        match index < count {
             false -> false,
             true ->
-                match keys[idx] == key {
+                match keys[index] == key {
                     true -> true,
-                    false -> loop (keys, count, key, idx + 1u64)
+                    false -> loop (keys, count, key, index + 1u64)
                 }
         }
     }
@@ -1301,14 +1302,14 @@ machine push_unique_key_slice(
     cursor: @mutable KeyListSliceResult,
     key: u32
 ) {
-    let n: u64 = cursor.count;
-    match n <= out_keys.length && u32_slice_contains(@out_keys[..], n, key) {
+    let total_count: u64 = cursor.count;
+    match total_count <= out_keys.length && u32_slice_contains(@out_keys[..], total_count, key) {
         true -> {},
         false ->
-            match n < out_keys.length {
+            match total_count < out_keys.length {
                 true -> {
-                    out_keys[n] = key;
-                    cursor.count = n + 1u64;
+                    out_keys[total_count] = key;
+                    cursor.count = total_count + 1u64;
                 },
                 false -> {
                     cursor.overflowed = true;
@@ -1322,11 +1323,11 @@ machine push_raw_key_slice(
     cursor: @mutable KeyListSliceResult,
     key: u32
 ) {
-    let n: u64 = cursor.count;
-    match n < out_keys.length {
+    let total_count: u64 = cursor.count;
+    match total_count < out_keys.length {
         true -> {
-            out_keys[n] = key;
-            cursor.count = n + 1u64;
+            out_keys[total_count] = key;
+            cursor.count = total_count + 1u64;
         },
         false -> {
             cursor.overflowed = true;
@@ -1335,24 +1336,24 @@ machine push_raw_key_slice(
 }
 
 machine append_unique_slice(
-    src: @[u32],
+    source: @[u32],
     out_keys: @mutable [u32],
     cursor: @mutable KeyListSliceResult
 ) {
-    loop (src, out_keys, cursor, 0u64);
+    loop (source, out_keys, cursor, 0u64);
 
     machine loop(
-        src: @[u32],
+        source: @[u32],
         out_keys: @mutable [u32],
         cursor: @mutable KeyListSliceResult,
-        idx: u64
+        index: u64
     )
-        requires idx <= src.length
-        terminates by src.length - idx {
-        transition idx < src.length {
+        requires index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                push_unique_key_slice(out_keys, cursor, src[idx]);
-                loop (src, out_keys, cursor, idx + 1u64)
+                push_unique_key_slice(out_keys, cursor, source[index]);
+                loop (source, out_keys, cursor, index + 1u64)
             },
             false -> {}
         }
@@ -1360,24 +1361,24 @@ machine append_unique_slice(
 }
 
 machine append_raw_slice(
-    src: @[u32],
+    source: @[u32],
     out_keys: @mutable [u32],
     cursor: @mutable KeyListSliceResult
 ) {
-    loop (src, out_keys, cursor, 0u64);
+    loop (source, out_keys, cursor, 0u64);
 
     machine loop(
-        src: @[u32],
+        source: @[u32],
         out_keys: @mutable [u32],
         cursor: @mutable KeyListSliceResult,
-        idx: u64
+        index: u64
     )
-        requires idx <= src.length
-        terminates by src.length - idx {
-        transition idx < src.length {
+        requires index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                push_raw_key_slice(out_keys, cursor, src[idx]);
-                loop (src, out_keys, cursor, idx + 1u64)
+                push_raw_key_slice(out_keys, cursor, source[index]);
+                loop (source, out_keys, cursor, index + 1u64)
             },
             false -> {}
         }

@@ -29,16 +29,16 @@ public data MachineContractLookup [copy] {
 
 machine mps_clear_flags_slice(
     flags: @mutable [bool8],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires n <= flags.length && i <= n
+    requires count <= flags.length && index <= count
     reaches none
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            flags[i] = false;
-            mps_clear_flags_slice(flags, i + 1u64, n)
+            flags[index] = false;
+            mps_clear_flags_slice(flags, index + 1u64, count)
         },
         false -> {}
     }
@@ -97,9 +97,9 @@ machine mps_bsearch_scope_slice(
                             transition mid_symbol < scope_symbol {
                                 true -> {
                                     let next_low: u64 = mid + 1u64;
-                                    let rem: u64 = span_m1 - half;
-                                    transition next_low <= scope_count && rem <= scope_count - next_low {
-                                        true -> mps_bsearch_scope_slice(scopes, scope_symbol, next_low, rem, scope_count),
+                                    let remaining: u64 = span_m1 - half;
+                                    transition next_low <= scope_count && remaining <= scope_count - next_low {
+                                        true -> mps_bsearch_scope_slice(scopes, scope_symbol, next_low, remaining, scope_count),
                                         _ -> scope_count
                                     }
                                 },

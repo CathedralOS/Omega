@@ -139,23 +139,23 @@ public machine hash_canonical_source_file_checked(
     }
 
     machine precheck_grew_observed(
-        rem: u64,
+        remaining: u64,
         limit_len: u64,
         chunk_bytes: u64,
         observed: u64
     ) -> u64
         requires chunk_bytes >= 1u64
-        terminates by rem {
-        transition rem == 0u64 {
+        terminates by remaining {
+        transition remaining == 0u64 {
             true -> observed,
             _ -> {
-                let step: u64 = match rem < chunk_bytes {
-                    true -> rem,
+                let step: u64 = match remaining < chunk_bytes {
+                    true -> remaining,
                     _ -> chunk_bytes
                 };
                 transition observed > limit_len || step > limit_len - observed {
                     true -> observed,
-                    _ -> precheck_grew_observed(rem - step, limit_len, chunk_bytes, observed + step)
+                    _ -> precheck_grew_observed(remaining - step, limit_len, chunk_bytes, observed + step)
                 }
             }
         }
@@ -165,22 +165,22 @@ public machine hash_canonical_source_file_checked(
         enc: @mutable |dde|::DomainDigestEncoder,
         streamed_bytes: @[u8],
         chunk_bytes: u64,
-        pos: u64,
-        rem: u64
+        position: u64,
+        remaining: u64
     )
-        requires pos <= streamed_bytes.length
-        requires rem == streamed_bytes.length - pos
+        requires position <= streamed_bytes.length
+        requires remaining == streamed_bytes.length - position
         requires chunk_bytes >= 1u64
-        terminates by rem {
-        transition rem == 0u64 {
+        terminates by remaining {
+        transition remaining == 0u64 {
             true -> {},
             _ -> {
-                let step: u64 = match rem < chunk_bytes {
-                    true -> rem,
+                let step: u64 = match remaining < chunk_bytes {
+                    true -> remaining,
                     _ -> chunk_bytes
                 };
-                |dde|::dde_raw(enc, @streamed_bytes[pos..pos + step]);
-                stream_chunks(enc, streamed_bytes, chunk_bytes, pos + step, rem - step)
+                |dde|::dde_raw(enc, @streamed_bytes[position..position + step]);
+                stream_chunks(enc, streamed_bytes, chunk_bytes, position + step, remaining - step)
             }
         }
     }

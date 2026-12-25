@@ -196,32 +196,32 @@ public machine empty_candidate_record(
 }
 
 machine write_u8(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u8
 ) -> WireCursor {
-    match offset < buf.length {
+    match offset < buffer.length {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
-            buf[offset] = value;
+            buffer[offset] = value;
             WireCursor { code: OK, offset: offset + 1u64 }
         }
     }
 }
 
 machine write_u16_le(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u16
 ) -> WireCursor {
-    match buf.length < 2u64 {
+    match buffer.length < 2u64 {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false ->
-            match offset > buf.length - 2u64 {
+            match offset > buffer.length - 2u64 {
                 true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
                 false -> {
-                    buf[offset] = (value & 0x00ffu16) as u8;
-                    buf[offset + 1u64] = ((value >> 8u16) & 0x00ffu16) as u8;
+                    buffer[offset] = (value & 0x00ffu16) as u8;
+                    buffer[offset + 1u64] = ((value >> 8u16) & 0x00ffu16) as u8;
                     WireCursor { code: OK, offset: offset + 2u64 }
                 }
             }
@@ -229,20 +229,20 @@ machine write_u16_le(
 }
 
 machine write_u32_le(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u32
 ) -> WireCursor {
-    match buf.length < 4u64 {
+    match buffer.length < 4u64 {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false ->
-            match offset > buf.length - 4u64 {
+            match offset > buffer.length - 4u64 {
                 true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
                 false -> {
-                    buf[offset] = (value & 0x000000ffu32) as u8;
-                    buf[offset + 1u64] = ((value >> 8u32) & 0x000000ffu32) as u8;
-                    buf[offset + 2u64] = ((value >> 16u32) & 0x000000ffu32) as u8;
-                    buf[offset + 3u64] = ((value >> 24u32) & 0x000000ffu32) as u8;
+                    buffer[offset] = (value & 0x000000ffu32) as u8;
+                    buffer[offset + 1u64] = ((value >> 8u32) & 0x000000ffu32) as u8;
+                    buffer[offset + 2u64] = ((value >> 16u32) & 0x000000ffu32) as u8;
+                    buffer[offset + 3u64] = ((value >> 24u32) & 0x000000ffu32) as u8;
                     WireCursor { code: OK, offset: offset + 4u64 }
                 }
             }
@@ -250,38 +250,38 @@ machine write_u32_le(
 }
 
 machine write_id(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     id: u32
 ) -> WireCursor {
     match id == 0u32 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
-        false -> write_u32_le(buf, offset, id)
+        false -> write_u32_le(buffer, offset, id)
     }
 }
 
 machine read_u8(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> ReadU8 {
-    match offset < buf.length {
+    match offset < buffer.length {
         false -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
-        true -> ReadU8 { code: OK, offset: offset + 1u64, value: buf[offset] }
+        true -> ReadU8 { code: OK, offset: offset + 1u64, value: buffer[offset] }
     }
 }
 
 machine read_u16_le(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> ReadU16 {
-    match buf.length < 2u64 {
+    match buffer.length < 2u64 {
         true -> ReadU16 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u16 },
         false ->
-            match offset > buf.length - 2u64 {
+            match offset > buffer.length - 2u64 {
                 true -> ReadU16 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u16 },
                 false -> {
-                    let b0: u16 = buf[offset] as u16;
-                    let b1: u16 = buf[offset + 1u64] as u16;
+                    let b0: u16 = buffer[offset] as u16;
+                    let b1: u16 = buffer[offset + 1u64] as u16;
                     ReadU16 { code: OK, offset: offset + 2u64, value: b0 | (b1 << 8u16) }
                 }
             }
@@ -289,19 +289,19 @@ machine read_u16_le(
 }
 
 machine read_u32_le(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> ReadU32 {
-    match buf.length < 4u64 {
+    match buffer.length < 4u64 {
         true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
         false ->
-            match offset > buf.length - 4u64 {
+            match offset > buffer.length - 4u64 {
                 true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
                 false -> {
-                    let b0: u32 = buf[offset] as u32;
-                    let b1: u32 = buf[offset + 1u64] as u32;
-                    let b2: u32 = buf[offset + 2u64] as u32;
-                    let b3: u32 = buf[offset + 3u64] as u32;
+                    let b0: u32 = buffer[offset] as u32;
+                    let b1: u32 = buffer[offset + 1u64] as u32;
+                    let b2: u32 = buffer[offset + 2u64] as u32;
+                    let b3: u32 = buffer[offset + 3u64] as u32;
                     ReadU32 {
                         code: OK,
                         offset: offset + 4u64,
@@ -313,37 +313,37 @@ machine read_u32_le(
 }
 
 machine read_id(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> ReadU32 {
-    let r: ReadU32 = read_u32_le(buf, offset);
-    match r.code != OK {
-        true -> r,
+    let range_value: ReadU32 = read_u32_le(buffer, offset);
+    match range_value.code != OK {
+        true -> range_value,
         false ->
-            match r.value == 0u32 {
+            match range_value.value == 0u32 {
                 true -> ReadU32 { code: ERR_ZERO_IDENTITY, offset: offset, value: 0u32 },
-                false -> r
+                false -> range_value
             }
     }
 }
 
 machine read_bounded_count(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64,
     min_elem_bytes: u64
 ) -> ReadU32 {
-    let r: ReadU32 = read_u32_le(buf, offset);
-    match r.code != OK {
-        true -> r,
+    let range_value: ReadU32 = read_u32_le(buffer, offset);
+    match range_value.code != OK {
+        true -> range_value,
         false -> {
-            let next_off: u64 = r.offset;
-            match next_off <= buf.length {
+            let next_off: u64 = range_value.offset;
+            match next_off <= buffer.length {
                 false -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
                 true -> {
-                    let remaining: u64 = buf.length - next_off;
-                    let count64: u64 = r.value as u64;
+                    let remaining: u64 = buffer.length - next_off;
+                    let count64: u64 = range_value.value as u64;
                     match min_elem_bytes == 0u64 {
-                        true -> r,
+                        true -> range_value,
                         false ->
                             match count64 > remaining / min_elem_bytes {
                                 true -> ReadU32 {
@@ -351,7 +351,7 @@ machine read_bounded_count(
                                         offset: offset,
                                         value: 0u32
                                     },
-                                false -> r
+                                false -> range_value
                             }
                     }
                 }
@@ -361,41 +361,44 @@ machine read_bounded_count(
 }
 
 public machine encode_parameter_refinement(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     row: ParameterRefinementRow
 ) -> WireCursor {
-    let c0: WireCursor = write_u32_le(buf, offset, row.boundary_index);
+    let c0: WireCursor = write_u32_le(buffer, offset, row.boundary_index);
     match c0.code != OK {
         true -> c0,
-        false -> write_u32_le(buf, c0.offset, row.candidate_index)
+        false -> write_u32_le(buffer, c0.offset, row.candidate_index)
     }
 }
 
 public machine decode_parameter_refinement(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> DecodedParameterRefinement {
-    let r0: ReadU32 = read_u32_le(buf, offset);
-    match r0.code != OK {
+    let first_value: ReadU32 = read_u32_le(buffer, offset);
+    match first_value.code != OK {
         true -> DecodedParameterRefinement {
-                code: r0.code,
+                code: first_value.code,
                 offset: offset,
                 row: empty_parameter_refinement()
             },
         false -> {
-            let r1: ReadU32 = read_u32_le(buf, r0.offset);
-            match r1.code != OK {
+            let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
+            match second_value.code != OK {
                 true -> DecodedParameterRefinement {
-                        code: r1.code,
+                        code: second_value.code,
                         offset: offset,
                         row: empty_parameter_refinement()
                     },
                 false ->
                     DecodedParameterRefinement {
                         code: OK,
-                        offset: r1.offset,
-                        row: ParameterRefinementRow { boundary_index: r0.value, candidate_index: r1.value }
+                        offset: second_value.offset,
+                        row: ParameterRefinementRow {
+                            boundary_index: first_value.value,
+                            candidate_index: second_value.value
+                        }
                     }
             }
         }
@@ -403,7 +406,7 @@ public machine decode_parameter_refinement(
 }
 
 public machine encode_signature_parameter(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     row: SignatureParameterRow
 ) -> WireCursor {
@@ -413,26 +416,26 @@ public machine encode_signature_parameter(
             match row.multiplicity < MULT_UNRESTRICTED || row.multiplicity > MULT_LINEAR || row.access < ACCESS_OWNED || row.access > ACCESS_WRITE_ONLY {
                 true -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
                 false -> {
-                    let c0: WireCursor = write_u32_le(buf, offset, row.position);
+                    let c0: WireCursor = write_u32_le(buffer, offset, row.position);
                     match c0.code != OK {
                         true -> c0,
                         false -> {
-                            let c1: WireCursor = write_id(buf, c0.offset, row.structural_type_id);
+                            let c1: WireCursor = write_id(buffer, c0.offset, row.structural_type_id);
                             match c1.code != OK {
                                 true -> c1,
                                 false -> {
-                                    let c2: WireCursor = write_u8(buf, c1.offset, row.multiplicity);
+                                    let c2: WireCursor = write_u8(buffer, c1.offset, row.multiplicity);
                                     match c2.code != OK {
                                         true -> c2,
                                         false -> {
-                                            let c3: WireCursor = write_u8(buf, c2.offset, row.access);
+                                            let c3: WireCursor = write_u8(buffer, c2.offset, row.access);
                                             match c3.code != OK {
                                                 true -> c3,
                                                 false -> {
-                                                    let c4: WireCursor = write_u32_le(buf, c3.offset, row.qualification_count);
+                                                    let c4: WireCursor = write_u32_le(buffer, c3.offset, row.qualification_count);
                                                     match c4.code != OK {
                                                         true -> c4,
-                                                        false -> write_u32_le(buf, c4.offset, row.projected_qualification_count)
+                                                        false -> write_u32_le(buffer, c4.offset, row.projected_qualification_count)
                                                     }
                                                 }
                                             }
@@ -448,26 +451,26 @@ public machine encode_signature_parameter(
 }
 
 public machine decode_signature_parameter(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> DecodedSignatureParameter {
-    let r0: ReadU32 = read_u32_le(buf, offset);
-    match r0.code != OK {
+    let first_value: ReadU32 = read_u32_le(buffer, offset);
+    match first_value.code != OK {
         true -> DecodedSignatureParameter {
-                code: r0.code,
+                code: first_value.code,
                 offset: offset,
                 row: empty_signature_parameter()
             },
         false -> {
-            let r1: ReadU32 = read_id(buf, r0.offset);
-            match r1.code != OK {
+            let second_value: ReadU32 = read_id(buffer, first_value.offset);
+            match second_value.code != OK {
                 true -> DecodedSignatureParameter {
-                        code: r1.code,
+                        code: second_value.code,
                         offset: offset,
                         row: empty_signature_parameter()
                     },
                 false -> {
-                    let r2: ReadU8 = read_u8(buf, r1.offset);
+                    let r2: ReadU8 = read_u8(buffer, second_value.offset);
                     match r2.code != OK {
                         true -> DecodedSignatureParameter {
                                 code: r2.code,
@@ -482,7 +485,7 @@ public machine decode_signature_parameter(
                                         row: empty_signature_parameter()
                                     },
                                 false -> {
-                                    let r3: ReadU8 = read_u8(buf, r2.offset);
+                                    let r3: ReadU8 = read_u8(buffer, r2.offset);
                                     match r3.code != OK {
                                         true -> DecodedSignatureParameter {
                                                 code: r3.code,
@@ -497,7 +500,7 @@ public machine decode_signature_parameter(
                                                         row: empty_signature_parameter()
                                                     },
                                                 false -> {
-                                                    let r4: ReadU32 = read_bounded_count(buf, r3.offset, 4u64);
+                                                    let r4: ReadU32 = read_bounded_count(buffer, r3.offset, 4u64);
                                                     match r4.code != OK {
                                                         true -> DecodedSignatureParameter {
                                                                 code: r4.code,
@@ -505,7 +508,7 @@ public machine decode_signature_parameter(
                                                                 row: empty_signature_parameter()
                                                             },
                                                         false -> {
-                                                            let r5: ReadU32 = read_bounded_count(buf, r4.offset, 4u64);
+                                                            let r5: ReadU32 = read_bounded_count(buffer, r4.offset, 4u64);
                                                             match r5.code != OK {
                                                                 true ->
                                                                     DecodedSignatureParameter {
@@ -518,8 +521,8 @@ public machine decode_signature_parameter(
                                                                         code: OK,
                                                                         offset: r5.offset,
                                                                         row: SignatureParameterRow {
-                                                                            position: r0.value,
-                                                                            structural_type_id: r1.value,
+                                                                            position: first_value.value,
+                                                                            structural_type_id: second_value.value,
                                                                             multiplicity: r2.value,
                                                                             access: r3.value,
                                                                             qualification_count: r4.value,
@@ -542,26 +545,26 @@ public machine decode_signature_parameter(
 }
 
 public machine encode_required_instance(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     row: RequiredInstanceRow
 ) -> WireCursor {
-    let c0: WireCursor = write_u32_le(buf, offset, row.requirement_identity);
+    let c0: WireCursor = write_u32_le(buffer, offset, row.requirement_identity);
     match c0.code != OK {
         true -> c0,
         false -> {
-            let c1: WireCursor = write_u32_le(buf, c0.offset, row.candidate_identity);
+            let c1: WireCursor = write_u32_le(buffer, c0.offset, row.candidate_identity);
             match c1.code != OK {
                 true -> c1,
                 false -> {
-                    let c2: WireCursor = write_u32_le(buf, c1.offset, row.declaration_application);
+                    let c2: WireCursor = write_u32_le(buffer, c1.offset, row.declaration_application);
                     match c2.code != OK {
                         true -> c2,
                         false -> {
-                            let c3: WireCursor = write_u32_le(buf, c2.offset, row.receiving_application);
+                            let c3: WireCursor = write_u32_le(buffer, c2.offset, row.receiving_application);
                             match c3.code != OK {
                                 true -> c3,
-                                false -> write_u32_le(buf, c3.offset, row.receiving_region_arg_count)
+                                false -> write_u32_le(buffer, c3.offset, row.receiving_region_arg_count)
                             }
                         }
                     }
@@ -572,26 +575,26 @@ public machine encode_required_instance(
 }
 
 public machine decode_required_instance(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> DecodedRequiredInstance {
-    let r0: ReadU32 = read_u32_le(buf, offset);
-    match r0.code != OK {
+    let first_value: ReadU32 = read_u32_le(buffer, offset);
+    match first_value.code != OK {
         true -> DecodedRequiredInstance {
-                code: r0.code,
+                code: first_value.code,
                 offset: offset,
                 row: empty_required_instance()
             },
         false -> {
-            let r1: ReadU32 = read_u32_le(buf, r0.offset);
-            match r1.code != OK {
+            let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
+            match second_value.code != OK {
                 true -> DecodedRequiredInstance {
-                        code: r1.code,
+                        code: second_value.code,
                         offset: offset,
                         row: empty_required_instance()
                     },
                 false -> {
-                    let r2: ReadU32 = read_u32_le(buf, r1.offset);
+                    let r2: ReadU32 = read_u32_le(buffer, second_value.offset);
                     match r2.code != OK {
                         true -> DecodedRequiredInstance {
                                 code: r2.code,
@@ -599,7 +602,7 @@ public machine decode_required_instance(
                                 row: empty_required_instance()
                             },
                         false -> {
-                            let r3: ReadU32 = read_u32_le(buf, r2.offset);
+                            let r3: ReadU32 = read_u32_le(buffer, r2.offset);
                             match r3.code != OK {
                                 true -> DecodedRequiredInstance {
                                         code: r3.code,
@@ -607,7 +610,7 @@ public machine decode_required_instance(
                                         row: empty_required_instance()
                                     },
                                 false -> {
-                                    let r4: ReadU32 = read_bounded_count(buf, r3.offset, 4u64);
+                                    let r4: ReadU32 = read_bounded_count(buffer, r3.offset, 4u64);
                                     match r4.code != OK {
                                         true -> DecodedRequiredInstance {
                                                 code: r4.code,
@@ -619,8 +622,8 @@ public machine decode_required_instance(
                                                 code: OK,
                                                 offset: r4.offset,
                                                 row: RequiredInstanceRow {
-                                                    requirement_identity: r0.value,
-                                                    candidate_identity: r1.value,
+                                                    requirement_identity: first_value.value,
+                                                    candidate_identity: second_value.value,
                                                     declaration_application: r2.value,
                                                     receiving_application: r3.value,
                                                     receiving_region_arg_count: r4.value
@@ -638,35 +641,35 @@ public machine decode_required_instance(
 }
 
 public machine encode_instance_requirements(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     row: InstanceRequirementsRow
 ) -> WireCursor {
-    let c0: WireCursor = write_u32_le(buf, offset, row.template);
+    let c0: WireCursor = write_u32_le(buffer, offset, row.template);
     match c0.code != OK {
         true -> c0,
         false -> {
-            let c1: WireCursor = write_u32_le(buf, c0.offset, row.package_index);
+            let c1: WireCursor = write_u32_le(buffer, c0.offset, row.package_index);
             match c1.code != OK {
                 true -> c1,
                 false -> {
                     let c2: WireCursor = match row.has_selecting_declaration {
-                        false -> write_u8(buf, c1.offset, 0u8),
+                        false -> write_u8(buffer, c1.offset, 0u8),
                         true -> {
-                            let cb: WireCursor = write_u8(buf, c1.offset, 1u8);
+                            let cb: WireCursor = write_u8(buffer, c1.offset, 1u8);
                             match cb.code != OK {
                                 true -> cb,
-                                false -> write_u32_le(buf, cb.offset, row.selecting_declaration)
+                                false -> write_u32_le(buffer, cb.offset, row.selecting_declaration)
                             }
                         }
                     };
                     match c2.code != OK {
                         true -> c2,
                         false -> {
-                            let c3: WireCursor = write_u32_le(buf, c2.offset, row.source_candidate_identity);
+                            let c3: WireCursor = write_u32_le(buffer, c2.offset, row.source_candidate_identity);
                             match c3.code != OK {
                                 true -> c3,
-                                false -> write_u32_le(buf, c3.offset, row.required_instance_count)
+                                false -> write_u32_le(buffer, c3.offset, row.required_instance_count)
                             }
                         }
                     }
@@ -677,26 +680,26 @@ public machine encode_instance_requirements(
 }
 
 public machine decode_instance_requirements(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> DecodedInstanceRequirements {
-    let r0: ReadU32 = read_u32_le(buf, offset);
-    match r0.code != OK {
+    let first_value: ReadU32 = read_u32_le(buffer, offset);
+    match first_value.code != OK {
         true -> DecodedInstanceRequirements {
-                code: r0.code,
+                code: first_value.code,
                 offset: offset,
                 row: empty_instance_requirements()
             },
         false -> {
-            let r1: ReadU32 = read_u32_le(buf, r0.offset);
-            match r1.code != OK {
+            let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
+            match second_value.code != OK {
                 true -> DecodedInstanceRequirements {
-                        code: r1.code,
+                        code: second_value.code,
                         offset: offset,
                         row: empty_instance_requirements()
                     },
                 false -> {
-                    let r_opt: ReadU8 = read_u8(buf, r1.offset);
+                    let r_opt: ReadU8 = read_u8(buffer, second_value.offset);
                     match r_opt.code != OK {
                         true -> DecodedInstanceRequirements {
                                 code: r_opt.code,
@@ -714,7 +717,7 @@ public machine decode_instance_requirements(
                                     let has_decl: bool8 = r_opt.value == 1u8;
                                     let r_decl: ReadU32 = match has_decl {
                                         false -> ReadU32 { code: OK, offset: r_opt.offset, value: 0u32 },
-                                        true -> read_u32_le(buf, r_opt.offset)
+                                        true -> read_u32_le(buffer, r_opt.offset)
                                     };
                                     match r_decl.code != OK {
                                         true -> DecodedInstanceRequirements {
@@ -723,7 +726,7 @@ public machine decode_instance_requirements(
                                                 row: empty_instance_requirements()
                                             },
                                         false -> {
-                                            let r_src: ReadU32 = read_u32_le(buf, r_decl.offset);
+                                            let r_src: ReadU32 = read_u32_le(buffer, r_decl.offset);
                                             match r_src.code != OK {
                                                 true -> DecodedInstanceRequirements {
                                                         code: r_src.code,
@@ -731,7 +734,7 @@ public machine decode_instance_requirements(
                                                         row: empty_instance_requirements()
                                                     },
                                                 false -> {
-                                                    let r_cnt: ReadU32 = read_bounded_count(buf, r_src.offset, 20u64);
+                                                    let r_cnt: ReadU32 = read_bounded_count(buffer, r_src.offset, 20u64);
                                                     match r_cnt.code != OK {
                                                         true ->
                                                             DecodedInstanceRequirements {
@@ -744,8 +747,8 @@ public machine decode_instance_requirements(
                                                                 code: OK,
                                                                 offset: r_cnt.offset,
                                                                 row: InstanceRequirementsRow {
-                                                                    template: r0.value,
-                                                                    package_index: r1.value,
+                                                                    template: first_value.value,
+                                                                    package_index: second_value.value,
                                                                     has_selecting_declaration: has_decl,
                                                                     selecting_declaration: r_decl.value,
                                                                     source_candidate_identity: r_src.value,
@@ -769,7 +772,7 @@ public machine decode_instance_requirements(
 // Encodes a standalone provider-candidate record:
 // FORMAT_MARKER (u16 LE) + VOCABULARY_MARKER_CURRENT (u16 LE) + CandidateRecordHead (empty lists).
 public machine encode_provider_candidate_record(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     row: CandidateRecordHead
 ) -> WireCursor {
     match row.boundary_id == 0u32 || row.candidate_id == 0u32 {
@@ -779,14 +782,14 @@ public machine encode_provider_candidate_record(
                     || row.realized_service_ceiling_count != 0u32 {
                 true -> WireCursor { code: ERR_COUNT_EXCEEDS_REMAINING, offset: 0u64 },
                 false -> {
-                    let c_fmt: WireCursor = write_u16_le(buf, 0u64, FORMAT_MARKER);
+                    let c_fmt: WireCursor = write_u16_le(buffer, 0u64, FORMAT_MARKER);
                     match c_fmt.code != OK {
                         true -> c_fmt,
                         false -> {
-                            let c_voc: WireCursor = write_u16_le(buf, c_fmt.offset, VOCABULARY_MARKER_CURRENT);
+                            let c_voc: WireCursor = write_u16_le(buffer, c_fmt.offset, VOCABULARY_MARKER_CURRENT);
                             match c_voc.code != OK {
                                 true -> c_voc,
-                                false -> encode_candidate_fields(buf, c_voc.offset, row)
+                                false -> encode_candidate_fields(buffer, c_voc.offset, row)
                             }
                         }
                     }
@@ -796,34 +799,34 @@ public machine encode_provider_candidate_record(
 }
 
 machine encode_candidate_fields(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     row: CandidateRecordHead
 ) -> WireCursor {
-    let c0: WireCursor = write_id(buf, offset, row.boundary_id);
+    let c0: WireCursor = write_id(buffer, offset, row.boundary_id);
     match c0.code != OK {
         true -> c0,
         false -> {
-            let c1: WireCursor = write_u32_le(buf, c0.offset, row.requirement_identity);
+            let c1: WireCursor = write_u32_le(buffer, c0.offset, row.requirement_identity);
             match c1.code != OK {
                 true -> c1,
                 false -> {
-                    let c2: WireCursor = write_u32_le(buf, c1.offset, row.source_requirement_identity);
+                    let c2: WireCursor = write_u32_le(buffer, c1.offset, row.source_requirement_identity);
                     match c2.code != OK {
                         true -> c2,
                         false -> {
-                            let c3: WireCursor = write_u32_le(buf, c2.offset, row.declaration_application);
+                            let c3: WireCursor = write_u32_le(buffer, c2.offset, row.declaration_application);
                             match c3.code != OK {
                                 true -> c3,
                                 false -> {
-                                    let c4: WireCursor = write_u32_le(buf, c3.offset, row.receiving_application);
+                                    let c4: WireCursor = write_u32_le(buffer, c3.offset, row.receiving_application);
                                     match c4.code != OK {
                                         true -> c4,
                                         false -> {
-                                            let c5: WireCursor = write_u32_le(buf, c4.offset, row.receiving_region_arg_count);
+                                            let c5: WireCursor = write_u32_le(buffer, c4.offset, row.receiving_region_arg_count);
                                             match c5.code != OK {
                                                 true -> c5,
-                                                false -> encode_candidate_fields_tail(buf, c5.offset, row)
+                                                false -> encode_candidate_fields_tail(buffer, c5.offset, row)
                                             }
                                         }
                                     }
@@ -838,34 +841,34 @@ machine encode_candidate_fields(
 }
 
 machine encode_candidate_fields_tail(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     row: CandidateRecordHead
 ) -> WireCursor {
-    let c6: WireCursor = write_u32_le(buf, offset, row.provider_identity);
+    let c6: WireCursor = write_u32_le(buffer, offset, row.provider_identity);
     match c6.code != OK {
         true -> c6,
         false -> {
-            let c7: WireCursor = write_u32_le(buf, c6.offset, row.provider_declaration);
+            let c7: WireCursor = write_u32_le(buffer, c6.offset, row.provider_declaration);
             match c7.code != OK {
                 true -> c7,
                 false -> {
-                    let c8: WireCursor = write_u32_le(buf, c7.offset, row.candidate_identity);
+                    let c8: WireCursor = write_u32_le(buffer, c7.offset, row.candidate_identity);
                     match c8.code != OK {
                         true -> c8,
                         false -> {
-                            let c9: WireCursor = write_u32_le(buf, c8.offset, row.source_candidate_identity);
+                            let c9: WireCursor = write_u32_le(buffer, c8.offset, row.source_candidate_identity);
                             match c9.code != OK {
                                 true -> c9,
                                 false -> {
-                                    let c10: WireCursor = write_u32_le(buf, c9.offset, row.source_candidate_package_identity);
+                                    let c10: WireCursor = write_u32_le(buffer, c9.offset, row.source_candidate_package_identity);
                                     match c10.code != OK {
                                         true -> c10,
                                         false -> {
-                                            let c11: WireCursor = write_id(buf, c10.offset, row.candidate_id);
+                                            let c11: WireCursor = write_id(buffer, c10.offset, row.candidate_id);
                                             match c11.code != OK {
                                                 true -> c11,
-                                                false -> encode_candidate_counts(buf, c11.offset, row)
+                                                false -> encode_candidate_counts(buffer, c11.offset, row)
                                             }
                                         }
                                     }
@@ -880,22 +883,22 @@ machine encode_candidate_fields_tail(
 }
 
 machine encode_candidate_counts(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     row: CandidateRecordHead
 ) -> WireCursor {
-    let c12: WireCursor = write_u32_le(buf, offset, row.signature_param_count);
+    let c12: WireCursor = write_u32_le(buffer, offset, row.signature_param_count);
     match c12.code != OK {
         true -> c12,
         false -> {
-            let c13: WireCursor = write_u32_le(buf, c12.offset, row.positional_param_count);
+            let c13: WireCursor = write_u32_le(buffer, c12.offset, row.positional_param_count);
             match c13.code != OK {
                 true -> c13,
                 false -> {
-                    let c14: WireCursor = write_u32_le(buf, c13.offset, row.required_domain_count);
+                    let c14: WireCursor = write_u32_le(buffer, c13.offset, row.required_domain_count);
                     match c14.code != OK {
                         true -> c14,
-                        false -> write_u32_le(buf, c14.offset, row.realized_service_ceiling_count)
+                        false -> write_u32_le(buffer, c14.offset, row.realized_service_ceiling_count)
                     }
                 }
             }
@@ -907,9 +910,9 @@ machine encode_candidate_counts(
 // VOCABULARY_MARKER_CURRENT, non-zero boundary/candidate IDs, and refusing
 // trailing bytes (matching decode_provider_candidate_record 1:1).
 public machine decode_provider_candidate_record(
-    buf: @[u8]
+    buffer: @[u8]
 ) -> DecodedCandidateRecord {
-    let r_fmt: ReadU16 = read_u16_le(buf, 0u64);
+    let r_fmt: ReadU16 = read_u16_le(buffer, 0u64);
     match r_fmt.code != OK {
         true -> DecodedCandidateRecord {
                 code: r_fmt.code,
@@ -924,7 +927,7 @@ public machine decode_provider_candidate_record(
                         row: empty_candidate_record()
                     },
                 false -> {
-                    let r_voc: ReadU16 = read_u16_le(buf, r_fmt.offset);
+                    let r_voc: ReadU16 = read_u16_le(buffer, r_fmt.offset);
                     match r_voc.code != OK {
                         true -> DecodedCandidateRecord {
                                 code: r_voc.code,
@@ -939,7 +942,7 @@ public machine decode_provider_candidate_record(
                                         row: empty_candidate_record()
                                     },
                                 false -> {
-                                    let dec: DecodedCandidateRecord = decode_candidate_fields(buf, r_voc.offset);
+                                    let dec: DecodedCandidateRecord = decode_candidate_fields(buffer, r_voc.offset);
                                     match dec.code != OK {
                                         true -> dec,
                                         false ->
@@ -952,7 +955,7 @@ public machine decode_provider_candidate_record(
                                                         row: empty_candidate_record()
                                                     },
                                                 false ->
-                                                    match dec.offset != buf.length {
+                                                    match dec.offset != buffer.length {
                                                         true ->
                                                             DecodedCandidateRecord {
                                                                 code: ERR_TRAILING_BYTES,
@@ -972,37 +975,41 @@ public machine decode_provider_candidate_record(
 }
 
 machine first_err_code(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    match a != OK {
-        true -> a,
-        false -> b
+    match left != OK {
+        true -> left,
+        false -> right
     }
 }
 
 machine decode_candidate_fields(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> DecodedCandidateRecord {
-    let r0: ReadU32 = read_id(buf, offset);
-    match r0.code != OK {
-        true -> DecodedCandidateRecord { code: r0.code, offset: offset, row: empty_candidate_record() },
+    let first_value: ReadU32 = read_id(buffer, offset);
+    match first_value.code != OK {
+        true -> DecodedCandidateRecord {
+                code: first_value.code,
+                offset: offset,
+                row: empty_candidate_record()
+            },
         false -> {
-            let r1: ReadU32 = read_u32_le(buf, r0.offset);
-            let r2: ReadU32 = read_u32_le(buf, r1.offset);
-            let r3: ReadU32 = read_u32_le(buf, r2.offset);
-            let r4: ReadU32 = read_u32_le(buf, r3.offset);
-            let r5: ReadU32 = read_bounded_count(buf, r4.offset, 4u64);
-            let err_15: u32 = first_err_code(first_err_code(first_err_code(r1.code, r2.code), first_err_code(r3.code, r4.code)), r5.code);
+            let second_value: ReadU32 = read_u32_le(buffer, first_value.offset);
+            let r2: ReadU32 = read_u32_le(buffer, second_value.offset);
+            let r3: ReadU32 = read_u32_le(buffer, r2.offset);
+            let r4: ReadU32 = read_u32_le(buffer, r3.offset);
+            let r5: ReadU32 = read_bounded_count(buffer, r4.offset, 4u64);
+            let err_15: u32 = first_err_code(first_err_code(first_err_code(second_value.code, r2.code), first_err_code(r3.code, r4.code)), r5.code);
             match err_15 != OK {
                 true -> DecodedCandidateRecord { code: err_15, offset: offset, row: empty_candidate_record() },
                 false -> {
-                    let r6: ReadU32 = read_u32_le(buf, r5.offset);
-                    let r7: ReadU32 = read_u32_le(buf, r6.offset);
-                    let r8: ReadU32 = read_u32_le(buf, r7.offset);
-                    let r9: ReadU32 = read_u32_le(buf, r8.offset);
-                    let r10: ReadU32 = read_u32_le(buf, r9.offset);
+                    let r6: ReadU32 = read_u32_le(buffer, r5.offset);
+                    let r7: ReadU32 = read_u32_le(buffer, r6.offset);
+                    let r8: ReadU32 = read_u32_le(buffer, r7.offset);
+                    let r9: ReadU32 = read_u32_le(buffer, r8.offset);
+                    let r10: ReadU32 = read_u32_le(buffer, r9.offset);
                     match r6.code != OK || r7.code != OK || r8.code != OK || r9.code != OK || r10.code != OK {
                         true -> DecodedCandidateRecord {
                                 code: ERR_UNEXPECTED_END,
@@ -1010,7 +1017,7 @@ machine decode_candidate_fields(
                                 row: empty_candidate_record()
                             },
                         false -> {
-                            let r11: ReadU32 = read_id(buf, r10.offset);
+                            let r11: ReadU32 = read_id(buffer, r10.offset);
                             match r11.code != OK {
                                 true -> DecodedCandidateRecord {
                                         code: r11.code,
@@ -1018,10 +1025,10 @@ machine decode_candidate_fields(
                                         row: empty_candidate_record()
                                     },
                                 false -> {
-                                    let r12: ReadU32 = read_bounded_count(buf, r11.offset, 18u64);
-                                    let r13: ReadU32 = read_bounded_count(buf, r12.offset, 8u64);
-                                    let r14: ReadU32 = read_bounded_count(buf, r13.offset, 4u64);
-                                    let r15: ReadU32 = read_bounded_count(buf, r14.offset, 4u64);
+                                    let r12: ReadU32 = read_bounded_count(buffer, r11.offset, 18u64);
+                                    let r13: ReadU32 = read_bounded_count(buffer, r12.offset, 8u64);
+                                    let r14: ReadU32 = read_bounded_count(buffer, r13.offset, 4u64);
+                                    let r15: ReadU32 = read_bounded_count(buffer, r14.offset, 4u64);
                                     let err_1215: u32 = first_err_code(first_err_code(r12.code, r13.code), first_err_code(r14.code, r15.code));
                                     match err_1215 != OK {
                                         true -> DecodedCandidateRecord {
@@ -1034,8 +1041,8 @@ machine decode_candidate_fields(
                                                 code: OK,
                                                 offset: r15.offset,
                                                 row: CandidateRecordHead {
-                                                    boundary_id: r0.value,
-                                                    requirement_identity: r1.value,
+                                                    boundary_id: first_value.value,
+                                                    requirement_identity: second_value.value,
                                                     source_requirement_identity: r2.value,
                                                     declaration_application: r3.value,
                                                     receiving_application: r4.value,

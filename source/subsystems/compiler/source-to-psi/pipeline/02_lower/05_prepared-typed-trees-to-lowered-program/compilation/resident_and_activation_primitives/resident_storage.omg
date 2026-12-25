@@ -80,8 +80,8 @@ machine check_resident_layout_and_index(
                             match call.has_placement {
                                 false -> 2u64,
                                 true -> {
-                                    let res: |ridx|::ResidentIndexResult = |ridx|::resident_index(tbl, call.placement_ref, call.schema_ref);
-                                    match res.status {
+                                    let outcome: |ridx|::ResidentIndexResult = |ridx|::resident_index(tbl, call.placement_ref, call.schema_ref);
+                                    match outcome.status {
                                         0u64 -> 3u64,
                                         1u64 -> 3u64,
                                         2u64 -> 1u64,

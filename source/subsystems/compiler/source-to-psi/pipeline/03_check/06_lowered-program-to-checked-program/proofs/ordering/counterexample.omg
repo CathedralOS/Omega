@@ -74,23 +74,23 @@ public machine carrier_max_i64(
 public machine seed_carrier_edges(
     carriers: @[u64],
     node_count: u64,
-    pos: u64,
+    position: u64,
     edges: @mutable [DiffEdge],
     edge_count: u64
 ) -> EdgePushResult
     requires node_count <= carriers.length
-    requires pos <= node_count
+    requires position <= node_count
     requires edge_count <= edges.length
     ensures result.edge_count <= edges.length
-    terminates by node_count - pos {
-    match pos < node_count {
+    terminates by node_count - position {
+    match position < node_count {
         false -> EdgePushResult { ok: true, edge_count: edge_count },
         true ->
-            match pos == |po|::SUBJECT_ZERO {
-                true -> seed_carrier_edges(carriers, node_count, pos + 1u64, edges, edge_count),
+            match position == |po|::SUBJECT_ZERO {
+                true -> seed_carrier_edges(carriers, node_count, position + 1u64, edges, edge_count),
                 false -> {
-                    let cmin: |po|::OptI64 = carrier_min_i64(carriers[pos]);
-                    let cmax: |po|::OptI64 = carrier_max_i64(carriers[pos]);
+                    let cmin: |po|::OptI64 = carrier_min_i64(carriers[position]);
+                    let cmax: |po|::OptI64 = carrier_max_i64(carriers[position]);
                     match cmin.present {
                         false -> EdgePushResult { ok: false, edge_count: edge_count },
                         true ->
@@ -107,9 +107,13 @@ public machine seed_carrier_edges(
                                                     match edge_count + 1u64 < edges.length {
                                                         false -> EdgePushResult { ok: false, edge_count: edge_count },
                                                         true -> {
-                                                            edges[edge_count] = DiffEdge { from: pos, to: |po|::SUBJECT_ZERO, weight: neg_min.value };
-                                                            edges[edge_count + 1u64] = DiffEdge { from: |po|::SUBJECT_ZERO, to: pos, weight: cmax.value };
-                                                            seed_carrier_edges(carriers, node_count, pos + 1u64, edges, edge_count + 2u64)
+                                                            edges[edge_count] = DiffEdge {
+                                                                from: position,
+                                                                to: |po|::SUBJECT_ZERO,
+                                                                weight: neg_min.value
+                                                            };
+                                                            edges[edge_count + 1u64] = DiffEdge { from: |po|::SUBJECT_ZERO, to: position, weight: cmax.value };
+                                                            seed_carrier_edges(carriers, node_count, position + 1u64, edges, edge_count + 2u64)
                                                         }
                                                     }
                                             }
@@ -201,18 +205,18 @@ public machine add_atom_edges(
 }
 
 machine zero_i64_slice(
-    buf: @mutable [i64],
-    pos: u64,
-    len: u64
+    buffer: @mutable [i64],
+    position: u64,
+    byte_length: u64
 )
-    requires len <= buf.length
-    requires pos <= len
-    terminates by len - pos {
-    match pos < len {
+    requires byte_length <= buffer.length
+    requires position <= byte_length
+    terminates by byte_length - position {
+    match position < byte_length {
         false -> {},
         true -> {
-            buf[pos] = 0i64;
-            zero_i64_slice(buf, pos + 1u64, len)
+            buffer[position] = 0i64;
+            zero_i64_slice(buffer, position + 1u64, byte_length)
         }
     }
 }
@@ -220,38 +224,38 @@ machine zero_i64_slice(
 machine bellman_ford_pass(
     edges: @[DiffEdge],
     edge_count: u64,
-    pos: u64,
+    position: u64,
     node_count: u64,
     dist: @mutable [i64],
     changed: bool8
 ) -> RelaxPassResult
     requires edge_count <= edges.length
-    requires pos <= edge_count
+    requires position <= edge_count
     requires node_count <= dist.length
-    terminates by edge_count - pos {
-    match pos < edge_count {
+    terminates by edge_count - position {
+    match position < edge_count {
         false -> RelaxPassResult { ok: true, changed: changed },
         true -> {
-            let e: DiffEdge = edges[pos];
-            match e.from < node_count {
+            let edge: DiffEdge = edges[position];
+            match edge.from < node_count {
                 false -> RelaxPassResult { ok: false, changed: false },
                 true ->
-                    match e.to < node_count {
+                    match edge.to < node_count {
                         false -> RelaxPassResult { ok: false, changed: false },
                         true -> {
-                            let cand: |po|::OptI64 = |po|::checked_add_i64(dist[e.from], e.weight);
+                            let cand: |po|::OptI64 = |po|::checked_add_i64(dist[edge.from], edge.weight);
                             match cand.present {
                                 false -> RelaxPassResult { ok: false, changed: false },
                                 true -> {
                                     mutable next_changed: bool8 = changed;
-                                    match cand.value < dist[e.to] {
+                                    match cand.value < dist[edge.to] {
                                         true -> {
-                                            dist[e.to] = cand.value;
+                                            dist[edge.to] = cand.value;
                                             next_changed = true;
                                         },
                                         false -> {}
                                     };
-                                    bellman_ford_pass(edges, edge_count, pos + 1u64, node_count, dist, next_changed)
+                                    bellman_ford_pass(edges, edge_count, position + 1u64, node_count, dist, next_changed)
                                 }
                             }
                         }
@@ -279,11 +283,11 @@ machine bellman_ford_rounds(
     match rounds_left == 0u64 {
         true -> BellmanFordResult { ok: true, converged: false },
         false -> {
-            let p: RelaxPassResult = bellman_ford_pass(edges, edge_count, 0u64, node_count, dist, false);
-            match p.ok {
+            let position: RelaxPassResult = bellman_ford_pass(edges, edge_count, 0u64, node_count, dist, false);
+            match position.ok {
                 false -> BellmanFordResult { ok: false, converged: false },
                 true ->
-                    match p.changed {
+                    match position.changed {
                         false -> BellmanFordResult { ok: true, converged: true },
                         true -> bellman_ford_rounds(edges, edge_count, node_count, dist, rounds_left - 1u64)
                     }
@@ -295,31 +299,31 @@ machine bellman_ford_rounds(
 machine check_no_negative_cycle(
     edges: @[DiffEdge],
     edge_count: u64,
-    pos: u64,
+    position: u64,
     node_count: u64,
     dist: @[i64]
 ) -> bool8
     requires edge_count <= edges.length
-    requires pos <= edge_count
+    requires position <= edge_count
     requires node_count <= dist.length
-    terminates by edge_count - pos {
-    match pos < edge_count {
+    terminates by edge_count - position {
+    match position < edge_count {
         false -> true,
         true -> {
-            let e: DiffEdge = edges[pos];
-            match e.from < node_count {
+            let edge: DiffEdge = edges[position];
+            match edge.from < node_count {
                 false -> false,
                 true ->
-                    match e.to < node_count {
+                    match edge.to < node_count {
                         false -> false,
                         true -> {
-                            let cand: |po|::OptI64 = |po|::checked_add_i64(dist[e.from], e.weight);
+                            let cand: |po|::OptI64 = |po|::checked_add_i64(dist[edge.from], edge.weight);
                             match cand.present {
                                 false -> false,
                                 true ->
-                                    match cand.value < dist[e.to] {
+                                    match cand.value < dist[edge.to] {
                                         true -> false,
-                                        false -> check_no_negative_cycle(edges, edge_count, pos + 1u64, node_count, dist)
+                                        false -> check_no_negative_cycle(edges, edge_count, position + 1u64, node_count, dist)
                                     }
                             }
                         }
@@ -331,22 +335,22 @@ machine check_no_negative_cycle(
 
 machine normalize_origin(
     dist: @mutable [i64],
-    pos: u64,
+    position: u64,
     node_count: u64,
     origin: i64
 ) -> bool8
     requires node_count <= dist.length
-    requires pos <= node_count
-    terminates by node_count - pos {
-    match pos < node_count {
+    requires position <= node_count
+    terminates by node_count - position {
+    match position < node_count {
         false -> true,
         true -> {
-            let shifted: |po|::OptI64 = |po|::checked_sub_i64(dist[pos], origin);
+            let shifted: |po|::OptI64 = |po|::checked_sub_i64(dist[position], origin);
             match shifted.present {
                 false -> false,
                 true -> {
-                    dist[pos] = shifted.value;
-                    normalize_origin(dist, pos + 1u64, node_count, origin)
+                    dist[position] = shifted.value;
+                    normalize_origin(dist, position + 1u64, node_count, origin)
                 }
             }
         }
@@ -420,28 +424,28 @@ public machine violate_goal(
 machine init_lower_bounds(
     carriers: @[u64],
     node_count: u64,
-    pos: u64,
+    position: u64,
     lower: @mutable [i64]
 ) -> bool8
     requires node_count <= carriers.length
     requires node_count <= lower.length
-    requires pos <= node_count
-    terminates by node_count - pos {
-    match pos < node_count {
+    requires position <= node_count
+    terminates by node_count - position {
+    match position < node_count {
         false -> true,
         true ->
-            match pos == |po|::SUBJECT_ZERO {
+            match position == |po|::SUBJECT_ZERO {
                 true -> {
                     lower[|po|::SUBJECT_ZERO] = 0i64;
-                    init_lower_bounds(carriers, node_count, pos + 1u64, lower)
+                    init_lower_bounds(carriers, node_count, position + 1u64, lower)
                 },
                 false -> {
-                    let cmin: |po|::OptI64 = carrier_min_i64(carriers[pos]);
+                    let cmin: |po|::OptI64 = carrier_min_i64(carriers[position]);
                     match cmin.present {
                         false -> false,
                         true -> {
-                            lower[pos] = cmin.value;
-                            init_lower_bounds(carriers, node_count, pos + 1u64, lower)
+                            lower[position] = cmin.value;
+                            init_lower_bounds(carriers, node_count, position + 1u64, lower)
                         }
                     }
                 }
@@ -452,38 +456,38 @@ machine init_lower_bounds(
 machine propagate_lower_pass(
     edges: @[DiffEdge],
     edge_count: u64,
-    pos: u64,
+    position: u64,
     node_count: u64,
     lower: @mutable [i64],
     changed: bool8
 ) -> RelaxPassResult
     requires edge_count <= edges.length
-    requires pos <= edge_count
+    requires position <= edge_count
     requires node_count <= lower.length
-    terminates by edge_count - pos {
-    match pos < edge_count {
+    terminates by edge_count - position {
+    match position < edge_count {
         false -> RelaxPassResult { ok: true, changed: changed },
         true -> {
-            let e: DiffEdge = edges[pos];
-            match e.from < node_count {
+            let edge: DiffEdge = edges[position];
+            match edge.from < node_count {
                 false -> RelaxPassResult { ok: false, changed: false },
                 true ->
-                    match e.to < node_count {
+                    match edge.to < node_count {
                         false -> RelaxPassResult { ok: false, changed: false },
                         true -> {
-                            let cand: |po|::OptI64 = |po|::checked_sub_i64(lower[e.to], e.weight);
+                            let cand: |po|::OptI64 = |po|::checked_sub_i64(lower[edge.to], edge.weight);
                             match cand.present {
                                 false -> RelaxPassResult { ok: false, changed: false },
                                 true -> {
                                     mutable next_changed: bool8 = changed;
-                                    match cand.value > lower[e.from] {
+                                    match cand.value > lower[edge.from] {
                                         true -> {
-                                            lower[e.from] = cand.value;
+                                            lower[edge.from] = cand.value;
                                             next_changed = true;
                                         },
                                         false -> {}
                                     };
-                                    propagate_lower_pass(edges, edge_count, pos + 1u64, node_count, lower, next_changed)
+                                    propagate_lower_pass(edges, edge_count, position + 1u64, node_count, lower, next_changed)
                                 }
                             }
                         }
@@ -506,11 +510,11 @@ machine propagate_lower_rounds(
     match rounds_left == 0u64 {
         true -> BellmanFordResult { ok: true, converged: false },
         false -> {
-            let p: RelaxPassResult = propagate_lower_pass(edges, edge_count, 0u64, node_count, lower, false);
-            match p.ok {
+            let position: RelaxPassResult = propagate_lower_pass(edges, edge_count, 0u64, node_count, lower, false);
+            match position.ok {
                 false -> BellmanFordResult { ok: false, converged: false },
                 true ->
-                    match p.changed {
+                    match position.changed {
                         false -> BellmanFordResult { ok: true, converged: true },
                         true -> propagate_lower_rounds(edges, edge_count, node_count, lower, rounds_left - 1u64)
                     }
@@ -522,31 +526,31 @@ machine propagate_lower_rounds(
 machine check_no_lower_increase(
     edges: @[DiffEdge],
     edge_count: u64,
-    pos: u64,
+    position: u64,
     node_count: u64,
     lower: @[i64]
 ) -> bool8
     requires edge_count <= edges.length
-    requires pos <= edge_count
+    requires position <= edge_count
     requires node_count <= lower.length
-    terminates by edge_count - pos {
-    match pos < edge_count {
+    terminates by edge_count - position {
+    match position < edge_count {
         false -> true,
         true -> {
-            let e: DiffEdge = edges[pos];
-            match e.from < node_count {
+            let edge: DiffEdge = edges[position];
+            match edge.from < node_count {
                 false -> false,
                 true ->
-                    match e.to < node_count {
+                    match edge.to < node_count {
                         false -> false,
                         true -> {
-                            let cand: |po|::OptI64 = |po|::checked_sub_i64(lower[e.to], e.weight);
+                            let cand: |po|::OptI64 = |po|::checked_sub_i64(lower[edge.to], edge.weight);
                             match cand.present {
                                 false -> false,
                                 true ->
-                                    match cand.value > lower[e.from] {
+                                    match cand.value > lower[edge.from] {
                                         true -> false,
-                                        false -> check_no_lower_increase(edges, edge_count, pos + 1u64, node_count, lower)
+                                        false -> check_no_lower_increase(edges, edge_count, position + 1u64, node_count, lower)
                                     }
                             }
                         }
@@ -574,11 +578,11 @@ public machine lower_endpoint(
             match init_lower_bounds(carriers, node_count, 0u64, lower) {
                 false -> |po|::OptI64 { present: false, value: 0i64 },
                 true -> {
-                    let res: BellmanFordResult = propagate_lower_rounds(edges, edge_count, node_count, lower, node_count - 1u64);
-                    match res.ok {
+                    let outcome: BellmanFordResult = propagate_lower_rounds(edges, edge_count, node_count, lower, node_count - 1u64);
+                    match outcome.ok {
                         false -> |po|::OptI64 { present: false, value: 0i64 },
                         true -> {
-                            let no_cycle: bool8 = match res.converged {
+                            let no_cycle: bool8 = match outcome.converged {
                                 true -> true,
                                 false -> check_no_lower_increase(edges, edge_count, 0u64, node_count, lower)
                             };
@@ -697,18 +701,18 @@ data SpfaRelaxResult [copy] {
 }
 
 machine zero_u64_slice(
-    buf: @mutable [u64],
-    pos: u64,
-    len: u64
+    buffer: @mutable [u64],
+    position: u64,
+    byte_length: u64
 )
-    requires len <= buf.length
-    requires pos <= len
-    terminates by len - pos {
-    match pos < len {
+    requires byte_length <= buffer.length
+    requires position <= byte_length
+    terminates by byte_length - position {
+    match position < byte_length {
         false -> {},
         true -> {
-            buf[pos] = 0u64;
-            zero_u64_slice(buf, pos + 1u64, len)
+            buffer[position] = 0u64;
+            zero_u64_slice(buffer, position + 1u64, byte_length)
         }
     }
 }
@@ -933,10 +937,10 @@ machine relax_forward_spfa_edges(
                                                     path_lengths[edge.to] = from_len + 1u64;
                                                     match !in_queue[edge.to] && queue_len < worklist.length {
                                                         true -> {
-                                                            let rem: u64 = worklist.length - queue_len;
-                                                            let tail_slot: u64 = match queue_head < rem {
+                                                            let remaining: u64 = worklist.length - queue_len;
+                                                            let tail_slot: u64 = match queue_head < remaining {
                                                                 true -> queue_head + queue_len,
-                                                                false -> queue_head - rem
+                                                                false -> queue_head - remaining
                                                             };
                                                             worklist[tail_slot] = edge.to;
                                                             in_queue[edge.to] = true;
@@ -1176,10 +1180,10 @@ machine relax_reverse_lower_edges(
                                                     path_lengths[edge.from] = to_len + 1u64;
                                                     match !in_queue[edge.from] && queue_len < worklist.length {
                                                         true -> {
-                                                            let rem: u64 = worklist.length - queue_len;
-                                                            let tail_slot: u64 = match queue_head < rem {
+                                                            let remaining: u64 = worklist.length - queue_len;
+                                                            let tail_slot: u64 = match queue_head < remaining {
                                                                 true -> queue_head + queue_len,
-                                                                false -> queue_head - rem
+                                                                false -> queue_head - remaining
                                                             };
                                                             worklist[tail_slot] = edge.from;
                                                             in_queue[edge.from] = true;

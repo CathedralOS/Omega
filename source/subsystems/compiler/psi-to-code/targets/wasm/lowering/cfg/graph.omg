@@ -29,32 +29,32 @@ data TraversalHeader [copy] {
 }
 
 machine zero_bool_prefix(
-    buf: @mutable [bool8],
-    i: u64,
-    n: u64
+    buffer: @mutable [bool8],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= buf.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= buffer.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            buf[i] = false;
-            zero_bool_prefix(buf, i + 1, n)
+            buffer[index] = false;
+            zero_bool_prefix(buffer, index + 1, count)
         },
         false -> {}
     }
 }
 
 machine zero_u64_prefix(
-    buf: @mutable [u64],
-    i: u64,
-    n: u64
+    buffer: @mutable [u64],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= buf.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= buffer.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            buf[i] = 0;
-            zero_u64_prefix(buf, i + 1, n)
+            buffer[index] = 0;
+            zero_u64_prefix(buffer, index + 1, count)
         },
         false -> {}
     }
@@ -80,48 +80,48 @@ public machine order_slices(
     sizes: @mutable [u64],
     members: @mutable [u64]
 ) -> bool8 {
-    let n: u64 = terms.length;
+    let total_count: u64 = terms.length;
     out_header.count = 0;
     out_header.edge_count = 0;
     out_header.dispatch = false;
     transition {
-        n == 0 || n > 1073741824 || entry >= n -> false,
-        out_block.length < n || out_position.length < n || out_conditional.length < n -> false,
-        nodes.length < n || frames.length < n || reachable.length < n -> false,
-        component.length < n || sizes.length < n || members.length < n -> false,
+        total_count == 0 || total_count > 1073741824 || entry >= total_count -> false,
+        out_block.length < total_count || out_position.length < total_count || out_conditional.length < total_count -> false,
+        nodes.length < total_count || frames.length < total_count || reachable.length < total_count -> false,
+        component.length < total_count || sizes.length < total_count || members.length < total_count -> false,
         _ -> {
-            zero_bool_prefix(reachable, 0, n);
-            zero_u64_prefix(component, 0, n);
-            zero_u64_prefix(sizes, 0, n);
+            zero_bool_prefix(reachable, 0, total_count);
+            zero_u64_prefix(component, 0, total_count);
+            zero_u64_prefix(sizes, 0, total_count);
             mutable walk: TraversalHeader = TraversalHeader { components: 0, pending: 0 };
             transition {
-                !read_slice(terms, first, n, 0, nodes, out_conditional, out_header, out_edges) -> false,
-                !visit_slice(entry, 0, false, n, @mutable walk, nodes, frames, reachable, members, out_header) -> false,
-                !dfs_slice(1, false, n, @mutable walk, nodes, frames, reachable, component, sizes, members, out_header, out_block, out_position, @out_edges[..], n * 3) ->
+                !read_slice(terms, first, total_count, 0, nodes, out_conditional, out_header, out_edges) -> false,
+                !visit_slice(entry, 0, false, total_count, @mutable walk, nodes, frames, reachable, members, out_header) -> false,
+                !dfs_slice(1, false, total_count, @mutable walk, nodes, frames, reachable, component, sizes, members, out_header, out_block, out_position, @out_edges[..], total_count * 3) ->
                     false,
                 _ -> {
-                    let m: u64 = out_header.edge_count;
-                    transition m > out_edges.length {
+                    let mask: u64 = out_header.edge_count;
+                    transition mask > out_edges.length {
                         true -> false,
                         false -> {
                             out_header.dispatch = |cfg|::is_any_scc_irreducible(
-                                n,
+                                total_count,
                                 walk.components,
                                 @reachable[..],
                                 @component[..],
                                 @sizes[..],
-                                @out_edges[..m],
+                                @out_edges[..mask],
                                 members
                             );
                             let reachable_count: u64 = out_header.count;
                             transition {
-                                !visit_slice(entry, 0, true, n, @mutable walk, nodes, frames, reachable, members, out_header) -> false,
-                                !dfs_slice(1, true, n, @mutable walk, nodes, frames, reachable, component, sizes, members, out_header, out_block, out_position, @out_edges[..], n * 3) ->
+                                !visit_slice(entry, 0, true, total_count, @mutable walk, nodes, frames, reachable, members, out_header) -> false,
+                                !dfs_slice(1, true, total_count, @mutable walk, nodes, frames, reachable, component, sizes, members, out_header, out_block, out_position, @out_edges[..], total_count * 3) ->
                                     false,
                                 out_header.count != 0 -> false,
                                 _ -> {
                                     out_header.count = reachable_count;
-                                    remap_slice(n, out_header, @out_position[..], out_edges, @reachable[..], 0, 0, m)
+                                    remap_slice(total_count, out_header, @out_position[..], out_edges, @reachable[..], 0, 0, mask)
                                 }
                             }
                         }
@@ -176,17 +176,17 @@ machine read_slice(
 machine append_slice(
     out_header: @mutable OrderHeader,
     out_edges: @mutable [|cfg|::CfgEdgePair],
-    src: u64,
+    source: u64,
     target: u64,
     base: u64,
-    n: u64
+    count: u64
 ) -> bool8 {
-    let i: u64 = out_header.edge_count;
+    let index: u64 = out_header.edge_count;
     transition {
-        target <= base || target -base > n || i >= out_edges.length -> false,
+        target <= base || target -base > count || index >= out_edges.length -> false,
         _ -> {
-            out_edges[i] = |cfg|::CfgEdgePair { src_node: src, dst_node: target -base - 1 };
-            out_header.edge_count = i + 1;
+            out_edges[index] = |cfg|::CfgEdgePair { src_node: source, dst_node: target -base - 1 };
+            out_header.edge_count = index + 1;
             true
         }
     }
@@ -196,7 +196,7 @@ machine visit_slice(
     id: u64,
     depth: u64,
     ordering: bool8,
-    n: u64,
+    total_count: u64,
     state: @mutable TraversalHeader,
     nodes: @mutable [Node],
     frames: @mutable [Visit],
@@ -204,10 +204,10 @@ machine visit_slice(
     members: @mutable [u64],
     out_header: @mutable OrderHeader
 ) -> bool8
-    requires n <= nodes.length && n <= frames.length && n <= reachable.length && n <= members.length {
+    requires total_count <= nodes.length && total_count <= frames.length && total_count <= reachable.length && total_count <= members.length {
     let top: u64 = state.pending;
     transition {
-        id >= n || depth >= n -> false,
+        id >= total_count || depth >= total_count -> false,
         _ -> {
             frames[depth] = Visit { block: id, next: 0 };
             transition {
@@ -215,7 +215,7 @@ machine visit_slice(
                     nodes[id].ordered = true;
                     true
                 },
-                top >= n || out_header.count >= n -> false,
+                top >= total_count || out_header.count >= total_count -> false,
                 _ -> {
                     reachable[id] = true;
                     nodes[id].active = true;
@@ -234,7 +234,7 @@ machine visit_slice(
 machine dfs_slice(
     depth: u64,
     ordering: bool8,
-    n: u64,
+    total_count: u64,
     state: @mutable TraversalHeader,
     nodes: @mutable [Node],
     frames: @mutable [Visit],
@@ -248,23 +248,23 @@ machine dfs_slice(
     out_edges: @[|cfg|::CfgEdgePair],
     remaining: u64
 ) -> bool8
-    requires n <= 1073741824
-        && n <= nodes.length
-        && n <= frames.length
-        && n <= reachable.length
-        && n <= component.length
-        && n <= sizes.length
-        && n <= members.length
-        && n <= out_block.length
-        && n <= out_position.length
+    requires total_count <= 1073741824
+        && total_count <= nodes.length
+        && total_count <= frames.length
+        && total_count <= reachable.length
+        && total_count <= component.length
+        && total_count <= sizes.length
+        && total_count <= members.length
+        && total_count <= out_block.length
+        && total_count <= out_position.length
     terminates by remaining {
     transition {
         depth == 0 -> true,
-        depth > n || remaining == 0 -> false,
+        depth > total_count || remaining == 0 -> false,
         _ -> {
             let frame: Visit = frames[depth - 1];
             let id: u64 = frame.block;
-            transition id >= n {
+            transition id >= total_count {
                 true -> false,
                 false -> {
                     let node: Node = nodes[id];
@@ -275,7 +275,7 @@ machine dfs_slice(
                                     depth - 1,
                                     node,
                                     ordering,
-                                    n,
+                                    total_count,
                                     state,
                                     nodes,
                                     @frames[..],
@@ -290,7 +290,7 @@ machine dfs_slice(
                                     dfs_slice(
                                         depth - 1,
                                         ordering,
-                                        n,
+                                        total_count,
                                         state,
                                         nodes,
                                         frames,
@@ -308,8 +308,8 @@ machine dfs_slice(
                             }
                         },
                         _ -> {
-                            let child: u64 = successor_slice(out_edges, @component[..], n, id, node, frame.next, ordering);
-                            transition child >= n || frame.next >= 2 {
+                            let child: u64 = successor_slice(out_edges, @component[..], total_count, id, node, frame.next, ordering);
+                            transition child >= total_count || frame.next >= 2 {
                                 true -> false,
                                 false -> {
                                     frames[depth - 1].next = frame.next + 1;
@@ -318,12 +318,13 @@ machine dfs_slice(
                                         false -> !reachable[child]
                                     };
                                     transition {
-                                        fresh && !visit_slice(child, depth, ordering, n, state, nodes, frames, reachable, members, out_header) -> false,
+                                        fresh && !visit_slice(child, depth, ordering, total_count, state, nodes, frames, reachable, members, out_header) ->
+                                            false,
                                         fresh ->
                                             dfs_slice(
                                                 depth + 1,
                                                 ordering,
-                                                n,
+                                                total_count,
                                                 state,
                                                 nodes,
                                                 frames,
@@ -348,7 +349,7 @@ machine dfs_slice(
                                             dfs_slice(
                                                 depth,
                                                 ordering,
-                                                n,
+                                                total_count,
                                                 state,
                                                 nodes,
                                                 frames,
@@ -377,27 +378,27 @@ machine dfs_slice(
 machine successor_slice(
     out_edges: @[|cfg|::CfgEdgePair],
     component: @[u64],
-    n: u64,
+    total_count: u64,
     id: u64,
     node: Node,
-    i: u64,
+    index: u64,
     ordering: bool8
 ) -> u64
-    requires n <= component.length {
-    let at: u64 = node.start +| i;
+    requires total_count <= component.length {
+    let at: u64 = node.start +| index;
     transition {
-        at >= out_edges.length -> n,
+        at >= out_edges.length -> total_count,
         !ordering || node.count != 2 -> out_edges[at].dst_node,
-        out_edges.length < 2 || node.start >= out_edges.length - 1 || id >= n -> n,
+        out_edges.length < 2 || node.start >= out_edges.length - 1 || id >= total_count -> total_count,
         _ -> {
-            let a: u64 = out_edges[node.start].dst_node;
-            let b: u64 = out_edges[node.start + 1].dst_node;
+            let left: u64 = out_edges[node.start].dst_node;
+            let right: u64 = out_edges[node.start + 1].dst_node;
             transition {
-                a >= n || b >= n -> n,
-                component[id] == component[a] && component[id] != component[b] ->
-                    match i == 0 {
-                        true -> b,
-                        false -> a
+                left >= total_count || right >= total_count -> total_count,
+                component[id] == component[left] && component[id] != component[right] ->
+                    match index == 0 {
+                        true -> right,
+                        false -> left
                     },
                 _ -> out_edges[at].dst_node
             }
@@ -410,7 +411,7 @@ machine complete_slice(
     depth: u64,
     node: Node,
     ordering: bool8,
-    n: u64,
+    total_count: u64,
     state: @mutable TraversalHeader,
     nodes: @mutable [Node],
     frames: @[Visit],
@@ -421,28 +422,28 @@ machine complete_slice(
     out_block: @mutable [u64],
     out_position: @mutable [u64]
 ) -> bool8
-    requires n <= nodes.length
-        && n <= frames.length
-        && n <= component.length
-        && n <= sizes.length
-        && n <= members.length
-        && n <= out_block.length
-        && n <= out_position.length {
+    requires total_count <= nodes.length
+        && total_count <= frames.length
+        && total_count <= component.length
+        && total_count <= sizes.length
+        && total_count <= members.length
+        && total_count <= out_block.length
+        && total_count <= out_position.length {
     let count: u64 = out_header.count;
     transition {
-        id >= n || depth >= n -> false,
-        ordering && (count == 0 || count > n) -> false,
+        id >= total_count || depth >= total_count -> false,
+        ordering && (count == 0 || count > total_count) -> false,
         ordering -> {
             out_header.count = count - 1;
             out_block[count - 1] = id;
             out_position[id] = count - 1;
             true
         },
-        node.discovery == node.low && !pop_component_slice(n, state, nodes, component, sizes, members, id, n) -> false,
+        node.discovery == node.low && !pop_component_slice(total_count, state, nodes, component, sizes, members, id, total_count) -> false,
         depth == 0 -> true,
         _ -> {
             let parent: u64 = frames[depth - 1].block;
-            match parent >= n {
+            match parent >= total_count {
                 true -> false,
                 false -> {
                     match nodes[parent].low > node.low {
@@ -459,7 +460,7 @@ machine complete_slice(
 }
 
 machine pop_component_slice(
-    n: u64,
+    count: u64,
     state: @mutable TraversalHeader,
     nodes: @mutable [Node],
     component: @mutable [u64],
@@ -468,15 +469,15 @@ machine pop_component_slice(
     root: u64,
     remaining: u64
 ) -> bool8
-    requires n <= nodes.length && n <= component.length && n <= sizes.length && n <= members.length
+    requires count <= nodes.length && count <= component.length && count <= sizes.length && count <= members.length
     terminates by remaining {
     let top: u64 = state.pending;
     let group: u64 = state.components;
     transition {
-        remaining == 0 || top == 0 || top > n || group >= n -> false,
+        remaining == 0 || top == 0 || top > count || group >= count -> false,
         _ -> {
             let id: u64 = members[top - 1];
-            transition id >= n {
+            transition id >= count {
                 true -> false,
                 false -> {
                     state.pending = top - 1;
@@ -488,7 +489,7 @@ machine pop_component_slice(
                             state.components = group + 1;
                             true
                         },
-                        false -> pop_component_slice(n, state, nodes, component, sizes, members, root, remaining - 1)
+                        false -> pop_component_slice(count, state, nodes, component, sizes, members, root, remaining - 1)
                     }
                 }
             }
@@ -497,32 +498,35 @@ machine pop_component_slice(
 }
 
 machine remap_slice(
-    n: u64,
+    count: u64,
     out_header: @mutable OrderHeader,
     out_position: @[u64],
     out_edges: @mutable [|cfg|::CfgEdgePair],
     live: @[bool8],
-    i: u64,
+    index: u64,
     cursor: u64,
     end: u64
 ) -> bool8
-    requires n <= out_position.length && n <= live.length && i <= end && end <= out_edges.length && cursor <= i
-    terminates by end - i {
-    transition i == end {
+    requires count <= out_position.length && count <= live.length && index <= end && end <= out_edges.length && cursor <= index
+    terminates by end - index {
+    transition index == end {
         true -> {
             out_header.edge_count = cursor;
             true
         },
         false -> {
-            let edge: |cfg|::CfgEdgePair = out_edges[i];
-            let src: u64 = edge.src_node;
-            let dst: u64 = edge.dst_node;
+            let edge: |cfg|::CfgEdgePair = out_edges[index];
+            let source: u64 = edge.src_node;
+            let destination: u64 = edge.dst_node;
             transition {
-                cursor >= out_edges.length || src >= n || dst >= n -> false,
-                !live[src] -> remap_slice(n, out_header, out_position, out_edges, live, i + 1, cursor, end),
+                cursor >= out_edges.length || source >= count || destination >= count -> false,
+                !live[source] -> remap_slice(count, out_header, out_position, out_edges, live, index + 1, cursor, end),
                 _ -> {
-                    out_edges[cursor] = |cfg|::CfgEdgePair { src_node: out_position[src], dst_node: out_position[dst] };
-                    remap_slice(n, out_header, out_position, out_edges, live, i + 1, cursor + 1, end)
+                    out_edges[cursor] = |cfg|::CfgEdgePair {
+                        src_node: out_position[source],
+                        dst_node: out_position[destination]
+                    };
+                    remap_slice(count, out_header, out_position, out_edges, live, index + 1, cursor + 1, end)
                 }
             }
         }

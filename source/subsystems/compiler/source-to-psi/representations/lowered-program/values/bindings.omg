@@ -23,19 +23,19 @@ public data PlaceSegment [copy] {
 
 // Total ordering on `PlaceSegment`: returns 0 (<), 1 (==), 2 (>).
 public machine segment_cmp(
-    a: PlaceSegment,
-    b: PlaceSegment
+    left: PlaceSegment,
+    right: PlaceSegment
 ) -> u8 {
-    match a.kind < b.kind {
+    match left.kind < right.kind {
         true -> 0u8,
         _ ->
-            match a.kind > b.kind {
+            match left.kind > right.kind {
                 true -> 2u8,
                 _ ->
-                    match a.value < b.value {
+                    match left.value < right.value {
                         true -> 0u8,
                         _ ->
-                            match a.value > b.value {
+                            match left.value > right.value {
                                 true -> 2u8,
                                 _ -> 1u8
                             }
@@ -95,16 +95,16 @@ public machine place_slice_clear_slots(
     clear_loop(slots, 0u64);
 
     machine clear_loop(
-        buf: @mutable [u64],
-        idx: u64
+        buffer: @mutable [u64],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        match idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        match index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = 0u64;
-                clear_loop(buf, idx + 1u64)
+                buffer[index] = 0u64;
+                clear_loop(buffer, index + 1u64)
             }
         }
     }
@@ -117,8 +117,8 @@ machine place_child_slot_start(
 ) -> u64
     requires slot_count > 0u64
     ensures result < slot_count {
-    let k: u64 = segment.kind as u64;
-    let mixed: u64 = (parent_id *% 0x9E37_79B9_7F4A_7C15u64) ^ (segment.value *% 0xBF58_476D_1CE4_E5B9u64) ^ (k *% 0x94D0_49BB_1331_11EBu64);
+    let key: u64 = segment.kind as u64;
+    let mixed: u64 = (parent_id *% 0x9E37_79B9_7F4A_7C15u64) ^ (segment.value *% 0xBF58_476D_1CE4_E5B9u64) ^ (key *% 0x94D0_49BB_1331_11EBu64);
     let folded: u64 = mixed ^ (mixed >> 29u64) ^ (mixed >> 17u64);
     folded % slot_count
 }
@@ -137,14 +137,14 @@ machine place_next_slot(
 
 machine place_probe_child_slot(
     nodes: @[PlaceNode],
-    len: u64,
+    byte_length: u64,
     slots: @[u64],
     parent_id: u64,
     segment: PlaceSegment,
     slot_index: u64,
     steps_remaining: u64
 ) -> u64
-    requires len <= nodes.length && slots.length > 0u64 && slot_index < slots.length
+    requires byte_length <= nodes.length && slots.length > 0u64 && slot_index < slots.length
     ensures result <= slots.length
     terminates by steps_remaining {
     match steps_remaining == 0u64 {
@@ -155,7 +155,7 @@ machine place_probe_child_slot(
                 false -> slot_index,
                 true -> {
                     let row_idx: u64 = child_id - 1u64;
-                    let is_match: bool8 = match row_idx < len {
+                    let is_match: bool8 = match row_idx < byte_length {
                         false -> false,
                         true -> {
                             let row: PlaceNode = nodes[row_idx];
@@ -165,7 +165,15 @@ machine place_probe_child_slot(
                     match is_match {
                         true -> slot_index,
                         false ->
-                            place_probe_child_slot(nodes, len, slots, parent_id, segment, place_next_slot(slot_index, slots.length), steps_remaining - 1u64)
+                            place_probe_child_slot(
+                                nodes,
+                                byte_length,
+                                slots,
+                                parent_id,
+                                segment,
+                                place_next_slot(slot_index, slots.length),
+                                steps_remaining - 1u64
+                            )
                     }
                 }
             }
@@ -263,11 +271,11 @@ public machine place_push_root_slices(
     nodes: @mutable [PlaceNode],
     root_place_id: u64
 ) -> u64 {
-    let n: u64 = meta.len;
-    match n < nodes.length {
+    let count: u64 = meta.len;
+    match count < nodes.length {
         false -> 0u64,
         true -> {
-            nodes[n] = PlaceNode {
+            nodes[count] = PlaceNode {
                 origin_kind: PLACE_ORIGIN_ROOT,
                 root_place_id: root_place_id,
                 parent_exact_id: 0u64,
@@ -277,8 +285,8 @@ public machine place_push_root_slices(
                 last_child: 0u64,
                 next_sibling: 0u64
             };
-            meta.len = n + 1u64;
-            n + 1u64
+            meta.len = count + 1u64;
+            count + 1u64
         }
     }
 }
@@ -290,17 +298,17 @@ public machine place_child_slices(
     parent_id: u64,
     segment: PlaceSegment
 ) -> u64 {
-    let n: u64 = meta.len;
-    match parent_id == 0u64 || parent_id > n || n > nodes.length || slots.length == 0u64 {
+    let count: u64 = meta.len;
+    match parent_id == 0u64 || parent_id > count || count > nodes.length || slots.length == 0u64 {
         true -> 0u64,
         false -> {
             let start_slot: u64 = place_child_slot_start(parent_id, segment, slots.length);
-            let slot_idx: u64 = place_probe_child_slot(nodes, n, slots, parent_id, segment, start_slot, slots.length);
+            let slot_idx: u64 = place_probe_child_slot(nodes, count, slots, parent_id, segment, start_slot, slots.length);
             match slot_idx < slots.length {
                 false -> 0u64,
                 true -> {
                     let cid: u64 = slots[slot_idx];
-                    match cid > 0u64 && cid <= n {
+                    match cid > 0u64 && cid <= count {
                         true -> cid,
                         false -> 0u64
                     }
@@ -317,28 +325,28 @@ public machine intern_projection_slices(
     parent_id: u64,
     segment: PlaceSegment
 ) -> u64 {
-    let n: u64 = meta.len;
-    match parent_id == 0u64 || parent_id > n || n > nodes.length || slots.length == 0u64 {
+    let count: u64 = meta.len;
+    match parent_id == 0u64 || parent_id > count || count > nodes.length || slots.length == 0u64 {
         true -> 0u64,
         false -> {
             let start_slot: u64 = place_child_slot_start(parent_id, segment, slots.length);
-            let slot_idx: u64 = place_probe_child_slot(@nodes[..], n, @slots[..], parent_id, segment, start_slot, slots.length);
+            let slot_idx: u64 = place_probe_child_slot(@nodes[..], count, @slots[..], parent_id, segment, start_slot, slots.length);
             match slot_idx < slots.length {
                 false -> 0u64,
                 true -> {
                     let existing: u64 = slots[slot_idx];
                     match existing > 0u64 {
                         true ->
-                            match existing <= n {
+                            match existing <= count {
                                 true -> existing,
                                 false -> 0u64
                             },
                         false ->
-                            match n < nodes.length {
+                            match count < nodes.length {
                                 false -> 0u64,
                                 true -> {
-                                    let child_id: u64 = n + 1u64;
-                                    nodes[n] = PlaceNode {
+                                    let child_id: u64 = count + 1u64;
+                                    nodes[count] = PlaceNode {
                                         origin_kind: PLACE_ORIGIN_PROJECTION,
                                         root_place_id: 0u64,
                                         parent_exact_id: parent_id,
@@ -349,7 +357,7 @@ public machine intern_projection_slices(
                                         next_sibling: 0u64
                                     };
                                     slots[slot_idx] = child_id;
-                                    place_link_sorted_child(nodes, n, parent_id - 1u64, child_id, segment);
+                                    place_link_sorted_child(nodes, count, parent_id - 1u64, child_id, segment);
                                     meta.len = child_id;
                                     child_id
                                 }
@@ -368,28 +376,28 @@ public machine place_collect_sorted_children_slices(
     out_children: @mutable [u64]
 ) -> u64
     ensures result <= out_children.length {
-    let n: u64 = meta.len;
-    match parent_id == 0u64 || parent_id > n || n > nodes.length {
+    let count: u64 = meta.len;
+    match parent_id == 0u64 || parent_id > count || count > nodes.length {
         true -> 0u64,
-        false -> collect_loop(nodes, n, nodes[parent_id - 1u64].first_child, out_children, 0u64, n)
+        false -> collect_loop(nodes, count, nodes[parent_id - 1u64].first_child, out_children, 0u64, count)
     }
 
     machine collect_loop(
         nodes: @[PlaceNode],
-        len: u64,
+        byte_length: u64,
         cur_id: u64,
         out_children: @mutable [u64],
         written: u64,
         remaining: u64
     ) -> u64
-        requires len <= nodes.length && written <= out_children.length
+        requires byte_length <= nodes.length && written <= out_children.length
         ensures result <= out_children.length
         terminates by remaining {
-        match remaining == 0u64 || cur_id == 0u64 || cur_id > len || written >= out_children.length {
+        match remaining == 0u64 || cur_id == 0u64 || cur_id > byte_length || written >= out_children.length {
             true -> written,
             false -> {
                 out_children[written] = cur_id;
-                collect_loop(nodes, len, nodes[cur_id - 1u64].next_sibling, out_children, written + 1u64, remaining - 1u64)
+                collect_loop(nodes, byte_length, nodes[cur_id - 1u64].next_sibling, out_children, written + 1u64, remaining - 1u64)
             }
         }
     }

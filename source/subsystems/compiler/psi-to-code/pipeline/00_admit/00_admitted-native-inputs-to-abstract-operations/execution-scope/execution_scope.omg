@@ -506,7 +506,7 @@ machine push_pending_target(
 
 machine process_boundary_call_op(
     machine_id: u64,
-    op: ScopeOpDesc,
+    operation: ScopeOpDesc,
     machines: @[ScopeMachineDesc],
     boundaries: @[ScopeBoundaryDesc],
     candidates: @[ScopeProviderCandidate],
@@ -528,9 +528,9 @@ machine process_boundary_call_op(
         && sel_count <= selected_candidate_positions.length
         && worker_count <= boundaries.length
     ensures result.pending_len <= pending.length && result.sel_count <= selected_candidate_positions.length && result.worker_count <= boundaries.length {
-    let after_helpers_len: u64 = push_helpers_for_op(helpers, machine_id, op.op_id, pending, pending_len, 0u64);
+    let after_helpers_len: u64 = push_helpers_for_op(helpers, machine_id, operation.op_id, pending, pending_len, 0u64);
     let after_callbacks_len: u64 = match after_helpers_len <= pending.length {
-        true -> push_callbacks_for_op(callbacks, machine_id, op.op_id, reached_callbacks, pending, after_helpers_len, 0u64),
+        true -> push_callbacks_for_op(callbacks, machine_id, operation.op_id, reached_callbacks, pending, after_helpers_len, 0u64),
         _ -> pending.length + 1u64
     };
     match after_callbacks_len <= pending.length {
@@ -541,7 +541,7 @@ machine process_boundary_call_op(
                 boundaries,
                 candidates,
                 adapters,
-                op.target_id,
+                operation.target_id,
                 reached_boundaries,
                 pending,
                 selected_candidate_positions,
@@ -555,7 +555,7 @@ machine process_boundary_call_op(
 machine process_single_op(
     is_wasm: bool8,
     machine_id: u64,
-    op: ScopeOpDesc,
+    operation: ScopeOpDesc,
     machines: @[ScopeMachineDesc],
     boundaries: @[ScopeBoundaryDesc],
     candidates: @[ScopeProviderCandidate],
@@ -578,17 +578,18 @@ machine process_single_op(
         && worker_count <= boundaries.length
     ensures result.pending_len <= pending.length && result.sel_count <= selected_candidate_positions.length && result.worker_count <= boundaries.length {
     match true {
-        _ if is_wasm && has_installed_helper(helpers, machine_id, op.op_id, 0u64) ->
+        _ if is_wasm && has_installed_helper(helpers, machine_id, operation.op_id, 0u64) ->
             retain_result(SCOPE_ERR_WASM_INTERRUPT, pending_len, sel_count, worker_count),
-        _ if is_wasm && (op.kind == OP_PRIVILEGE_OR_RAW_ASM || op.kind == OP_MSR_ENTRY_WRITE) ->
+        _ if is_wasm && (operation.kind == OP_PRIVILEGE_OR_RAW_ASM || operation.kind == OP_MSR_ENTRY_WRITE) ->
             retain_result(SCOPE_ERR_WASM_PRIVILEGE_OP, pending_len, sel_count, worker_count),
-        _ if op.kind == OP_SELECT_MACHINE && !op.descriptor_valid -> retain_result(SCOPE_ERR_INVALID_DESCRIPTOR, pending_len, sel_count, worker_count),
-        _ if op.kind == OP_CALL_MACHINE || op.kind == OP_SELECT_MACHINE || op.kind == OP_CODE_LAYOUT_OR_ADDR || op.kind == OP_MSR_ENTRY_WRITE ->
-            push_pending_target(op.target_id, pending, pending_len, sel_count, worker_count),
-        _ if op.kind == OP_BOUNDARY_CALL ->
+        _ if operation.kind == OP_SELECT_MACHINE && !operation.descriptor_valid ->
+            retain_result(SCOPE_ERR_INVALID_DESCRIPTOR, pending_len, sel_count, worker_count),
+        _ if operation.kind == OP_CALL_MACHINE || operation.kind == OP_SELECT_MACHINE || operation.kind == OP_CODE_LAYOUT_OR_ADDR || operation.kind == OP_MSR_ENTRY_WRITE ->
+            push_pending_target(operation.target_id, pending, pending_len, sel_count, worker_count),
+        _ if operation.kind == OP_BOUNDARY_CALL ->
             process_boundary_call_op(
                 machine_id,
-                op,
+                operation,
                 machines,
                 boundaries,
                 candidates,

@@ -51,11 +51,11 @@ public machine formation_validate_embedded_scalar(
 public machine formation_parse_decimal_natural(
     bytes: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> |proj|::DecimalParseOut
     requires start <= bytes.length
-    requires len <= bytes.length - start {
-    |proj|::parse_decimal_natural(bytes, start, len)
+    requires byte_length <= bytes.length - start {
+    |proj|::parse_decimal_natural(bytes, start, byte_length)
 }
 
 public machine formation_validate_interval_set(

@@ -58,10 +58,10 @@ public machine inspect_non_scalar_selected(
     match |mi|::read(bytes, limits, @mutable identities[..], out, @mutable metadata, @mutable tables) {
         |mi|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
-            let len: u64 = summary.sections.semantic_len;
+            let byte_length: u64 = summary.sections.semantic_len;
             match summary.matched_seal_count == summary.seal_count && |fmt|::has_reportable_declarations(@summary.counts) && start <= bytes.length
-                    && len <= bytes.length - start {
-                true -> format_summary(@bytes[start..start + len], @identities[..], @summary, @tables, selected, out),
+                    && byte_length <= bytes.length - start {
+                true -> format_summary(@bytes[start..start + byte_length], @identities[..], @summary, @tables, selected, out),
                 false -> ReportWriteResult { ok: false, written: 0 }
             }
         },
@@ -173,14 +173,14 @@ machine write_machines(
     services: @[|service_reach|::ServiceDeclarationRow],
     boundaries: @[|access_calling|::BoundaryMachineRow],
     machines: @[|catalog|::MachineEntryRow],
-    idx: u64
+    index: u64
 )
-    requires idx <= machines.length
-    terminates by machines.length - idx {
-    transition idx == machines.length || !cursor.ok {
+    requires index <= machines.length
+    terminates by machines.length - index {
+    transition index == machines.length || !cursor.ok {
         true -> {},
         false -> {
-            let row: |catalog|::MachineEntryRow = machines[idx];
+            let row: |catalog|::MachineEntryRow = machines[index];
             let body_start: u64 = row.body.start;
             let body_end: u64 = row.body.blocks_end;
             let contract_start: u64 = row.contract.start;
@@ -281,7 +281,7 @@ machine write_machines(
                     };
                 }
             };
-            write_machines(cursor, out, semantic, identities, types_table, services, boundaries, machines, idx + 1u64)
+            write_machines(cursor, out, semantic, identities, types_table, services, boundaries, machines, index + 1u64)
         }
     }
 }
@@ -781,7 +781,7 @@ public machine reopen_publication_in(
     match inspect_publication(bytes, scratch) {
         |mi|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
-            let len: u64 = summary.sections.semantic_len;
+            let byte_length: u64 = summary.sections.semantic_len;
             let selected: u64 = match summary.entry {
                 |prefix|::CallableEntry::Machine { id } -> id,
                 _ -> 0u64
@@ -792,9 +792,9 @@ public machine reopen_publication_in(
             };
             transition {
                 summary.sections.marker != |envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER || !summary.sections.has_publication -> ReopenedPublication::Refused,
-                start > bytes.length || len == 0 || len > bytes.length - start -> ReopenedPublication::Refused,
+                start > bytes.length || byte_length == 0 || byte_length > bytes.length - start -> ReopenedPublication::Refused,
                 entry == 0 || selected != entry || summary.counts.machine_count != machines -> ReopenedPublication::Refused,
-                !|closed|::psi_identity_eq(@identity, expected) || !uninstalled_declarations(@bytes[start..start + len], @scratch.tables, @summary.counts) ->
+                !|closed|::psi_identity_eq(@identity, expected) || !uninstalled_declarations(@bytes[start..start + byte_length], @scratch.tables, @summary.counts) ->
                     ReopenedPublication::Refused,
                 summary.counts.service_count != services || summary.counts.boundary_machine_count != requirements -> ReopenedPublication::Refused,
                 // A declaration offers a body for a requirement. Only a later
@@ -810,16 +810,18 @@ public machine reopen_publication_in(
                     let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0 };
                     let work: |closed|::LoadAccount = |closed|::LoadAccount { limit: summary.work.limit, used: summary.work.used };
                     ReopenedPublication::Checked {
-                        module: |closed|::closed_received(identity, scope, start, len, work, false)
+                        module: |closed|::closed_received(identity, scope, start, byte_length, work, false)
                     }
                 },
                 // A synchronous local body may advertise blocking. As in
                 // synchronization.rs::reviewed, this needs no installer.
                 // No boundary calls or suspension rows may remain.
-                !matches_sync_obligation_count(@bytes[start..start + len], @summary, @scratch.tables, 0) -> ReopenedPublication::Refused,
+                !matches_sync_obligation_count(@bytes[start..start + byte_length], @summary, @scratch.tables, 0) -> ReopenedPublication::Refused,
                 _ -> {
                     let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
-                    ReopenedPublication::Checked { module: |closed|::closed_local(identity, scope, start, len) }
+                    ReopenedPublication::Checked {
+                        module: |closed|::closed_local(identity, scope, start, byte_length)
+                    }
                 }
             }
         },
@@ -875,9 +877,9 @@ machine write_single_control_cycle(
                                                     cursor.ok = false;
                                                 },
                                                 false -> {
-                                                    let d: [u8; 32] = |digest|::dde_finish(@enc);
+                                                    let depth: [u8; 32] = |digest|::dde_finish(@enc);
                                                     mutable dr: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
-                                                    let raw_word: |wire|::ReadU64Result = |wire|::read_u64(@mutable dr, @d[..]);
+                                                    let raw_word: |wire|::ReadU64Result = |wire|::read_u64(@mutable dr, @depth[..]);
                                                     let component_id: u64 = raw_word.value | 1u64;
                                                     |fmt|::write_slice(cursor, out, "control_cycle machine=machine:");
                                                     |fmt|::write_u64(cursor, out, machine_id);
@@ -935,19 +937,19 @@ machine write_control_cycles(
     }
 
     machine write_control_cycles_loop(
-        c: @mutable |fmt|::ReportCursor,
-        dst: @mutable [u8],
+        cursor: @mutable |fmt|::ReportCursor,
+        destination: @mutable [u8],
         m_id: u64,
-        r: @mutable |wire|::WireReader,
-        b: @[u8],
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
         remaining: u64
     )
         terminates by remaining {
-        transition remaining == 0u64 || !c.ok {
+        transition remaining == 0u64 || !cursor.ok {
             true -> {},
             false -> {
-                write_single_control_cycle(c, dst, m_id, r, b);
-                write_control_cycles_loop(c, dst, m_id, r, b, remaining - 1u64)
+                write_single_control_cycle(cursor, destination, m_id, reader, bytes);
+                write_control_cycles_loop(cursor, destination, m_id, reader, bytes, remaining - 1u64)
             }
         }
     }

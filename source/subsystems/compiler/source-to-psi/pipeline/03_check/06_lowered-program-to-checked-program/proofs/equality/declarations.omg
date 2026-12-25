@@ -477,80 +477,80 @@ public data CompletionStepResult [copy] {
 
 public machine local_structurally_equal_shifted(
     nodes: @[|abstraction|::TermNode],
-    len: u64,
+    byte_length: u64,
     target: u64,
     focus: u64,
     depth: u64
 ) -> bool8
-    requires len <= nodes.length {
+    requires byte_length <= nodes.length {
     mutable stack: [|abstraction|::EqPair; 64];
-    |abstraction|::structurally_equal_shifted_with_scratch(nodes, len, target, focus, depth, @mutable stack[..])
+    |abstraction|::structurally_equal_shifted_with_scratch(nodes, byte_length, target, focus, depth, @mutable stack[..])
 }
 
 public machine local_operands_of(
     nodes: @[|abstraction|::TermNode],
-    len: u64,
+    byte_length: u64,
     operation: u64,
     term: u64
 ) -> |abstraction|::BinaryOperands
-    requires len <= nodes.length {
+    requires byte_length <= nodes.length {
     mutable eq_stack: [|abstraction|::EqPair; 64];
-    |abstraction|::operands_of_with_scratch(nodes, len, operation, term, @mutable eq_stack[..])
+    |abstraction|::operands_of_with_scratch(nodes, byte_length, operation, term, @mutable eq_stack[..])
 }
 
 public machine local_term_size(
     nodes: @[|abstraction|::TermNode],
-    len: u64,
+    byte_length: u64,
     root: u64
 ) -> u64
-    requires len <= nodes.length {
+    requires byte_length <= nodes.length {
     mutable stack: [|abstraction|::DepthNode; 64];
-    |abstraction|::term_size_with_scratch(nodes, len, root, @mutable stack[..])
+    |abstraction|::term_size_with_scratch(nodes, byte_length, root, @mutable stack[..])
 }
 
 public machine local_mentions(
     nodes: @[|abstraction|::TermNode],
-    len: u64,
+    byte_length: u64,
     needle: u64,
     root: u64
 ) -> bool8
-    requires len <= nodes.length {
+    requires byte_length <= nodes.length {
     mutable stack: [|abstraction|::DepthNode; 64];
     mutable eq_stack: [|abstraction|::EqPair; 64];
     mutable visited: [bool8; 256];
-    |abstraction|::mentions_with_scratch(nodes, len, needle, root, @mutable stack[..], @mutable eq_stack[..], @mutable visited[..])
+    |abstraction|::mentions_with_scratch(nodes, byte_length, needle, root, @mutable stack[..], @mutable eq_stack[..], @mutable visited[..])
 }
 
 public machine local_shift_term(
     nodes: @mutable [|abstraction|::TermNode],
-    len: u64,
+    byte_length: u64,
     term: u64,
     cutoff: u64,
     delta: u64
 ) -> |abstraction|::ArenaWriteResult
-    requires len <= nodes.length
+    requires byte_length <= nodes.length
     requires delta <= 4611686018427387903u64
     requires cutoff <= 4611686018427387903u64 {
     mutable stack: [|abstraction|::WalkFrame; 64];
     mutable results: [u64; 64];
-    |abstraction|::shift_term_with_scratch(nodes, len, term, cutoff, delta, @mutable stack[..], @mutable results[..])
+    |abstraction|::shift_term_with_scratch(nodes, byte_length, term, cutoff, delta, @mutable stack[..], @mutable results[..])
 }
 
 public machine local_count_summands(
     nodes: @[|abstraction|::TermNode],
-    len: u64,
+    byte_length: u64,
     outer_op: u64,
     inner_op: u64,
     expands_mode: u8,
     root: u64
 ) -> |rearrangement|::SummandCountResult
-    requires len <= nodes.length {
+    requires byte_length <= nodes.length {
     mutable stack: [|rearrangement|::SummandFrame; 64];
     mutable results: [u64; 64];
     mutable eq_stack: [|abstraction|::EqPair; 64];
     |rearrangement|::count_summands_with_scratch(
         nodes,
-        len,
+        byte_length,
         outer_op,
         inner_op,
         expands_mode,
@@ -563,16 +563,25 @@ public machine local_count_summands(
 
 public machine local_canonicalize_ac_operands(
     nodes: @mutable [|abstraction|::TermNode],
-    len: u64,
-    op: u64,
+    byte_length: u64,
+    operation: u64,
     has_commutes: bool8,
     root: u64,
     operands_out: @mutable [u64]
 ) -> |rearrangement|::AcCanonicalResult
-    requires len <= nodes.length {
+    requires byte_length <= nodes.length {
     mutable stack: [|rearrangement|::FlattenFrame; 64];
     mutable eq_stack: [|abstraction|::EqPair; 64];
-    |rearrangement|::canonicalize_ac_operands_with_scratch(nodes, len, op, has_commutes, root, operands_out, @mutable stack[..], @mutable eq_stack[..])
+    |rearrangement|::canonicalize_ac_operands_with_scratch(
+        nodes,
+        byte_length,
+        operation,
+        has_commutes,
+        root,
+        operands_out,
+        @mutable stack[..],
+        @mutable eq_stack[..]
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1528,7 +1537,7 @@ machine bind_law_citation_values_step(
     match value_index < value_count {
         false -> DECL_ERR_NONE,
         true -> {
-            let err: u8 = bind_single_law_citation_value(
+            let error: u8 = bind_single_law_citation_value(
                 nodes,
                 node_count,
                 original_values[value_index],
@@ -1538,8 +1547,8 @@ machine bind_law_citation_values_step(
                 bound_flags,
                 bound_terms
             );
-            match err != DECL_ERR_NONE {
-                true -> err,
+            match error != DECL_ERR_NONE {
+                true -> error,
                 false ->
                     bind_law_citation_values_step(
                         nodes,
@@ -1561,16 +1570,16 @@ machine bind_law_citation_values_step(
 machine zero_bool_prefix_step(
     flags: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= flags.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
-            flags[idx] = false;
-            zero_bool_prefix_step(flags, count, idx + 1u64)
+            flags[index] = false;
+            zero_bool_prefix_step(flags, count, index + 1u64)
         }
     }
 }

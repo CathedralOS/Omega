@@ -68,10 +68,10 @@ public machine pointer_layout(
 public machine fat_descriptor_layout(
     target: |tp|::NativeTarget
 ) -> TypeLayout {
-    let ptr: u64 = target.pointer_size;
-    let byte_size: u64 = match ptr <= 9223372036854775807u64 {
+    let pointer: u64 = target.pointer_size;
+    let byte_size: u64 = match pointer <= 9223372036854775807u64 {
         true -> {
-            ptr * 2u64
+            pointer * 2u64
         },
         false -> 18446744073709551615u64
     };

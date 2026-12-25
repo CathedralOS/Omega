@@ -7,13 +7,13 @@ public machine encode_immediate_port_write(
     port: u16,
     value: u8
 ) -> [u8; 27] {
-    let p0: u8 = (port & 255u16) as u8;
-    let p1: u8 = ((port >> 8u16) & 255u16) as u8;
+    let first_param: u8 = (port & 255u16) as u8;
+    let second_param: u8 = ((port >> 8u16) & 255u16) as u8;
     [
         73u8,
         186u8,
-        p0,
-        p1,
+        first_param,
+        second_param,
         0u8,
         0u8,
         0u8,

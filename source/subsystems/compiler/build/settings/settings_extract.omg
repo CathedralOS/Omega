@@ -273,10 +273,10 @@ public machine strip_record_owner_suffix(
         transition remaining == 0u64 {
             true -> bytes.length,
             false -> {
-                let idx: u64 = remaining - 1u64;
-                match bytes[idx] == 64u8 {
-                    true -> idx,
-                    false -> find_last_at(bytes, idx)
+                let index: u64 = remaining - 1u64;
+                match bytes[index] == 64u8 {
+                    true -> index,
+                    false -> find_last_at(bytes, index)
                 }
             }
         }
@@ -298,21 +298,21 @@ public machine strip_record_owner_suffix(
     machine parse_u32_digits(
         digits: @[u8],
         index: u64,
-        acc: u64
+        accumulator: u64
     ) -> bool8
-        requires digits.length <= 10u64 && index <= digits.length && acc <= 4294967295u64
+        requires digits.length <= 10u64 && index <= digits.length && accumulator <= 4294967295u64
         terminates by digits.length - index {
         transition index == digits.length {
-            true -> acc >= 1u64 && acc <= 4294967295u64,
+            true -> accumulator >= 1u64 && accumulator <= 4294967295u64,
             false -> {
                 let ch: u8 = digits[index];
                 match ch < 48u8 || ch > 57u8 {
                     true -> false,
                     false -> {
                         let digit: u64 = (ch - 48u8) as u64;
-                        match acc > 429496729u64 || (acc == 429496729u64 && digit > 5u64) {
+                        match accumulator > 429496729u64 || (accumulator == 429496729u64 && digit > 5u64) {
                             true -> false,
-                            false -> parse_u32_digits(digits, index + 1u64, acc * 10u64 + digit)
+                            false -> parse_u32_digits(digits, index + 1u64, accumulator * 10u64 + digit)
                         }
                     }
                 }

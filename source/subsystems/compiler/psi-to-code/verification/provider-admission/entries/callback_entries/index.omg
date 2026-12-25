@@ -69,16 +69,16 @@ public machine ordinal(
 
 machine ordered(
     rows: @[Row],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= rows.length
-    terminates by rows.length - i {
-    transition i < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         false -> true,
         true ->
             match {
-                i > 0 && before(rows[i], rows[i - 1]) -> false,
-                _ -> ordered(rows, i + 1)
+                index > 0 && before(rows[index], rows[index - 1]) -> false,
+                _ -> ordered(rows, index + 1)
             }
     }
 }

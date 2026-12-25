@@ -207,14 +207,14 @@ machine scan(
         names.exhausted -> refuse(SUMMARY_ERR_WORK_EXHAUSTED),
         !names.ok -> refuse(SUMMARY_ERR_INVALID_RECORD),
         _ -> {
-            mutable pos: |cur|::Cursor = |cur|::Cursor { offset: names.end };
-            let decls: |rows|::Table = |rows|::read_table(encoded, @mutable pos, |rows|::DECL_BYTES);
-            let types: |rows|::Table = |rows|::read_table(encoded, @mutable pos, |rows|::TYPE_BYTES);
-            let fields: |rows|::Table = |rows|::read_table(encoded, @mutable pos, |rows|::FIELD_BYTES);
-            let machines: |rows|::Table = |rows|::read_table(encoded, @mutable pos, MACHINE_ENTRY_BYTES);
+            mutable cursor: |cur|::Cursor = |cur|::Cursor { offset: names.end };
+            let decls: |rows|::Table = |rows|::read_table(encoded, @mutable cursor, |rows|::DECL_BYTES);
+            let types: |rows|::Table = |rows|::read_table(encoded, @mutable cursor, |rows|::TYPE_BYTES);
+            let fields: |rows|::Table = |rows|::read_table(encoded, @mutable cursor, |rows|::FIELD_BYTES);
+            let machines: |rows|::Table = |rows|::read_table(encoded, @mutable cursor, MACHINE_ENTRY_BYTES);
             transition {
                 decls.width == 0 || types.width == 0 || fields.width == 0 || machines.width == 0 -> refuse(SUMMARY_ERR_TRUNCATED),
-                pos.offset != encoded.length -> refuse(SUMMARY_ERR_TRAILING_BYTES),
+                cursor.offset != encoded.length -> refuse(SUMMARY_ERR_TRAILING_BYTES),
                 // The shared name index debits nonempty identities and any
                 // collision probes. Include identity zero and each public row.
                 !charge_work(work, 1) || !charge_work(work, decls.count) || !charge_work(work, types.count) || !charge_work(work, fields.count) || !charge_work(work, machines.count) ->
@@ -247,23 +247,24 @@ machine scan(
 machine scan_machines(
     encoded: @[u8],
     enc: @mutable |de|::DomainDigestEncoder,
-    pos: u64,
+    position: u64,
     left: u64,
     previous: u64
 ) -> u8
     terminates by left {
     transition {
         left == 0 -> SUMMARY_OK,
-        pos > |loading|::U64_MAX - MACHINE_ENTRY_BYTES || pos > encoded.length || encoded.length - pos < MACHINE_ENTRY_BYTES -> SUMMARY_ERR_TRUNCATED,
+        position > |loading|::U64_MAX - MACHINE_ENTRY_BYTES || position > encoded.length || encoded.length - position < MACHINE_ENTRY_BYTES ->
+            SUMMARY_ERR_TRUNCATED,
         _ -> {
-            let row: MachineEntry = read_machine_entry(encoded, pos);
+            let row: MachineEntry = read_machine_entry(encoded, position);
             transition {
                 row.record.decl_id == 0 || zero(row.content_digest) -> SUMMARY_ERR_ZERO_IDENTITY,
                 row.record.decl_id <= previous -> SUMMARY_ERR_NON_CANONICAL_ORDER,
                 !machine_summary_valid(row.record) -> SUMMARY_ERR_INVALID_RECORD,
                 _ -> {
-                    |de|::dde_raw(enc, @encoded[pos..pos + MACHINE_RECORD_BYTES]);
-                    scan_machines(encoded, enc, pos + MACHINE_ENTRY_BYTES, left - 1, row.record.decl_id)
+                    |de|::dde_raw(enc, @encoded[position..position + MACHINE_RECORD_BYTES]);
+                    scan_machines(encoded, enc, position + MACHINE_ENTRY_BYTES, left - 1, row.record.decl_id)
                 }
             }
         }
@@ -272,12 +273,12 @@ machine scan_machines(
 
 public machine read_machine_entry(
     encoded: @[u8],
-    pos: u64
+    position: u64
 ) -> MachineEntry
-    requires pos <= |loading|::U64_MAX - MACHINE_ENTRY_BYTES && pos <= encoded.length && encoded.length - pos >= MACHINE_ENTRY_BYTES {
+    requires position <= |loading|::U64_MAX - MACHINE_ENTRY_BYTES && position <= encoded.length && encoded.length - position >= MACHINE_ENTRY_BYTES {
     MachineEntry {
-        record: read_machine_record(encoded, pos),
-        content_digest: read_bytes32(encoded, pos + MACHINE_RECORD_BYTES)
+        record: read_machine_record(encoded, position),
+        content_digest: read_bytes32(encoded, position + MACHINE_RECORD_BYTES)
     }
 }
 
@@ -314,18 +315,18 @@ machine admits(
     machine matches(
         actual: Commitments,
         trusted: @[Commitments],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= trusted.length
-        terminates by trusted.length - i {
-        transition i < trusted.length {
+        requires index <= trusted.length
+        terminates by trusted.length - index {
+        transition index < trusted.length {
             false -> false,
             true -> {
-                let expected: Commitments = trusted[i];
+                let expected: Commitments = trusted[index];
                 transition (|loading|::terminal_psi_identity_eq(actual.semantic, expected.semantic) && |loading|::bytes32_eq(actual.abi_hash, expected.abi_hash)
                         && |loading|::bytes32_eq(actual.content_sha256, expected.content_sha256)) {
                     true -> true,
-                    false -> matches(actual, trusted, i + 1)
+                    false -> matches(actual, trusted, index + 1)
                 }
             }
         }
@@ -353,23 +354,23 @@ public machine encode_interface_summary_section(
             encode_error(SUMMARY_ERR_INVALID_RECORD),
         _ -> {
             let head: |cb|::WriteResult = |ids|::write(out, HEADER_BYTES, pool, names);
-            let d: |cb|::WriteResult = count_prefix(out, head, decls.length as u32);
-            let decl_end: |cb|::WriteResult = match d.ok {
-                true -> |rows|::write_decls(out, d.next_pos, decls, 0),
-                false -> d
+            let depth: |cb|::WriteResult = count_prefix(out, head, decls.length as u32);
+            let decl_end: |cb|::WriteResult = match depth.ok {
+                true -> |rows|::write_decls(out, depth.next_pos, decls, 0),
+                false -> depth
             };
-            let t: |cb|::WriteResult = count_prefix(out, decl_end, types.length as u32);
-            let type_end: |cb|::WriteResult = match t.ok {
-                true -> |rows|::write_types(out, t.next_pos, types, 0),
-                false -> t
+            let target: |cb|::WriteResult = count_prefix(out, decl_end, types.length as u32);
+            let type_end: |cb|::WriteResult = match target.ok {
+                true -> |rows|::write_types(out, target.next_pos, types, 0),
+                false -> target
             };
-            let f: |cb|::WriteResult = count_prefix(out, type_end, fields.length as u32);
-            let field_end: |cb|::WriteResult = match f.ok {
-                true -> |rows|::write_fields(out, f.next_pos, fields, 0),
-                false -> f
+            let field_value: |cb|::WriteResult = count_prefix(out, type_end, fields.length as u32);
+            let field_end: |cb|::WriteResult = match field_value.ok {
+                true -> |rows|::write_fields(out, field_value.next_pos, fields, 0),
+                false -> field_value
             };
-            let m: |cb|::WriteResult = count_prefix(out, field_end, machines.length as u32);
-            let written: |cb|::WriteResult = write_machines(out, m, machines, 0);
+            let mask: |cb|::WriteResult = count_prefix(out, field_end, machines.length as u32);
+            let written: |cb|::WriteResult = write_machines(out, mask, machines, 0);
             let end: u64 = written.next_pos;
             transition !written.ok || end > out.length || end < HEADER_BYTES {
                 true -> encode_error(SUMMARY_ERR_OUTPUT_TOO_SMALL),
@@ -420,20 +421,20 @@ machine write_machines(
     out: @mutable [u8],
     prior: |cb|::WriteResult,
     entries: @[MachineEntry],
-    i: u64
+    index: u64
 ) -> |cb|::WriteResult
-    requires i <= entries.length
-    terminates by entries.length - i {
-    transition !prior.ok || i == entries.length {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition !prior.ok || index == entries.length {
         true -> prior,
         false -> {
-            let entry: MachineEntry = entries[i];
+            let entry: MachineEntry = entries[index];
             let row: |cb|::WriteResult = write_machine_record(out, prior.next_pos, entry.record);
             transition row.ok {
                 false -> row,
                 true -> {
                     let next: |cb|::WriteResult = |cb|::write_bytes(out, row.next_pos, @entry.content_digest[..]);
-                    write_machines(out, next, entries, i + 1)
+                    write_machines(out, next, entries, index + 1)
                 }
             }
         }
@@ -505,11 +506,11 @@ machine magic_matches(
 
 machine write_i64_le(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     value: i64
 ) -> |cb|::WriteResult {
     let encoded: [u8; 8] = |cb|::i64_to_le_bytes(value);
-    |cb|::write_bytes(out, pos, @encoded[..])
+    |cb|::write_bytes(out, position, @encoded[..])
 }
 
 machine validate_machines_strictly_increasing(
@@ -744,13 +745,13 @@ public machine compute_machine_row_content_sha256(
 
 machine write_machine_record(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     record: MachineSummary
 ) -> |cb|::WriteResult {
-    transition pos > |loading|::U64_MAX - MACHINE_RECORD_BYTES || pos > out.length || out.length - pos < MACHINE_RECORD_BYTES {
-        true -> |cb|::WriteResult { ok: false, next_pos: pos },
+    transition position > |loading|::U64_MAX - MACHINE_RECORD_BYTES || position > out.length || out.length - position < MACHINE_RECORD_BYTES {
+        true -> |cb|::WriteResult { ok: false, next_pos: position },
         false -> {
-            let row: @mutable [u8] = @mutable out[pos..pos + MACHINE_RECORD_BYTES];
+            let row: @mutable [u8] = @mutable out[position..position + MACHINE_RECORD_BYTES];
             let ok: bool8 = |cb|::write_u64(row, 0, record.decl_id).ok && |cb|::write_u64(row, 8, record.reaches_mask).ok && |cb|::write_u64(
                 row,
                 16,
@@ -758,7 +759,7 @@ machine write_machine_record(
             ).ok && write_i64_le(row, 24, record.ret_lo).ok && write_i64_le(row, 32, record.ret_hi).ok && |cb|::write_u64(row, 40, record.abi_hash).ok
                 && |cb|::write_u32(row, 48, record.crashes_mask).ok && |cb|::write_u32(row, 52, record.flags).ok && |cb|::write_u32(row, 56, record.frame_bytes).ok
                 && |cb|::write_u32(row, 60, record.code_offset).ok;
-            |cb|::WriteResult { ok: ok, next_pos: pos + MACHINE_RECORD_BYTES }
+            |cb|::WriteResult { ok: ok, next_pos: position + MACHINE_RECORD_BYTES }
         }
     }
 }
@@ -768,8 +769,8 @@ machine read_u64_at(
     offset: u64
 ) -> u64
     requires offset <= row.length && row.length - offset >= 8u64 && offset <= 18446744073709551615u64 - 8u64 {
-    let b: @[u8] = @row[offset..(offset + 8u64)];
-    |cb|::u64_from_le_bytes(b[0u64], b[1u64], b[2u64], b[3u64], b[4u64], b[5u64], b[6u64], b[7u64])
+    let bytes: @[u8] = @row[offset..(offset + 8u64)];
+    |cb|::u64_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64], bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64])
 }
 
 machine read_i64_at(
@@ -777,8 +778,8 @@ machine read_i64_at(
     offset: u64
 ) -> i64
     requires offset <= row.length && row.length - offset >= 8u64 && offset <= 18446744073709551615u64 - 8u64 {
-    let b: @[u8] = @row[offset..(offset + 8u64)];
-    |cb|::i64_from_le_bytes(b[0u64], b[1u64], b[2u64], b[3u64], b[4u64], b[5u64], b[6u64], b[7u64])
+    let bytes: @[u8] = @row[offset..(offset + 8u64)];
+    |cb|::i64_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64], bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64])
 }
 
 machine read_u32_at(
@@ -786,16 +787,16 @@ machine read_u32_at(
     offset: u64
 ) -> u32
     requires offset <= row.length && row.length - offset >= 4u64 && offset <= 18446744073709551615u64 - 4u64 {
-    let b: @[u8] = @row[offset..(offset + 4u64)];
-    |cb|::u32_from_le_bytes(b[0u64], b[1u64], b[2u64], b[3u64])
+    let bytes: @[u8] = @row[offset..(offset + 4u64)];
+    |cb|::u32_from_le_bytes(bytes[0u64], bytes[1u64], bytes[2u64], bytes[3u64])
 }
 
 machine read_machine_record(
     encoded: @[u8],
-    pos: u64
+    position: u64
 ) -> MachineSummary
-    requires pos <= encoded.length && encoded.length - pos >= MACHINE_RECORD_BYTES {
-    let row: @[u8] = @encoded[pos..(pos + MACHINE_RECORD_BYTES)];
+    requires position <= encoded.length && encoded.length - position >= MACHINE_RECORD_BYTES {
+    let row: @[u8] = @encoded[position..(position + MACHINE_RECORD_BYTES)];
     let decl_id: u64 = read_u64_at(row, 0u64);
     let reaches_mask: u64 = read_u64_at(row, 8u64);
     let write_frame: u64 = read_u64_at(row, 16u64);
@@ -948,8 +949,8 @@ public machine encode_aligned_machine_summaries(
             true -> {
                 let row_pos: u64 = writer.written;
                 mutable row_bytes: [u8; 64];
-                let res: |cb|::WriteResult = write_machine_record(@mutable row_bytes[..], 0u64, machines[entry_index]);
-                transition !res.ok {
+                let outcome: |cb|::WriteResult = write_machine_record(@mutable row_bytes[..], 0u64, machines[entry_index]);
+                transition !outcome.ok {
                     true -> |slab|::SlabStatus {
                             code: |slab|::SLAB_ERR_OUT_OF_BOUNDS,
                             offset: row_pos,

@@ -114,77 +114,77 @@ public const SIMPLE_RRRR: u8 = 16u8;
 public const SIMPLE_REM: u8 = 17u8;
 
 machine fail_at(
-    pos: u64
+    position: u64
 ) -> |io|::AppendBytesResult
-    ensures result.next_len == pos {
-    |io|::AppendBytesResult { ok: false, next_len: pos }
+    ensures result.next_len == position {
+    |io|::AppendBytesResult { ok: false, next_len: position }
 }
 
 machine push_w(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     word: u32
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length
+    requires position <= out.length
     ensures result.next_len <= out.length {
-    match out.length >= 4u64 && pos <= out.length - 4u64 {
+    match out.length >= 4u64 && position <= out.length - 4u64 {
         true -> {
-            let b: [u8; 4] = |cb|::u32_to_le_bytes(word);
-            out[pos] = b[0u64];
-            out[pos + 1u64] = b[1u64];
-            out[pos + 2u64] = b[2u64];
-            out[pos + 3u64] = b[3u64];
-            |io|::AppendBytesResult { ok: true, next_len: pos + 4u64 }
+            let bytes: [u8; 4] = |cb|::u32_to_le_bytes(word);
+            out[position] = bytes[0u64];
+            out[position + 1u64] = bytes[1u64];
+            out[position + 2u64] = bytes[2u64];
+            out[position + 3u64] = bytes[3u64];
+            |io|::AppendBytesResult { ok: true, next_len: position + 4u64 }
         },
-        false -> fail_at(pos)
+        false -> fail_at(position)
     }
 }
 
 machine push_w2(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     w0: u32,
     w1: u32
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length
+    requires position <= out.length
     ensures result.next_len <= out.length {
-    let r0: |io|::AppendBytesResult = push_w(out, pos, w0);
-    transition r0.ok && r0.next_len <= out.length {
-        true -> push_w(out, r0.next_len, w1),
-        false -> fail_at(pos)
+    let first_value: |io|::AppendBytesResult = push_w(out, position, w0);
+    transition first_value.ok && first_value.next_len <= out.length {
+        true -> push_w(out, first_value.next_len, w1),
+        false -> fail_at(position)
     }
 }
 
 machine push_w3(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     w0: u32,
     w1: u32,
     w2: u32
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length
+    requires position <= out.length
     ensures result.next_len <= out.length {
-    let r0: |io|::AppendBytesResult = push_w2(out, pos, w0, w1);
-    transition r0.ok && r0.next_len <= out.length {
-        true -> push_w(out, r0.next_len, w2),
-        false -> fail_at(pos)
+    let first_value: |io|::AppendBytesResult = push_w2(out, position, w0, w1);
+    transition first_value.ok && first_value.next_len <= out.length {
+        true -> push_w(out, first_value.next_len, w2),
+        false -> fail_at(position)
     }
 }
 
 machine push_w4(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     w0: u32,
     w1: u32,
     w2: u32,
     w3: u32
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length
+    requires position <= out.length
     ensures result.next_len <= out.length {
-    let r0: |io|::AppendBytesResult = push_w2(out, pos, w0, w1);
-    transition r0.ok && r0.next_len <= out.length {
-        true -> push_w2(out, r0.next_len, w2, w3),
-        false -> fail_at(pos)
+    let first_value: |io|::AppendBytesResult = push_w2(out, position, w0, w1);
+    transition first_value.ok && first_value.next_len <= out.length {
+        true -> push_w2(out, first_value.next_len, w2, w3),
+        false -> fail_at(position)
     }
 }
 
@@ -193,12 +193,12 @@ machine push_w4(
 // ---------------------------------------------------------------------------
 
 public machine word_rr(
-    op: u32,
+    operation: u32,
     rd: u8,
     rn: u8
 ) -> u32
     requires rd < 32u8 && rn < 32u8 {
-    op | ((rn as u32) << 5u32) | (rd as u32)
+    operation | ((rn as u32) << 5u32) | (rd as u32)
 }
 
 public machine word_movn(
@@ -272,31 +272,31 @@ public machine word_fmov_to_g(
 
 public machine word_f_two(
     double: bool8,
-    op: u32,
+    operation: u32,
     vd: u8,
     vn: u8,
     vm: u8
 ) -> u32
-    requires op < 16u32 && vd < 32u8 && vn < 32u8 && vm < 32u8 {
+    requires operation < 16u32 && vd < 32u8 && vn < 32u8 && vm < 32u8 {
     let dbl_bit: u32 = match double {
         true -> 4194304u32, // 1 << 22
         false -> 0u32
     };
-    505415680u32 | dbl_bit | ((vm as u32) << 16u32) | (op << 12u32) | ((vn as u32) << 5u32) | (vd as u32) // 0x1e20_0800
+    505415680u32 | dbl_bit | ((vm as u32) << 16u32) | (operation << 12u32) | ((vn as u32) << 5u32) | (vd as u32) // 0x1e20_0800
 }
 
 public machine word_f_one(
     double: bool8,
-    op: u32,
+    operation: u32,
     vd: u8,
     vn: u8
 ) -> u32
-    requires op < 64u32 && vd < 32u8 && vn < 32u8 {
+    requires operation < 64u32 && vd < 32u8 && vn < 32u8 {
     let dbl_bit: u32 = match double {
         true -> 4194304u32,
         false -> 0u32
     };
-    505430016u32 | dbl_bit | (op << 15u32) | ((vn as u32) << 5u32) | (vd as u32) // 0x1e20_4000
+    505430016u32 | dbl_bit | (operation << 15u32) | ((vn as u32) << 5u32) | (vd as u32) // 0x1e20_4000
 }
 
 public machine word_fcsel(
@@ -355,13 +355,13 @@ machine u64_chunk(
 
 machine append_movk_tail(
     out: @mutable [u8],
-    pos: u64,
-    reg: u8,
+    position: u64,
+    register: u8,
     value: u64,
     seed: u64,
     shift: u8
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length && reg < 32u8 && shift <= 4u8
+    requires position <= out.length && register < 32u8 && shift <= 4u8
     ensures result.next_len <= out.length
     terminates by 4u8 - shift {
     transition shift < 4u8 {
@@ -369,29 +369,29 @@ machine append_movk_tail(
             let ch: u16 = u64_chunk(value, shift);
             transition ch != u64_chunk(seed, shift) {
                 true -> {
-                    let rw: |io|::AppendBytesResult = push_w(out, pos, word_movk(reg, ch, shift));
+                    let rw: |io|::AppendBytesResult = push_w(out, position, word_movk(register, ch, shift));
                     transition rw.ok && rw.next_len <= out.length {
-                        true -> append_movk_tail(out, rw.next_len, reg, value, seed, shift + 1u8),
-                        false -> fail_at(pos)
+                        true -> append_movk_tail(out, rw.next_len, register, value, seed, shift + 1u8),
+                        false -> fail_at(position)
                     }
                 },
-                false -> append_movk_tail(out, pos, reg, value, seed, shift + 1u8)
+                false -> append_movk_tail(out, position, register, value, seed, shift + 1u8)
             }
         },
-        false -> |io|::AppendBytesResult { ok: true, next_len: pos }
+        false -> |io|::AppendBytesResult { ok: true, next_len: position }
     }
 }
 
 public machine append_canonical_materialization(
     out: @mutable [u8],
-    pos: u64,
-    reg: u8,
+    position: u64,
+    register: u8,
     value: u64
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length && reg < 32u8
+    requires position <= out.length && register < 32u8
     ensures result.next_len <= out.length {
     transition value == 0u64 {
-        true -> push_w(out, pos, |sfe|::word_movz(reg, 0u16, 0u8)),
+        true -> push_w(out, position, |sfe|::word_movz(register, 0u16, 0u8)),
         false -> {
             let c0: u16 = u64_chunk(value, 0u8);
             let c1: u16 = u64_chunk(value, 1u8);
@@ -431,19 +431,19 @@ public machine append_canonical_materialization(
             };
             let nonzero: u8 = nz0 + nz1 + nz2 + nz3;
             let non_ones: u8 = no0 + no1 + no2 + no3;
-            let shortcut: |logical|::MaterializationSeed = |logical|::aarch64_materialization_shortcut(value, reg as u32, nonzero as u32, non_ones as u32);
+            let shortcut: |logical|::MaterializationSeed = |logical|::aarch64_materialization_shortcut(value, register as u32, nonzero as u32, non_ones as u32);
             transition shortcut.present {
                 true -> {
-                    let initial: |io|::AppendBytesResult = push_w(out, pos, shortcut.word);
+                    let initial: |io|::AppendBytesResult = push_w(out, position, shortcut.word);
                     transition initial.ok && initial.next_len <= out.length {
                         true -> {
-                            let tail: |io|::AppendBytesResult = append_movk_tail(out, initial.next_len, reg, value, shortcut.seed, 0u8);
+                            let tail: |io|::AppendBytesResult = append_movk_tail(out, initial.next_len, register, value, shortcut.seed, 0u8);
                             match tail.ok {
                                 true -> tail,
-                                false -> fail_at(pos)
+                                false -> fail_at(position)
                             }
                         },
-                        false -> fail_at(pos)
+                        false -> fail_at(position)
                     }
                 },
                 false -> {
@@ -470,23 +470,23 @@ public machine append_canonical_materialization(
                     };
                     let first_chunk: u16 = u64_chunk(value, first);
                     let first_word: u32 = match use_movn {
-                        true -> word_movn(reg, 65535u16 - first_chunk, first),
-                        false -> |sfe|::word_movz(reg, first_chunk, first)
+                        true -> word_movn(register, 65535u16 - first_chunk, first),
+                        false -> |sfe|::word_movz(register, first_chunk, first)
                     };
-                    let r0: |io|::AppendBytesResult = push_w(out, pos, first_word);
-                    transition r0.ok && r0.next_len <= out.length {
+                    let first_value: |io|::AppendBytesResult = push_w(out, position, first_word);
+                    transition first_value.ok && first_value.next_len <= out.length {
                         true -> {
                             let fill: u64 = match use_movn {
                                 true -> 0xFFFFFFFFFFFFFFFFu64,
                                 false -> 0u64
                             };
-                            let res: |io|::AppendBytesResult = append_movk_tail(out, r0.next_len, reg, value, fill, first + 1u8);
-                            transition res.ok && res.next_len <= out.length {
-                                true -> res,
-                                false -> fail_at(pos)
+                            let outcome: |io|::AppendBytesResult = append_movk_tail(out, first_value.next_len, register, value, fill, first + 1u8);
+                            transition outcome.ok && outcome.next_len <= out.length {
+                                true -> outcome,
+                                false -> fail_at(position)
                             }
                         },
-                        false -> fail_at(pos)
+                        false -> fail_at(position)
                     }
                 }
             }
@@ -517,68 +517,84 @@ public machine encode_simple_scalar_form(
     op2: u32,
     imm_or_cond: u32,
     aux_u8: u8,
-    r0: u8,
-    r1: u8,
+    first_value: u8,
+    second_value: u8,
     r2: u8,
     r3: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    transition r0 <= 30u8 && r1 <= 30u8 && r2 <= 30u8 && r3 <= 30u8 {
+    transition first_value <= 30u8 && second_value <= 30u8 && r2 <= 30u8 && r3 <= 30u8 {
         true -> {
             transition {
                 kind == SIMPLE_FIXED -> push_w(out, 0u64, op1),
                 kind == SIMPLE_CSET ->
                     match imm_or_cond < 16u32 {
-                        true -> push_w(out, 0u64, word_cset(r0, imm_or_cond as u8)),
+                        true -> push_w(out, 0u64, word_cset(first_value, imm_or_cond as u8)),
                         false -> fail_at(0u64)
                     },
                 kind == SIMPLE_CSEL ->
                     match imm_or_cond < 16u32 {
-                        true -> push_w(out, 0u64, |sfe|::word_csel(r2, r0, r1, imm_or_cond as u8)),
+                        true -> push_w(out, 0u64, |sfe|::word_csel(r2, first_value, second_value, imm_or_cond as u8)),
                         false -> fail_at(0u64)
                     },
-                kind == SIMPLE_RR -> push_w(out, 0u64, word_rr(op1, r1, r0)),
+                kind == SIMPLE_RR -> push_w(out, 0u64, word_rr(op1, second_value, first_value)),
                 kind == SIMPLE_ROR64 ->
                     match imm_or_cond >= 1u32 && imm_or_cond <= 63u32 {
-                        true -> push_w(out, 0u64, 2478833664u32 | ((r0 as u32) << 16u32) | (imm_or_cond << 10u32) | ((r0 as u32) << 5u32) | (r1 as u32)),
+                        true ->
+                            push_w(
+                                out,
+                                0u64,
+                                2478833664u32 | ((first_value as u32) << 16u32) | (imm_or_cond << 10u32) | ((first_value as u32) << 5u32) | (second_value as u32)
+                            ),
                         false -> fail_at(0u64)
                     },
                 kind == SIMPLE_ROR32 ->
                     match imm_or_cond >= 1u32 && imm_or_cond <= 31u32 {
-                        true -> push_w(out, 0u64, 327155712u32 | ((r0 as u32) << 16u32) | (imm_or_cond << 10u32) | ((r0 as u32) << 5u32) | (r1 as u32)),
+                        true ->
+                            push_w(
+                                out,
+                                0u64,
+                                327155712u32 | ((first_value as u32) << 16u32) | (imm_or_cond << 10u32) | ((first_value as u32) << 5u32) | (second_value as u32)
+                            ),
                         false -> fail_at(0u64)
                     },
-                kind == SIMPLE_RR2 -> push_w2(out, 0u64, word_rr(op1, r1, r0), word_rr(op2, r1, r1)),
+                kind == SIMPLE_RR2 -> push_w2(out, 0u64, word_rr(op1, second_value, first_value), word_rr(op2, second_value, second_value)),
                 kind == SIMPLE_COPY ->
-                    match r0 == r1 {
+                    match first_value == second_value {
                         true -> |io|::AppendBytesResult { ok: true, next_len: 0u64 },
-                        false -> push_w(out, 0u64, |sfe|::word_mov(r1, r0))
+                        false -> push_w(out, 0u64, |sfe|::word_mov(second_value, first_value))
                     },
-                kind == SIMPLE_RM_RD -> push_w(out, 0u64, op1 | ((r0 as u32) << 16u32) | (r1 as u32)),
-                kind == SIMPLE_CMP0 -> push_w(out, 0u64, |sfe|::word_cmp_imm(true, r0, 0u16)),
-                kind == SIMPLE_CMP_IMM -> push_arithmetic_immediate(out, |sfe|::word_cmp_imm(true, r0, 0u16), imm_or_cond),
-                kind == SIMPLE_CMP_REG -> push_w(out, 0u64, |sfe|::word_cmp_reg(r0, r1)),
+                kind == SIMPLE_RM_RD -> push_w(out, 0u64, op1 | ((first_value as u32) << 16u32) | (second_value as u32)),
+                kind == SIMPLE_CMP0 -> push_w(out, 0u64, |sfe|::word_cmp_imm(true, first_value, 0u16)),
+                kind == SIMPLE_CMP_IMM -> push_arithmetic_immediate(out, |sfe|::word_cmp_imm(true, first_value, 0u16), imm_or_cond),
+                kind == SIMPLE_CMP_REG -> push_w(out, 0u64, |sfe|::word_cmp_reg(first_value, second_value)),
                 kind == SIMPLE_CCMP_REG ->
                     match imm_or_cond < 16u32 && aux_u8 <= 15u8 {
-                        true -> push_w(out, 0u64, 4198498304u32 | ((r1 as u32) << 16u32) | (imm_or_cond << 12u32) | ((r0 as u32) << 5u32) | (aux_u8 as u32)),
+                        true ->
+                            push_w(
+                                out,
+                                0u64,
+                                4198498304u32 | ((second_value as u32) << 16u32) | (imm_or_cond << 12u32) | ((first_value as u32) << 5u32) | (aux_u8 as u32)
+                            ),
                         false -> fail_at(0u64)
                     },
                 kind == SIMPLE_CCMP_IMM ->
                     match imm_or_cond < 16u32 && aux_u8 <= 15u8 && op1 <= 31u32 {
-                        true -> push_w(out, 0u64, 4198500352u32 | (op1 << 16u32) | (imm_or_cond << 12u32) | ((r0 as u32) << 5u32) | (aux_u8 as u32)),
+                        true -> push_w(out, 0u64, 4198500352u32 | (op1 << 16u32) | (imm_or_cond << 12u32) | ((first_value as u32) << 5u32) | (aux_u8 as u32)),
                         false -> fail_at(0u64)
                     },
                 kind == SIMPLE_RRI12 ->
                     match imm_or_cond <= 4095u32 || op1 == 0x91000000u32 || op1 == 0xD1000000u32 {
-                        true -> push_arithmetic_immediate(out, |sfe|::word_rri12(op1, r1, r0, 0u16), imm_or_cond),
+                        true -> push_arithmetic_immediate(out, |sfe|::word_rri12(op1, second_value, first_value, 0u16), imm_or_cond),
                         false -> fail_at(0u64)
                     },
-                kind == SIMPLE_RRR -> push_w(out, 0u64, |sfe|::word_rrr(op1, r2, r0, r1)),
-                kind == SIMPLE_RRRR -> push_w(out, 0u64, op1 | ((r1 as u32) << 16u32) | ((r2 as u32) << 10u32) | ((r0 as u32) << 5u32) | (r3 as u32)),
+                kind == SIMPLE_RRR -> push_w(out, 0u64, |sfe|::word_rrr(op1, r2, first_value, second_value)),
+                kind == SIMPLE_RRRR ->
+                    push_w(out, 0u64, op1 | ((second_value as u32) << 16u32) | ((r2 as u32) << 10u32) | ((first_value as u32) << 5u32) | (r3 as u32)),
                 kind == SIMPLE_REM ->
-                    match r2 != r0 && r2 != r1 {
-                        true -> push_w2(out, 0u64, |sfe|::word_rrr(op1, r2, r0, r1), word_msub(r2, r2, r1, r0)),
+                    match r2 != first_value && r2 != second_value {
+                        true -> push_w2(out, 0u64, |sfe|::word_rrr(op1, r2, first_value, second_value), word_msub(r2, r2, second_value, first_value)),
                         false -> fail_at(0u64)
                     },
                 _ -> fail_at(0u64)
@@ -589,12 +605,12 @@ public machine encode_simple_scalar_form(
 }
 
 public machine encode_image_address(
-    reg: u8,
+    register: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    transition reg <= 30u8 {
-        true -> push_w2(out, 0u64, 2415919104u32 | (reg as u32), |sfe|::word_rri12(2432696320u32, reg, reg, 0u16)),
+    transition register <= 30u8 {
+        true -> push_w2(out, 0u64, 2415919104u32 | (register as u32), |sfe|::word_rri12(2432696320u32, register, register, 0u16)),
         false -> fail_at(0u64)
     }
 }
@@ -611,11 +627,11 @@ public machine encode_load_store_64_pair(
     transition base <= 30u8 && t1 <= 30u8 && t2 <= 30u8 && byte_offset <= 504u32 && (byte_offset & 7u32) == 0u32 && (is_store || t1 != t2) {
         true -> {
             let imm7: u32 = byte_offset >> 3u32;
-            let op: u32 = match is_store {
+            let operation: u32 = match is_store {
                 true -> 2835349504u32, // 0xa900_0000 STP
                 false -> 2839543808u32 // 0xa940_0000 LDP
             };
-            push_w(out, 0u64, op | (imm7 << 15u32) | ((t2 as u32) << 10u32) | ((base as u32) << 5u32) | (t1 as u32))
+            push_w(out, 0u64, operation | (imm7 << 15u32) | ((t2 as u32) << 10u32) | ((base as u32) << 5u32) | (t1 as u32))
         },
         false -> fail_at(0u64)
     }
@@ -697,22 +713,22 @@ public machine encode_saturating_form(
     carrier: u8,
     left: u8,
     right: u8,
-    val: u8,
+    value: u8,
     scratch: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    transition operation > |sat|::SAT_OP_MULTIPLY || carrier > |sat|::SAT_CARRIER_U64 || left > 30 || right > 30 || val > 30 || scratch > 30 {
+    transition operation > |sat|::SAT_OP_MULTIPLY || carrier > |sat|::SAT_CARRIER_U64 || left > 30 || right > 30 || value > 30 || scratch > 30 {
         true -> fail_at(0),
         false -> {
             let form: |sat|::SaturatingRealization = |sat|::realization_of(operation, carrier);
             let size: u64 = |sat|::realization_byte_size(form) as u64;
             let late: bool8 = |sat|::realization_operand_count(form) == 4;
-            let clash: bool8 = (late || form.kind == |sat|::SAT_REAL_REMAINDER) && (val == left || val == right);
-            transition size > out.length || clash || (late && (scratch == left || scratch == right || scratch == val)) {
+            let clash: bool8 = (late || form.kind == |sat|::SAT_REAL_REMAINDER) && (value == left || value == right);
+            transition size > out.length || clash || (late && (scratch == left || scratch == right || scratch == value)) {
                 true -> fail_at(0),
                 false -> {
-                    let result_bytes: |io|::AppendBytesResult = append_saturating(form, left, right, val, scratch, out);
+                    let result_bytes: |io|::AppendBytesResult = append_saturating(form, left, right, value, scratch, out);
                     match result_bytes.ok && result_bytes.next_len == size {
                         true -> result_bytes,
                         false -> fail_at(0)
@@ -727,22 +743,22 @@ machine append_saturating(
     form: |sat|::SaturatingRealization,
     left: u8,
     right: u8,
-    val: u8,
+    value: u8,
     scratch: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    requires left <= 30 && right <= 30 && val <= 30 && scratch <= 30
+    requires left <= 30 && right <= 30 && value <= 30 && scratch <= 30
     ensures result.next_len <= out.length {
     transition form.kind {
-        |sat|::SAT_REAL_ADD_U64 -> push_w2(out, 0, |sfe|::word_rrr(2868903936u32, val, left, right), word_rr(3667865600u32, val, val)),
-        |sat|::SAT_REAL_SUBTRACT_UNSIGNED -> push_w2(out, 0, |sfe|::word_rrr(3942645760u32, val, left, right), word_rr(2594119680u32, val, val)),
-        |sat|::SAT_REAL_DIVIDE_UNSIGNED -> push_w(out, 0, |sfe|::word_rrr(2596276224u32, val, left, right)),
+        |sat|::SAT_REAL_ADD_U64 -> push_w2(out, 0, |sfe|::word_rrr(2868903936u32, value, left, right), word_rr(3667865600u32, value, value)),
+        |sat|::SAT_REAL_SUBTRACT_UNSIGNED -> push_w2(out, 0, |sfe|::word_rrr(3942645760u32, value, left, right), word_rr(2594119680u32, value, value)),
+        |sat|::SAT_REAL_DIVIDE_UNSIGNED -> push_w(out, 0, |sfe|::word_rrr(2596276224u32, value, left, right)),
         |sat|::SAT_REAL_REMAINDER -> {
             let div_op: u32 = match form.flag {
                 true -> 2596277248,
                 false -> 2596276224
             };
-            push_w2(out, 0, |sfe|::word_rrr(div_op, val, left, right), word_msub(val, val, right, left))
+            push_w2(out, 0, |sfe|::word_rrr(div_op, value, left, right), word_msub(value, value, right, left))
         },
         |sat|::SAT_REAL_CLAMP_NARROW -> {
             let bounds: |sat|::ClampBounds = |sat|::realization_clamp_bounds(form);
@@ -750,10 +766,10 @@ machine append_saturating(
             let first: |io|::AppendBytesResult = push_w4(
                 out,
                 0,
-                |sfe|::word_rrr(clamp_narrow_op(form.operation), val, left, right),
+                |sfe|::word_rrr(clamp_narrow_op(form.operation), value, left, right),
                 bound_word(bounds.bound0, scratch),
-                |sfe|::word_cmp_reg(val, scratch),
-                |sfe|::word_csel(val, scratch, val, upper_cond)
+                |sfe|::word_cmp_reg(value, scratch),
+                |sfe|::word_csel(value, scratch, value, upper_cond)
             );
             transition first.ok && first.next_len <= out.length && bounds.count == 2 {
                 true ->
@@ -761,28 +777,28 @@ machine append_saturating(
                         out,
                         first.next_len,
                         bound_word(bounds.bound1, scratch),
-                        |sfe|::word_cmp_reg(val, scratch),
-                        |sfe|::word_csel(val, scratch, val, |sfe|::COND_LT)
+                        |sfe|::word_cmp_reg(value, scratch),
+                        |sfe|::word_csel(value, scratch, value, |sfe|::COND_LT)
                     ),
                 false -> first
             }
         },
         |sat|::SAT_REAL_MULTIPLY_I64 -> {
-            let r0: |io|::AppendBytesResult = push_w3(
+            let first_value: |io|::AppendBytesResult = push_w3(
                 out,
                 0u64,
                 |sfe|::word_rrr(2604694528u32, scratch, left, right),
-                |sfe|::word_rrr(2600500224u32, val, left, right),
-                3951098911u32 | ((val as u32) << 16u32) | ((scratch as u32) << 5u32)
+                |sfe|::word_rrr(2600500224u32, value, left, right),
+                3951098911u32 | ((value as u32) << 16u32) | ((scratch as u32) << 5u32)
             );
-            transition r0.ok && r0.next_len <= out.length {
+            transition first_value.ok && first_value.next_len <= out.length {
                 true ->
                     push_w3(
                         out,
-                        r0.next_len,
+                        first_value.next_len,
                         word_rr(2474638336u32, scratch, scratch),
                         word_rr(3527473152u32, scratch, scratch),
-                        |sfe|::word_csel(val, scratch, val, |sfe|::COND_NE)
+                        |sfe|::word_csel(value, scratch, value, |sfe|::COND_NE)
                     ),
                 false -> fail_at(0u64)
             }
@@ -792,12 +808,12 @@ machine append_saturating(
                 out,
                 0u64,
                 |sfe|::word_rrr(2613083136u32, scratch, left, right),
-                |sfe|::word_rrr(2600500224u32, val, left, right),
+                |sfe|::word_rrr(2600500224u32, value, left, right),
                 |sfe|::word_cmp_imm(true, scratch, 0u16),
-                word_rr(3667853312u32, val, val)
+                word_rr(3667853312u32, value, value)
             ),
         |sat|::SAT_REAL_OVERFLOW_I64 -> {
-            let op: u32 = match form.flag {
+            let op_entry: u32 = match form.flag {
                 true -> 3942645760u32, // 0xeb00_0000
                 false -> 2868903936u32 // 0xab00_0000
             };
@@ -806,26 +822,26 @@ machine append_saturating(
                 0u64,
                 word_rr(2474638336u32, scratch, left),
                 word_rr(3527473152u32, scratch, scratch),
-                |sfe|::word_rrr(op, val, left, right),
-                |sfe|::word_csel(val, scratch, val, |sfe|::COND_VS)
+                |sfe|::word_rrr(op_entry, value, left, right),
+                |sfe|::word_csel(value, scratch, value, |sfe|::COND_VS)
             )
         },
         |sat|::SAT_REAL_DIVIDE_I64 -> {
-            let r0: |io|::AppendBytesResult = push_w3(
+            let low_word: |io|::AppendBytesResult = push_w3(
                 out,
                 0u64,
-                |sfe|::word_rrr(2596277248u32, val, left, right),
+                |sfe|::word_rrr(2596277248u32, value, left, right),
                 bound_word(|sat|::carrier_minimum_bits(form.carrier), scratch),
-                |sfe|::word_cmp_reg(val, scratch)
+                |sfe|::word_cmp_reg(value, scratch)
             );
-            transition r0.ok && r0.next_len <= out.length {
+            transition low_word.ok && low_word.next_len <= out.length {
                 true ->
                     push_w3(
                         out,
-                        r0.next_len,
+                        low_word.next_len,
                         3124824064u32 | ((right as u32) << 5u32), // 0xba41_0800
                         bound_word(|sat|::carrier_maximum_bits(form.carrier), scratch),
-                        |sfe|::word_csel(val, scratch, val, |sfe|::COND_EQ)
+                        |sfe|::word_csel(value, scratch, value, |sfe|::COND_EQ)
                     ),
                 false -> fail_at(0u64)
             }
@@ -887,156 +903,156 @@ const HIGH_BIT_TST_NONE: u8 = 0u8;
 
 machine push_skip_trap(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     cond: u8
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length && cond < 16u8
+    requires position <= out.length && cond < 16u8
     ensures result.next_len <= out.length {
-    push_w2(out, pos, |sfe|::word_b_cond(cond, 2i64), |sfe|::BRK_0)
+    push_w2(out, position, |sfe|::word_b_cond(cond, 2i64), |sfe|::BRK_0)
 }
 
 machine push_narrow_check(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     carrier: u8,
-    reg: u8
+    register: u8
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length && reg < 32u8
+    requires position <= out.length && register < 32u8
     ensures result.next_len <= out.length {
-    let cmp_w: u32 = 3944742943u32 | ((reg as u32) << 16u32) | (trap_ext_code(carrier) << 13u32) | ((reg as u32) << 5u32); // 0xeb20_001f
-    let r0: |io|::AppendBytesResult = push_w(out, pos, cmp_w);
-    transition r0.ok && r0.next_len <= out.length {
-        true -> push_skip_trap(out, r0.next_len, |sfe|::COND_EQ),
-        false -> fail_at(pos)
+    let cmp_w: u32 = 3944742943u32 | ((register as u32) << 16u32) | (trap_ext_code(carrier) << 13u32) | ((register as u32) << 5u32); // 0xeb20_001f
+    let first_value: |io|::AppendBytesResult = push_w(out, position, cmp_w);
+    transition first_value.ok && first_value.next_len <= out.length {
+        true -> push_skip_trap(out, first_value.next_len, |sfe|::COND_EQ),
+        false -> fail_at(position)
     }
 }
 
 machine trap_convert_prefix(
     src_signed: bool8,
     carrier: u8,
-    r0: u8,
+    first_value: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    requires r0 < 32u8 && carrier <= CARRIER_I64
+    requires first_value < 32u8 && carrier <= CARRIER_I64
     ensures result.next_len <= out.length {
     let bit: u8 = trap_conversion_high_bit(src_signed, carrier);
     transition {
-        bit == 63u8 -> push_w2(out, 0u64, 3069706304u32 | (r0 as u32), |sfe|::BRK_0), // tbz xSrc, #63, +8; brk #0
+        bit == 63u8 -> push_w2(out, 0u64, 3069706304u32 | (first_value as u32), |sfe|::BRK_0), // tbz xSrc, #63, +8; brk #0
         bit > 0u8 && bit < 63u8 -> {
-            let tst: u32 = 4064280607u32 | (((64u8 - bit) as u32) << 16u32) | (((63u8 - bit) as u32) << 10u32) | ((r0 as u32) << 5u32);
+            let tst: u32 = 4064280607u32 | (((64u8 - bit) as u32) << 16u32) | (((63u8 - bit) as u32) << 10u32) | ((first_value as u32) << 5u32);
             let rt: |io|::AppendBytesResult = push_w(out, 0u64, tst);
             transition rt.ok && rt.next_len <= out.length {
                 true -> push_skip_trap(out, rt.next_len, |sfe|::COND_EQ),
                 false -> fail_at(0u64)
             }
         },
-        src_signed && carrier != CARRIER_I64 -> push_narrow_check(out, 0u64, carrier, r0),
+        src_signed && carrier != CARRIER_I64 -> push_narrow_check(out, 0u64, carrier, first_value),
         _ -> |io|::AppendBytesResult { ok: true, next_len: 0u64 }
     }
 }
 
 machine trap_add_sub_cond(
     signed_c: bool8,
-    op: u8
+    operation: u8
 ) -> u8
     ensures result < 16u8 {
     transition {
         signed_c -> |sfe|::COND_VC,
-        op == TRAP_OP_ADD -> |sfe|::COND_LO,
+        operation == TRAP_OP_ADD -> |sfe|::COND_LO,
         _ -> |sfe|::COND_HS
     }
 }
 
 machine trap_narrow_alu(
-    op: u8
+    operation: u8
 ) -> u32 {
     transition {
-        op == TRAP_OP_ADD -> 2332033024u32,
-        op == TRAP_OP_SUB -> 3405774848u32,
+        operation == TRAP_OP_ADD -> 2332033024u32,
+        operation == TRAP_OP_SUB -> 3405774848u32,
         _ -> 2600500224u32
     }
 }
 
 machine push_i64_div_overflow_check(
     out: @mutable [u8],
-    pos: u64,
-    r0: u8,
-    r1: u8
+    position: u64,
+    first_value: u8,
+    second_value: u8
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length && r0 < 32u8 && r1 < 32u8
+    requires position <= out.length && first_value < 32u8 && second_value < 32u8
     ensures result.next_len <= out.length {
     let r_ov: |io|::AppendBytesResult = push_w2(
         out,
-        pos,
-        2969568287u32 | ((r1 as u32) << 5u32), // 0xb100_041f
-        4198565888u32 | ((r0 as u32) << 5u32) // 0xfa41_0800
+        position,
+        2969568287u32 | ((second_value as u32) << 5u32), // 0xb100_041f
+        4198565888u32 | ((first_value as u32) << 5u32) // 0xfa41_0800
     );
     transition r_ov.ok && r_ov.next_len <= out.length {
         true -> push_skip_trap(out, r_ov.next_len, |sfe|::COND_VC),
-        false -> fail_at(pos)
+        false -> fail_at(position)
     }
 }
 
 public machine encode_trapping_integer_form(
-    op: u8,
+    operation: u8,
     carrier: u8,
-    r0: u8,
-    r1: u8,
+    first_value: u8,
+    second_value: u8,
     r2: u8,
     r3: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    transition r0 <= 30u8 && r1 <= 30u8 && r2 <= 30u8 && r3 <= 30u8 && carrier <= CARRIER_I64 {
+    transition first_value <= 30u8 && second_value <= 30u8 && r2 <= 30u8 && r3 <= 30u8 && carrier <= CARRIER_I64 {
         true -> {
             transition {
-                op == TRAP_OP_CONVERT_UNSIGNED || op == TRAP_OP_CONVERT_SIGNED ->
-                    match r1 != r0 {
+                operation == TRAP_OP_CONVERT_UNSIGNED || operation == TRAP_OP_CONVERT_SIGNED ->
+                    match second_value != first_value {
                         true -> {
-                            let src_signed: bool8 = op == TRAP_OP_CONVERT_SIGNED;
-                            let r_pre: |io|::AppendBytesResult = trap_convert_prefix(src_signed, carrier, r0, out);
+                            let src_signed: bool8 = operation == TRAP_OP_CONVERT_SIGNED;
+                            let r_pre: |io|::AppendBytesResult = trap_convert_prefix(src_signed, carrier, first_value, out);
                             transition r_pre.ok && r_pre.next_len <= out.length {
-                                true -> push_w(out, r_pre.next_len, |sfe|::word_mov(r1, r0)),
+                                true -> push_w(out, r_pre.next_len, |sfe|::word_mov(second_value, first_value)),
                                 false -> fail_at(0u64)
                             }
                         },
                         false -> fail_at(0u64)
                     },
                 _ -> {
-                    let late_ok: bool8 = r2 != r0 && r2 != r1 && r3 != r0 && r3 != r1 && r2 != r3;
+                    let late_ok: bool8 = r2 != first_value && r2 != second_value && r3 != first_value && r3 != second_value && r2 != r3;
                     let narrow: bool8 = carrier_is_narrow(carrier);
                     let signed_c: bool8 = carrier_is_signed(carrier);
                     transition late_ok {
                         true -> {
                             transition {
-                                (op == TRAP_OP_ADD || op == TRAP_OP_SUB) && !narrow -> {
-                                    let alu: u32 = match op == TRAP_OP_ADD {
+                                (operation == TRAP_OP_ADD || operation == TRAP_OP_SUB) && !narrow -> {
+                                    let alu: u32 = match operation == TRAP_OP_ADD {
                                         true -> 2868903936u32, // 0xab00_0000
                                         false -> 3942645760u32 // 0xeb00_0000
                                     };
-                                    let cond: u8 = trap_add_sub_cond(signed_c, op);
-                                    let ra: |io|::AppendBytesResult = push_w(out, 0u64, |sfe|::word_rrr(alu, r2, r0, r1));
+                                    let cond: u8 = trap_add_sub_cond(signed_c, operation);
+                                    let ra: |io|::AppendBytesResult = push_w(out, 0u64, |sfe|::word_rrr(alu, r2, first_value, second_value));
                                     transition ra.ok && ra.next_len <= out.length {
                                         true -> push_skip_trap(out, ra.next_len, cond),
                                         false -> fail_at(0u64)
                                     }
                                 },
-                                (op == TRAP_OP_ADD || op == TRAP_OP_SUB || op == TRAP_OP_MUL) && narrow -> {
-                                    let alu: u32 = trap_narrow_alu(op);
-                                    let ra: |io|::AppendBytesResult = push_w(out, 0u64, |sfe|::word_rrr(alu, r2, r0, r1));
+                                (operation == TRAP_OP_ADD || operation == TRAP_OP_SUB || operation == TRAP_OP_MUL) && narrow -> {
+                                    let alu: u32 = trap_narrow_alu(operation);
+                                    let ra: |io|::AppendBytesResult = push_w(out, 0u64, |sfe|::word_rrr(alu, r2, first_value, second_value));
                                     transition ra.ok && ra.next_len <= out.length {
                                         true -> push_narrow_check(out, ra.next_len, carrier, r2),
                                         false -> fail_at(0u64)
                                     }
                                 },
-                                op == TRAP_OP_MUL -> {
+                                operation == TRAP_OP_MUL -> {
                                     transition signed_c {
                                         true -> {
                                             let rm: |io|::AppendBytesResult = push_w3(
                                                 out,
                                                 0u64,
-                                                |sfe|::word_rrr(2604694528u32, r3, r0, r1), // smulh
-                                                |sfe|::word_rrr(2600500224u32, r2, r0, r1), // mul
+                                                |sfe|::word_rrr(2604694528u32, r3, first_value, second_value), // smulh
+                                                |sfe|::word_rrr(2600500224u32, r2, first_value, second_value), // mul
                                                 3951098911u32 | ((r2 as u32) << 16u32) | ((r3 as u32) << 5u32)
                                             );
                                             transition rm.ok && rm.next_len <= out.length {
@@ -1048,8 +1064,8 @@ public machine encode_trapping_integer_form(
                                             let rm: |io|::AppendBytesResult = push_w2(
                                                 out,
                                                 0u64,
-                                                |sfe|::word_rrr(2613083136u32, r3, r0, r1), // umulh
-                                                |sfe|::word_rrr(2600500224u32, r2, r0, r1) // mul
+                                                |sfe|::word_rrr(2613083136u32, r3, first_value, second_value), // umulh
+                                                |sfe|::word_rrr(2600500224u32, r2, first_value, second_value) // mul
                                             );
                                             transition rm.ok && rm.next_len <= out.length {
                                                 true -> push_w2(out, rm.next_len, |sfe|::word_cbz(r3, 2i64), |sfe|::BRK_0),
@@ -1058,17 +1074,17 @@ public machine encode_trapping_integer_form(
                                         }
                                     }
                                 },
-                                op == TRAP_OP_DIV || op == TRAP_OP_REM -> {
-                                    let rd0: |io|::AppendBytesResult = push_w2(out, 0u64, |sfe|::word_cbnz(r1, 2i64), |sfe|::BRK_0);
+                                operation == TRAP_OP_DIV || operation == TRAP_OP_REM -> {
+                                    let rd0: |io|::AppendBytesResult = push_w2(out, 0u64, |sfe|::word_cbnz(second_value, 2i64), |sfe|::BRK_0);
                                     transition rd0.ok && rd0.next_len <= out.length {
                                         true -> {
                                             let rd1: |io|::AppendBytesResult = match carrier == CARRIER_I64 {
-                                                true -> push_i64_div_overflow_check(out, rd0.next_len, r0, r1),
+                                                true -> push_i64_div_overflow_check(out, rd0.next_len, first_value, second_value),
                                                 false -> rd0
                                             };
                                             transition rd1.ok && rd1.next_len <= out.length {
                                                 true -> {
-                                                    let q: u8 = match op == TRAP_OP_DIV {
+                                                    let quotient: u8 = match operation == TRAP_OP_DIV {
                                                         true -> r2,
                                                         false -> r3
                                                     };
@@ -1076,17 +1092,21 @@ public machine encode_trapping_integer_form(
                                                         true -> 2596277248u32,
                                                         false -> 2596276224u32
                                                     };
-                                                    let rd2: |io|::AppendBytesResult = push_w(out, rd1.next_len, |sfe|::word_rrr(div_op, q, r0, r1));
+                                                    let rd2: |io|::AppendBytesResult = push_w(
+                                                        out,
+                                                        rd1.next_len,
+                                                        |sfe|::word_rrr(div_op, quotient, first_value, second_value)
+                                                    );
                                                     transition rd2.ok && rd2.next_len <= out.length {
                                                         true -> {
                                                             let rd3: |io|::AppendBytesResult = match signed_c && narrow {
-                                                                true -> push_narrow_check(out, rd2.next_len, carrier, q),
+                                                                true -> push_narrow_check(out, rd2.next_len, carrier, quotient),
                                                                 false -> rd2
                                                             };
                                                             transition rd3.ok && rd3.next_len <= out.length {
                                                                 true ->
-                                                                    match op == TRAP_OP_REM {
-                                                                        true -> push_w(out, rd3.next_len, word_msub(r2, r3, r1, r0)),
+                                                                    match operation == TRAP_OP_REM {
+                                                                        true -> push_w(out, rd3.next_len, word_msub(r2, r3, second_value, first_value)),
                                                                         false -> rd3
                                                                     },
                                                                 false -> fail_at(0u64)
@@ -1101,8 +1121,8 @@ public machine encode_trapping_integer_form(
                                         false -> fail_at(0u64)
                                     }
                                 },
-                                op == TRAP_OP_SHL || op == TRAP_OP_SHR -> {
-                                    let rs0: |io|::AppendBytesResult = push_w(out, 0u64, |sfe|::word_cmp_imm(true, r1, carrier_bits(carrier)));
+                                operation == TRAP_OP_SHL || operation == TRAP_OP_SHR -> {
+                                    let rs0: |io|::AppendBytesResult = push_w(out, 0u64, |sfe|::word_cmp_imm(true, second_value, carrier_bits(carrier)));
                                     transition rs0.ok && rs0.next_len <= out.length {
                                         true -> {
                                             let rs1: |io|::AppendBytesResult = push_skip_trap(out, rs0.next_len, |sfe|::COND_LO);
@@ -1112,13 +1132,13 @@ public machine encode_trapping_integer_form(
                                                         true -> 2596284416u32, // 0x9ac0_2800
                                                         false -> 2596283392u32 // 0x9ac0_2400
                                                     };
-                                                    match op == TRAP_OP_SHR {
-                                                        true -> push_w(out, rs1.next_len, |sfe|::word_rrr(shr_op, r2, r0, r1)),
+                                                    match operation == TRAP_OP_SHR {
+                                                        true -> push_w(out, rs1.next_len, |sfe|::word_rrr(shr_op, r2, first_value, second_value)),
                                                         false -> {
                                                             let rs2: |io|::AppendBytesResult = push_w(
                                                                 out,
                                                                 rs1.next_len,
-                                                                |sfe|::word_rrr(2596282368u32, r2, r0, r1)
+                                                                |sfe|::word_rrr(2596282368u32, r2, first_value, second_value)
                                                             );
                                                             transition rs2.ok && rs2.next_len <= out.length {
                                                                 true ->
@@ -1128,8 +1148,8 @@ public machine encode_trapping_integer_form(
                                                                             let rs3: |io|::AppendBytesResult = push_w2(
                                                                                 out,
                                                                                 rs2.next_len,
-                                                                                |sfe|::word_rrr(shr_op, r3, r2, r1),
-                                                                                |sfe|::word_cmp_reg(r3, r0)
+                                                                                |sfe|::word_rrr(shr_op, r3, r2, second_value),
+                                                                                |sfe|::word_cmp_reg(r3, first_value)
                                                                             );
                                                                             transition rs3.ok && rs3.next_len <= out.length {
                                                                                 true -> push_skip_trap(out, rs3.next_len, |sfe|::COND_EQ),
@@ -1185,17 +1205,17 @@ machine word_stxr(
 }
 
 public machine encode_atomic_form(
-    op: u8,
+    operation: u8,
     width: u8,
-    r0: u8,
-    r1: u8,
+    first_value: u8,
+    second_value: u8,
     r2: u8,
     r3: u8,
     r4: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    transition width <= ATOMIC_W64 && r0 <= 30u8 && r1 <= 30u8 && r2 <= 30u8 && r3 <= 30u8 && r4 <= 30u8 {
+    transition width <= ATOMIC_W64 && first_value <= 30u8 && second_value <= 30u8 && r2 <= 30u8 && r3 <= 30u8 && r4 <= 30u8 {
         true -> {
             let size: u32 = (width as u32) << 30u32;
             let cmp_op: u32 = match width == ATOMIC_W64 {
@@ -1203,26 +1223,26 @@ public machine encode_atomic_form(
                 false -> 1795162143u32 // 0x6b00_001f
             };
             transition {
-                op == ATOMIC_LOAD ->
-                    match r1 != r0 {
-                        true -> push_w(out, 0u64, size | word_rr(148896768u32, r1, r0)), // 0x08df_fc00 ldar
+                operation == ATOMIC_LOAD ->
+                    match second_value != first_value {
+                        true -> push_w(out, 0u64, size | word_rr(148896768u32, second_value, first_value)), // 0x08df_fc00 ldar
                         false -> fail_at(0u64)
                     },
-                op == ATOMIC_STORE -> push_w(out, 0u64, size | word_rr(144702464u32, r1, r0)), // 0x089f_fc00 stlr
-                op == ATOMIC_CMPXCHG ->
-                    match r0 == 9u8 && r1 == 10u8 && r2 == 11u8 && r3 == 12u8 {
+                operation == ATOMIC_STORE -> push_w(out, 0u64, size | word_rr(144702464u32, second_value, first_value)), // 0x089f_fc00 stlr
+                operation == ATOMIC_CMPXCHG ->
+                    match first_value == 9u8 && second_value == 10u8 && r2 == 11u8 && r3 == 12u8 {
                         true -> {
-                            let a0: |io|::AppendBytesResult = push_w2(out, 0u64, |sfe|::DMB_ISH, word_ldxr(size, 12u8, 9u8));
-                            transition a0.ok && a0.next_len <= out.length {
+                            let first_arg: |io|::AppendBytesResult = push_w2(out, 0u64, |sfe|::DMB_ISH, word_ldxr(size, 12u8, 9u8));
+                            transition first_arg.ok && first_arg.next_len <= out.length {
                                 true -> {
                                     let is_narrow: bool8 = width == ATOMIC_W8 || width == ATOMIC_W16;
                                     let norm_op: u32 = match width == ATOMIC_W8 {
                                         true -> 1392516096u32, // 0x5300_1c00
                                         false -> 1392524288u32 // 0x5300_3c00
                                     };
-                                    let a1: |io|::AppendBytesResult = match is_narrow {
-                                        true -> push_w(out, a0.next_len, word_rr(norm_op, 16u8, 10u8)),
-                                        false -> a0
+                                    let second_arg: |io|::AppendBytesResult = match is_narrow {
+                                        true -> push_w(out, first_arg.next_len, word_rr(norm_op, 16u8, 10u8)),
+                                        false -> first_arg
                                     };
                                     let exp_r: u32 = match is_narrow {
                                         true -> 16u32,
@@ -1232,11 +1252,11 @@ public machine encode_atomic_form(
                                         true -> 905969521u32, // 0x35ff_ff71
                                         false -> 905969553u32 // 0x35ff_ff91
                                     };
-                                    transition a1.ok && a1.next_len <= out.length {
+                                    transition second_arg.ok && second_arg.next_len <= out.length {
                                         true -> {
                                             let a2: |io|::AppendBytesResult = push_w4(
                                                 out,
-                                                a1.next_len,
+                                                second_arg.next_len,
                                                 cmp_op | (exp_r << 16u32) | (12u32 << 5u32),
                                                 |sfe|::word_b_cond(|sfe|::COND_NE, 4i64),
                                                 word_stxr(size, 17u8, 11u8, 9u8),
@@ -1255,10 +1275,10 @@ public machine encode_atomic_form(
                         },
                         false -> fail_at(0u64)
                     },
-                op == ATOMIC_CMPXCHG_ONCE ->
-                    match r3 != r0 && r3 != r1 && r3 != r2 && r4 != r0 && r4 != r1 && r4 != r2 && r4 != r3 {
+                operation == ATOMIC_CMPXCHG_ONCE ->
+                    match r3 != first_value && r3 != second_value && r3 != r2 && r4 != first_value && r4 != second_value && r4 != r2 && r4 != r3 {
                         true -> {
-                            let b0: |io|::AppendBytesResult = push_w2(out, 0u64, |sfe|::DMB_ISH, word_ldxr(size, r3, r0));
+                            let b0: |io|::AppendBytesResult = push_w2(out, 0u64, |sfe|::DMB_ISH, word_ldxr(size, r3, first_value));
                             transition b0.ok && b0.next_len <= out.length {
                                 true -> {
                                     let is_narrow: bool8 = width == ATOMIC_W8 || width == ATOMIC_W16;
@@ -1267,12 +1287,12 @@ public machine encode_atomic_form(
                                         false -> 1392524288u32
                                     };
                                     let b1: |io|::AppendBytesResult = match is_narrow {
-                                        true -> push_w(out, b0.next_len, word_rr(norm_op, r4, r1)),
+                                        true -> push_w(out, b0.next_len, word_rr(norm_op, r4, second_value)),
                                         false -> b0
                                     };
                                     let cmp_exp: u8 = match is_narrow {
                                         true -> r4,
-                                        false -> r1
+                                        false -> second_value
                                     };
                                     transition b1.ok && b1.next_len <= out.length {
                                         true -> {
@@ -1281,7 +1301,7 @@ public machine encode_atomic_form(
                                                 b1.next_len,
                                                 cmp_op | ((cmp_exp as u32) << 16u32) | ((r3 as u32) << 5u32),
                                                 |sfe|::word_b_cond(|sfe|::COND_NE, 4i64),
-                                                word_stxr(size, r4, r2, r0),
+                                                word_stxr(size, r4, r2, first_value),
                                                 |sfe|::word_rri12(285212672u32, r4, r4, 1u16)
                                             );
                                             transition b2.ok && b2.next_len <= out.length {
@@ -1305,15 +1325,15 @@ public machine encode_atomic_form(
                         },
                         false -> fail_at(0u64)
                     },
-                op >= ATOMIC_SWAP && op <= ATOMIC_FETCH_XOR ->
-                    match r0 == 9u8 && r1 == 10u8 && r2 == 11u8 {
+                operation >= ATOMIC_SWAP && operation <= ATOMIC_FETCH_XOR ->
+                    match first_value == 9u8 && second_value == 10u8 && r2 == 11u8 {
                         true -> {
-                            let alu: u32 = atomic_alu_op(op);
+                            let alu: u32 = atomic_alu_op(operation);
                             let wide_bit: u32 = match width == ATOMIC_W64 {
                                 true -> 2147483648u32, // 1 << 31
                                 false -> 0u32
                             };
-                            let left_r: u8 = match op == ATOMIC_SWAP {
+                            let left_r: u8 = match operation == ATOMIC_SWAP {
                                 true -> 31u8,
                                 false -> 11u8
                             };
@@ -1346,13 +1366,13 @@ public machine encode_atomic_form(
 }
 
 machine atomic_alu_op(
-    op: u8
+    operation: u8
 ) -> u32 {
     transition {
-        op == ATOMIC_FETCH_ADD -> 184549376u32, // 0x0b00_0000
-        op == ATOMIC_FETCH_SUB -> 1258291200u32, // 0x4b00_0000
-        op == ATOMIC_SWAP || op == ATOMIC_FETCH_OR -> 704643072u32, // 0x2a00_0000
-        op == ATOMIC_FETCH_AND -> 167772160u32, // 0x0a00_0000
+        operation == ATOMIC_FETCH_ADD -> 184549376u32, // 0x0b00_0000
+        operation == ATOMIC_FETCH_SUB -> 1258291200u32, // 0x4b00_0000
+        operation == ATOMIC_SWAP || operation == ATOMIC_FETCH_OR -> 704643072u32, // 0x2a00_0000
+        operation == ATOMIC_FETCH_AND -> 167772160u32, // 0x0a00_0000
         _ -> 1241513984u32 // 0x4a00_0000
     }
 }
@@ -1390,18 +1410,18 @@ machine sysreg_selector(
 public machine encode_system_register_access(
     is_read: bool8,
     sysreg: u8,
-    reg: u8,
+    register: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    transition reg <= 30u8 && sysreg <= SYSREG_FAR_EL1 {
+    transition register <= 30u8 && sysreg <= SYSREG_FAR_EL1 {
         true -> {
             let sel: u32 = sysreg_selector(sysreg);
             let base: u32 = match is_read {
                 true -> 3575644160u32, // 0xd520_0000 MRS
                 false -> 3573547008u32 // 0xd500_0000 MSR
             };
-            push_w(out, 0u64, base | (sel << 5u32) | (reg as u32))
+            push_w(out, 0u64, base | (sel << 5u32) | (register as u32))
         },
         false -> fail_at(0u64)
     }
@@ -1422,42 +1442,42 @@ public machine encode_float_bit_transfer(
     ensures result.next_len <= out.length {
     transition float_reg <= 31u8 && bits_reg <= 30u8 {
         true -> {
-            let w: u32 = match to_bits {
+            let width: u32 = match to_bits {
                 true -> word_fmov_to_g(double, bits_reg, float_reg),
                 false -> word_fmov_to_v(double, float_reg, bits_reg)
             };
-            push_w(out, 0u64, w)
+            push_w(out, 0u64, width)
         },
         false -> fail_at(0u64)
     }
 }
 
 public machine encode_scalar_float_binary_reg(
-    op: u8,
+    operation: u8,
     double: bool8,
     lhs: u8,
     rhs: u8,
-    dst: u8,
+    destination: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    transition lhs <= 31u8 && rhs <= 31u8 && dst <= 31u8 {
+    transition lhs <= 31u8 && rhs <= 31u8 && destination <= 31u8 {
         true -> {
             transition {
-                op == FLOAT_OP_MULTIPLY -> push_w(out, 0u64, word_f_two(double, 0u32, dst, lhs, rhs)),
-                op == FLOAT_OP_DIVIDE -> push_w(out, 0u64, word_f_two(double, 1u32, dst, lhs, rhs)),
-                op == FLOAT_OP_ADD -> push_w(out, 0u64, word_f_two(double, 2u32, dst, lhs, rhs)),
-                op == FLOAT_OP_SUBTRACT -> push_w(out, 0u64, word_f_two(double, 3u32, dst, lhs, rhs)),
-                op == FLOAT_OP_MINIMUM || op == FLOAT_OP_MAXIMUM -> {
-                    let cmp_a: u8 = match op == FLOAT_OP_MINIMUM {
+                operation == FLOAT_OP_MULTIPLY -> push_w(out, 0u64, word_f_two(double, 0u32, destination, lhs, rhs)),
+                operation == FLOAT_OP_DIVIDE -> push_w(out, 0u64, word_f_two(double, 1u32, destination, lhs, rhs)),
+                operation == FLOAT_OP_ADD -> push_w(out, 0u64, word_f_two(double, 2u32, destination, lhs, rhs)),
+                operation == FLOAT_OP_SUBTRACT -> push_w(out, 0u64, word_f_two(double, 3u32, destination, lhs, rhs)),
+                operation == FLOAT_OP_MINIMUM || operation == FLOAT_OP_MAXIMUM -> {
+                    let cmp_a: u8 = match operation == FLOAT_OP_MINIMUM {
                         true -> rhs,
                         false -> lhs
                     };
-                    let cmp_b: u8 = match op == FLOAT_OP_MINIMUM {
+                    let cmp_b: u8 = match operation == FLOAT_OP_MINIMUM {
                         true -> lhs,
                         false -> rhs
                     };
-                    push_w2(out, 0u64, word_fcmp(double, cmp_a, cmp_b), word_fcsel(double, dst, lhs, rhs, |sfe|::COND_GT))
+                    push_w2(out, 0u64, word_fcmp(double, cmp_a, cmp_b), word_fcsel(double, destination, lhs, rhs, |sfe|::COND_GT))
                 },
                 _ -> fail_at(0u64)
             }
@@ -1467,23 +1487,23 @@ public machine encode_scalar_float_binary_reg(
 }
 
 public machine encode_scalar_float_unary_reg(
-    op: u8,
+    operation: u8,
     double: bool8,
-    src: u8,
-    dst: u8,
+    source: u8,
+    destination: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    transition src <= 31u8 && dst <= 31u8 {
+    transition source <= 31u8 && destination <= 31u8 {
         true -> {
             transition {
-                op == FLOAT_UNARY_SQRT -> push_w(out, 0u64, word_f_one(double, 3u32, dst, src)),
-                op == FLOAT_UNARY_CONVERT -> {
+                operation == FLOAT_UNARY_SQRT -> push_w(out, 0u64, word_f_one(double, 3u32, destination, source)),
+                operation == FLOAT_UNARY_CONVERT -> {
                     let cvt_op: u32 = match double {
                         true -> 5u32,
                         false -> 4u32
                     };
-                    push_w(out, 0u64, word_f_one(!double, cvt_op, dst, src))
+                    push_w(out, 0u64, word_f_one(!double, cvt_op, destination, source))
                 },
                 _ -> fail_at(0u64)
             }
@@ -1511,14 +1531,14 @@ public machine encode_scalar_float_compare_reg(
     double: bool8,
     lhs: u8,
     rhs: u8,
-    dst: u8,
+    destination: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    transition lhs <= 31u8 && rhs <= 31u8 && dst <= 30u8 && rel <= FLOAT_REL_GE {
+    transition lhs <= 31u8 && rhs <= 31u8 && destination <= 30u8 && rel <= FLOAT_REL_GE {
         true -> {
             let cond: u8 = float_rel_cond(rel);
-            push_w2(out, 0u64, word_fcmp(double, lhs, rhs), word_cset(dst, cond))
+            push_w2(out, 0u64, word_fcmp(double, lhs, rhs), word_cset(destination, cond))
         },
         false -> fail_at(0u64)
     }
@@ -1543,11 +1563,11 @@ public machine encode_float_result_policy(
     input_count: u8,
     in0: u8,
     in1: u8,
-    res: u8,
+    outcome: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    transition (input_count == 1u8 || input_count == 2u8) && in0 <= 30u8 && in1 <= 30u8 && res <= 30u8 {
+    transition (input_count == 1u8 || input_count == 2u8) && in0 <= 30u8 && in1 <= 30u8 && outcome <= 30u8 {
         true -> {
             let frac: u8 = match double {
                 true -> 52u8,
@@ -1561,24 +1581,24 @@ public machine encode_float_result_policy(
                 true -> 2047u16,
                 false -> 255u16
             };
-            let p0: |io|::AppendBytesResult = match input_count == 2u8 {
+            let first_param: |io|::AppendBytesResult = match input_count == 2u8 {
                 true -> push_w2(out, 0u64, word_fmov_to_v(double, 16u8, in0), word_fmov_to_v(double, 17u8, in1)),
                 false -> push_w(out, 0u64, word_fmov_to_v(double, 16u8, in0))
             };
-            transition p0.ok && p0.next_len <= out.length {
+            transition first_param.ok && first_param.next_len <= out.length {
                 true -> {
                     transition {
                         policy == FLOAT_POLICY_TRAPPING -> {
                             let t0: |io|::AppendBytesResult = push_w4(
                                 out,
-                                p0.next_len,
-                                word_fmov_to_g(double, res, 16u8),
-                                word_ubfm(double, res, res, frac, frac + exp - 1u8),
-                                |sfe|::word_cmp_imm(double, res, exp_mask),
+                                first_param.next_len,
+                                word_fmov_to_g(double, outcome, 16u8),
+                                word_ubfm(double, outcome, outcome, frac, frac + exp - 1u8),
+                                |sfe|::word_cmp_imm(double, outcome, exp_mask),
                                 |sfe|::word_b_cond(|sfe|::COND_NE, 2i64)
                             );
                             transition t0.ok && t0.next_len <= out.length {
-                                true -> push_w2(out, t0.next_len, |sfe|::BRK_0, word_fmov_to_g(double, res, 16u8)),
+                                true -> push_w2(out, t0.next_len, |sfe|::BRK_0, word_fmov_to_g(double, outcome, 16u8)),
                                 false -> fail_at(0u64)
                             }
                         },
@@ -1589,10 +1609,10 @@ public machine encode_float_result_policy(
                             };
                             let c0: |io|::AppendBytesResult = push_w4(
                                 out,
-                                p0.next_len,
-                                word_fmov_to_g(double, res, 16u8),
-                                word_ubfm(double, res, res, 0u8, 7u8),
-                                |sfe|::word_cmp_imm(double, res, 0u16),
+                                first_param.next_len,
+                                word_fmov_to_g(double, outcome, 16u8),
+                                word_ubfm(double, outcome, outcome, 0u8, 7u8),
+                                |sfe|::word_cmp_imm(double, outcome, 0u16),
                                 |sfe|::word_b_cond(|sfe|::COND_EQ, 12i64)
                             );
                             transition c0.ok && c0.next_len <= out.length {
@@ -1600,9 +1620,9 @@ public machine encode_float_result_policy(
                                     let c1: |io|::AppendBytesResult = push_w4(
                                         out,
                                         c0.next_len,
-                                        word_fmov_to_g(double, res, 17u8),
-                                        word_ubfm(double, res, res, frac, frac + exp - 1u8),
-                                        |sfe|::word_cmp_imm(double, res, exp_mask),
+                                        word_fmov_to_g(double, outcome, 17u8),
+                                        word_ubfm(double, outcome, outcome, frac, frac + exp - 1u8),
+                                        |sfe|::word_cmp_imm(double, outcome, exp_mask),
                                         |sfe|::word_b_cond(|sfe|::COND_NE, 8i64)
                                     );
                                     transition c1.ok && c1.next_len <= out.length {
@@ -1610,9 +1630,9 @@ public machine encode_float_result_policy(
                                             let c2: |io|::AppendBytesResult = push_w4(
                                                 out,
                                                 c1.next_len,
-                                                word_fmov_to_g(double, res, 17u8),
-                                                word_ubfm(double, res, res, 0u8, frac - 1u8),
-                                                |sfe|::word_cmp_imm(double, res, 0u16),
+                                                word_fmov_to_g(double, outcome, 17u8),
+                                                word_ubfm(double, outcome, outcome, 0u8, frac - 1u8),
+                                                |sfe|::word_cmp_imm(double, outcome, 0u16),
                                                 |sfe|::word_b_cond(|sfe|::COND_NE, 4i64)
                                             );
                                             transition c2.ok && c2.next_len <= out.length {
@@ -1620,10 +1640,10 @@ public machine encode_float_result_policy(
                                                     push_w4(
                                                         out,
                                                         c2.next_len,
-                                                        word_fmov_to_g(double, res, 17u8),
-                                                        |sfe|::word_rri12(sub_op, res, res, 1u16),
+                                                        word_fmov_to_g(double, outcome, 17u8),
+                                                        |sfe|::word_rri12(sub_op, outcome, outcome, 1u16),
                                                         |sfe|::word_b(2i64),
-                                                        word_fmov_to_g(double, res, 17u8)
+                                                        word_fmov_to_g(double, outcome, 17u8)
                                                     ),
                                                 false -> fail_at(0u64)
                                             }
@@ -1655,7 +1675,7 @@ public machine encode_system_call_form(
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    let r0: |io|::AppendBytesResult = push_w4(
+    let first_value: |io|::AppendBytesResult = push_w4(
         out,
         0u64,
         |sfe|::word_movz(8u8, (number & 65535u64) as u16, 0u8),
@@ -1663,8 +1683,8 @@ public machine encode_system_call_form(
         word_movk(8u8, ((number >> 32u64) & 65535u64) as u16, 2u8),
         word_movk(8u8, ((number >> 48u64) & 65535u64) as u16, 3u8)
     );
-    transition r0.ok && r0.next_len <= out.length {
-        true -> push_w(out, r0.next_len, |sfe|::SVC_0),
+    transition first_value.ok && first_value.next_len <= out.length {
+        true -> push_w(out, first_value.next_len, |sfe|::SVC_0),
         false -> fail_at(0u64)
     }
 }
@@ -1677,7 +1697,7 @@ public machine encode_table_call_form(
     ensures result.next_len <= out.length {
     transition base <= 30u8 {
         true -> {
-            let r0: |io|::AppendBytesResult = push_w4(
+            let first_value: |io|::AppendBytesResult = push_w4(
                 out,
                 0u64,
                 |sfe|::word_movz(17u8, (offset & 65535u32) as u16, 0u8),
@@ -1685,8 +1705,8 @@ public machine encode_table_call_form(
                 |sfe|::word_rrr(2332033024u32, 17u8, base, 17u8),
                 4181721649u32 // 0xf940_0231 ldr x17, [x17]
             );
-            transition r0.ok && r0.next_len <= out.length {
-                true -> push_w(out, r0.next_len, 3594453536u32), // 0xd63f_0220 blr x17
+            transition first_value.ok && first_value.next_len <= out.length {
+                true -> push_w(out, first_value.next_len, 3594453536u32), // 0xd63f_0220 blr x17
                 false -> fail_at(0u64)
             }
         },
@@ -1696,13 +1716,13 @@ public machine encode_table_call_form(
 
 public machine encode_hosted_exit_process_form(
     darwin: bool8,
-    reg: u8,
+    register: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    transition reg <= 30u8 {
+    transition register <= 30u8 {
         true -> {
-            let w0: u32 = 704644064u32 | ((reg as u32) << 16u32); // 0x2a00_03e0 mov w0, w<reg>
+            let w0: u32 = 704644064u32 | ((register as u32) << 16u32); // 0x2a00_03e0 mov w0, w<reg>
             let w1: u32 = match darwin {
                 true -> 3531604016u32, // 0xd280_0030 mov x16, #1
                 false -> 3531606984u32 // 0xd280_0bc8 mov x8, #94
@@ -1718,29 +1738,29 @@ public machine encode_hosted_exit_process_form(
 }
 
 machine push_hosted_write_prefix(
-    reg: u8,
+    register: u8,
     disp: u32,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    requires reg <= 30u8
+    requires register <= 30u8
     ensures result.next_len <= out.length {
     transition disp <= 4095u32 {
         true ->
             push_w4(
                 out,
                 0u64,
-                |sfe|::word_ldst_imm(956301312u32, reg, 31u8, disp), // 0x3900_0000 strb
+                |sfe|::word_ldst_imm(956301312u32, register, 31u8, disp), // 0x3900_0000 strb
                 |sfe|::word_movz(0u8, 1u16, 0u8),
                 |sfe|::word_rri12(2432696320u32, 1u8, 31u8, disp as u16),
                 |sfe|::word_movz(2u8, 1u16, 0u8)
             ),
         false -> {
-            let r0: |io|::AppendBytesResult = push_w(out, 0u64, 704644066u32 | ((reg as u32) << 16u32)); // 0x2a00_03e2
-            transition r0.ok && r0.next_len <= out.length {
+            let first_value: |io|::AppendBytesResult = push_w(out, 0u64, 704644066u32 | ((register as u32) << 16u32)); // 0x2a00_03e2
+            transition first_value.ok && first_value.next_len <= out.length {
                 true -> {
-                    let r1: |io|::AppendBytesResult = |io|::append_address_bytes(out, r0.next_len, 1u8, 31u8, disp as u64);
-                    transition r1.ok && r1.next_len <= out.length {
-                        true -> push_w3(out, r1.next_len, 956301346u32, |sfe|::word_movz(0u8, 1u16, 0u8), |sfe|::word_movz(2u8, 1u16, 0u8)),
+                    let second_value: |io|::AppendBytesResult = |io|::append_address_bytes(out, first_value.next_len, 1u8, 31u8, disp as u64);
+                    transition second_value.ok && second_value.next_len <= out.length {
+                        true -> push_w3(out, second_value.next_len, 956301346u32, |sfe|::word_movz(0u8, 1u16, 0u8), |sfe|::word_movz(2u8, 1u16, 0u8)),
                         false -> fail_at(0u64)
                     }
                 },
@@ -1752,14 +1772,14 @@ machine push_hosted_write_prefix(
 
 public machine encode_hosted_write_byte_form(
     darwin: bool8,
-    reg: u8,
+    register: u8,
     disp: u32,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    transition reg <= 30u8 {
+    transition register <= 30u8 {
         true -> {
-            let p_pre: |io|::AppendBytesResult = push_hosted_write_prefix(reg, disp, out);
+            let p_pre: |io|::AppendBytesResult = push_hosted_write_prefix(register, disp, out);
             transition p_pre.ok && p_pre.next_len <= out.length {
                 true ->
                     match darwin {

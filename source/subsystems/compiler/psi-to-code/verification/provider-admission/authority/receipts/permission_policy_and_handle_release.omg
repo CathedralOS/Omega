@@ -59,16 +59,16 @@ machine compare_perm_coord(
 
 machine is_strictly_sorted_perm_rows(
     rows: @[PermissionRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition idx < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         false -> true,
         true ->
-            match idx > 0u64 && compare_perm_coord(rows[idx - 1u64].schema_id, rows[idx - 1u64].req_id, rows[idx].schema_id, rows[idx].req_id) >= 0i8 {
+            match index > 0u64 && compare_perm_coord(rows[index - 1u64].schema_id, rows[index - 1u64].req_id, rows[index].schema_id, rows[index].req_id) >= 0i8 {
                 true -> false,
-                false -> is_strictly_sorted_perm_rows(rows, idx + 1u64)
+                false -> is_strictly_sorted_perm_rows(rows, index + 1u64)
             }
     }
 }
@@ -76,18 +76,18 @@ machine is_strictly_sorted_perm_rows(
 machine lockstep_perm_rows_match(
     retained: @[PermissionRow],
     accepted: @[PermissionRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires retained.length == accepted.length && idx <= retained.length
-    terminates by retained.length - idx {
-    transition idx < retained.length {
+    requires retained.length == accepted.length && index <= retained.length
+    terminates by retained.length - index {
+    transition index < retained.length {
         false -> true,
         true -> {
-            let r: PermissionRow = retained[idx];
-            let a: PermissionRow = accepted[idx];
-            match r.schema_id == a.schema_id && r.req_id == a.req_id && r.disp_mask == a.disp_mask {
+            let row: PermissionRow = retained[index];
+            let left: PermissionRow = accepted[index];
+            match row.schema_id == left.schema_id && row.req_id == left.req_id && row.disp_mask == left.disp_mask {
                 false -> false,
-                true -> lockstep_perm_rows_match(retained, accepted, idx + 1u64)
+                true -> lockstep_perm_rows_match(retained, accepted, index + 1u64)
             }
         }
     }
@@ -136,17 +136,17 @@ machine binary_search_perm_row(
 }
 
 machine copy_perm_rows(
-    src: @[PermissionRow],
-    dst: @mutable [PermissionRow],
-    idx: u64
+    source: @[PermissionRow],
+    destination: @mutable [PermissionRow],
+    index: u64
 )
-    requires src.length <= dst.length && idx <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires source.length <= destination.length && index <= source.length
+    terminates by source.length - index {
+    transition index < source.length {
         false -> done(),
         true -> {
-            dst[idx] = src[idx];
-            copy_perm_rows(src, dst, idx + 1u64)
+            destination[index] = source[index];
+            copy_perm_rows(source, destination, index + 1u64)
         }
     }
 
@@ -203,14 +203,14 @@ machine sift_down_perm_rows(
 machine build_heap_perm_rows(
     rows: @mutable [PermissionRow],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= rows.length && idx <= count
-    terminates by idx {
-    transition idx > 0u64 {
+    requires count <= rows.length && index <= count
+    terminates by index {
+    transition index > 0u64 {
         false -> done(),
         true -> {
-            let next: u64 = idx - 1u64;
+            let next: u64 = index - 1u64;
             sift_down_perm_rows(rows, next, count);
             build_heap_perm_rows(rows, count, next)
         }
@@ -230,9 +230,9 @@ machine drain_heap_perm_rows(
         false -> done(),
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: PermissionRow = rows[0u64];
+            let temporary: PermissionRow = rows[0u64];
             rows[0u64] = rows[last];
-            rows[last] = tmp;
+            rows[last] = temporary;
             sift_down_perm_rows(rows, 0u64, last);
             drain_heap_perm_rows(rows, last)
         }
@@ -262,16 +262,16 @@ machine sort_perm_rows_in_place(
 machine has_adjacent_dup_perm_rows(
     rows: @[PermissionRow],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= rows.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= rows.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> false,
         true ->
-            match idx > 0u64 && rows[idx - 1u64].schema_id == rows[idx].schema_id && rows[idx - 1u64].req_id == rows[idx].req_id {
+            match index > 0u64 && rows[index - 1u64].schema_id == rows[index].schema_id && rows[index - 1u64].req_id == rows[index].req_id {
                 true -> true,
-                false -> has_adjacent_dup_perm_rows(rows, count, idx + 1u64)
+                false -> has_adjacent_dup_perm_rows(rows, count, index + 1u64)
             }
     }
 }
@@ -301,21 +301,21 @@ public machine validate_package_permission_custody_indexed_into(
 machine check_retained_against_sorted_accepted_nodup(
     retained: @[PermissionRow],
     accepted: @[PermissionRow],
-    i: u64
+    index: u64
 ) -> u8
-    requires i <= retained.length
-    terminates by retained.length - i {
-    transition i < retained.length {
+    requires index <= retained.length
+    terminates by retained.length - index {
+    transition index < retained.length {
         false -> PERM_OK,
         true -> {
-            let cur: PermissionRow = retained[i];
-            let acc_idx: u64 = binary_search_perm_row(accepted, cur.schema_id, cur.req_id, 0u64, accepted.length);
+            let current: PermissionRow = retained[index];
+            let acc_idx: u64 = binary_search_perm_row(accepted, current.schema_id, current.req_id, 0u64, accepted.length);
             match acc_idx < accepted.length {
                 false -> PERM_MISSING_ACCEPTED,
                 true ->
-                    match accepted[acc_idx].disp_mask == cur.disp_mask {
+                    match accepted[acc_idx].disp_mask == current.disp_mask {
                         false -> PERM_ALTERED_DISP,
-                        true -> check_retained_against_sorted_accepted_nodup(retained, accepted, i + 1u64)
+                        true -> check_retained_against_sorted_accepted_nodup(retained, accepted, index + 1u64)
                     }
             }
         }
@@ -355,9 +355,9 @@ machine validate_retained_against_sorted_accepted_indexed_into(
             match dup_status != PERM_OK {
                 true -> dup_status,
                 false -> {
-                    let r1: u8 = check_retained_against_sorted_accepted_nodup(retained, sorted_accepted, 0u64);
-                    match r1 != PERM_OK {
-                        true -> r1,
+                    let second_value: u8 = check_retained_against_sorted_accepted_nodup(retained, sorted_accepted, 0u64);
+                    match second_value != PERM_OK {
+                        true -> second_value,
                         false -> check_coverage_cardinality(retained.length, sorted_accepted.length)
                     }
                 }
@@ -443,48 +443,50 @@ machine is_terminal_settled(
 }
 
 public machine handle_state_eq(
-    a: HandleState,
-    b: HandleState
+    left: HandleState,
+    right: HandleState
 ) -> bool8 {
-    a.tag == b.tag && a.alias_mask == b.alias_mask && a.not_zero == b.not_zero && a.not_minus_one == b.not_minus_one
+    left.tag == right.tag && left.alias_mask == right.alias_mask && left.not_zero == right.not_zero && left.not_minus_one == right.not_minus_one
 }
 
 public machine handle_state_join(
-    a: HandleState,
-    b: HandleState
+    left: HandleState,
+    right: HandleState
 ) -> HandleState {
-    match a.tag >= HANDLE_INVALID || b.tag >= HANDLE_INVALID {
+    match left.tag >= HANDLE_INVALID || right.tag >= HANDLE_INVALID {
         true -> handle_invalid(),
         _ ->
-            match handle_state_eq(a, b) {
-                true -> a,
+            match handle_state_eq(left, right) {
+                true -> left,
                 _ ->
-                    match a.tag == HANDLE_PENDING && b.tag == HANDLE_PENDING {
-                        true -> handle_pending(a.alias_mask & b.alias_mask, a.not_zero && b.not_zero, a.not_minus_one && b.not_minus_one),
+                    match left.tag == HANDLE_PENDING && right.tag == HANDLE_PENDING {
+                        true -> handle_pending(left.alias_mask & right.alias_mask, left.not_zero && right.not_zero, left.not_minus_one && right.not_minus_one),
                         _ ->
-                            match a.tag == HANDLE_LIVE && b.tag == HANDLE_LIVE {
-                                true -> handle_with_tag(HANDLE_LIVE, a.alias_mask & b.alias_mask),
+                            match left.tag == HANDLE_LIVE && right.tag == HANDLE_LIVE {
+                                true -> handle_with_tag(HANDLE_LIVE, left.alias_mask & right.alias_mask),
                                 _ ->
-                                    match a.tag == HANDLE_FAILED && b.tag == HANDLE_FAILED {
-                                        true -> handle_with_tag(HANDLE_FAILED, a.alias_mask | b.alias_mask),
+                                    match left.tag == HANDLE_FAILED && right.tag == HANDLE_FAILED {
+                                        true -> handle_with_tag(HANDLE_FAILED, left.alias_mask | right.alias_mask),
                                         _ ->
-                                            match a.tag == HANDLE_RELEASED && b.tag == HANDLE_RELEASED {
-                                                true -> handle_with_tag(HANDLE_RELEASED, a.alias_mask | b.alias_mask),
+                                            match left.tag == HANDLE_RELEASED && right.tag == HANDLE_RELEASED {
+                                                true -> handle_with_tag(HANDLE_RELEASED, left.alias_mask | right.alias_mask),
                                                 _ ->
-                                                    match is_terminal_settled(a.tag) && is_terminal_settled(b.tag) {
-                                                        true -> handle_with_tag(HANDLE_DONE, a.alias_mask | b.alias_mask),
+                                                    match is_terminal_settled(left.tag) && is_terminal_settled(right.tag) {
+                                                        true -> handle_with_tag(HANDLE_DONE, left.alias_mask | right.alias_mask),
                                                         _ ->
-                                                            match a.tag == HANDLE_UNACQUIRED && b.tag == HANDLE_FAILED {
-                                                                true -> handle_with_tag(HANDLE_FAILED, b.alias_mask),
+                                                            match left.tag == HANDLE_UNACQUIRED && right.tag == HANDLE_FAILED {
+                                                                true -> handle_with_tag(HANDLE_FAILED, right.alias_mask),
                                                                 _ ->
-                                                                    match a.tag == HANDLE_FAILED && b.tag == HANDLE_UNACQUIRED {
-                                                                        true -> handle_with_tag(HANDLE_FAILED, a.alias_mask),
+                                                                    match left.tag == HANDLE_FAILED && right.tag == HANDLE_UNACQUIRED {
+                                                                        true -> handle_with_tag(HANDLE_FAILED, left.alias_mask),
                                                                         _ ->
-                                                                            match a.tag == HANDLE_UNACQUIRED && (b.tag == HANDLE_RELEASED || b.tag == HANDLE_DONE) {
-                                                                                true -> handle_with_tag(HANDLE_DONE, b.alias_mask),
+                                                                            match left.tag == HANDLE_UNACQUIRED && (right.tag == HANDLE_RELEASED
+                                                                                    || right.tag == HANDLE_DONE) {
+                                                                                true -> handle_with_tag(HANDLE_DONE, right.alias_mask),
                                                                                 _ ->
-                                                                                    match (a.tag == HANDLE_RELEASED || a.tag == HANDLE_DONE) && b.tag == HANDLE_UNACQUIRED {
-                                                                                        true -> handle_with_tag(HANDLE_DONE, a.alias_mask),
+                                                                                    match (left.tag == HANDLE_RELEASED || left.tag == HANDLE_DONE)
+                                                                                            && right.tag == HANDLE_UNACQUIRED {
+                                                                                        true -> handle_with_tag(HANDLE_DONE, left.alias_mask),
                                                                                         _ -> handle_invalid()
                                                                                     }
                                                                             }
@@ -575,16 +577,16 @@ data AliasExpandResult [copy] {
 
 machine edges_sorted_by_source(
     edges: @[AliasFlowEdge],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= edges.length
-    terminates by edges.length - idx {
-    transition edges.length < 2u64 || idx >= edges.length - 1u64 {
+    requires index <= edges.length
+    terminates by edges.length - index {
+    transition edges.length < 2u64 || index >= edges.length - 1u64 {
         true -> true,
         false ->
-            match edges[idx].source_value > edges[idx + 1u64].source_value {
+            match edges[index].source_value > edges[index + 1u64].source_value {
                 true -> false,
-                false -> edges_sorted_by_source(edges, idx + 1u64)
+                false -> edges_sorted_by_source(edges, index + 1u64)
             }
     }
 }

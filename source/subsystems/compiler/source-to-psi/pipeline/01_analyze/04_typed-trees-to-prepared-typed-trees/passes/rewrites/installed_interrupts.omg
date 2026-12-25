@@ -140,30 +140,30 @@ public machine validate_registrar_shape(
 }
 
 machine args_slice_eq(
-    a: @[u32],
-    b: @[u32]
+    left_slice: @[u32],
+    bytes: @[u32]
 ) -> bool8
-    requires a.length <= 1048576u64
-    requires b.length <= 1048576u64 {
-    transition a.length == b.length {
+    requires left_slice.length <= 1048576u64
+    requires bytes.length <= 1048576u64 {
+    transition left_slice.length == bytes.length {
         false -> false,
-        true -> walk(a, b, 0u64)
+        true -> walk(left_slice, bytes, 0u64)
     }
 
     machine walk(
-        a: @[u32],
-        b: @[u32],
-        i: u64
+        left_slice: @[u32],
+        bytes: @[u32],
+        index: u64
     ) -> bool8
-        requires a.length <= 1048576u64
-        requires b.length == a.length
-        requires i <= a.length
-        terminates by a.length - i {
-        transition i == a.length {
+        requires left_slice.length <= 1048576u64
+        requires bytes.length == left_slice.length
+        requires index <= left_slice.length
+        terminates by left_slice.length - index {
+        transition index == left_slice.length {
             true -> true,
             false ->
-                match a[i] == b[i] {
-                    true -> walk(a, b, i + 1u64),
+                match left_slice[index] == bytes[index] {
+                    true -> walk(left_slice, bytes, index + 1u64),
                     false -> false
                 }
         }
@@ -184,15 +184,19 @@ public machine validate_existing_prepared(
         cur_method_args
     );
     transition (scope_bad) {
-    true -> IRQ_ERR_LOST_SCOPE_OR_SLOT,
-    false -> { transition (!input.prev_app_valid) {
-    true -> IRQ_ERR_LOST_APPLICATION,
-    false -> { transition (app_mismatch) {
-    true -> IRQ_ERR_OTHER_SOURCE_APP,
-    false -> IRQ_STATUS_OK
-} }
-} }
-}
+        true -> IRQ_ERR_LOST_SCOPE_OR_SLOT,
+        false -> {
+            transition (!input.prev_app_valid) {
+                true -> IRQ_ERR_LOST_APPLICATION,
+                false -> {
+                    transition (app_mismatch) {
+                        true -> IRQ_ERR_OTHER_SOURCE_APP,
+                        false -> IRQ_STATUS_OK
+                    }
+                }
+            }
+        }
+    }
 }
 
 // Mirrors lines 144 and 196-224 of `prepare_registrar`.
@@ -231,28 +235,28 @@ data IrqPushResult [copy] {
 machine push_children_rev(
     arg_children: @[u32],
     start: u64,
-    rem: u64,
+    remaining: u64,
     work_stack: @mutable [u32],
     sp: u64
 ) -> IrqPushResult
     requires arg_children.length <= 1048576u64
     requires start <= arg_children.length
-    requires rem <= arg_children.length - start
+    requires remaining <= arg_children.length - start
     requires work_stack.length <= 1048576u64
     requires sp <= work_stack.length
     ensures result.sp <= work_stack.length
-    terminates by rem {
-    transition rem == 0u64 {
+    terminates by remaining {
+    transition remaining == 0u64 {
         true -> IrqPushResult { sp: sp, overflow: false },
         false -> {
             transition sp >= work_stack.length {
                 true -> IrqPushResult { sp: sp, overflow: true },
                 false -> {
-                    let idx: u64 = start + (rem - 1u64);
-                    transition idx < arg_children.length {
+                    let index: u64 = start + (remaining - 1u64);
+                    transition index < arg_children.length {
                         true -> {
-                            work_stack[sp] = arg_children[idx];
-                            push_children_rev(arg_children, start, rem - 1u64, work_stack, sp + 1u64)
+                            work_stack[sp] = arg_children[index];
+                            push_children_rev(arg_children, start, remaining - 1u64, work_stack, sp + 1u64)
                         },
                         false -> IrqPushResult { sp: sp, overflow: true }
                     }
@@ -265,16 +269,16 @@ machine push_children_rev(
 machine clear_visited_bools(
     visited: @mutable [bool8],
     count: u64,
-    i: u64
+    index: u64
 )
     requires count <= visited.length
-    requires i <= count
-    terminates by count - i {
-    transition i < count {
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            visited[i] = false;
-            clear_visited_bools(visited, count, i + 1u64)
+            visited[index] = false;
+            clear_visited_bools(visited, count, index + 1u64)
         }
     }
 }
@@ -437,7 +441,7 @@ public machine filter_finalizable_late_selections(
         symbol_valid: @[bool8],
         selection_row_kind: @[u8],
         out_finalized: @mutable [LateSelectionPair],
-        i: u64,
+        index: u64,
         count: u64
     ) -> LateSelectionCollectResult
         requires pairs.length <= 1048576u64
@@ -445,23 +449,24 @@ public machine filter_finalizable_late_selections(
         requires symbol_valid.length <= 1048576u64
         requires selection_row_kind.length <= 1048576u64
         requires out_finalized.length <= 1048576u64
-        requires i <= pair_count
+        requires index <= pair_count
         requires count <= out_finalized.length
-        terminates by pair_count - i {
-        transition i == pair_count {
+        terminates by pair_count - index {
+        transition index == pair_count {
             true -> LateSelectionCollectResult { status: IRQ_STATUS_OK, count: count },
             false -> {
-                let p: LateSelectionPair = pairs[i];
-                let sidx: u64 = p.symbol as u64;
-                let oidx: u64 = p.occurrence as u64;
-                let keep: bool8 = p.symbol > 0u32 && sidx < symbol_valid.length && symbol_valid[sidx] && oidx < selection_row_kind.length && selection_row_kind[oidx] == SEL_ROW_LATE_CHECKED_STATIC_ARG;
+                let position: LateSelectionPair = pairs[index];
+                let sidx: u64 = position.symbol as u64;
+                let oidx: u64 = position.occurrence as u64;
+                let keep: bool8 = position.symbol > 0u32 && sidx < symbol_valid.length && symbol_valid[sidx] && oidx < selection_row_kind.length
+                    && selection_row_kind[oidx] == SEL_ROW_LATE_CHECKED_STATIC_ARG;
                 transition !keep {
-                    true -> walk(pairs, pair_count, symbol_valid, selection_row_kind, out_finalized, i + 1u64, count),
+                    true -> walk(pairs, pair_count, symbol_valid, selection_row_kind, out_finalized, index + 1u64, count),
                     false -> {
                         transition count < out_finalized.length {
                             true -> {
-                                out_finalized[count] = p;
-                                walk(pairs, pair_count, symbol_valid, selection_row_kind, out_finalized, i + 1u64, count + 1u64)
+                                out_finalized[count] = position;
+                                walk(pairs, pair_count, symbol_valid, selection_row_kind, out_finalized, index + 1u64, count + 1u64)
                             },
                             false -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: count }
                         }

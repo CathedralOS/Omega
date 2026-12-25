@@ -110,17 +110,17 @@ public machine validate_identity_formation_rows(
     machine check_origins(
         origins: @[OriginSpan],
         start: u64,
-        len: u64,
+        byte_length: u64,
         origin_offset: u64
     ) -> bool8
-        requires start <= origins.length && len <= origins.length - start && origin_offset <= len
-        terminates by len - origin_offset {
-        transition origin_offset < len {
+        requires start <= origins.length && byte_length <= origins.length - start && origin_offset <= byte_length
+        terminates by byte_length - origin_offset {
+        transition origin_offset < byte_length {
             true -> {
                 let sp: OriginSpan = origins[start + origin_offset];
                 match sp.start > sp.end {
                     true -> false,
-                    false -> check_origins(origins, start, len, origin_offset + 1u64)
+                    false -> check_origins(origins, start, byte_length, origin_offset + 1u64)
                 }
             },
             false -> true
@@ -209,10 +209,11 @@ public machine verify_identity_formation_suffix(
 }
 
 public machine citation_key_lt(
-    a: TheoremCitationKey,
-    b: TheoremCitationKey
+    left: TheoremCitationKey,
+    right: TheoremCitationKey
 ) -> bool8 {
-    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && (a.site_op_id < b.site_op_id || (a.site_op_id == b.site_op_id && a.proof_position < b.proof_position)))
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && (left.site_op_id < right.site_op_id || (left.site_op_id == right.site_op_id
+        && left.proof_position < right.proof_position)))
 }
 
 // Verify that theorem citations are strictly ordered by `(machine, site, proof_position)`.
@@ -332,35 +333,35 @@ public machine citation_range_for_site(
     }
 
     machine site_eq(
-        k: TheoremCitationKey,
+        key: TheoremCitationKey,
         machine_id: u64,
         site_op_id: u64
     ) -> bool8 {
-        k.machine_id == machine_id && k.site_op_id == site_op_id
+        key.machine_id == machine_id && key.site_op_id == site_op_id
     }
 
     machine target_lt_key(
         machine_id: u64,
         site_op_id: u64,
-        k: TheoremCitationKey
+        key: TheoremCitationKey
     ) -> bool8 {
-        machine_id < k.machine_id || (machine_id == k.machine_id && site_op_id < k.site_op_id)
+        machine_id < key.machine_id || (machine_id == key.machine_id && site_op_id < key.site_op_id)
     }
 
     machine site_lt(
-        k: TheoremCitationKey,
+        key: TheoremCitationKey,
         machine_id: u64,
         site_op_id: u64
     ) -> bool8 {
-        k.machine_id < machine_id || (k.machine_id == machine_id && k.site_op_id < site_op_id)
+        key.machine_id < machine_id || (key.machine_id == machine_id && key.site_op_id < site_op_id)
     }
 
     machine site_le(
-        k: TheoremCitationKey,
+        key: TheoremCitationKey,
         machine_id: u64,
         site_op_id: u64
     ) -> bool8 {
-        k.machine_id < machine_id || (k.machine_id == machine_id && k.site_op_id <= site_op_id)
+        key.machine_id < machine_id || (key.machine_id == machine_id && key.site_op_id <= site_op_id)
     }
 
     machine lower_bound(
@@ -488,33 +489,33 @@ public machine closed_callable_contains(
     }
 
     machine search(
-        arr: @[u64],
+        array: @[u64],
         target: u64,
         low_index: u64,
         remaining_span: u64
     ) -> bool8
-        requires low_index <= arr.length, remaining_span <= arr.length - low_index
+        requires low_index <= array.length, remaining_span <= array.length - low_index
         terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span <= arr.length - low_index {
+                transition half_span < remaining_span && half_span <= array.length - low_index {
                     true -> {
                         let mid_index: u64 = low_index + half_span;
-                        transition mid_index < arr.length {
+                        transition mid_index < array.length {
                             true -> {
-                                let val: u64 = arr[mid_index];
-                                match val == target {
+                                let value: u64 = array[mid_index];
+                                match value == target {
                                     true -> true,
                                     false ->
-                                        match val < target {
+                                        match value < target {
                                             true -> {
                                                 let next_low: u64 = mid_index + 1u64;
                                                 let consumed_span: u64 = half_span + 1u64;
                                                 let right_span: u64 = remaining_span - consumed_span;
-                                                search(arr, target, next_low, right_span)
+                                                search(array, target, next_low, right_span)
                                             },
-                                            false -> search(arr, target, low_index, half_span)
+                                            false -> search(array, target, low_index, half_span)
                                         }
                                 }
                             },

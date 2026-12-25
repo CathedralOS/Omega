@@ -36,21 +36,21 @@ public data FixedElemRes [copy] {
 
 machine default_for_loop(
     entries: @[SparseEntry],
-    idx: u64,
+    index: u64,
     query_index: u64,
     found: bool8,
     best_start: u64,
     best_val: u64
 ) -> u64
-    requires idx <= entries.length
-    terminates by entries.length - idx {
-    transition (idx < entries.length) {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition (index < entries.length) {
         false -> best_val,
         true -> {
-            let e: SparseEntry = entries[idx];
-            transition (e.is_range && e.index_or_start <= query_index && (!found || e.index_or_start >= best_start)) {
-                true -> default_for_loop(entries, idx + 1u64, query_index, true, e.index_or_start, e.value),
-                false -> default_for_loop(entries, idx + 1u64, query_index, found, best_start, best_val)
+            let entry: SparseEntry = entries[index];
+            transition (entry.is_range && entry.index_or_start <= query_index && (!found || entry.index_or_start >= best_start)) {
+                true -> default_for_loop(entries, index + 1u64, query_index, true, entry.index_or_start, entry.value),
+                false -> default_for_loop(entries, index + 1u64, query_index, found, best_start, best_val)
             }
         }
     }
@@ -67,21 +67,21 @@ public machine aggregate_default_for(
 
 machine count_explicit_in_window(
     entries: @[SparseEntry],
-    idx: u64,
+    index: u64,
     start: u64,
     end: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires idx <= entries.length
-    requires acc <= idx
-    terminates by entries.length - idx {
-    transition (idx < entries.length) {
-        false -> acc,
+    requires index <= entries.length
+    requires accumulator <= index
+    terminates by entries.length - index {
+    transition (index < entries.length) {
+        false -> accumulator,
         true -> {
-            let e: SparseEntry = entries[idx];
-            transition (!e.is_range && e.index_or_start >= start && e.index_or_start < end) {
-                true -> count_explicit_in_window(entries, idx + 1u64, start, end, acc + 1u64),
-                false -> count_explicit_in_window(entries, idx + 1u64, start, end, acc)
+            let entry: SparseEntry = entries[index];
+            transition (!entry.is_range && entry.index_or_start >= start && entry.index_or_start < end) {
+                true -> count_explicit_in_window(entries, index + 1u64, start, end, accumulator + 1u64),
+                false -> count_explicit_in_window(entries, index + 1u64, start, end, accumulator)
             }
         }
     }
@@ -113,31 +113,31 @@ public machine sparse_index_keys_summary(
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (a <= b) {
-        true -> a,
-        false -> b
+    transition (left <= right) {
+        true -> left,
+        false -> right
     }
 }
 
 machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (a >= b) {
-        true -> a,
-        false -> b
+    transition (left >= right) {
+        true -> left,
+        false -> right
     }
 }
 
 machine window_len(
-    w: ViewWindow
+    width: ViewWindow
 ) -> u64 {
-    transition (w.start <= w.end) {
+    transition (width.start <= width.end) {
         true -> {
-            w.end - w.start
+            width.end - width.start
         },
         false -> 0u64
     }
@@ -145,17 +145,17 @@ machine window_len(
 
 machine view_lengths_loop(
     windows: @[ViewWindow],
-    idx: u64,
+    index: u64,
     lo: u64,
     hi: u64
 ) -> LengthBounds
-    requires idx <= windows.length
-    terminates by windows.length - idx {
-    transition (idx < windows.length) {
+    requires index <= windows.length
+    terminates by windows.length - index {
+    transition (index < windows.length) {
         false -> LengthBounds { min_len: lo, max_len: hi },
         true -> {
-            let l: u64 = window_len(windows[idx]);
-            view_lengths_loop(windows, idx + 1u64, min_u64(lo, l), max_u64(hi, l))
+            let left_bound: u64 = window_len(windows[index]);
+            view_lengths_loop(windows, index + 1u64, min_u64(lo, left_bound), max_u64(hi, left_bound))
         }
     }
 }
@@ -181,28 +181,28 @@ public machine view_has_single_length(
     transition (has_length_identity) {
         true -> true,
         false -> {
-            let b: LengthBounds = view_lengths(windows);
-            b.min_len == b.max_len
+            let right: LengthBounds = view_lengths(windows);
+            right.min_len == right.max_len
         }
     }
 }
 
 /// 1:1 port of `Views::subslice` window narrowing with overflow-safe bounds checks.
 public machine window_subslice(
-    w: ViewWindow,
+    width: ViewWindow,
     rel_start: u64,
     rel_end: u64
 ) -> SubsliceRes {
-    transition (w.start > w.end || rel_start > rel_end) {
+    transition (width.start > width.end || rel_start > rel_end) {
         true -> SubsliceRes { valid: false, start: 0u64, end: 0u64 },
         false -> {
-            let avail: u64 = w.end - w.start;
+            let avail: u64 = width.end - width.start;
             transition (rel_end > avail) {
                 true -> SubsliceRes { valid: false, start: 0u64, end: 0u64 },
                 false -> SubsliceRes {
                         valid: true,
-                        start: w.start + rel_start,
-                        end: w.start + rel_end
+                        start: width.start + rel_start,
+                        end: width.start + rel_end
                     }
             }
         }
@@ -211,16 +211,16 @@ public machine window_subslice(
 
 /// 1:1 port of `Views::fixed_element` with overflow-safe bounds check.
 public machine window_fixed_element(
-    w: ViewWindow,
+    width: ViewWindow,
     offset: u64
 ) -> FixedElemRes {
-    transition (w.start >= w.end) {
+    transition (width.start >= width.end) {
         true -> FixedElemRes { valid: false, index: 0u64 },
         false -> {
-            let avail: u64 = w.end - w.start;
+            let avail: u64 = width.end - width.start;
             transition (offset >= avail) {
                 true -> FixedElemRes { valid: false, index: 0u64 },
-                false -> FixedElemRes { valid: true, index: w.start + offset }
+                false -> FixedElemRes { valid: true, index: width.start + offset }
             }
         }
     }

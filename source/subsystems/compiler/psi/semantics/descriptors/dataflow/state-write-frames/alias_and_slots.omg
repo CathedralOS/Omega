@@ -43,15 +43,15 @@ machine root_lower_bound(
 
 machine roots_strictly_sorted_step(
     rows: @[RootAlias],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= rows.length
-    terminates by rows.length - idx {
-    transition idx < rows.length {
+    requires index >= 1u64 && index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         false -> true,
         true ->
-            match rows[idx - 1u64].root < rows[idx].root {
-                true -> roots_strictly_sorted_step(rows, idx + 1u64),
+            match rows[index - 1u64].root < rows[index].root {
+                true -> roots_strictly_sorted_step(rows, index + 1u64),
                 false -> false
             }
     }
@@ -250,24 +250,24 @@ public machine replace_alias_subtrees(
 
 machine existing_paths_valid_and_sorted(
     existing: @[|paths|::DestPath],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= existing.length
-    terminates by existing.length - idx {
-    transition idx < existing.length {
+    requires index <= existing.length
+    terminates by existing.length - index {
+    transition index < existing.length {
         false -> true,
         true -> {
-            let cur: |paths|::DestPath = existing[idx];
-            match cur.len > |paths|::RD_MAX_SEGMENTS {
+            let current: |paths|::DestPath = existing[index];
+            match current.len > |paths|::RD_MAX_SEGMENTS {
                 true -> false,
                 false -> {
-                    let ordered: bool8 = match idx == 0u64 {
+                    let ordered: bool8 = match index == 0u64 {
                         true -> true,
-                        false -> |paths|::dest_path_cmp(existing[idx - 1u64], cur) < 0i8
+                        false -> |paths|::dest_path_cmp(existing[index - 1u64], current) < 0i8
                     };
                     match ordered {
                         false -> false,
-                        true -> existing_paths_valid_and_sorted(existing, idx + 1u64)
+                        true -> existing_paths_valid_and_sorted(existing, index + 1u64)
                     }
                 }
             }
@@ -277,24 +277,24 @@ machine existing_paths_valid_and_sorted(
 
 machine updates_valid_and_sorted(
     updates: @[AliasUpdate],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= updates.length
-    terminates by updates.length - idx {
-    transition idx < updates.length {
+    requires index <= updates.length
+    terminates by updates.length - index {
+    transition index < updates.length {
         false -> true,
         true -> {
-            let cur: |paths|::DestPath = updates[idx].path;
-            match cur.len > |paths|::RD_MAX_SEGMENTS {
+            let current: |paths|::DestPath = updates[index].path;
+            match current.len > |paths|::RD_MAX_SEGMENTS {
                 true -> false,
                 false -> {
-                    let ordered: bool8 = match idx == 0u64 {
+                    let ordered: bool8 = match index == 0u64 {
                         true -> true,
-                        false -> |paths|::dest_path_cmp(updates[idx - 1u64].path, cur) < 0i8
+                        false -> |paths|::dest_path_cmp(updates[index - 1u64].path, current) < 0i8
                     };
                     match ordered {
                         false -> false,
-                        true -> updates_valid_and_sorted(updates, idx + 1u64)
+                        true -> updates_valid_and_sorted(updates, index + 1u64)
                     }
                 }
             }
@@ -666,15 +666,15 @@ machine contents_key_before(
 
 machine contents_strictly_sorted_step(
     entries: @[ContentsEntry],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= entries.length
-    terminates by entries.length - idx {
-    transition idx < entries.length {
+    requires index >= 1u64 && index <= entries.length
+    terminates by entries.length - index {
+    transition index < entries.length {
         false -> true,
         true ->
-            match contents_key_before(entries[idx - 1u64].root, entries[idx - 1u64].path_tag, entries[idx].root, entries[idx].path_tag) {
-                true -> contents_strictly_sorted_step(entries, idx + 1u64),
+            match contents_key_before(entries[index - 1u64].root, entries[index - 1u64].path_tag, entries[index].root, entries[index].path_tag) {
+                true -> contents_strictly_sorted_step(entries, index + 1u64),
                 false -> false
             }
     }
@@ -691,16 +691,16 @@ machine contents_strictly_sorted(
 
 public machine contents_get(
     entries: @[ContentsEntry],
-    len: u64,
+    byte_length: u64,
     root: u64,
     path_tag: u64
 ) -> ContentsHit
-    requires len <= entries.length {
-    transition contents_strictly_sorted(@entries[..len]) {
+    requires byte_length <= entries.length {
+    transition contents_strictly_sorted(@entries[..byte_length]) {
         false -> ContentsHit { found: false, idx: 0u64, known: false, origin_mask: 0u64 },
         true -> {
-            let position: u64 = contents_bound(@entries[..len], root, ContentsBound::BeforeTag { path_tag: path_tag }, 0u64, len);
-            match position < len {
+            let position: u64 = contents_bound(@entries[..byte_length], root, ContentsBound::BeforeTag { path_tag: path_tag }, 0u64, byte_length);
+            match position < byte_length {
                 false -> ContentsHit { found: false, idx: position, known: false, origin_mask: 0u64 },
                 true -> {
                     let row: ContentsEntry = entries[position];

@@ -25,15 +25,15 @@ public data BudgetResult [copy] {
 }
 
 machine cell_less_than(
-    a: SnapshotCell,
-    b: SnapshotCell
+    left: SnapshotCell,
+    right: SnapshotCell
 ) -> bool8 {
-    match a.prefix_key < b.prefix_key {
+    match left.prefix_key < right.prefix_key {
         true -> true,
         false ->
-            match a.prefix_key == b.prefix_key {
+            match left.prefix_key == right.prefix_key {
                 true -> {
-                    a.element_index < b.element_index
+                    left.element_index < right.element_index
                 },
                 false -> false
             }
@@ -85,8 +85,8 @@ machine find_cell_bsearch(
     match low_index < high_index {
         true -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
-            let cur: SnapshotCell = cells[middle_index];
-            match cur.prefix_key == prefix_key && cur.element_index == element_index {
+            let current: SnapshotCell = cells[middle_index];
+            match current.prefix_key == prefix_key && current.element_index == element_index {
                 true -> middle_index,
                 false -> {
                     let target: SnapshotCell = SnapshotCell {
@@ -96,7 +96,7 @@ machine find_cell_bsearch(
                         scalar_value: 0u64,
                         byte_len: 0u64
                     };
-                    match cell_less_than(cur, target) {
+                    match cell_less_than(current, target) {
                         true -> {
                             let next_low_index: u64 = middle_index + 1u64;
                             match high_index - next_low_index < high_index - low_index {
@@ -183,21 +183,21 @@ machine extract_contiguous_loop(
     terminates by width - byte_index {
     match byte_index < width {
         true -> {
-            let rem: u64 = cell_count - start_pos;
-            let pos: u64 = match byte_index < rem {
+            let remaining: u64 = cell_count - start_pos;
+            let position: u64 = match byte_index < remaining {
                 true -> {
                     let candidate_pos: u64 = start_pos + byte_index;
-                    let c: SnapshotCell = cells[candidate_pos];
-                    match c.prefix_key == prefix_key && c.element_index == byte_index {
+                    let count: SnapshotCell = cells[candidate_pos];
+                    match count.prefix_key == prefix_key && count.element_index == byte_index {
                         true -> candidate_pos,
                         false -> find_cell_fast(cells, cell_count, prefix_key, byte_index)
                     }
                 },
                 false -> find_cell_fast(cells, cell_count, prefix_key, byte_index)
             };
-            match pos < cell_count {
+            match position < cell_count {
                 true -> {
-                    let cell: SnapshotCell = cells[pos];
+                    let cell: SnapshotCell = cells[position];
                     match cell.is_scalar_u8 {
                         true ->
                             match cell.scalar_value <= 255u64 {
@@ -231,21 +231,21 @@ machine validate_contiguous_loop(
     terminates by width - byte_index {
     match byte_index < width {
         true -> {
-            let rem: u64 = cell_count - start_pos;
-            let pos: u64 = match byte_index < rem {
+            let remaining: u64 = cell_count - start_pos;
+            let position: u64 = match byte_index < remaining {
                 true -> {
                     let candidate_pos: u64 = start_pos + byte_index;
-                    let c: SnapshotCell = cells[candidate_pos];
-                    match c.prefix_key == prefix_key && c.element_index == byte_index {
+                    let count: SnapshotCell = cells[candidate_pos];
+                    match count.prefix_key == prefix_key && count.element_index == byte_index {
                         true -> candidate_pos,
                         false -> find_cell_fast(cells, cell_count, prefix_key, byte_index)
                     }
                 },
                 false -> find_cell_fast(cells, cell_count, prefix_key, byte_index)
             };
-            match pos < cell_count {
+            match position < cell_count {
                 true -> {
-                    let cell: SnapshotCell = cells[pos];
+                    let cell: SnapshotCell = cells[position];
                     match cell.is_scalar_u8 && cell.scalar_value <= 255u64 {
                         true -> validate_contiguous_loop(cells, cell_count, prefix_key, start_pos, width, byte_index + 1u64),
                         false -> SNAP_ERR_INVALID_BYTE
@@ -294,12 +294,12 @@ public machine extract_fixed_byte_array(
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> BudgetResult {
-    match b > U64_MAX - a {
+    match right > U64_MAX - left {
         true -> BudgetResult { status: SNAP_ERR_OVERFLOW, total_bytes: 0u64 },
-        false -> BudgetResult { status: SNAP_OK, total_bytes: a + b }
+        false -> BudgetResult { status: SNAP_OK, total_bytes: left + right }
     }
 }
 
@@ -319,20 +319,20 @@ machine sum_snapshot_bytes_loop(
     cells: @[SnapshotCell],
     count: u64,
     cell_index: u64,
-    acc: u64
+    accumulator: u64
 ) -> BudgetResult
     requires count <= cells.length
     requires cell_index <= count
     terminates by count - cell_index {
     match cell_index < count {
         true -> {
-            let next: BudgetResult = checked_add_u64(acc, cells[cell_index].byte_len);
+            let next: BudgetResult = checked_add_u64(accumulator, cells[cell_index].byte_len);
             match next.status == SNAP_OK {
                 true -> sum_snapshot_bytes_loop(cells, count, cell_index + 1u64, next.total_bytes),
                 false -> next
             }
         },
-        false -> BudgetResult { status: SNAP_OK, total_bytes: acc }
+        false -> BudgetResult { status: SNAP_OK, total_bytes: accumulator }
     }
 }
 

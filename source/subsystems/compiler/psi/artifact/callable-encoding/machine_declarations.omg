@@ -111,75 +111,75 @@ public machine validate_machine_declaration(
 }
 
 machine put_u8(
-    buf: @mutable [u8],
-    off: u64,
-    v: u8
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u8
 ) -> EncodeResult {
-    let r: |cb|::WriteResult = |cb|::write_byte(buf, off, v);
-    match r.ok {
-        true -> EncodeResult { status: CALLABLE_OK, next_offset: r.next_pos },
-        false -> EncodeResult { status: CALLABLE_ERR_UNEXPECTED_END, next_offset: off }
+    let range_value: |cb|::WriteResult = |cb|::write_byte(buffer, offset, value);
+    match range_value.ok {
+        true -> EncodeResult { status: CALLABLE_OK, next_offset: range_value.next_pos },
+        false -> EncodeResult { status: CALLABLE_ERR_UNEXPECTED_END, next_offset: offset }
     }
 }
 
 machine put_bool(
-    buf: @mutable [u8],
-    off: u64,
-    v: bool8
+    buffer: @mutable [u8],
+    offset: u64,
+    value: bool8
 ) -> EncodeResult {
-    let b: u8 = match v {
+    let byte: u8 = match value {
         true -> 1u8,
         false -> 0u8
     };
-    put_u8(buf, off, b)
+    put_u8(buffer, offset, byte)
 }
 
 machine put_u32(
-    buf: @mutable [u8],
-    off: u64,
-    v: u32
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u32
 ) -> EncodeResult {
-    let r: |cb|::WriteResult = |cb|::write_u32(buf, off, v);
-    match r.ok {
-        true -> EncodeResult { status: CALLABLE_OK, next_offset: r.next_pos },
-        false -> EncodeResult { status: CALLABLE_ERR_UNEXPECTED_END, next_offset: off }
+    let range_value: |cb|::WriteResult = |cb|::write_u32(buffer, offset, value);
+    match range_value.ok {
+        true -> EncodeResult { status: CALLABLE_OK, next_offset: range_value.next_pos },
+        false -> EncodeResult { status: CALLABLE_ERR_UNEXPECTED_END, next_offset: offset }
     }
 }
 
 machine put_digest(
-    buf: @mutable [u8],
-    off: u64,
-    d: @[u8; 32]
+    buffer: @mutable [u8],
+    offset: u64,
+    depth: @[u8; 32]
 ) -> EncodeResult {
-    let r: |cb|::WriteResult = |cb|::write_bytes(buf, off, @d[..]);
-    match r.ok {
-        true -> EncodeResult { status: CALLABLE_OK, next_offset: r.next_pos },
-        false -> EncodeResult { status: CALLABLE_ERR_UNEXPECTED_END, next_offset: off }
+    let range_value: |cb|::WriteResult = |cb|::write_bytes(buffer, offset, @depth[..]);
+    match range_value.ok {
+        true -> EncodeResult { status: CALLABLE_OK, next_offset: range_value.next_pos },
+        false -> EncodeResult { status: CALLABLE_ERR_UNEXPECTED_END, next_offset: offset }
     }
 }
 
 machine put_u32_slice(
-    buf: @mutable [u8],
-    off: u64,
+    buffer: @mutable [u8],
+    offset: u64,
     items: @[u32],
-    i: u64
+    index: u64
 ) -> EncodeResult
-    requires i <= items.length
-    terminates by items.length - i {
-    transition i < items.length {
+    requires index <= items.length
+    terminates by items.length - index {
+    transition index < items.length {
         true -> {
-            let r: EncodeResult = put_u32(buf, off, items[i]);
-            match r.status != CALLABLE_OK {
-                true -> r,
-                false -> put_u32_slice(buf, r.next_offset, items, i + 1u64)
+            let range_value: EncodeResult = put_u32(buffer, offset, items[index]);
+            match range_value.status != CALLABLE_OK {
+                true -> range_value,
+                false -> put_u32_slice(buffer, range_value.next_offset, items, index + 1u64)
             }
         },
-        false -> EncodeResult { status: CALLABLE_OK, next_offset: off }
+        false -> EncodeResult { status: CALLABLE_OK, next_offset: offset }
     }
 }
 
 public machine encode_machine_declaration(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     start_offset: u64,
     body: @CheckedMachineDeclaration,
     parameter_types: @[u32]
@@ -194,41 +194,41 @@ public machine encode_machine_declaration(
                         next_offset: start_offset
                     },
                 false -> {
-                    let r0: EncodeResult = put_u32(buf, start_offset, body.machine);
-                    let r1: EncodeResult = match r0.status == CALLABLE_OK {
-                        true -> put_u32(buf, r0.next_offset, body.state),
-                        false -> r0
+                    let first_value: EncodeResult = put_u32(buffer, start_offset, body.machine);
+                    let second_value: EncodeResult = match first_value.status == CALLABLE_OK {
+                        true -> put_u32(buffer, first_value.next_offset, body.state),
+                        false -> first_value
                     };
-                    let r2: EncodeResult = match r1.status == CALLABLE_OK {
-                        true -> put_u32(buf, r1.next_offset, body.semantic_declaration),
-                        false -> r1
+                    let r2: EncodeResult = match second_value.status == CALLABLE_OK {
+                        true -> put_u32(buffer, second_value.next_offset, body.semantic_declaration),
+                        false -> second_value
                     };
                     let r3: EncodeResult = match r2.status == CALLABLE_OK {
-                        true -> put_u32(buf, r2.next_offset, parameter_types.length as u32),
+                        true -> put_u32(buffer, r2.next_offset, parameter_types.length as u32),
                         false -> r2
                     };
                     let r4: EncodeResult = match r3.status == CALLABLE_OK {
-                        true -> put_u32_slice(buf, r3.next_offset, parameter_types, 0u64),
+                        true -> put_u32_slice(buffer, r3.next_offset, parameter_types, 0u64),
                         false -> r3
                     };
                     let r5: EncodeResult = match r4.status == CALLABLE_OK {
-                        true -> put_u32(buf, r4.next_offset, body.callable),
+                        true -> put_u32(buffer, r4.next_offset, body.callable),
                         false -> r4
                     };
                     let r6: EncodeResult = match r5.status == CALLABLE_OK {
-                        true -> put_u32(buf, r5.next_offset, body.result_type),
+                        true -> put_u32(buffer, r5.next_offset, body.result_type),
                         false -> r5
                     };
                     let r7: EncodeResult = match r6.status == CALLABLE_OK {
-                        true -> put_digest(buf, r6.next_offset, @body.contract),
+                        true -> put_digest(buffer, r6.next_offset, @body.contract),
                         false -> r6
                     };
                     let r8: EncodeResult = match r7.status == CALLABLE_OK {
-                        true -> put_bool(buf, r7.next_offset, body.published_may_suspend),
+                        true -> put_bool(buffer, r7.next_offset, body.published_may_suspend),
                         false -> r7
                     };
                     let r9: EncodeResult = match r8.status == CALLABLE_OK {
-                        true -> put_bool(buf, r8.next_offset, body.published_may_block),
+                        true -> put_bool(buffer, r8.next_offset, body.published_may_block),
                         false -> r8
                     };
                     let spec_bit: u8 = match body.has_specialization {
@@ -241,43 +241,43 @@ public machine encode_machine_declaration(
                     };
                     let extensions: u8 = spec_bit + crypto_bit;
                     let r10: EncodeResult = match r9.status == CALLABLE_OK {
-                        true -> put_u8(buf, r9.next_offset, extensions),
+                        true -> put_u8(buffer, r9.next_offset, extensions),
                         false -> r9
                     };
                     let after_spec: EncodeResult = match r10.status != CALLABLE_OK || !body.has_specialization {
                         true -> r10,
                         false -> {
-                            let s0: EncodeResult = put_u32(buf, r10.next_offset, body.specialization.template);
+                            let s0: EncodeResult = put_u32(buffer, r10.next_offset, body.specialization.template);
                             let s1: EncodeResult = match s0.status == CALLABLE_OK {
-                                true -> put_u32(buf, s0.next_offset, body.specialization.template_entry),
+                                true -> put_u32(buffer, s0.next_offset, body.specialization.template_entry),
                                 false -> s0
                             };
                             let s2: EncodeResult = match s1.status == CALLABLE_OK {
-                                true -> put_u32(buf, s1.next_offset, body.specialization.template_callable),
+                                true -> put_u32(buffer, s1.next_offset, body.specialization.template_callable),
                                 false -> s1
                             };
                             let s3: EncodeResult = match s2.status == CALLABLE_OK {
-                                true -> put_u32(buf, s2.next_offset, body.specialization.template_semantic_declaration),
+                                true -> put_u32(buffer, s2.next_offset, body.specialization.template_semantic_declaration),
                                 false -> s2
                             };
                             let s4: EncodeResult = match s3.status == CALLABLE_OK {
-                                true -> put_digest(buf, s3.next_offset, @body.specialization.commitment),
+                                true -> put_digest(buffer, s3.next_offset, @body.specialization.commitment),
                                 false -> s3
                             };
                             let s5: EncodeResult = match s4.status == CALLABLE_OK {
-                                true -> put_bool(buf, s4.next_offset, body.specialization.has_capture),
+                                true -> put_bool(buffer, s4.next_offset, body.specialization.has_capture),
                                 false -> s4
                             };
                             match s5.status != CALLABLE_OK || !body.specialization.has_capture {
                                 true -> s5,
                                 false -> {
-                                    let c0: EncodeResult = put_u32(buf, s5.next_offset, body.specialization.capture.template_identity);
+                                    let c0: EncodeResult = put_u32(buffer, s5.next_offset, body.specialization.capture.template_identity);
                                     let c1: EncodeResult = match c0.status == CALLABLE_OK {
-                                        true -> put_digest(buf, c0.next_offset, @body.specialization.capture.template_commitment),
+                                        true -> put_digest(buffer, c0.next_offset, @body.specialization.capture.template_commitment),
                                         false -> c0
                                     };
                                     match c1.status == CALLABLE_OK {
-                                        true -> put_digest(buf, c1.next_offset, @body.specialization.capture.specialization_commitment),
+                                        true -> put_digest(buffer, c1.next_offset, @body.specialization.capture.specialization_commitment),
                                         false -> c1
                                     }
                                 }
@@ -285,7 +285,7 @@ public machine encode_machine_declaration(
                         }
                     };
                     match after_spec.status == CALLABLE_OK && body.crypto_round != CRYPTO_ROUND_NONE {
-                        true -> put_u8(buf, after_spec.next_offset, body.crypto_round),
+                        true -> put_u8(buffer, after_spec.next_offset, body.crypto_round),
                         false -> after_spec
                     }
                 }

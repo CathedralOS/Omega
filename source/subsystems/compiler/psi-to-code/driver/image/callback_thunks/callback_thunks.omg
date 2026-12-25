@@ -115,19 +115,20 @@ public machine empty_slot(
 }
 
 machine entry_eq(
-    a: InstalledInterruptEntryRow,
-    b: InstalledInterruptEntryRow
+    left: InstalledInterruptEntryRow,
+    right: InstalledInterruptEntryRow
 ) -> bool8 {
-    a.machine_id == b.machine_id && a.operation_id == b.operation_id && a.application_index == b.application_index && a.placement_index == b.placement_index
-        && a.callback_function_id == b.callback_function_id && a.psi_id == b.psi_id && a.target_id == b.target_id && a.entry_machine_id == b.entry_machine_id
+    left.machine_id == right.machine_id && left.operation_id == right.operation_id && left.application_index == right.application_index && left.placement_index == right.placement_index
+        && left.callback_function_id == right.callback_function_id && left.psi_id == right.psi_id && left.target_id == right.target_id && left.entry_machine_id == right.entry_machine_id
 }
 
 machine slot_eq(
-    a: PreparedEntrySlot,
-    b: PreparedEntrySlot
+    left: PreparedEntrySlot,
+    right: PreparedEntrySlot
 ) -> bool8 {
-    a.occupied == b.occupied && a.scope_machine_id == b.scope_machine_id && a.scope_operation_id == b.scope_operation_id && entry_eq(a.entry, b.entry)
-        && a.plan_kind == b.plan_kind && a.anchor_gate_offset == b.anchor_gate_offset && a.fatal_gate_offset == b.fatal_gate_offset && a.table_bytes == b.table_bytes
+    left.occupied == right.occupied && left.scope_machine_id == right.scope_machine_id && left.scope_operation_id == right.scope_operation_id
+        && entry_eq(left.entry, right.entry) && left.plan_kind == right.plan_kind && left.anchor_gate_offset == right.anchor_gate_offset && left.fatal_gate_offset == right.fatal_gate_offset
+        && left.table_bytes == right.table_bytes
 }
 
 data MatchCount [copy] {
@@ -138,22 +139,22 @@ data MatchCount [copy] {
 machine find_timer_anchor(
     entries: @[InstalledInterruptEntryRow],
     anchor_app: u32,
-    idx: u64,
+    index: u64,
     count: u64,
     first_idx: u64
 ) -> MatchCount
-    requires idx <= entries.length
-    terminates by entries.length - idx {
-    match idx < entries.length {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    match index < entries.length {
         false -> MatchCount { count: count, first_idx: first_idx },
         true ->
-            match entries[idx].application_index == anchor_app {
+            match entries[index].application_index == anchor_app {
                 true ->
                     match count == 0u64 {
-                        true -> find_timer_anchor(entries, anchor_app, idx + 1u64, 1u64, idx),
+                        true -> find_timer_anchor(entries, anchor_app, index + 1u64, 1u64, index),
                         false -> MatchCount { count: 2u64, first_idx: first_idx }
                     },
-                false -> find_timer_anchor(entries, anchor_app, idx + 1u64, count, first_idx)
+                false -> find_timer_anchor(entries, anchor_app, index + 1u64, count, first_idx)
             }
     }
 }
@@ -162,23 +163,23 @@ machine find_ack_entry(
     acks: @[AckEntryRow],
     app_idx: u32,
     entry_machine: u32,
-    idx: u64,
+    index: u64,
     count: u64,
     first_idx: u64
 ) -> MatchCount
-    requires idx <= acks.length
-    terminates by acks.length - idx {
-    match idx < acks.length {
+    requires index <= acks.length
+    terminates by acks.length - index {
+    match index < acks.length {
         false -> MatchCount { count: count, first_idx: first_idx },
         true -> {
-            let a: AckEntryRow = acks[idx];
-            match a.application_index == app_idx && a.entry_machine_id == entry_machine {
+            let left: AckEntryRow = acks[index];
+            match left.application_index == app_idx && left.entry_machine_id == entry_machine {
                 true ->
                     match count == 0u64 {
-                        true -> find_ack_entry(acks, app_idx, entry_machine, idx + 1u64, 1u64, idx),
+                        true -> find_ack_entry(acks, app_idx, entry_machine, index + 1u64, 1u64, index),
                         false -> MatchCount { count: 2u64, first_idx: first_idx }
                     },
-                false -> find_ack_entry(acks, app_idx, entry_machine, idx + 1u64, count, first_idx)
+                false -> find_ack_entry(acks, app_idx, entry_machine, index + 1u64, count, first_idx)
             }
         }
     }
@@ -188,23 +189,23 @@ machine find_fatal_entry(
     fatals: @[FatalEntryRow],
     app_idx: u32,
     entry_machine: u32,
-    idx: u64,
+    index: u64,
     count: u64,
     first_idx: u64
 ) -> MatchCount
-    requires idx <= fatals.length
-    terminates by fatals.length - idx {
-    match idx < fatals.length {
+    requires index <= fatals.length
+    terminates by fatals.length - index {
+    match index < fatals.length {
         false -> MatchCount { count: count, first_idx: first_idx },
         true -> {
-            let f: FatalEntryRow = fatals[idx];
-            match f.application_index == app_idx && f.entry_machine_id == entry_machine {
+            let field_value: FatalEntryRow = fatals[index];
+            match field_value.application_index == app_idx && field_value.entry_machine_id == entry_machine {
                 true ->
                     match count == 0u64 {
-                        true -> find_fatal_entry(fatals, app_idx, entry_machine, idx + 1u64, 1u64, idx),
+                        true -> find_fatal_entry(fatals, app_idx, entry_machine, index + 1u64, 1u64, index),
                         false -> MatchCount { count: 2u64, first_idx: first_idx }
                     },
-                false -> find_fatal_entry(fatals, app_idx, entry_machine, idx + 1u64, count, first_idx)
+                false -> find_fatal_entry(fatals, app_idx, entry_machine, index + 1u64, count, first_idx)
             }
         }
     }
@@ -338,15 +339,15 @@ machine validate_retain_loop(
     acks: @[AckEntryRow],
     fatals: @[FatalEntryRow],
     entries: @[InstalledInterruptEntryRow],
-    idx: u64,
+    index: u64,
     slots: @[PreparedEntrySlot]
 ) -> u32
-    requires idx <= entries.length
-    terminates by entries.length - idx {
-    match idx < entries.length {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    match index < entries.length {
         false -> OK,
         true -> {
-            let cand: CandidateResult = resolve_entry_candidate(scope, timer_psi, timer_target, acks, fatals, entries[idx]);
+            let cand: CandidateResult = resolve_entry_candidate(scope, timer_psi, timer_target, acks, fatals, entries[index]);
             match cand.code != OK {
                 true -> cand.code,
                 false -> {
@@ -363,11 +364,11 @@ machine validate_retain_loop(
                                     fatals,
                                     entries,
                                     0u64,
-                                    idx,
+                                    index,
                                     cand.slot
                                 ) {
                                 true -> ERR_INCOMPATIBLE_PARENT_EVIDENCE,
-                                false -> validate_retain_loop(scope, timer_psi, timer_target, acks, fatals, entries, idx + 1u64, slots)
+                                false -> validate_retain_loop(scope, timer_psi, timer_target, acks, fatals, entries, index + 1u64, slots)
                             }
                         }
                     }
@@ -384,15 +385,15 @@ machine write_retain_loop(
     acks: @[AckEntryRow],
     fatals: @[FatalEntryRow],
     entries: @[InstalledInterruptEntryRow],
-    idx: u64,
+    index: u64,
     slots: @mutable [PreparedEntrySlot]
 )
-    requires idx <= entries.length
-    terminates by entries.length - idx {
-    match idx < entries.length {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    match index < entries.length {
         false -> {},
         true -> {
-            let cand: CandidateResult = resolve_entry_candidate(scope, timer_psi, timer_target, acks, fatals, entries[idx]);
+            let cand: CandidateResult = resolve_entry_candidate(scope, timer_psi, timer_target, acks, fatals, entries[index]);
             let p_idx: u64 = cand.slot.entry.placement_index;
             match cand.code == OK && p_idx < slots.length {
                 true -> {
@@ -400,7 +401,7 @@ machine write_retain_loop(
                 },
                 false -> {}
             };
-            write_retain_loop(scope, timer_psi, timer_target, acks, fatals, entries, idx + 1u64, slots)
+            write_retain_loop(scope, timer_psi, timer_target, acks, fatals, entries, index + 1u64, slots)
         }
     }
 }
@@ -448,22 +449,22 @@ public machine retain_installation_entries(
 machine find_placement_in_cohort(
     cohort: @[InstalledInterruptEntryRow],
     placement_index: u64,
-    idx: u64,
+    index: u64,
     count: u64,
     first_idx: u64
 ) -> MatchCount
-    requires idx <= cohort.length
-    terminates by cohort.length - idx {
-    match idx < cohort.length {
+    requires index <= cohort.length
+    terminates by cohort.length - index {
+    match index < cohort.length {
         false -> MatchCount { count: count, first_idx: first_idx },
         true ->
-            match cohort[idx].placement_index == placement_index {
+            match cohort[index].placement_index == placement_index {
                 true ->
                     match count == 0u64 {
-                        true -> find_placement_in_cohort(cohort, placement_index, idx + 1u64, 1u64, idx),
+                        true -> find_placement_in_cohort(cohort, placement_index, index + 1u64, 1u64, index),
                         false -> MatchCount { count: 2u64, first_idx: first_idx }
                     },
-                false -> find_placement_in_cohort(cohort, placement_index, idx + 1u64, count, first_idx)
+                false -> find_placement_in_cohort(cohort, placement_index, index + 1u64, count, first_idx)
             }
     }
 }
@@ -474,8 +475,8 @@ public machine for_body_lookup(
     settlement: PrivateEntryContractRow,
     cohort: @[InstalledInterruptEntryRow]
 ) -> ForBodyResult {
-    let m: MatchCount = find_placement_in_cohort(cohort, settlement.placement_index, 0u64, 0u64, 0u64);
-    match m.count > 1u64 {
+    let mask: MatchCount = find_placement_in_cohort(cohort, settlement.placement_index, 0u64, 0u64, 0u64);
+    match mask.count > 1u64 {
         true -> ForBodyResult {
                 code: ERR_DUPLICATE_PLACEMENT_IDENTITY,
                 has_plan: false,
@@ -492,7 +493,7 @@ public machine for_body_lookup(
                     },
                 true -> {
                     let retained: PreparedEntrySlot = slots[settlement.placement_index];
-                    match m.count == 0u64 && !retained.occupied {
+                    match mask.count == 0u64 && !retained.occupied {
                         true -> ForBodyResult {
                                 code: OK,
                                 has_plan: false,
@@ -500,7 +501,7 @@ public machine for_body_lookup(
                                 fatal_gate_offset: 0u32
                             },
                         false ->
-                            match m.count == 1u64 && retained.occupied {
+                            match mask.count == 1u64 && retained.occupied {
                                 false -> ForBodyResult {
                                         code: ERR_ASSOCIATION_DRIFT,
                                         has_plan: false,
@@ -508,7 +509,7 @@ public machine for_body_lookup(
                                         fatal_gate_offset: 0u32
                                     },
                                 true ->
-                                    match m.first_idx < cohort.length {
+                                    match mask.first_idx < cohort.length {
                                         false -> ForBodyResult {
                                                 code: ERR_ASSOCIATION_DRIFT,
                                                 has_plan: false,
@@ -516,7 +517,7 @@ public machine for_body_lookup(
                                                 fatal_gate_offset: 0u32
                                             },
                                         true -> {
-                                            let entry: InstalledInterruptEntryRow = cohort[m.first_idx];
+                                            let entry: InstalledInterruptEntryRow = cohort[mask.first_idx];
                                             match entry_eq(entry, retained.entry) && entry.psi_id == settlement.psi_id && entry.entry_machine_id == settlement.entry_machine_id
                                                     && entry.operation_id == settlement.terminal_operation_id && entry.callback_function_id == settlement.callback_function_id
                                                     && retained.scope_machine_id == entry.machine_id && retained.scope_operation_id == entry.operation_id {
@@ -545,31 +546,32 @@ public machine for_body_lookup(
 }
 
 machine entry_app_strictly_less(
-    a: InstalledInterruptEntryRow,
-    b: InstalledInterruptEntryRow
+    left: InstalledInterruptEntryRow,
+    right: InstalledInterruptEntryRow
 ) -> bool8 {
-    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && (a.operation_id < b.operation_id || (a.operation_id == b.operation_id && a.application_index < b.application_index)))
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && (left.operation_id < right.operation_id || (left.operation_id == right.operation_id
+        && left.application_index < right.application_index)))
 }
 
 // Mirrors retained_installations duplicate (machine, operation, application_index) check;
 // fails closed on both equal keys and unsorted input slices.
 public machine check_no_duplicate_applications(
     sorted_entries: @[InstalledInterruptEntryRow],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= sorted_entries.length
-    terminates by sorted_entries.length - idx {
+    requires index <= sorted_entries.length
+    terminates by sorted_entries.length - index {
     match sorted_entries.length < 2u64 {
         true -> OK,
         false ->
-            match idx < sorted_entries.length - 1u64 {
+            match index < sorted_entries.length - 1u64 {
                 false -> OK,
                 true -> {
-                    let a: InstalledInterruptEntryRow = sorted_entries[idx];
-                    let b: InstalledInterruptEntryRow = sorted_entries[idx + 1u64];
-                    match !entry_app_strictly_less(a, b) {
+                    let left: InstalledInterruptEntryRow = sorted_entries[index];
+                    let right: InstalledInterruptEntryRow = sorted_entries[index + 1u64];
+                    match !entry_app_strictly_less(left, right) {
                         true -> ERR_DUPLICATE_APPLICATION,
-                        false -> check_no_duplicate_applications(sorted_entries, idx + 1u64)
+                        false -> check_no_duplicate_applications(sorted_entries, index + 1u64)
                     }
                 }
             }

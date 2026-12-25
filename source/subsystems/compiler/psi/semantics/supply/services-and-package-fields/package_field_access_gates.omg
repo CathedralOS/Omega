@@ -104,11 +104,11 @@ public data StorageUseRow [copy] {
 }
 
 public machine bit_of(
-    idx: u64
+    index: u64
 ) -> u64 {
-    transition (idx < 64u64) {
+    transition (index < 64u64) {
         true -> {
-            1u64 << idx
+            1u64 << index
         },
         false -> {
             0u64
@@ -118,11 +118,11 @@ public machine bit_of(
 
 machine mask_has(
     mask: u64,
-    idx: u64
+    index: u64
 ) -> bool8 {
-    transition (idx < 64u64) {
+    transition (index < 64u64) {
         true -> {
-            (mask & (1u64 << idx)) != 0u64
+            (mask & (1u64 << index)) != 0u64
         },
         false -> {
             false
@@ -281,8 +281,8 @@ public machine field_needs_opening(
             false
         },
         true -> {
-            let rec: TypeRow = types[record_id];
-            transition (!rec.present || !rec.is_package_schema) {
+            let record: TypeRow = types[record_id];
+            transition (!record.present || !record.is_package_schema) {
                 true -> {
                     false
                 },
@@ -295,7 +295,7 @@ public machine field_needs_opening(
                                     true
                                 },
                                 false -> {
-                                    uses_any_witness(types, fields, contracts, field.field_kind, field.target_id, rec.schema_witness_mask)
+                                    uses_any_witness(types, fields, contracts, field.field_kind, field.target_id, record.schema_witness_mask)
                                 }
                             }
                         },
@@ -329,7 +329,7 @@ public machine field_needs_opening(
                                                                         contracts,
                                                                         field.field_kind,
                                                                         field.target_id,
-                                                                        rec.schema_witness_mask
+                                                                        record.schema_witness_mask
                                                                     )
                                                                 }
                                                             }
@@ -371,13 +371,13 @@ machine find_field_by_identity(
 machine find_field_by_id(
     fields: @[FieldDecl],
     start: u64,
-    len: u64,
+    byte_length: u64,
     field_id: u64,
     step: u64
 ) -> u64
     requires step <= fields.length
     terminates by fields.length - step {
-    transition (step < len && start <= fields.length && step < fields.length) {
+    transition (step < byte_length && start <= fields.length && step < fields.length) {
         false -> {
             NO_ID
         },
@@ -387,14 +387,14 @@ machine find_field_by_id(
                     NO_ID
                 },
                 true -> {
-                    let idx: u64 = start + step;
-                    let f: FieldDecl = fields[idx];
-                    transition (f.field_id == field_id) {
+                    let index: u64 = start + step;
+                    let field: FieldDecl = fields[index];
+                    transition (field.field_id == field_id) {
                         true -> {
-                            idx
+                            index
                         },
                         false -> {
-                            find_field_by_id(fields, start, len, field_id, step + 1u64)
+                            find_field_by_id(fields, start, byte_length, field_id, step + 1u64)
                         }
                     }
                 }

@@ -10,11 +10,11 @@ machine write_u64_slice(
     offset: u64,
     values: @[u64],
     service_invocations: bool8,
-    idx: u64
+    index: u64
 ) -> |codec_bytes|::WriteResult
-    requires idx <= values.length
-    terminates by values.length - idx {
-    transition idx == values.length {
+    requires index <= values.length
+    terminates by values.length - index {
+    transition index == values.length {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         false -> {
             // Only callable envelopes tag the invocation kind. Contracts use plain IDs.
@@ -23,11 +23,11 @@ machine write_u64_slice(
                 false -> |codec_bytes|::WriteResult { ok: true, next_pos: offset }
             };
             let step: |codec_bytes|::WriteResult = match tag.ok {
-                true -> |codec_bytes|::write_u64(out, tag.next_pos, values[idx]),
+                true -> |codec_bytes|::write_u64(out, tag.next_pos, values[index]),
                 false -> tag
             };
             transition step.ok {
-                true -> write_u64_slice(out, step.next_pos, values, service_invocations, idx + 1u64),
+                true -> write_u64_slice(out, step.next_pos, values, service_invocations, index + 1u64),
                 false -> step
             }
         }
@@ -64,14 +64,14 @@ machine collect_sorted_machine_service_idents(
     input: @|canon|::CanonicalPublishInput,
     scratch: @|canon|::CanonicalPublishScratch,
     fsr: u64,
-    src: u64,
+    source: u64,
     out_ids: @mutable [u32]
 ) -> bool8 {
     match input.service_count <= |canon|::CANONICAL_MAX_SERVICES && input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
-            && fsr <= input.machine_service_id_count && src <= input.machine_service_id_count - fsr && src <= |canon|::CANONICAL_MAX_SERVICES
-            && src <= out_ids.length {
+            && fsr <= input.machine_service_id_count && source <= input.machine_service_id_count - fsr && source <= |canon|::CANONICAL_MAX_SERVICES
+            && source <= out_ids.length {
         false -> false,
-        true -> collect_loop(input, scratch, fsr, src, 0u64, out_ids)
+        true -> collect_loop(input, scratch, fsr, source, 0u64, out_ids)
     }
 
     machine collect_loop(
@@ -99,12 +99,12 @@ machine collect_sorted_machine_service_idents(
                         transition ident != 0u32 && islot.start < islot.end && islot.end <= |canon|::CANONICAL_MAX_ID_TEXT {
                             false -> false,
                             true -> {
-                                let pos: u64 = find_ident_insert_pos_fast(scratch, @out_ids[..], offset, islot.start, islot.end);
-                                transition pos <= offset && pos < out_ids.length {
+                                let position: u64 = find_ident_insert_pos_fast(scratch, @out_ids[..], offset, islot.start, islot.end);
+                                transition position <= offset && position < out_ids.length {
                                     false -> false,
                                     true -> {
-                                        shift_u32_right(out_ids, pos, offset);
-                                        out_ids[pos] = ident;
+                                        shift_u32_right(out_ids, position, offset);
+                                        out_ids[position] = ident;
                                         collect_loop(input, scratch, first, count, offset + 1u64, out_ids)
                                     }
                                 }
@@ -156,8 +156,8 @@ machine collect_sorted_machine_service_idents(
                             false -> filled + 1u64,
                             true -> {
                                 let target: @[u8] = @scratch.identity_text[ns..ne];
-                                let cur: @[u8] = @scratch.identity_text[cslot.start..cslot.end];
-                                transition bytes_less_than(target, cur, 0u64) {
+                                let current: @[u8] = @scratch.identity_text[cslot.start..cslot.end];
+                                transition bytes_less_than(target, current, 0u64) {
                                     true -> binary_search_insert_pos(scratch, out_ids, filled, ns, ne, low_index, half_span),
                                     false -> binary_search_insert_pos(scratch, out_ids, filled, ns, ne, mid_index + 1u64, span_minus_one - half_span)
                                 }
@@ -175,23 +175,23 @@ machine collect_sorted_machine_service_idents(
         filled: u64,
         ns: u64,
         ne: u64,
-        idx: u64,
+        index: u64,
         remaining: u64
     ) -> u64
-        requires filled <= |canon|::CANONICAL_MAX_SERVICES, filled <= out_ids.length, idx <= filled, remaining <= filled - idx, ns < ne, ne <= |canon|::CANONICAL_MAX_ID_TEXT
+        requires filled <= |canon|::CANONICAL_MAX_SERVICES, filled <= out_ids.length, index <= filled, remaining <= filled - index, ns < ne, ne <= |canon|::CANONICAL_MAX_ID_TEXT
         terminates by remaining {
-        transition remaining == 0u64 || idx >= filled || idx >= out_ids.length {
-            true -> idx,
+        transition remaining == 0u64 || index >= filled || index >= out_ids.length {
+            true -> index,
             false -> {
-                let cslot: |prefix|::IdentitySlot = identity_slot(scratch, out_ids[idx]);
+                let cslot: |prefix|::IdentitySlot = identity_slot(scratch, out_ids[index]);
                 transition cslot.start < cslot.end && cslot.end <= |canon|::CANONICAL_MAX_ID_TEXT {
                     false -> filled + 1u64,
                     true -> {
                         let target: @[u8] = @scratch.identity_text[ns..ne];
-                        let cur: @[u8] = @scratch.identity_text[cslot.start..cslot.end];
-                        transition bytes_less_than(target, cur, 0u64) {
-                            true -> idx,
-                            false -> find_ident_insert_pos(scratch, out_ids, filled, ns, ne, idx + 1u64, remaining - 1u64)
+                        let current: @[u8] = @scratch.identity_text[cslot.start..cslot.end];
+                        transition bytes_less_than(target, current, 0u64) {
+                            true -> index,
+                            false -> find_ident_insert_pos(scratch, out_ids, filled, ns, ne, index + 1u64, remaining - 1u64)
                         }
                     }
                 }
@@ -200,16 +200,16 @@ machine collect_sorted_machine_service_idents(
     }
 
     machine shift_u32_right(
-        arr: @mutable [u32],
-        pos: u64,
-        idx: u64
+        array: @mutable [u32],
+        position: u64,
+        index: u64
     )
-        requires pos <= idx, idx < arr.length
-        terminates by idx - pos {
-        transition idx > pos {
+        requires position <= index, index < array.length
+        terminates by index - position {
+        transition index > position {
             true -> {
-                arr[idx] = arr[idx - 1u64];
-                shift_u32_right(arr, pos, idx - 1u64)
+                array[index] = array[index - 1u64];
+                shift_u32_right(array, position, index - 1u64)
             },
             false -> {}
         }
@@ -219,12 +219,12 @@ machine collect_sorted_machine_service_idents(
 machine copy_bytes(
     dest: @mutable [u8],
     dest_offset: u64,
-    src: @[u8],
+    source_value: @[u8],
     byte_index: u64
 )
-    requires byte_index <= src.length, dest_offset <= dest.length, src.length <= dest.length - dest_offset
-    terminates by src.length - byte_index {
-    copy_words_loop(@mutable dest[dest_offset + byte_index..dest_offset + src.length], @src[byte_index..src.length], 0u64);
+    requires byte_index <= source_value.length, dest_offset <= dest.length, source_value.length <= dest.length - dest_offset
+    terminates by source_value.length - byte_index {
+    copy_words_loop(@mutable dest[dest_offset + byte_index..dest_offset + source_value.length], @source_value[byte_index..source_value.length], 0u64);
 
     machine copy_words_loop(
         destination: @mutable [u8],
@@ -303,15 +303,15 @@ machine bytes_less_than(
 machine slices_equal_u64(
     left: @[u64],
     right: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= left.length
-    terminates by left.length - idx {
+    requires index <= left.length
+    terminates by left.length - index {
     transition {
         left.length != right.length -> false,
-        idx == left.length -> true,
-        left[idx] != right[idx] -> false,
-        _ -> slices_equal_u64(left, right, idx + 1u64)
+        index == left.length -> true,
+        left[index] != right[index] -> false,
+        _ -> slices_equal_u64(left, right, index + 1u64)
     }
 }
 

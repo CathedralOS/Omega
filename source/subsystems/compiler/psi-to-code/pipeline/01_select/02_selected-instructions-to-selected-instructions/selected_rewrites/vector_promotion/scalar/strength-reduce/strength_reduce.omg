@@ -33,10 +33,10 @@ public machine sr_plan_divisibility(
 
 // 3. mul_div_model.omg
 public machine sr_wrap_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    |md|::wrap_add_u64(a, b)
+    |md|::wrap_add_u64(left, right)
 }
 
 // 4. range_and_shift.omg

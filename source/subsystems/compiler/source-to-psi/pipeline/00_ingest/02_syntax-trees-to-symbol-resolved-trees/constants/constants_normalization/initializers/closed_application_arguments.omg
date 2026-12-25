@@ -69,15 +69,15 @@ machine scan_scope_plan_step(
     param_is_const: @[bool8],
     arg_is_const_expr: @[bool8],
     limit: u64,
-    idx: u64,
+    index: u64,
     const_count: u64
 ) -> ApplicationScopePlan
     requires limit <= param_is_const.length
     requires limit <= arg_is_const_expr.length
-    requires idx <= limit
-    requires const_count <= idx
-    terminates by limit - idx {
-    match idx >= limit {
+    requires index <= limit
+    requires const_count <= index
+    terminates by limit - index {
+    match index >= limit {
         true ->
             match const_count == 0u64 {
                 true -> ApplicationScopePlan {
@@ -90,15 +90,15 @@ machine scan_scope_plan_step(
                     }
             },
         false ->
-            match param_is_const[idx] {
-                true -> scan_scope_plan_step(param_is_const, arg_is_const_expr, limit, idx + 1u64, const_count + 1u64),
+            match param_is_const[index] {
+                true -> scan_scope_plan_step(param_is_const, arg_is_const_expr, limit, index + 1u64, const_count + 1u64),
                 false ->
-                    match arg_is_const_expr[idx] {
+                    match arg_is_const_expr[index] {
                         true -> ApplicationScopePlan {
                                 action: SCOPE_PLAN_ERR_CONST_EXPR_FOR_TYPE_PARAM,
                                 const_param_count: 0u64
                             },
-                        false -> scan_scope_plan_step(param_is_const, arg_is_const_expr, limit, idx + 1u64, const_count)
+                        false -> scan_scope_plan_step(param_is_const, arg_is_const_expr, limit, index + 1u64, const_count)
                     }
             }
     }

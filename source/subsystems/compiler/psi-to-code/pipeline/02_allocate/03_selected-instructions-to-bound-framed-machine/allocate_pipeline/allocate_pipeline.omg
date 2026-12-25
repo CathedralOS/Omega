@@ -952,11 +952,11 @@ machine place_inputs(
         transition index < count {
             false -> true,
             true -> {
-                let reg: u8 = match index < registers.length {
+                let register_id: u8 = match index < registers.length {
                     true -> registers[index],
                     false -> |bound_ir|::PHYS_REG_NONE
                 };
-                plan.rows[index] = |bound_ir|::ScalarInput { register: reg, bytes: 8, .. };
+                plan.rows[index] = |bound_ir|::ScalarInput { register: register_id, bytes: 8, .. };
                 bank(registers, plan, count, index + 1)
             }
         }
@@ -1346,11 +1346,11 @@ machine init_vreg_state(
     )
         requires slot <= MAX_PHYS_POOL
         terminates by MAX_PHYS_POOL - slot {
-        let reg: u8 = |alpha|::ARGUMENT_FIRST +% (slot as u8);
-        transition slot < MAX_PHYS_POOL && reg < |alpha|::CALLEE_SAVED_END {
+        let register: u8 = |alpha|::ARGUMENT_FIRST +% (slot as u8);
+        transition slot < MAX_PHYS_POOL && register < |alpha|::CALLEE_SAVED_END {
             true -> {
-                target.pool_reg_codes[slot] = reg;
-                target.pool_is_callee_saved[slot] = reg >= |alpha|::CALLEE_SAVED_FIRST;
+                target.pool_reg_codes[slot] = register;
+                target.pool_is_callee_saved[slot] = register >= |alpha|::CALLEE_SAVED_FIRST;
                 alpha_pool(target, slot + 1)
             },
             false -> {
@@ -1878,9 +1878,9 @@ machine assign_direct(
                     let srow: u64 = slot * DOMAIN_WORDS;
                     let occ: @mutable [u64] = b_occupants;
                     occ[srow + word] = occ[srow + word] | (1u64 << (domain & 63));
-                    let blk: @mutable [u64] = b_blocked;
+                    let block: @mutable [u64] = b_blocked;
                     let conf: @[u64] = @b_conflicts[..];
-                    block_conflicts(@mutable blk[srow..srow + DOMAIN_WORDS], @conf[crow..crow + DOMAIN_WORDS], 0, active);
+                    block_conflicts(@mutable block[srow..srow + DOMAIN_WORDS], @conf[crow..crow + DOMAIN_WORDS], 0, active);
                     b_homes[domain] = slot;
                     assign_direct(
                         state,
@@ -2716,13 +2716,13 @@ machine call_operand_bits(
     domain_of: @[u64],
     word: u64,
     arguments: @[u64],
-    i: u64,
+    index: u64,
     bits: u64
 ) -> u64
-    requires i <= arguments.length && domain_of.length >= MAX_TRACKED_VREGS
-    terminates by arguments.length - i {
-    transition i < arguments.length {
-        true -> call_operand_bits(domain_of, word, arguments, i + 1, bits | domain_bit(domain_of, arguments[i], word)),
+    requires index <= arguments.length && domain_of.length >= MAX_TRACKED_VREGS
+    terminates by arguments.length - index {
+    transition index < arguments.length {
+        true -> call_operand_bits(domain_of, word, arguments, index + 1, bits | domain_bit(domain_of, arguments[index], word)),
         false -> bits
     }
 }
@@ -2837,13 +2837,13 @@ machine scan_reverse(
             };
         },
         true -> {
-            let idx: u64 = start + (remaining - 1u64);
-            transition idx < si_instructions.length {
+            let index: u64 = start + (remaining - 1u64);
+            transition index < si_instructions.length {
                 false -> {},
                 true -> {
-                    let op: u8 = si_instructions[idx].opcode;
-                    let destination: u64 = (si_instructions[idx].destination_vreg as u64);
-                    let high: u64 = (si_instructions[idx].high_result_vreg as u64);
+                    let operation: u8 = si_instructions[index].opcode;
+                    let destination: u64 = (si_instructions[index].destination_vreg as u64);
+                    let high: u64 = (si_instructions[index].high_result_vreg as u64);
                     let low_bit: u64 = match destination == 0u64 {
                         true -> 0u64,
                         false -> domain_bit(@b_domain_of[..], destination, word)
@@ -2854,11 +2854,11 @@ machine scan_reverse(
                     };
                     let written: u64 = low_bit | high_bit;
                     let through: u64 = live & (~written);
-                    let call: bool8 = op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL;
+                    let call: bool8 = operation == |selected_ir|::SEL_OP_CALL_DIRECT || operation == |selected_ir|::SEL_OP_CALL_EXTERNAL;
                     let arguments: u64 = match call {
                         false -> 0u64,
                         true -> {
-                            let span: |selected_ir|::CallArgumentSpan = si_instructions[idx].arguments;
+                            let span: |selected_ir|::CallArgumentSpan = si_instructions[index].arguments;
                             let first: u64 = span.start as u64;
                             let count: u64 = span.count as u64;
                             match first <= si_arg_vregs.length && count <= si_arg_vregs.length - first {
@@ -2867,8 +2867,8 @@ machine scan_reverse(
                             }
                         }
                     };
-                    let left_v: u64 = (si_instructions[idx].source_left_vreg as u64);
-                    let right_v: u64 = (si_instructions[idx].source_right_vreg as u64);
+                    let left_v: u64 = (si_instructions[index].source_left_vreg as u64);
+                    let right_v: u64 = (si_instructions[index].source_right_vreg as u64);
                     let left_bit: u64 = match left_v == 0u64 {
                         true -> 0u64,
                         false -> domain_bit(@b_domain_of[..], left_v, word)
@@ -2878,14 +2878,14 @@ machine scan_reverse(
                         false -> domain_bit(@b_domain_of[..], right_v, word)
                     };
                     let reads: u64 = arguments | left_bit | right_bit;
-                    match emit && (op == |selected_ir|::SEL_OP_TRAPPING_INTEGER || op == |selected_ir|::SEL_OP_SATURATING_INTEGER || (program.target_arch == |selected_ir|::SEL_ARCH_X86_64
-                            && |machine_forms|::word_division(op))) {
+                    match emit && (operation == |selected_ir|::SEL_OP_TRAPPING_INTEGER || operation == |selected_ir|::SEL_OP_SATURATING_INTEGER
+                            || (program.target_arch == |selected_ir|::SEL_ARCH_X86_64 && |machine_forms|::word_division(operation))) {
                         true -> {
                             let layout: |machine_forms|::IntegerRegisters = |machine_forms|::integer_registers(
                                 program.target_arch,
-                                op,
-                                |selected_ir|::trapping_of(program, si_trapping, @si_instructions[idx]).form,
-                                si_instructions[idx].saturating
+                                operation,
+                                |selected_ir|::trapping_of(program, si_trapping, @si_instructions[index]).form,
+                                si_instructions[index].saturating
                             );
                             let lhs: u64 = pinned_mask(state, layout.left, 0);
                             let fixed: u64 = match right_v == 0 {
@@ -2917,8 +2917,8 @@ machine scan_reverse(
                     // The byte loop needs its scratch even when the pointer
                     // or value dies here. Protect both operands and the result.
                     match emit && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && |machine_forms|::packed_memory(
-                            op,
-                            si_instructions[idx].memory_width_bytes
+                            operation,
+                            si_instructions[index].memory_width_bytes
                         ) {
                         true -> {
                             let scratch: u64 = pinned_mask(state, state.spills.right, 0);
@@ -2953,7 +2953,7 @@ machine scan_reverse(
                             match domain < MAX_DOMAINS {
                                 true -> {
                                     let source: u64 = left_v;
-                                    match word == 0u64 && op == |selected_ir|::SEL_OP_COPY_I64 && right_v == 0u64 && source > 0u64 && source < MAX_TRACKED_VREGS {
+                                    match word == 0u64 && operation == |selected_ir|::SEL_OP_COPY_I64 && right_v == 0u64 && source > 0u64 && source < MAX_TRACKED_VREGS {
                                         true -> {
                                             let peer: u64 = b_domain_of[source];
                                             let vote: u64 = state.problem.copies_len;
@@ -2966,7 +2966,7 @@ machine scan_reverse(
                                         },
                                         false -> {}
                                     };
-                                    let blocked: u64 = match op == |selected_ir|::SEL_OP_COPY_I64 && right_v == 0u64 {
+                                    let blocked: u64 = match operation == |selected_ir|::SEL_OP_COPY_I64 && right_v == 0u64 {
                                         true -> through,
                                         false -> through | reads
                                     };
@@ -3672,7 +3672,7 @@ machine bind_call_arguments(
     b_parameters: @[u64],
     vregs: @[u64],
     arguments: @mutable [|bound_ir|::CallArgument],
-    i: u64
+    index: u64
 ) -> bool8
     requires b_domain_of.length >= MAX_TRACKED_VREGS
         && b_vregs.length >= MAX_DOMAINS
@@ -3718,13 +3718,13 @@ machine bind_call_arguments(
         && b_conflicts.length >= CONFLICT_MATRIX_WORDS
         && b_crossing.length >= DOMAIN_WORDS
         && b_parameters.length >= DOMAIN_WORDS
-        && i <= vregs.length
+        && index <= vregs.length
         && vregs.length <= arguments.length
-    terminates by vregs.length - i {
-    transition i < vregs.length {
+    terminates by vregs.length - index {
+    transition index < vregs.length {
         false -> true,
         true -> {
-            let source: u64 = vregs[i];
+            let source: u64 = vregs[index];
             transition has_home(
                     state,
                     @b_domain_of[..],
@@ -3750,11 +3750,11 @@ machine bind_call_arguments(
                     @b_crossing[..],
                     @b_parameters[..],
                     source
-                ) && i < state.outgoing.rows.length {
+                ) && index < state.outgoing.rows.length {
                 false -> false,
                 true -> {
-                    arguments[i] = |bound_ir|::CallArgument {
-                        target: state.outgoing.rows[i],
+                    arguments[index] = |bound_ir|::CallArgument {
+                        target: state.outgoing.rows[index],
                         preg: home_register(
                             state,
                             @b_domain_of[..],
@@ -3834,7 +3834,7 @@ machine bind_call_arguments(
                         @b_parameters[..],
                         vregs,
                         arguments,
-                        i + 1
+                        index + 1
                     )
                 }
             }
@@ -4424,9 +4424,10 @@ machine allocate_destination_vreg(
         transition slot < MAX_PHYS_POOL && domain < MAX_DOMAINS {
             false -> false,
             true -> {
-                let reg: u8 = state.pool_reg_codes[slot];
-                reg != state.spills.left && reg != state.spills.right && (!state.has_fixed_registers || reg != state.spills.result) && (b_domain_masks[domain] & (1u64 << slot)) != 0
-                    && (!needs_saved_home(@b_crossing[..], domain) || state.pool_is_callee_saved[slot]) && slot_available(
+                let register: u8 = state.pool_reg_codes[slot];
+                register != state.spills.left && register != state.spills.right && (!state.has_fixed_registers || register != state.spills.result)
+                    && (b_domain_masks[domain] & (1u64 << slot)) != 0 && (!needs_saved_home(@b_crossing[..], domain) || state.pool_is_callee_saved[slot])
+                    && slot_available(
                     state,
                     @b_domain_of[..],
                     @b_vregs[..],
@@ -4451,7 +4452,7 @@ machine allocate_destination_vreg(
                     @b_crossing[..],
                     @b_parameters[..],
                     domain,
-                    reg,
+                    register,
                     0
                 )
             }
@@ -5433,7 +5434,7 @@ public machine allocate_with_state(
                                                     let b_sources: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.sources);
                                                     let b_pending: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.pending);
                                                     let b_stack: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.stack);
-                                                    let res: AllocStepResult = match b_domain_of.length >= MAX_TRACKED_VREGS && b_vregs.length >= MAX_DOMAINS
+                                                    let outcome: AllocStepResult = match b_domain_of.length >= MAX_TRACKED_VREGS && b_vregs.length >= MAX_DOMAINS
                                                             && b_homes.length >= MAX_DOMAINS && b_defined.length >= MAX_TRACKED_VREGS && b_assigned_preg.length >= MAX_TRACKED_VREGS
                                                             && b_assigned_spill.length >= MAX_TRACKED_VREGS && b_domain_masks.length >= MAX_DOMAINS
                                                             && b_copy_peer.length >= MAX_DOMAINS && b_copies.length >= MAX_SOLVER_COPIES && b_edges.length >= MAX_SOLVER_EDGES
@@ -5527,7 +5528,7 @@ public machine allocate_with_state(
                                                         }
                                                     };
                                                     release_alloc_buffers(move bufs);
-                                                    transition res.status != |bound_ir|::ALLOC_OK {
+                                                    transition outcome.status != |bound_ir|::ALLOC_OK {
                                                         true ->
                                                             fail_bound_program(
                                                                 out_program,
@@ -5538,8 +5539,8 @@ public machine allocate_with_state(
                                                                 bf_terminators,
                                                                 bf_trapping,
                                                                 bf_arg_rows,
-                                                                res.status,
-                                                                res.site
+                                                                outcome.status,
+                                                                outcome.site
                                                             ),
                                                         false -> {
                                                             vstate.maps_ready = true;
@@ -5564,7 +5565,7 @@ public machine allocate_with_state(
     }
 
     machine collect_function_domains(
-        src: @|selected_ir|::SelectedInstructionProgram,
+        source: @|selected_ir|::SelectedInstructionProgram,
         si_functions: @[|selected_ir|::SelectedFunctionEntry],
         si_blocks: @[|selected_ir|::SelectedBlockEntry],
         si_instructions: @[|selected_ir|::SelectedInstructionEntry],
@@ -5637,11 +5638,11 @@ public machine allocate_with_state(
             false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
             true -> {
                 let bslot: u64 = bstart + boffset;
-                let blk: @|selected_ir|::SelectedBlockEntry = @si_blocks[bslot];
-                let istart: u64 = blk.instructions_start;
-                let ilen: u64 = blk.instructions_len;
+                let block: @|selected_ir|::SelectedBlockEntry = @si_blocks[bslot];
+                let istart: u64 = block.instructions_start;
+                let ilen: u64 = block.instructions_len;
                 let appended: bool8 = add_terminator(
-                    src,
+                    source,
                     si_functions,
                     si_blocks,
                     si_instructions,
@@ -5658,12 +5659,12 @@ public machine allocate_with_state(
                 );
                 let edge_end: u64 = state.graph.edge_count;
                 transition appended && boffset < |selected_ir|::MAX_SELECTED_BLOCKS && edge_end <= MAX_FLOW_EDGES && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-                        && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart && istart <= src.instruction_count && ilen <= src.instruction_count - istart {
+                        && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart && istart <= source.instruction_count && ilen <= source.instruction_count - istart {
                     false -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN, site: bslot },
                     true -> {
                         b_offsets[boffset + 1] = edge_end as u32;
                         collect_definitions(
-                            src,
+                            source,
                             si_functions,
                             si_blocks,
                             si_instructions,
@@ -5746,7 +5747,7 @@ public machine allocate_with_state(
                             false -> {}
                         };
                         collect_function_domains(
-                            src,
+                            source,
                             si_functions,
                             si_blocks,
                             si_instructions,
@@ -5871,8 +5872,8 @@ public machine allocate_with_state(
                     let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[islot];
                     let dst_v: u64 = (inst.destination_vreg as u64);
                     let high_v: u64 = (inst.high_result_vreg as u64);
-                    let op: u8 = inst.opcode;
-                    let is_call: bool8 = op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL;
+                    let operation: u8 = inst.opcode;
+                    let is_call: bool8 = operation == |selected_ir|::SEL_OP_CALL_DIRECT || operation == |selected_ir|::SEL_OP_CALL_EXTERNAL;
                     mutable next_uses: u64 = uses_acc;
                     mutable next_kills: u64 = kills_acc;
                     match vstate.graph.fused_uses_valid && !is_call {
@@ -5920,15 +5921,15 @@ public machine allocate_with_state(
                             let d_dom: u64 = match existing_dom < MAX_DOMAINS {
                                 true -> existing_dom,
                                 false -> {
-                                    let n: u64 = vstate.problem.domain_count;
-                                    match n < MAX_DOMAINS {
+                                    let total_count: u64 = vstate.problem.domain_count;
+                                    match total_count < MAX_DOMAINS {
                                         true -> {
-                                            b_domain_of[dst_v] = n;
-                                            b_vregs[n] = dst_v;
-                                            b_copy_peer[n] = n;
-                                            b_domain_masks[n] = 18446744073709551615u64;
-                                            vstate.problem.domain_count = n + 1u64;
-                                            n
+                                            b_domain_of[dst_v] = total_count;
+                                            b_vregs[total_count] = dst_v;
+                                            b_copy_peer[total_count] = total_count;
+                                            b_domain_masks[total_count] = 18446744073709551615u64;
+                                            vstate.problem.domain_count = total_count + 1u64;
+                                            total_count
                                         },
                                         false -> {
                                             vstate.problem.domain_count = MAX_TRACKED_VREGS;
@@ -6453,7 +6454,7 @@ public machine allocate_with_state(
     }
 
     machine allocate_block_instructions(
-        src: @|selected_ir|::SelectedInstructionProgram,
+        source: @|selected_ir|::SelectedInstructionProgram,
         si_functions: @[|selected_ir|::SelectedFunctionEntry],
         si_blocks: @[|selected_ir|::SelectedBlockEntry],
         si_instructions: @[|selected_ir|::SelectedInstructionEntry],
@@ -6624,7 +6625,7 @@ public machine allocate_with_state(
                                         first <= bf_arg_rows.length && count <= bf_arg_rows.length - first && offset <= si_arg_vregs.length && count <= si_arg_vregs.length - offset
                                             && offset <= si_arg_param_bits.length && count <= si_arg_param_bits.length - offset && place_inputs(
                                             out_prog.abi,
-                                            |bound_ir|::argument_bank(out_prog.scalar_calls, src.target_arch, inst.result_storage_bytes != 0),
+                                            |bound_ir|::argument_bank(out_prog.scalar_calls, source.target_arch, inst.result_storage_bytes != 0),
                                             is_call_op,
                                             @si_arg_param_bits[offset..offset + count],
                                             @mutable state.outgoing
@@ -6726,7 +6727,7 @@ public machine allocate_with_state(
                                             false -> {
                                                 let bound_trap: u16 = match inst.trapping_index != 0u16 {
                                                     true -> {
-                                                        let trap_info: |selected_ir|::TrappingInteger = |selected_ir|::trapping_of(src, si_trapping, inst);
+                                                        let trap_info: |selected_ir|::TrappingInteger = |selected_ir|::trapping_of(source, si_trapping, inst);
                                                         |bound_ir|::record_trapping(
                                                             @mutable out_prog.trapping,
                                                             bf_trapping,
@@ -6781,7 +6782,7 @@ public machine allocate_with_state(
                                                             @mutable bf_instructions[islot]
                                                         );
                                                         allocate_block_instructions(
-                                                            src,
+                                                            source,
                                                             si_functions,
                                                             si_blocks,
                                                             si_instructions,
@@ -6839,7 +6840,7 @@ public machine allocate_with_state(
     }
 
     machine allocate_function_blocks(
-        src: @|selected_ir|::SelectedInstructionProgram,
+        source: @|selected_ir|::SelectedInstructionProgram,
         si_functions: @[|selected_ir|::SelectedFunctionEntry],
         si_blocks: @[|selected_ir|::SelectedBlockEntry],
         si_instructions: @[|selected_ir|::SelectedInstructionEntry],
@@ -6926,14 +6927,14 @@ public machine allocate_with_state(
             false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
             true -> {
                 let bslot: u64 = bstart + boffset;
-                let blk: @|selected_ir|::SelectedBlockEntry = @si_blocks[bslot];
-                let istart: u64 = blk.instructions_start;
-                let ilen: u64 = blk.instructions_len;
+                let block: @|selected_ir|::SelectedBlockEntry = @si_blocks[bslot];
+                let istart: u64 = block.instructions_start;
+                let ilen: u64 = block.instructions_len;
                 transition istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart {
                     false -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN, site: bslot },
                     true -> {
                         let ires: AllocStepResult = allocate_block_instructions(
-                            src,
+                            source,
                             si_functions,
                             si_blocks,
                             si_instructions,
@@ -7041,9 +7042,9 @@ public machine allocate_with_state(
                                     false -> {
                                         let output_slot: u64 = bstart + entry_first_offset(blen, boffset, state.graph.entry);
                                         bf_blocks[output_slot] = |bound_ir|::BoundBlockEntry {
-                                            block_id: blk.block_id,
-                                            instructions_start: blk.instructions_start,
-                                            instructions_len: blk.instructions_len
+                                            block_id: block.block_id,
+                                            instructions_start: block.instructions_start,
+                                            instructions_len: block.instructions_len
                                         };
                                         bf_terminators[output_slot] = |bound_ir|::BoundTerminatorEntry {
                                             terminator_kind: term.terminator_kind,
@@ -7160,7 +7161,7 @@ public machine allocate_with_state(
                                             inverted_condition_code: term.inverted_condition_code
                                         };
                                         allocate_function_blocks(
-                                            src,
+                                            source,
                                             si_functions,
                                             si_blocks,
                                             si_instructions,
@@ -7214,7 +7215,7 @@ public machine allocate_with_state(
     }
 
     machine allocate_functions(
-        src: @|selected_ir|::SelectedInstructionProgram,
+        source: @|selected_ir|::SelectedInstructionProgram,
         si_functions: @[|selected_ir|::SelectedFunctionEntry],
         si_blocks: @[|selected_ir|::SelectedBlockEntry],
         si_instructions: @[|selected_ir|::SelectedInstructionEntry],
@@ -7316,7 +7317,7 @@ public machine allocate_with_state(
                 let func_entry_block_id: u64 = func.entry_block_id;
                 let func_parameter_count: u64 = func.parameter_count;
                 let func_indirect_result: bool8 = func.indirect_result;
-                transition func_blocks_len == 0u64 || func_blocks_start > src.block_count || func_blocks_len > src.block_count - func_blocks_start
+                transition func_blocks_len == 0u64 || func_blocks_start > source.block_count || func_blocks_len > source.block_count - func_blocks_start
                         || func_blocks_start > |selected_ir|::MAX_SELECTED_BLOCKS || func_blocks_len > |selected_ir|::MAX_SELECTED_BLOCKS - func_blocks_start {
                     true -> AllocStepResult {
                             status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN,
@@ -7350,10 +7351,10 @@ public machine allocate_with_state(
                             b_parameters
                         );
                         state.indirect_result = func_indirect_result;
-                        state.hidden_result_register = |bound_ir|::indirect_result_register(out_prog.scalar_calls, src.target_arch);
-                        state.spills = |bound_ir|::spill_registers(src.target_arch);
+                        state.hidden_result_register = |bound_ir|::indirect_result_register(out_prog.scalar_calls, source.target_arch);
+                        state.spills = |bound_ir|::spill_registers(source.target_arch);
                         state.graph.dense_base = dense_span_base(
-                            src,
+                            source,
                             si_functions,
                             si_blocks,
                             si_instructions,
@@ -7368,7 +7369,7 @@ public machine allocate_with_state(
                         let p_ok: bool8 = func.parameter_count <= capacity && parameter_inputs(
                             func,
                             selected_abi,
-                            |bound_ir|::argument_bank(out_prog.scalar_calls, src.target_arch, func.indirect_result),
+                            |bound_ir|::argument_bank(out_prog.scalar_calls, source.target_arch, func.indirect_result),
                             @mutable state.incoming
                         ) && prebind_parameters(
                             selected_abi,
@@ -7402,7 +7403,7 @@ public machine allocate_with_state(
                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_CAPACITY, site: func_index },
                             false -> {
                                 let live_res: AllocStepResult = collect_function_domains(
-                                    src,
+                                    source,
                                     si_functions,
                                     si_blocks,
                                     si_instructions,
@@ -7442,7 +7443,7 @@ public machine allocate_with_state(
                                     true -> live_res,
                                     false -> {
                                         state.graph.entry = block_index(
-                                            src,
+                                            source,
                                             si_functions,
                                             si_blocks,
                                             si_instructions,
@@ -7460,7 +7461,7 @@ public machine allocate_with_state(
                                         state.prev_active_words = active;
                                         clear_conflicts(b_conflicts, 0u64, domains, active);
                                         let valid: bool8 = state.problem.domain_count <= MAX_DOMAINS && solve_words(
-                                            src,
+                                            source,
                                             si_functions,
                                             si_blocks,
                                             si_instructions,
@@ -7603,7 +7604,7 @@ public machine allocate_with_state(
                                                 },
                                             _ ->
                                                 allocate_function_blocks(
-                                                    src,
+                                                    source,
                                                     si_functions,
                                                     si_blocks,
                                                     si_instructions,
@@ -7658,7 +7659,7 @@ public machine allocate_with_state(
                                                 let spill_bytes: u64 = state.spill_slot_count *| 8u64;
                                                 let callee_save_bytes: u64 = state.callee_save_bytes as u64;
                                                 let link_save_bytes: u64 = match
-                                                state.has_calls && src.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+                                                state.has_calls && source.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
                                                     true -> 16u64, false -> 0u64
                                                 }
                                                 ;
@@ -7671,7 +7672,7 @@ public machine allocate_with_state(
                                                         },
                                                     false -> {
                                                         let custody: u8 = match {
-                                                            src.target_arch == |selected_ir|::SEL_ARCH_X86_64 || src.target_arch == |selected_ir|::SEL_ARCH_ALPHA ->
+                                                            source.target_arch == |selected_ir|::SEL_ARCH_X86_64 || source.target_arch == |selected_ir|::SEL_ARCH_ALPHA ->
                                                                 |frame_proto|::CUSTODY_CALLER_STACK_SLOT,
                                                             state.has_calls -> |frame_proto|::CUSTODY_SAVED_LINK_SLOT,
                                                             _ -> |frame_proto|::CUSTODY_LIVE_LINK_REGISTER
@@ -7754,7 +7755,7 @@ public machine allocate_with_state(
                                                             false -> {}
                                                         };
                                                         allocate_functions(
-                                                            src,
+                                                            source,
                                                             si_functions,
                                                             si_blocks,
                                                             si_instructions,

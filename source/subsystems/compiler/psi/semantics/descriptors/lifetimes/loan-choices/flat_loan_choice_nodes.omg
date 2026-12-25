@@ -41,25 +41,25 @@ public data FlatTakeRootResult [copy] {
 }
 
 public machine compare_loan_choice_keys(
-    a: LoanChoiceKey,
-    b: LoanChoiceKey
+    left: LoanChoiceKey,
+    right: LoanChoiceKey
 ) -> i8 {
-    match a.block_id < b.block_id {
+    match left.block_id < right.block_id {
         true -> -1i8,
         false ->
-            match a.block_id > b.block_id {
+            match left.block_id > right.block_id {
                 true -> 1i8,
                 false ->
-                    match a.step_index < b.step_index {
+                    match left.step_index < right.step_index {
                         true -> -1i8,
                         false ->
-                            match a.step_index > b.step_index {
+                            match left.step_index > right.step_index {
                                 true -> 1i8,
                                 false ->
-                                    match a.place_id < b.place_id {
+                                    match left.place_id < right.place_id {
                                         true -> -1i8,
                                         false ->
-                                            match a.place_id > b.place_id {
+                                            match left.place_id > right.place_id {
                                                 true -> 1i8,
                                                 false -> 0i8
                                             }
@@ -72,15 +72,15 @@ public machine compare_loan_choice_keys(
 
 machine nodes_strictly_sorted_step(
     nodes: @[FlatLoanChoiceEntry],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires 1u64 <= idx && idx <= len && len <= nodes.length
-    terminates by len - idx {
-    transition idx < len {
+    requires 1u64 <= index && index <= byte_length && byte_length <= nodes.length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true ->
-            match compare_loan_choice_keys(nodes[idx - 1u64].key, nodes[idx].key) < 0i8 {
-                true -> nodes_strictly_sorted_step(nodes, len, idx + 1u64),
+            match compare_loan_choice_keys(nodes[index - 1u64].key, nodes[index].key) < 0i8 {
+                true -> nodes_strictly_sorted_step(nodes, byte_length, index + 1u64),
                 false -> false
             },
         false -> true
@@ -89,25 +89,25 @@ machine nodes_strictly_sorted_step(
 
 machine nodes_strictly_sorted(
     nodes: @[FlatLoanChoiceEntry],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= nodes.length {
-    match len <= 1u64 {
+    requires byte_length <= nodes.length {
+    match byte_length <= 1u64 {
         true -> true,
-        false -> nodes_strictly_sorted_step(nodes, len, 1u64)
+        false -> nodes_strictly_sorted_step(nodes, byte_length, 1u64)
     }
 }
 
 // Mirrors `DescriptorLoanChoice::get` via O(log N) binary search over flat sorted `nodes`.
 public machine lookup_loan_choice(
     nodes: @[FlatLoanChoiceEntry],
-    len: u64,
+    byte_length: u64,
     target: LoanChoiceKey
 ) -> FlatLookupResult
-    requires len <= nodes.length {
-    match nodes_strictly_sorted(nodes, len) {
-        false -> FlatLookupResult { found: false, index: len },
-        true -> search(nodes, target, 0u64, len)
+    requires byte_length <= nodes.length {
+    match nodes_strictly_sorted(nodes, byte_length) {
+        false -> FlatLookupResult { found: false, index: byte_length },
+        true -> search(nodes, target, 0u64, byte_length)
     }
 
     machine search(
@@ -188,31 +188,47 @@ machine shift_entries_left(
 // Insert a node in sorted key order into flat `nodes[0..len]` if absent.
 public machine insert_loan_choice(
     nodes: @mutable [FlatLoanChoiceEntry],
-    len: u64,
+    byte_length: u64,
     entry: FlatLoanChoiceEntry
 ) -> FlatInsertResult
-    requires len <= nodes.length {
-    match nodes_strictly_sorted(nodes, len) {
-        false -> FlatInsertResult { status: FLAT_NODE_FULL, new_len: len, index: len },
+    requires byte_length <= nodes.length {
+    match nodes_strictly_sorted(nodes, byte_length) {
+        false -> FlatInsertResult {
+                status: FLAT_NODE_FULL,
+                new_len: byte_length,
+                index: byte_length
+            },
         true -> {
-            let lk: FlatLookupResult = lookup_loan_choice(nodes, len, entry.key);
+            let lk: FlatLookupResult = lookup_loan_choice(nodes, byte_length, entry.key);
             match lk.found {
-                true -> FlatInsertResult { status: FLAT_NODE_EXISTS, new_len: len, index: lk.index },
+                true -> FlatInsertResult {
+                        status: FLAT_NODE_EXISTS,
+                        new_len: byte_length,
+                        index: lk.index
+                    },
                 false ->
-                    match len >= nodes.length {
-                        true -> FlatInsertResult { status: FLAT_NODE_FULL, new_len: len, index: lk.index },
+                    match byte_length >= nodes.length {
+                        true -> FlatInsertResult {
+                                status: FLAT_NODE_FULL,
+                                new_len: byte_length,
+                                index: lk.index
+                            },
                         false ->
-                            match lk.index <= len {
+                            match lk.index <= byte_length {
                                 true -> {
-                                    shift_entries_right(nodes, lk.index, len);
+                                    shift_entries_right(nodes, lk.index, byte_length);
                                     nodes[lk.index] = entry;
                                     FlatInsertResult {
                                         status: FLAT_NODE_INSERTED,
-                                        new_len: len + 1u64,
+                                        new_len: byte_length + 1u64,
                                         index: lk.index
                                     }
                                 },
-                                false -> FlatInsertResult { status: FLAT_NODE_FULL, new_len: len, index: len }
+                                false -> FlatInsertResult {
+                                        status: FLAT_NODE_FULL,
+                                        new_len: byte_length,
+                                        index: byte_length
+                                    }
                             }
                     }
             }
@@ -223,10 +239,10 @@ public machine insert_loan_choice(
 // Mirrors `DescriptorLoanChoice::take_root` while preserving sorted key order.
 public machine take_root_loan_choice(
     nodes: @mutable [FlatLoanChoiceEntry],
-    len: u64,
+    byte_length: u64,
     root: LoanChoiceKey
 ) -> FlatTakeRootResult
-    requires len <= nodes.length {
+    requires byte_length <= nodes.length {
     let empty_entry: FlatLoanChoiceEntry = FlatLoanChoiceEntry {
         key: LoanChoiceKey { block_id: 0u64, step_index: 0u64, place_id: 0u64 },
         node_kind: 0u8,
@@ -234,39 +250,39 @@ public machine take_root_loan_choice(
         arrival_start: 0u64,
         arrival_count: 0u64
     };
-    let lk: FlatLookupResult = lookup_loan_choice(nodes, len, root);
-    match lk.found && len > 0u64 && lk.index < len {
+    let lk: FlatLookupResult = lookup_loan_choice(nodes, byte_length, root);
+    match lk.found && byte_length > 0u64 && lk.index < byte_length {
         true -> {
             let taken: FlatLoanChoiceEntry = nodes[lk.index];
-            let last: u64 = len - 1u64;
+            let last: u64 = byte_length - 1u64;
             shift_entries_left(nodes, lk.index, last);
             FlatTakeRootResult { found: true, entry: taken, new_len: last }
         },
-        false -> FlatTakeRootResult { found: false, entry: empty_entry, new_len: len }
+        false -> FlatTakeRootResult { found: false, entry: empty_entry, new_len: byte_length }
     }
 }
 
 // Mirrors `DescriptorLoanChoice::includes_incoming` linear scan over flat `nodes[0..len]`.
 public machine flat_includes_incoming(
     nodes: @[FlatLoanChoiceEntry],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= nodes.length {
-    scan(nodes, len, 0u64)
+    requires byte_length <= nodes.length {
+    scan(nodes, byte_length, 0u64)
 
     machine scan(
         xs: @[FlatLoanChoiceEntry],
-        n: u64,
-        idx: u64
+        count: u64,
+        index: u64
     ) -> bool8
-        requires n <= xs.length
-        requires idx <= n
-        terminates by n - idx {
-        match idx < n {
+        requires count <= xs.length
+        requires index <= count
+        terminates by count - index {
+        match index < count {
             true ->
-                match xs[idx].node_kind == |lc|::NODE_KIND_INCOMING {
+                match xs[index].node_kind == |lc|::NODE_KIND_INCOMING {
                     true -> true,
-                    false -> scan(xs, n, idx + 1u64)
+                    false -> scan(xs, count, index + 1u64)
                 },
             false -> false
         }
@@ -277,37 +293,37 @@ public machine flat_includes_incoming(
 // binary search over `nodes` directly (no separate `keys` vector).
 public machine verify_flat_inductive_grounding(
     nodes: @[FlatLoanChoiceEntry],
-    len: u64,
+    byte_length: u64,
     arrival_sources: @[LoanChoiceKey],
     grounded: @mutable [bool8]
 ) -> bool8
-    requires len <= nodes.length
-    requires len <= grounded.length {
-    match nodes_strictly_sorted(nodes, len) {
+    requires byte_length <= nodes.length
+    requires byte_length <= grounded.length {
+    match nodes_strictly_sorted(nodes, byte_length) {
         false -> false,
         true -> {
-            init_base(nodes, len, grounded, 0u64);
-            propagate(nodes, len, arrival_sources, grounded, len);
-            all_grounded(grounded, len, 0u64)
+            init_base(nodes, byte_length, grounded, 0u64);
+            propagate(nodes, byte_length, arrival_sources, grounded, byte_length);
+            all_grounded(grounded, byte_length, 0u64)
         }
     }
 
     machine init_base(
         xs: @[FlatLoanChoiceEntry],
-        n: u64,
+        count: u64,
         flags: @mutable [bool8],
-        idx: u64
+        index: u64
     )
         reaches none
-        requires n <= xs.length
-        requires n <= flags.length
-        requires idx <= n
-        terminates by n - idx {
-        match idx < n {
+        requires count <= xs.length
+        requires count <= flags.length
+        requires index <= count
+        terminates by count - index {
+        match index < count {
             true -> {
-                let k: u8 = xs[idx].node_kind;
-                flags[idx] = k == |lc|::NODE_KIND_LOAN || k == |lc|::NODE_KIND_INCOMING;
-                init_base(xs, n, flags, idx + 1u64)
+                let key: u8 = xs[index].node_kind;
+                flags[index] = key == |lc|::NODE_KIND_LOAN || key == |lc|::NODE_KIND_INCOMING;
+                init_base(xs, count, flags, index + 1u64)
             },
             false -> done()
         }
@@ -318,21 +334,21 @@ public machine verify_flat_inductive_grounding(
 
     machine any_arrival_grounded(
         xs: @[FlatLoanChoiceEntry],
-        n: u64,
+        count: u64,
         slice: @[LoanChoiceKey],
         flags: @[bool8],
-        idx: u64
+        entry_index: u64
     ) -> bool8
-        requires n <= xs.length
-        requires n <= flags.length
-        requires idx <= slice.length
-        terminates by slice.length - idx {
-        match idx < slice.length {
+        requires count <= xs.length
+        requires count <= flags.length
+        requires entry_index <= slice.length
+        terminates by slice.length - entry_index {
+        match entry_index < slice.length {
             true -> {
-                let lk: FlatLookupResult = lookup_loan_choice(xs, n, slice[idx]);
-                match lk.found && lk.index < n && flags[lk.index] {
+                let lk: FlatLookupResult = lookup_loan_choice(xs, count, slice[entry_index]);
+                match lk.found && lk.index < count && flags[lk.index] {
                     true -> true,
-                    false -> any_arrival_grounded(xs, n, slice, flags, idx + 1u64)
+                    false -> any_arrival_grounded(xs, count, slice, flags, entry_index + 1u64)
                 }
             },
             false -> false
@@ -341,30 +357,30 @@ public machine verify_flat_inductive_grounding(
 
     machine relax_pass(
         xs: @[FlatLoanChoiceEntry],
-        n: u64,
+        count: u64,
         srcs: @[LoanChoiceKey],
         flags: @mutable [bool8],
-        idx: u64,
+        index: u64,
         changed: bool8
     ) -> bool8
-        requires n <= xs.length
-        requires n <= flags.length
-        requires idx <= n
-        terminates by n - idx {
-        match idx < n {
+        requires count <= xs.length
+        requires count <= flags.length
+        requires index <= count
+        terminates by count - index {
+        match index < count {
             true -> {
-                let step_changed: bool8 = match !flags[idx] && xs[idx].node_kind == |lc|::NODE_KIND_ARRIVALS {
+                let step_changed: bool8 = match !flags[index] && xs[index].node_kind == |lc|::NODE_KIND_ARRIVALS {
                     true -> {
-                        let s: u64 = xs[idx].arrival_start;
-                        let c: u64 = xs[idx].arrival_count;
-                        match s <= srcs.length {
+                        let state: u64 = xs[index].arrival_start;
+                        let third: u64 = xs[index].arrival_count;
+                        match state <= srcs.length {
                             true -> {
-                                let tail: @[LoanChoiceKey] = @srcs[s..];
-                                match c <= tail.length {
+                                let tail: @[LoanChoiceKey] = @srcs[state..];
+                                match third <= tail.length {
                                     true ->
-                                        match any_arrival_grounded(xs, n, @tail[0u64..c], flags, 0u64) {
+                                        match any_arrival_grounded(xs, count, @tail[0u64..third], flags, 0u64) {
                                             true -> {
-                                                flags[idx] = true;
+                                                flags[index] = true;
                                                 true
                                             },
                                             false -> false
@@ -377,7 +393,7 @@ public machine verify_flat_inductive_grounding(
                     },
                     false -> false
                 };
-                relax_pass(xs, n, srcs, flags, idx + 1u64, changed || step_changed)
+                relax_pass(xs, count, srcs, flags, index + 1u64, changed || step_changed)
             },
             false -> changed
         }
@@ -385,20 +401,20 @@ public machine verify_flat_inductive_grounding(
 
     machine propagate(
         xs: @[FlatLoanChoiceEntry],
-        n: u64,
+        count: u64,
         srcs: @[LoanChoiceKey],
         flags: @mutable [bool8],
         rounds: u64
     )
         reaches none
-        requires n <= xs.length
-        requires n <= flags.length
+        requires count <= xs.length
+        requires count <= flags.length
         terminates by rounds {
         match rounds == 0u64 {
             true -> done(),
             false ->
-                match relax_pass(xs, n, srcs, flags, 0u64, false) {
-                    true -> propagate(xs, n, srcs, flags, rounds - 1u64),
+                match relax_pass(xs, count, srcs, flags, 0u64, false) {
+                    true -> propagate(xs, count, srcs, flags, rounds - 1u64),
                     false -> done()
                 }
         }
@@ -409,16 +425,16 @@ public machine verify_flat_inductive_grounding(
 
     machine all_grounded(
         flags: @[bool8],
-        n: u64,
-        idx: u64
+        count: u64,
+        index: u64
     ) -> bool8
-        requires n <= flags.length
-        requires idx <= n
-        terminates by n - idx {
-        match idx < n {
+        requires count <= flags.length
+        requires index <= count
+        terminates by count - index {
+        match index < count {
             true ->
-                match flags[idx] {
-                    true -> all_grounded(flags, n, idx + 1u64),
+                match flags[index] {
+                    true -> all_grounded(flags, count, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -456,21 +472,21 @@ machine target_position_less_than(
 machine is_predecessor_edges_sorted(
     edges: @[FlowPredecessorEdge],
     edge_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires edge_count <= edges.length && idx <= edge_count
-    terminates by edge_count - idx {
-    transition idx < edge_count {
+    requires edge_count <= edges.length && index <= edge_count
+    terminates by edge_count - index {
+    transition index < edge_count {
         false -> true,
         true ->
-            match idx > 0u64 {
-                false -> is_predecessor_edges_sorted(edges, edge_count, idx + 1u64),
+            match index > 0u64 {
+                false -> is_predecessor_edges_sorted(edges, edge_count, index + 1u64),
                 true -> {
-                    let prev: FlowPredecessorEdge = edges[idx - 1u64];
-                    let cur: FlowPredecessorEdge = edges[idx];
-                    match target_position_less_than(cur.target_block_id, cur.target_ordinal, prev.target_block_id, prev.target_ordinal) {
+                    let prev: FlowPredecessorEdge = edges[index - 1u64];
+                    let current: FlowPredecessorEdge = edges[index];
+                    match target_position_less_than(current.target_block_id, current.target_ordinal, prev.target_block_id, prev.target_ordinal) {
                         true -> false,
-                        false -> is_predecessor_edges_sorted(edges, edge_count, idx + 1u64)
+                        false -> is_predecessor_edges_sorted(edges, edge_count, index + 1u64)
                     }
                 }
             }
@@ -478,64 +494,69 @@ machine is_predecessor_edges_sorted(
 }
 
 machine copy_edge_slice(
-    dst: @mutable [FlowPredecessorEdge],
-    src: @[FlowPredecessorEdge],
-    idx: u64,
+    destination: @mutable [FlowPredecessorEdge],
+    source: @[FlowPredecessorEdge],
+    index: u64,
     end: u64
 )
-    requires idx <= end && end <= dst.length && end <= src.length
-    terminates by end - idx {
-    transition idx < end {
+    requires index <= end && end <= destination.length && end <= source.length
+    terminates by end - index {
+    transition index < end {
         false -> {},
         true -> {
-            dst[idx] = src[idx];
-            copy_edge_slice(dst, src, idx + 1u64, end)
+            destination[index] = source[index];
+            copy_edge_slice(destination, source, index + 1u64, end)
         }
     }
 }
 
 machine merge_edge_runs_to_scratch(
-    src: @[FlowPredecessorEdge],
-    dst: @mutable [FlowPredecessorEdge],
+    source: @[FlowPredecessorEdge],
+    destination: @mutable [FlowPredecessorEdge],
     left_idx: u64,
     mid: u64,
     right_idx: u64,
     hi: u64,
     out_idx: u64,
-    rem: u64
+    remaining: u64
 )
-    requires left_idx <= mid && mid <= right_idx && right_idx <= hi && hi <= src.length && out_idx <= hi && hi <= dst.length
-    terminates by rem {
-    transition rem > 0u64 && out_idx < hi {
+    requires left_idx <= mid && mid <= right_idx && right_idx <= hi && hi <= source.length && out_idx <= hi && hi <= destination.length
+    terminates by remaining {
+    transition remaining > 0u64 && out_idx < hi {
         false -> {},
         true ->
             match left_idx < mid {
                 false ->
                     match right_idx < hi {
                         true -> {
-                            dst[out_idx] = src[right_idx];
-                            merge_edge_runs_to_scratch(src, dst, left_idx, mid, right_idx + 1u64, hi, out_idx + 1u64, rem - 1u64)
+                            destination[out_idx] = source[right_idx];
+                            merge_edge_runs_to_scratch(source, destination, left_idx, mid, right_idx + 1u64, hi, out_idx + 1u64, remaining - 1u64)
                         },
                         false -> {}
                     },
                 true ->
                     match right_idx < hi {
                         false -> {
-                            dst[out_idx] = src[left_idx];
-                            merge_edge_runs_to_scratch(src, dst, left_idx + 1u64, mid, right_idx, hi, out_idx + 1u64, rem - 1u64)
+                            destination[out_idx] = source[left_idx];
+                            merge_edge_runs_to_scratch(source, destination, left_idx + 1u64, mid, right_idx, hi, out_idx + 1u64, remaining - 1u64)
                         },
                         true -> {
-                            let l: FlowPredecessorEdge = src[left_idx];
-                            let r: FlowPredecessorEdge = src[right_idx];
+                            let left_bound: FlowPredecessorEdge = source[left_idx];
+                            let range_value: FlowPredecessorEdge = source[right_idx];
                             // Stable: take left when right is not strictly less than left.
-                            match target_position_less_than(r.target_block_id, r.target_ordinal, l.target_block_id, l.target_ordinal) {
+                            match target_position_less_than(
+                                    range_value.target_block_id,
+                                    range_value.target_ordinal,
+                                    left_bound.target_block_id,
+                                    left_bound.target_ordinal
+                                ) {
                                 true -> {
-                                    dst[out_idx] = r;
-                                    merge_edge_runs_to_scratch(src, dst, left_idx, mid, right_idx + 1u64, hi, out_idx + 1u64, rem - 1u64)
+                                    destination[out_idx] = range_value;
+                                    merge_edge_runs_to_scratch(source, destination, left_idx, mid, right_idx + 1u64, hi, out_idx + 1u64, remaining - 1u64)
                                 },
                                 false -> {
-                                    dst[out_idx] = l;
-                                    merge_edge_runs_to_scratch(src, dst, left_idx + 1u64, mid, right_idx, hi, out_idx + 1u64, rem - 1u64)
+                                    destination[out_idx] = left_bound;
+                                    merge_edge_runs_to_scratch(source, destination, left_idx + 1u64, mid, right_idx, hi, out_idx + 1u64, remaining - 1u64)
                                 }
                             }
                         }
@@ -713,20 +734,20 @@ machine scan_predecessor_target_end(
 machine edges_nondecreasing_step(
     edges: @[FlowPredecessorEdge],
     edge_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires 1u64 <= idx && idx <= edge_count && edge_count <= edges.length
-    terminates by edge_count - idx {
-    transition idx < edge_count {
+    requires 1u64 <= index && index <= edge_count && edge_count <= edges.length
+    terminates by edge_count - index {
+    transition index < edge_count {
         true ->
             match target_position_less_than(
-                    edges[idx].target_block_id,
-                    edges[idx].target_ordinal,
-                    edges[idx - 1u64].target_block_id,
-                    edges[idx - 1u64].target_ordinal
+                    edges[index].target_block_id,
+                    edges[index].target_ordinal,
+                    edges[index - 1u64].target_block_id,
+                    edges[index - 1u64].target_ordinal
                 ) {
                 true -> false,
-                false -> edges_nondecreasing_step(edges, edge_count, idx + 1u64)
+                false -> edges_nondecreasing_step(edges, edge_count, index + 1u64)
             },
         false -> true
     }

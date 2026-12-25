@@ -125,22 +125,22 @@ public data ComplementMatchResult [copy] {
 // =========================================================================
 
 machine logical_kind_eq(
-    a: LogicalKind,
-    b: LogicalKind
+    left: LogicalKind,
+    right: LogicalKind
 ) -> bool8 {
-    match a {
+    match left {
         LogicalKind::Conjunction ->
-            match b {
+            match right {
                 LogicalKind::Conjunction -> true,
                 _ -> false
             },
         LogicalKind::Disjunction ->
-            match b {
+            match right {
                 LogicalKind::Disjunction -> true,
                 _ -> false
             },
         LogicalKind::Implication ->
-            match b {
+            match right {
                 LogicalKind::Implication -> true,
                 _ -> false
             }
@@ -169,17 +169,17 @@ public machine hash_logical(
 
     machine mix_children(
         children: @[u32],
-        idx: u64,
-        h: u64
+        index: u64,
+        handle: u64
     ) -> u64
-        requires idx <= children.length
-        terminates by children.length - idx {
-        transition idx < children.length {
+        requires index <= children.length
+        terminates by children.length - index {
+        transition index < children.length {
             true -> {
-                let stepped: u64 = (rotl64_5(h) ^ (children[idx] as u64)) *% LOGICAL_HASH_MIX;
-                mix_children(children, idx + 1u64, stepped)
+                let stepped: u64 = (rotl64_5(handle) ^ (children[index] as u64)) *% LOGICAL_HASH_MIX;
+                mix_children(children, index + 1u64, stepped)
             },
-            false -> h
+            false -> handle
         }
     }
 }
@@ -190,13 +190,13 @@ public machine logical_table_counts_new(
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
-    ensures result <= a && result <= b {
-    match a < b {
-        true -> a,
-        false -> b
+    ensures result <= left && result <= right {
+    match left < right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -236,15 +236,15 @@ public machine logical_table_intern_atom_into(
         keys: @[u32],
         limit: u64,
         atom_id: u32,
-        idx: u64
+        index: u64
     ) -> LogicalInternResult
-        requires limit <= ids.length && limit <= keys.length && idx <= limit
-        terminates by limit - idx {
-        transition idx < limit {
+        requires limit <= ids.length && limit <= keys.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
             true ->
-                match ids[idx] == atom_id {
-                    true -> LogicalInternResult { status: LOGICAL_OK, key: keys[idx], existed: true },
-                    false -> find_atom(ids, keys, limit, atom_id, idx + 1u64)
+                match ids[index] == atom_id {
+                    true -> LogicalInternResult { status: LOGICAL_OK, key: keys[index], existed: true },
+                    false -> find_atom(ids, keys, limit, atom_id, index + 1u64)
                 },
             false -> LogicalInternResult { status: LOGICAL_OK, key: 0u32, existed: false }
         }
@@ -255,16 +255,16 @@ machine pool_slice_equals(
     pool: @[u32],
     start: u64,
     children: @[u32],
-    idx: u64
+    index: u64
 ) -> bool8
     requires start <= pool.length
     requires children.length <= pool.length - start
-    requires idx <= children.length
-    terminates by children.length - idx {
-    transition idx < children.length {
+    requires index <= children.length
+    terminates by children.length - index {
+    transition index < children.length {
         true ->
-            match pool[start + idx] == children[idx] {
-                true -> pool_slice_equals(pool, start, children, idx + 1u64),
+            match pool[start + index] == children[index] {
+                true -> pool_slice_equals(pool, start, children, index + 1u64),
                 false -> false
             },
         false -> true
@@ -275,16 +275,16 @@ machine copy_to_pool(
     pool: @mutable [u32],
     dst_start: u64,
     children: @[u32],
-    idx: u64
+    index: u64
 )
     requires dst_start <= pool.length
     requires children.length <= pool.length - dst_start
-    requires idx <= children.length
-    terminates by children.length - idx {
-    transition idx < children.length {
+    requires index <= children.length
+    terminates by children.length - index {
+    transition index < children.length {
         true -> {
-            pool[dst_start + idx] = children[idx];
-            copy_to_pool(pool, dst_start, children, idx + 1u64)
+            pool[dst_start + index] = children[index];
+            copy_to_pool(pool, dst_start, children, index + 1u64)
         },
         false -> {}
     }
@@ -345,13 +345,13 @@ public machine logical_table_intern_logical_into(
         children: @[u32],
         hash: u64,
         slot: u64,
-        rem: u64
+        remaining: u64
     ) -> LogicalInternResult
         requires logical_buckets.length > 0u64
         requires slot < logical_buckets.length
         requires term_cap <= term_present.length && term_cap <= term_handles.length
-        terminates by rem {
-        transition rem > 0u64 {
+        terminates by remaining {
+        transition remaining > 0u64 {
             true -> {
                 let bucket: u32 = logical_buckets[slot];
                 match bucket == 0u32 {
@@ -410,7 +410,7 @@ public machine logical_table_intern_logical_into(
                                                     children,
                                                     hash,
                                                     next_slot,
-                                                    rem - 1u64
+                                                    remaining - 1u64
                                                 )
                                         },
                                     false ->
@@ -426,7 +426,7 @@ public machine logical_table_intern_logical_into(
                                             children,
                                             hash,
                                             next_slot,
-                                            rem - 1u64
+                                            remaining - 1u64
                                         )
                                 }
                             },
@@ -445,9 +445,9 @@ public machine logical_table_get_term_slice(
     term_handles: @[u32],
     syntax_key: u32
 ) -> LogicalTermLookup {
-    let idx: u64 = syntax_key as u64;
-    match idx < term_present.length && idx < term_handles.length && term_present[idx] {
-        true -> LogicalTermLookup { found: true, term: term_handles[idx] },
+    let index: u64 = syntax_key as u64;
+    match index < term_present.length && index < term_handles.length && term_present[index] {
+        true -> LogicalTermLookup { found: true, term: term_handles[index] },
         false -> LogicalTermLookup { found: false, term: 0u32 }
     }
 }
@@ -458,14 +458,14 @@ public machine logical_table_publish_term_into(
     syntax_key: u32,
     term_handle: u32
 ) -> bool8 {
-    let idx: u64 = syntax_key as u64;
-    match idx < term_present.length && idx < term_handles.length {
+    let index: u64 = syntax_key as u64;
+    match index < term_present.length && index < term_handles.length {
         true ->
-            match term_present[idx] {
-                true -> term_handles[idx] == term_handle,
+            match term_present[index] {
+                true -> term_handles[index] == term_handle,
                 false -> {
-                    term_present[idx] = true;
-                    term_handles[idx] = term_handle;
+                    term_present[index] = true;
+                    term_handles[index] = term_handle;
                     true
                 }
             },
@@ -602,13 +602,13 @@ public machine denote_logical_dag_into(
         next_tid: u32,
         hits: u64,
         synth: u64,
-        rem: u64
+        remaining: u64
     ) -> LogicalDenoteResult
         requires work_cap <= work_is_close.length && work_cap <= work_arg0.length && work_cap <= work_arg1.length
         requires val_cap <= val_keys.length && val_cap <= val_terms.length
         requires work_cap > 0u64 && val_cap > 0u64
         requires wsp <= work_cap && vsp <= val_cap
-        terminates by rem {
+        terminates by remaining {
         transition wsp == 0u64 {
             true ->
                 match vsp == 1u64 {
@@ -616,16 +616,16 @@ public machine denote_logical_dag_into(
                     false -> make_denote_result(LOGICAL_ERR_INVALID_NODE, 0u32, 0u32, hits, synth)
                 },
             false ->
-                match rem == 0u64 {
+                match remaining == 0u64 {
                     true -> make_denote_result(LOGICAL_ERR_BUDGET, 0u32, 0u32, hits, synth),
                     false -> {
                         let top: u64 = wsp - 1u64;
                         let is_close: bool8 = work_is_close[top];
-                        let a0: u32 = work_arg0[top];
-                        let a1: u32 = work_arg1[top];
+                        let first_arg: u32 = work_arg0[top];
+                        let second_arg: u32 = work_arg1[top];
                         match is_close {
                             false -> {
-                                let n_idx: u64 = a0 as u64;
+                                let n_idx: u64 = first_arg as u64;
                                 match n_idx >= nodes.length {
                                     true -> make_denote_result(LOGICAL_ERR_INVALID_NODE, 0u32, 0u32, hits, synth),
                                     false -> {
@@ -670,7 +670,7 @@ public machine denote_logical_dag_into(
                                                                     next_tid,
                                                                     hits +% 1u64,
                                                                     synth,
-                                                                    rem - 1u64
+                                                                    remaining - 1u64
                                                                 )
                                                             },
                                                             false ->
@@ -702,7 +702,7 @@ public machine denote_logical_dag_into(
                                                                             next_tid + 1u32,
                                                                             hits,
                                                                             synth +% 1u64,
-                                                                            rem - 1u64
+                                                                            remaining - 1u64
                                                                         )
                                                                     },
                                                                     false -> make_denote_result(LOGICAL_ERR_TABLE_FULL, 0u32, 0u32, hits, synth)
@@ -760,7 +760,7 @@ public machine denote_logical_dag_into(
                                                                     next_tid,
                                                                     hits,
                                                                     synth,
-                                                                    rem - 1u64
+                                                                    remaining - 1u64
                                                                 )
                                                             },
                                                             false -> make_denote_result(LOGICAL_ERR_TABLE_FULL, 0u32, 0u32, hits, synth)
@@ -773,11 +773,11 @@ public machine denote_logical_dag_into(
                                 }
                             },
                             true -> {
-                                let cnt: u64 = a1 as u64;
-                                match cnt <= vsp && cnt >= 2u64 {
+                                let count: u64 = second_arg as u64;
+                                match count <= vsp && count >= 2u64 {
                                     true -> {
-                                        let base_vsp: u64 = vsp - cnt;
-                                        let lkind: LogicalKind = match a0 {
+                                        let base_vsp: u64 = vsp - count;
+                                        let lkind: LogicalKind = match first_arg {
                                             1u32 -> LogicalKind::Conjunction,
                                             2u32 -> LogicalKind::Disjunction,
                                             _ -> LogicalKind::Implication
@@ -790,7 +790,7 @@ public machine denote_logical_dag_into(
                                             term_handles,
                                             counts,
                                             lkind,
-                                            @val_keys[base_vsp..base_vsp + cnt]
+                                            @val_keys[base_vsp..base_vsp + count]
                                         );
                                         match ir.status == LOGICAL_OK && base_vsp < val_cap {
                                             true -> {
@@ -822,7 +822,7 @@ public machine denote_logical_dag_into(
                                                             next_tid,
                                                             hits +% 1u64,
                                                             synth,
-                                                            rem - 1u64
+                                                            remaining - 1u64
                                                         )
                                                     },
                                                     false ->
@@ -854,7 +854,7 @@ public machine denote_logical_dag_into(
                                                                     next_tid + 1u32,
                                                                     hits,
                                                                     synth +% 1u64,
-                                                                    rem - 1u64
+                                                                    remaining - 1u64
                                                                 )
                                                             },
                                                             false -> make_denote_result(LOGICAL_ERR_TABLE_FULL, 0u32, 0u32, hits, synth)
@@ -897,9 +897,9 @@ public machine neutral_atom_is_two(
         terminates by apps {
         transition apps > 0u64 {
             true -> {
-                let idx: u64 = ty as u64;
-                match idx < nodes.length && nodes[idx].tag == BTERM_PI {
-                    true -> peel_pis(nodes, two_handle, nodes[idx].c1, apps - 1u64),
+                let index: u64 = ty as u64;
+                match index < nodes.length && nodes[index].tag == BTERM_PI {
+                    true -> peel_pis(nodes, two_handle, nodes[index].c1, apps - 1u64),
                     false -> false
                 }
             },
@@ -911,27 +911,27 @@ public machine neutral_atom_is_two(
         nodes: @[BoolTermNode],
         decls: @[BoolDeclSpec],
         two_handle: u32,
-        cur: u32,
+        current: u32,
         max_depth: u64,
-        rem: u64
+        remaining: u64
     ) -> bool8
-        requires rem <= max_depth
-        terminates by rem {
-        transition rem > 0u64 {
+        requires remaining <= max_depth
+        terminates by remaining {
+        transition remaining > 0u64 {
             true -> {
-                let idx: u64 = cur as u64;
-                match idx < nodes.length {
+                let index: u64 = current as u64;
+                match index < nodes.length {
                     true -> {
-                        let n: BoolTermNode = nodes[idx];
-                        match n.tag {
-                            5u8 -> unwind(nodes, decls, two_handle, n.c0, max_depth, rem - 1u64),
+                        let count: BoolTermNode = nodes[index];
+                        match count.tag {
+                            5u8 -> unwind(nodes, decls, two_handle, count.c0, max_depth, remaining - 1u64),
                             3u8 -> {
-                                let d_idx: u64 = n.payload as u64;
+                                let d_idx: u64 = count.payload as u64;
                                 match d_idx < decls.length {
                                     true -> {
-                                        let d: BoolDeclSpec = decls[d_idx];
-                                        match d.is_assumption || d.is_int_cmp || d.is_ieee_cmp {
-                                            true -> peel_pis(nodes, two_handle, d.type_handle, max_depth - rem),
+                                        let declaration: BoolDeclSpec = decls[d_idx];
+                                        match declaration.is_assumption || declaration.is_int_cmp || declaration.is_ieee_cmp {
+                                            true -> peel_pis(nodes, two_handle, declaration.type_handle, max_depth - remaining),
                                             false -> false
                                         }
                                     },
@@ -975,19 +975,19 @@ public machine boolean_eval_into(
         decls: @[BoolDeclSpec],
         two_handle: u32,
         evaluating: bool8,
-        cur: u32,
+        current: u32,
         lit_val: bool8,
         cont_kind: @mutable [u8],
         cont_a: @mutable [u32],
         cont_b: @mutable [u32],
         cont_cap: u64,
         csp: u64,
-        rem: u64
+        remaining: u64
     ) -> BooleanEvalResult
         requires cont_cap <= cont_kind.length && cont_cap <= cont_a.length && cont_cap <= cont_b.length
         requires csp <= cont_cap
-        terminates by rem {
-        transition rem == 0u64 {
+        terminates by remaining {
+        transition remaining == 0u64 {
             true -> BooleanEvalResult {
                     kind: BooleanEvalKind::Unsupported,
                     blocked_handle: 0u32,
@@ -1002,12 +1002,12 @@ public machine boolean_eval_into(
                                     true -> BooleanEvalResult {
                                             kind: BooleanEvalKind::LiteralTrue,
                                             blocked_handle: 0u32,
-                                            remaining_budget: rem
+                                            remaining_budget: remaining
                                         },
                                     false -> BooleanEvalResult {
                                             kind: BooleanEvalKind::LiteralFalse,
                                             blocked_handle: 0u32,
-                                            remaining_budget: rem
+                                            remaining_budget: remaining
                                         }
                                 },
                             false -> {
@@ -1021,11 +1021,12 @@ public machine boolean_eval_into(
                                             true -> cb,
                                             false -> ca
                                         };
-                                        eval_step(nodes, decls, two_handle, true, next_term, false, cont_kind, cont_a, cont_b, cont_cap, top, rem - 1u64)
+                                        eval_step(nodes, decls, two_handle, true, next_term, false, cont_kind, cont_a, cont_b, cont_cap, top, remaining - 1u64)
                                     },
                                     1u8 ->
                                         match lit_val {
-                                            true -> eval_step(nodes, decls, two_handle, true, ca, false, cont_kind, cont_a, cont_b, cont_cap, top, rem - 1u64),
+                                            true ->
+                                                eval_step(nodes, decls, two_handle, true, ca, false, cont_kind, cont_a, cont_b, cont_cap, top, remaining - 1u64),
                                             false -> {
                                                 cont_kind[top] = 2u8;
                                                 eval_step(
@@ -1040,39 +1041,39 @@ public machine boolean_eval_into(
                                                     cont_b,
                                                     cont_cap,
                                                     top + 1u64,
-                                                    rem - 1u64
+                                                    remaining - 1u64
                                                 )
                                             }
                                         },
-                                    _ -> eval_step(nodes, decls, two_handle, false, 0u32, !lit_val, cont_kind, cont_a, cont_b, cont_cap, top, rem - 1u64)
+                                    _ -> eval_step(nodes, decls, two_handle, false, 0u32, !lit_val, cont_kind, cont_a, cont_b, cont_cap, top, remaining - 1u64)
                                 }
                             }
                         },
                     true -> {
-                        let idx: u64 = cur as u64;
-                        match idx < nodes.length {
+                        let index: u64 = current as u64;
+                        match index < nodes.length {
                             true -> {
-                                let n: BoolTermNode = nodes[idx];
-                                match n.tag {
-                                    1u8 -> eval_step(nodes, decls, two_handle, false, 0u32, false, cont_kind, cont_a, cont_b, cont_cap, csp, rem - 1u64),
-                                    2u8 -> eval_step(nodes, decls, two_handle, false, 0u32, true, cont_kind, cont_a, cont_b, cont_cap, csp, rem - 1u64),
+                                let count: BoolTermNode = nodes[index];
+                                match count.tag {
+                                    1u8 -> eval_step(nodes, decls, two_handle, false, 0u32, false, cont_kind, cont_a, cont_b, cont_cap, csp, remaining - 1u64),
+                                    2u8 -> eval_step(nodes, decls, two_handle, false, 0u32, true, cont_kind, cont_a, cont_b, cont_cap, csp, remaining - 1u64),
                                     3u8 -> {
-                                        let d_idx: u64 = n.payload as u64;
+                                        let d_idx: u64 = count.payload as u64;
                                         match d_idx < decls.length {
                                             true -> {
-                                                let d: BoolDeclSpec = decls[d_idx];
-                                                match d.is_assumption && d.type_handle == two_handle {
+                                                let declaration: BoolDeclSpec = decls[d_idx];
+                                                match declaration.is_assumption && declaration.type_handle == two_handle {
                                                     true ->
                                                         BooleanEvalResult {
                                                             kind: BooleanEvalKind::Blocked,
-                                                            blocked_handle: cur,
-                                                            remaining_budget: rem - 1u64
+                                                            blocked_handle: current,
+                                                            remaining_budget: remaining - 1u64
                                                         },
                                                     false ->
                                                         BooleanEvalResult {
                                                             kind: BooleanEvalKind::Unsupported,
                                                             blocked_handle: 0u32,
-                                                            remaining_budget: rem - 1u64
+                                                            remaining_budget: remaining - 1u64
                                                         }
                                                 }
                                             },
@@ -1080,7 +1081,7 @@ public machine boolean_eval_into(
                                                 BooleanEvalResult {
                                                     kind: BooleanEvalKind::Unsupported,
                                                     blocked_handle: 0u32,
-                                                    remaining_budget: rem - 1u64
+                                                    remaining_budget: remaining - 1u64
                                                 }
                                         }
                                     },
@@ -1088,32 +1089,32 @@ public machine boolean_eval_into(
                                         match csp < cont_cap {
                                             true -> {
                                                 cont_kind[csp] = 0u8;
-                                                cont_a[csp] = n.c1;
-                                                cont_b[csp] = n.c2;
+                                                cont_a[csp] = count.c1;
+                                                cont_b[csp] = count.c2;
                                                 eval_step(
                                                     nodes,
                                                     decls,
                                                     two_handle,
                                                     true,
-                                                    n.c3,
+                                                    count.c3,
                                                     false,
                                                     cont_kind,
                                                     cont_a,
                                                     cont_b,
                                                     cont_cap,
                                                     csp + 1u64,
-                                                    rem - 1u64
+                                                    remaining - 1u64
                                                 )
                                             },
                                             false ->
                                                 BooleanEvalResult {
                                                     kind: BooleanEvalKind::Unsupported,
                                                     blocked_handle: 0u32,
-                                                    remaining_budget: rem - 1u64
+                                                    remaining_budget: remaining - 1u64
                                                 }
                                         },
                                     5u8 -> {
-                                        let fn_idx: u64 = n.c0 as u64;
+                                        let fn_idx: u64 = count.c0 as u64;
                                         let is_bool_eq: bool8 = match fn_idx < nodes.length && nodes[fn_idx].tag == BTERM_APPLY {
                                             true -> {
                                                 let inner_fn: u64 = nodes[fn_idx].c0 as u64;
@@ -1132,7 +1133,7 @@ public machine boolean_eval_into(
                                                 match csp < cont_cap {
                                                     true -> {
                                                         cont_kind[csp] = 1u8;
-                                                        cont_a[csp] = n.c1;
+                                                        cont_a[csp] = count.c1;
                                                         cont_b[csp] = 0u32;
                                                         eval_step(
                                                             nodes,
@@ -1146,29 +1147,29 @@ public machine boolean_eval_into(
                                                             cont_b,
                                                             cont_cap,
                                                             csp + 1u64,
-                                                            rem - 1u64
+                                                            remaining - 1u64
                                                         )
                                                     },
                                                     false ->
                                                         BooleanEvalResult {
                                                             kind: BooleanEvalKind::Unsupported,
                                                             blocked_handle: 0u32,
-                                                            remaining_budget: rem - 1u64
+                                                            remaining_budget: remaining - 1u64
                                                         }
                                                 },
                                             false ->
-                                                match neutral_atom_is_two(nodes, decls, two_handle, cur) {
+                                                match neutral_atom_is_two(nodes, decls, two_handle, current) {
                                                     true ->
                                                         BooleanEvalResult {
                                                             kind: BooleanEvalKind::Blocked,
-                                                            blocked_handle: cur,
-                                                            remaining_budget: rem - 1u64
+                                                            blocked_handle: current,
+                                                            remaining_budget: remaining - 1u64
                                                         },
                                                     false ->
                                                         BooleanEvalResult {
                                                             kind: BooleanEvalKind::Unsupported,
                                                             blocked_handle: 0u32,
-                                                            remaining_budget: rem - 1u64
+                                                            remaining_budget: remaining - 1u64
                                                         }
                                                 }
                                         }
@@ -1176,14 +1177,14 @@ public machine boolean_eval_into(
                                     _ -> BooleanEvalResult {
                                             kind: BooleanEvalKind::Unsupported,
                                             blocked_handle: 0u32,
-                                            remaining_budget: rem - 1u64
+                                            remaining_budget: remaining - 1u64
                                         }
                                 }
                             },
                             false -> BooleanEvalResult {
                                     kind: BooleanEvalKind::Unsupported,
                                     blocked_handle: 0u32,
-                                    remaining_budget: rem - 1u64
+                                    remaining_budget: remaining - 1u64
                                 }
                         }
                     }
@@ -1223,15 +1224,15 @@ public machine first_boolean_atom_into(
         cont_kind: @mutable [u8],
         cont_a: @mutable [u32],
         cont_b: @mutable [u32],
-        rem: u64
+        remaining: u64
     ) -> FirstAtomResult
         requires sp <= stack.length
-        terminates by rem {
-        transition sp > 0u64 && rem > 0u64 {
+        terminates by remaining {
+        transition sp > 0u64 && remaining > 0u64 {
             true -> {
                 let top: u64 = sp - 1u64;
-                let cur: u32 = stack[top];
-                let ev: BooleanEvalResult = boolean_eval_into(nodes, decls, two_handle, cur, rem, cont_kind, cont_a, cont_b);
+                let current: u32 = stack[top];
+                let ev: BooleanEvalResult = boolean_eval_into(nodes, decls, two_handle, current, remaining, cont_kind, cont_a, cont_b);
                 let is_blocked: bool8 = match ev.kind {
                     BooleanEvalKind::Blocked -> neutral_atom_is_two(nodes, decls, two_handle, ev.blocked_handle),
                     _ -> false
@@ -1243,21 +1244,21 @@ public machine first_boolean_atom_into(
                             remaining_budget: ev.remaining_budget
                         },
                     false -> {
-                        let next_rem: u64 = match ev.remaining_budget < rem {
+                        let next_rem: u64 = match ev.remaining_budget < remaining {
                             true -> ev.remaining_budget,
-                            false -> rem - 1u64
+                            false -> remaining - 1u64
                         };
-                        let idx: u64 = cur as u64;
-                        match idx < nodes.length {
+                        let index: u64 = current as u64;
+                        match index < nodes.length {
                             true -> {
-                                let n: BoolTermNode = nodes[idx];
-                                match n.tag {
+                                let count: BoolTermNode = nodes[index];
+                                match count.tag {
                                     5u8 ->
                                         match stack.length >= 2u64 && top <= stack.length - 2u64 {
                                             true -> {
                                                 // Priority: function, then argument -> push reverse.
-                                                stack[top] = n.c1;
-                                                stack[top + 1u64] = n.c0;
+                                                stack[top] = count.c1;
+                                                stack[top + 1u64] = count.c0;
                                                 search(nodes, decls, two_handle, stack, top + 2u64, cont_kind, cont_a, cont_b, next_rem)
                                             },
                                             false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_rem)
@@ -1266,9 +1267,9 @@ public machine first_boolean_atom_into(
                                         match stack.length >= 3u64 && top <= stack.length - 3u64 {
                                             true -> {
                                                 // Id { c0: ty, c1: left, c2: right } -> priority: left, right, ty.
-                                                stack[top] = n.c0;
-                                                stack[top + 1u64] = n.c2;
-                                                stack[top + 2u64] = n.c1;
+                                                stack[top] = count.c0;
+                                                stack[top + 1u64] = count.c2;
+                                                stack[top + 2u64] = count.c1;
                                                 search(nodes, decls, two_handle, stack, top + 3u64, cont_kind, cont_a, cont_b, next_rem)
                                             },
                                             false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_rem)
@@ -1276,8 +1277,8 @@ public machine first_boolean_atom_into(
                                     6u8 ->
                                         match stack.length >= 2u64 && top <= stack.length - 2u64 {
                                             true -> {
-                                                stack[top] = n.c1;
-                                                stack[top + 1u64] = n.c0;
+                                                stack[top] = count.c1;
+                                                stack[top + 1u64] = count.c0;
                                                 search(nodes, decls, two_handle, stack, top + 2u64, cont_kind, cont_a, cont_b, next_rem)
                                             },
                                             false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_rem)
@@ -1285,8 +1286,8 @@ public machine first_boolean_atom_into(
                                     7u8 ->
                                         match stack.length >= 2u64 && top <= stack.length - 2u64 {
                                             true -> {
-                                                stack[top] = n.c1;
-                                                stack[top + 1u64] = n.c0;
+                                                stack[top] = count.c1;
+                                                stack[top + 1u64] = count.c0;
                                                 search(nodes, decls, two_handle, stack, top + 2u64, cont_kind, cont_a, cont_b, next_rem)
                                             },
                                             false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_rem)
@@ -1294,8 +1295,8 @@ public machine first_boolean_atom_into(
                                     8u8 ->
                                         match stack.length >= 2u64 && top <= stack.length - 2u64 {
                                             true -> {
-                                                stack[top] = n.c1;
-                                                stack[top + 1u64] = n.c0;
+                                                stack[top] = count.c1;
+                                                stack[top + 1u64] = count.c0;
                                                 search(nodes, decls, two_handle, stack, top + 2u64, cont_kind, cont_a, cont_b, next_rem)
                                             },
                                             false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_rem)
@@ -1304,10 +1305,10 @@ public machine first_boolean_atom_into(
                                         match stack.length >= 4u64 && top <= stack.length - 4u64 {
                                             true -> {
                                                 // CaseTwo -> priority: scrutinee(c3), zero(c1), one(c2), motive(c0).
-                                                stack[top] = n.c0;
-                                                stack[top + 1u64] = n.c2;
-                                                stack[top + 2u64] = n.c1;
-                                                stack[top + 3u64] = n.c3;
+                                                stack[top] = count.c0;
+                                                stack[top + 1u64] = count.c2;
+                                                stack[top + 2u64] = count.c1;
+                                                stack[top + 3u64] = count.c3;
                                                 search(nodes, decls, two_handle, stack, top + 4u64, cont_kind, cont_a, cont_b, next_rem)
                                             },
                                             false -> search(nodes, decls, two_handle, stack, top, cont_kind, cont_a, cont_b, next_rem)
@@ -1320,7 +1321,7 @@ public machine first_boolean_atom_into(
                     }
                 }
             },
-            false -> FirstAtomResult { found: false, atom_handle: 0u32, remaining_budget: rem }
+            false -> FirstAtomResult { found: false, atom_handle: 0u32, remaining_budget: remaining }
         }
     }
 }
@@ -1339,24 +1340,28 @@ public machine boolean_negation_complement_match(
     let g_idx: u64 = goal_handle as u64;
     match p_idx < nodes.length && g_idx < nodes.length {
         true -> {
-            let p: BoolTermNode = nodes[p_idx];
-            let g: BoolTermNode = nodes[g_idx];
-            match p.tag == BTERM_PI && g.tag == BTERM_ID && g.c0 == two_handle {
+            let position: BoolTermNode = nodes[p_idx];
+            let group: BoolTermNode = nodes[g_idx];
+            match position.tag == BTERM_PI && group.tag == BTERM_ID && group.c0 == two_handle {
                 true -> {
-                    let dom_idx: u64 = p.c0 as u64;
-                    let cod_idx: u64 = p.c1 as u64;
+                    let dom_idx: u64 = position.c0 as u64;
+                    let cod_idx: u64 = position.c1 as u64;
                     match dom_idx < nodes.length && cod_idx < nodes.length {
                         true -> {
                             let dom: BoolTermNode = nodes[dom_idx];
                             let cod: BoolTermNode = nodes[cod_idx];
                             let cod_is_false: bool8 = cod.tag == BTERM_ID && cod.c0 == two_handle && cod.c1 == two_zero_handle && cod.c2 == two_one_handle;
-                            let dom_matches: bool8 = dom.tag == BTERM_ID && dom.c0 == two_handle && dom.c1 == g.c1;
+                            let dom_matches: bool8 = dom.tag == BTERM_ID && dom.c0 == two_handle && dom.c1 == group.c1;
                             match cod_is_false && dom_matches {
                                 true -> {
-                                    let neg_true: bool8 = dom.c2 == two_one_handle && g.c2 == two_zero_handle;
-                                    let neg_false: bool8 = dom.c2 == two_zero_handle && g.c2 == two_one_handle;
+                                    let neg_true: bool8 = dom.c2 == two_one_handle && group.c2 == two_zero_handle;
+                                    let neg_false: bool8 = dom.c2 == two_zero_handle && group.c2 == two_one_handle;
                                     match neg_true || neg_false {
-                                        true -> ComplementMatchResult { matched: true, subject_handle: g.c1, negated_true: neg_true },
+                                        true -> ComplementMatchResult {
+                                                matched: true,
+                                                subject_handle: group.c1,
+                                                negated_true: neg_true
+                                            },
                                         false -> ComplementMatchResult { matched: false, subject_handle: 0u32, negated_true: false }
                                     }
                                 },

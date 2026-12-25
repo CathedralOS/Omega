@@ -47,35 +47,35 @@ machine write_u32_le(
 }
 
 public machine encode_x86_push_pop(
-    reg: u8,
+    register: u8,
     pop: bool8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
-    match reg < 16u8 {
-        false -> EncodeResult { ok: false, next_pos: pos },
+    match register < 16u8 {
+        false -> EncodeResult { ok: false, next_pos: position },
         true -> {
             let base: u8 = match pop {
                 true -> 0x58u8,
                 false -> 0x50u8
             };
-            let op: u8 = base | (reg & 7u8);
-            match reg >= 8u8 {
+            let operation: u8 = base | (register & 7u8);
+            match register >= 8u8 {
                 true ->
-                    match out.length >= 2u64 && pos <= out.length - 2u64 {
-                        false -> EncodeResult { ok: false, next_pos: pos },
+                    match out.length >= 2u64 && position <= out.length - 2u64 {
+                        false -> EncodeResult { ok: false, next_pos: position },
                         true -> {
-                            out[pos] = 0x41u8;
-                            out[pos + 1u64] = op;
-                            EncodeResult { ok: true, next_pos: pos + 2u64 }
+                            out[position] = 0x41u8;
+                            out[position + 1u64] = operation;
+                            EncodeResult { ok: true, next_pos: position + 2u64 }
                         }
                     },
                 false ->
-                    match out.length >= 1u64 && pos <= out.length - 1u64 {
-                        false -> EncodeResult { ok: false, next_pos: pos },
+                    match out.length >= 1u64 && position <= out.length - 1u64 {
+                        false -> EncodeResult { ok: false, next_pos: position },
                         true -> {
-                            out[pos] = op;
-                            EncodeResult { ok: true, next_pos: pos + 1u64 }
+                            out[position] = operation;
+                            EncodeResult { ok: true, next_pos: position + 1u64 }
                         }
                     }
             }
@@ -87,20 +87,20 @@ public machine encode_x86_adjust_stack(
     amount: u8,
     subtract: bool8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
     // x86-64 opcode 0x83 sign-extends imm8; reject >= 128 so stack adjustment never reverses direction.
-    match amount < 128u8 && out.length >= 4u64 && pos <= out.length - 4u64 {
-        false -> EncodeResult { ok: false, next_pos: pos },
+    match amount < 128u8 && out.length >= 4u64 && position <= out.length - 4u64 {
+        false -> EncodeResult { ok: false, next_pos: position },
         true -> {
-            out[pos] = 0x48u8;
-            out[pos + 1u64] = 0x83u8;
-            out[pos + 2u64] = match subtract {
+            out[position] = 0x48u8;
+            out[position + 1u64] = 0x83u8;
+            out[position + 2u64] = match subtract {
                 true -> 0xecu8,
                 false -> 0xc4u8
             };
-            out[pos + 3u64] = amount;
-            EncodeResult { ok: true, next_pos: pos + 4u64 }
+            out[position + 3u64] = amount;
+            EncodeResult { ok: true, next_pos: position + 4u64 }
         }
     }
 }
@@ -109,21 +109,21 @@ public machine encode_x86_require_equal(
     gpr_code: u8,
     value: u8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
     // x86-64 opcode 0x83 sign-extends imm8; reject >= 128 so comparison matches the unsigned byte value.
-    match gpr_code < 16u8 && value < 128u8 && out.length >= 8u64 && pos <= out.length - 8u64 {
-        false -> EncodeResult { ok: false, next_pos: pos },
+    match gpr_code < 16u8 && value < 128u8 && out.length >= 8u64 && position <= out.length - 8u64 {
+        false -> EncodeResult { ok: false, next_pos: position },
         true -> {
-            out[pos] = 0x48u8 | (gpr_code >> 3u8);
-            out[pos + 1u64] = 0x83u8;
-            out[pos + 2u64] = 0xf8u8 | (gpr_code & 7u8);
-            out[pos + 3u64] = value;
-            out[pos + 4u64] = 0x74u8;
-            out[pos + 5u64] = 0x02u8;
-            out[pos + 6u64] = 0x0fu8;
-            out[pos + 7u64] = 0x0bu8;
-            EncodeResult { ok: true, next_pos: pos + 8u64 }
+            out[position] = 0x48u8 | (gpr_code >> 3u8);
+            out[position + 1u64] = 0x83u8;
+            out[position + 2u64] = 0xf8u8 | (gpr_code & 7u8);
+            out[position + 3u64] = value;
+            out[position + 4u64] = 0x74u8;
+            out[position + 5u64] = 0x02u8;
+            out[position + 6u64] = 0x0fu8;
+            out[position + 7u64] = 0x0bu8;
+            EncodeResult { ok: true, next_pos: position + 8u64 }
         }
     }
 }
@@ -131,20 +131,20 @@ public machine encode_x86_require_equal(
 public machine encode_x86_increment_checked(
     gpr_code: u8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
-    match gpr_code < 16u8 && out.length >= 8u64 && pos <= out.length - 8u64 {
-        false -> EncodeResult { ok: false, next_pos: pos },
+    match gpr_code < 16u8 && out.length >= 8u64 && position <= out.length - 8u64 {
+        false -> EncodeResult { ok: false, next_pos: position },
         true -> {
-            out[pos] = 0x48u8 | (gpr_code >> 3u8);
-            out[pos + 1u64] = 0x83u8;
-            out[pos + 2u64] = 0xc0u8 | (gpr_code & 7u8);
-            out[pos + 3u64] = 1u8;
-            out[pos + 4u64] = 0x73u8;
-            out[pos + 5u64] = 0x02u8;
-            out[pos + 6u64] = 0x0fu8;
-            out[pos + 7u64] = 0x0bu8;
-            EncodeResult { ok: true, next_pos: pos + 8u64 }
+            out[position] = 0x48u8 | (gpr_code >> 3u8);
+            out[position + 1u64] = 0x83u8;
+            out[position + 2u64] = 0xc0u8 | (gpr_code & 7u8);
+            out[position + 3u64] = 1u8;
+            out[position + 4u64] = 0x73u8;
+            out[position + 5u64] = 0x02u8;
+            out[position + 6u64] = 0x0fu8;
+            out[position + 7u64] = 0x0bu8;
+            EncodeResult { ok: true, next_pos: position + 8u64 }
         }
     }
 }
@@ -153,21 +153,21 @@ public machine encode_x86_descriptor_store(
     offset: u32,
     is_idt: bool8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
     // x86-64 ModRM disp32 is signed; reject offsets > i32::MAX so [rsp + disp32] never addresses below rsp.
-    match offset <= 0x7fffffffu32 && out.length >= 8u64 && pos <= out.length - 8u64 {
-        false -> EncodeResult { ok: false, next_pos: pos },
+    match offset <= 0x7fffffffu32 && out.length >= 8u64 && position <= out.length - 8u64 {
+        false -> EncodeResult { ok: false, next_pos: position },
         true -> {
-            out[pos] = 0x0fu8;
-            out[pos + 1u64] = 0x01u8;
-            out[pos + 2u64] = match is_idt {
+            out[position] = 0x0fu8;
+            out[position + 1u64] = 0x01u8;
+            out[position + 2u64] = match is_idt {
                 false -> 0x84u8,
                 true -> 0x8cu8
             };
-            out[pos + 3u64] = 0x24u8;
-            write_u32_le(out, pos + 4u64, offset);
-            EncodeResult { ok: true, next_pos: pos + 8u64 }
+            out[position + 3u64] = 0x24u8;
+            write_u32_le(out, position + 4u64, offset);
+            EncodeResult { ok: true, next_pos: position + 8u64 }
         }
     }
 }
@@ -175,14 +175,14 @@ public machine encode_x86_descriptor_store(
 public machine encode_x86_compare_eax(
     value: u32,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
-    match out.length >= 5u64 && pos <= out.length - 5u64 {
-        false -> EncodeResult { ok: false, next_pos: pos },
+    match out.length >= 5u64 && position <= out.length - 5u64 {
+        false -> EncodeResult { ok: false, next_pos: position },
         true -> {
-            out[pos] = 0x3du8;
-            write_u32_le(out, pos + 1u64, value);
-            EncodeResult { ok: true, next_pos: pos + 5u64 }
+            out[position] = 0x3du8;
+            write_u32_le(out, position + 1u64, value);
+            EncodeResult { ok: true, next_pos: position + 5u64 }
         }
     }
 }
@@ -190,10 +190,10 @@ public machine encode_x86_compare_eax(
 public machine encode_x86_require_cond(
     cond: u64,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
-    match out.length >= 6u64 && pos <= out.length - 6u64 {
-        false -> EncodeResult { ok: false, next_pos: pos },
+    match out.length >= 6u64 && position <= out.length - 6u64 {
+        false -> EncodeResult { ok: false, next_pos: position },
         true -> {
             let jump: u8 = match cond == COND_EQUAL {
                 true -> 0x74u8,
@@ -204,15 +204,15 @@ public machine encode_x86_require_cond(
                     }
             };
             match cond <= COND_UNSIGNED_LE {
-                false -> EncodeResult { ok: false, next_pos: pos },
+                false -> EncodeResult { ok: false, next_pos: position },
                 true -> {
-                    out[pos] = jump;
-                    out[pos + 1u64] = 4u8;
-                    out[pos + 2u64] = 0xfau8;
-                    out[pos + 3u64] = 0xf4u8;
-                    out[pos + 4u64] = 0xebu8;
-                    out[pos + 5u64] = 0xfdu8;
-                    EncodeResult { ok: true, next_pos: pos + 6u64 }
+                    out[position] = jump;
+                    out[position + 1u64] = 4u8;
+                    out[position + 2u64] = 0xfau8;
+                    out[position + 3u64] = 0xf4u8;
+                    out[position + 4u64] = 0xebu8;
+                    out[position + 5u64] = 0xfdu8;
+                    EncodeResult { ok: true, next_pos: position + 6u64 }
                 }
             }
         }
@@ -226,55 +226,55 @@ public machine encode_x86_scalar32(
     imm32: u32,
     shift_bits: u8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
     match {
-        dst_code >= 8u8 || src_code >= 8u8 -> EncodeResult { ok: false, next_pos: pos },
-        (op_kind == SCALAR32_MOVE || op_kind == SCALAR32_OR) && out.length >= 2u64 && pos <= out.length - 2u64 -> {
-            out[pos] = match op_kind == SCALAR32_MOVE {
+        dst_code >= 8u8 || src_code >= 8u8 -> EncodeResult { ok: false, next_pos: position },
+        (op_kind == SCALAR32_MOVE || op_kind == SCALAR32_OR) && out.length >= 2u64 && position <= out.length - 2u64 -> {
+            out[position] = match op_kind == SCALAR32_MOVE {
                 true -> 0x89u8,
                 false -> 0x09u8
             };
-            out[pos + 1u64] = 0xc0u8 | (src_code << 3u8) | dst_code;
-            EncodeResult { ok: true, next_pos: pos + 2u64 }
+            out[position + 1u64] = 0xc0u8 | (src_code << 3u8) | dst_code;
+            EncodeResult { ok: true, next_pos: position + 2u64 }
         },
-        op_kind == SCALAR32_AND && dst_code == 0u8 && out.length >= 5u64 && pos <= out.length - 5u64 -> {
-            out[pos] = 0x25u8;
-            write_u32_le(out, pos + 1u64, imm32);
-            EncodeResult { ok: true, next_pos: pos + 5u64 }
+        op_kind == SCALAR32_AND && dst_code == 0u8 && out.length >= 5u64 && position <= out.length - 5u64 -> {
+            out[position] = 0x25u8;
+            write_u32_le(out, position + 1u64, imm32);
+            EncodeResult { ok: true, next_pos: position + 5u64 }
         },
-        op_kind == SCALAR32_AND && dst_code != 0u8 && out.length >= 6u64 && pos <= out.length - 6u64 -> {
-            out[pos] = 0x81u8;
-            out[pos + 1u64] = 0xe0u8 | dst_code;
-            write_u32_le(out, pos + 2u64, imm32);
-            EncodeResult { ok: true, next_pos: pos + 6u64 }
+        op_kind == SCALAR32_AND && dst_code != 0u8 && out.length >= 6u64 && position <= out.length - 6u64 -> {
+            out[position] = 0x81u8;
+            out[position + 1u64] = 0xe0u8 | dst_code;
+            write_u32_le(out, position + 2u64, imm32);
+            EncodeResult { ok: true, next_pos: position + 6u64 }
         },
-        (op_kind == SCALAR32_COMPARE || op_kind == SCALAR32_TEST) && out.length >= 6u64 && pos <= out.length - 6u64 -> {
-            out[pos] = match op_kind == SCALAR32_COMPARE {
+        (op_kind == SCALAR32_COMPARE || op_kind == SCALAR32_TEST) && out.length >= 6u64 && position <= out.length - 6u64 -> {
+            out[position] = match op_kind == SCALAR32_COMPARE {
                 true -> 0x81u8,
                 false -> 0xf7u8
             };
-            out[pos + 1u64] = (
+            out[position + 1u64] = (
                 match op_kind == SCALAR32_COMPARE {
                     true -> 0xf8u8,
                     false -> 0xc0u8
                 }
             ) | dst_code;
-            write_u32_le(out, pos + 2u64, imm32);
-            EncodeResult { ok: true, next_pos: pos + 6u64 }
+            write_u32_le(out, position + 2u64, imm32);
+            EncodeResult { ok: true, next_pos: position + 6u64 }
         },
-        op_kind == SCALAR32_SHIFT_LEFT && shift_bits < 32u8 && out.length >= 3u64 && pos <= out.length - 3u64 -> {
-            out[pos] = 0xc1u8;
-            out[pos + 1u64] = 0xe0u8 | dst_code;
-            out[pos + 2u64] = shift_bits;
-            EncodeResult { ok: true, next_pos: pos + 3u64 }
+        op_kind == SCALAR32_SHIFT_LEFT && shift_bits < 32u8 && out.length >= 3u64 && position <= out.length - 3u64 -> {
+            out[position] = 0xc1u8;
+            out[position + 1u64] = 0xe0u8 | dst_code;
+            out[position + 2u64] = shift_bits;
+            EncodeResult { ok: true, next_pos: position + 3u64 }
         },
-        op_kind == SCALAR32_BYTE_SWAP && out.length >= 2u64 && pos <= out.length - 2u64 -> {
-            out[pos] = 0x0fu8;
-            out[pos + 1u64] = 0xc8u8 | dst_code;
-            EncodeResult { ok: true, next_pos: pos + 2u64 }
+        op_kind == SCALAR32_BYTE_SWAP && out.length >= 2u64 && position <= out.length - 2u64 -> {
+            out[position] = 0x0fu8;
+            out[position + 1u64] = 0xc8u8 | dst_code;
+            EncodeResult { ok: true, next_pos: position + 2u64 }
         },
-        _ -> EncodeResult { ok: false, next_pos: pos }
+        _ -> EncodeResult { ok: false, next_pos: position }
     }
 }
 
@@ -282,33 +282,33 @@ public machine encode_hosted_x86_reference(
     ref_kind: u8,
     reg_code: u8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
-    match out.length >= 7u64 && pos <= out.length - 7u64 {
-        false -> EncodeResult { ok: false, next_pos: pos },
+    match out.length >= 7u64 && position <= out.length - 7u64 {
+        false -> EncodeResult { ok: false, next_pos: position },
         true ->
             match ref_kind == |recipe|::X86_REF_ADDRESS {
                 true ->
                     match reg_code < 10u8 && ((1u32 << (reg_code as u32)) & 0x3d7u32) != 0u32 {
-                        false -> EncodeResult { ok: false, next_pos: pos },
+                        false -> EncodeResult { ok: false, next_pos: position },
                         true -> {
-                            out[pos] = 0x48u8 | ((reg_code >> 3u8) << 2u8);
-                            out[pos + 1u64] = 0x8du8;
-                            out[pos + 2u64] = 0x05u8 | ((reg_code & 7u8) << 3u8);
-                            write_u32_le(out, pos + 3u64, 0u32);
-                            EncodeResult { ok: true, next_pos: pos + 7u64 }
+                            out[position] = 0x48u8 | ((reg_code >> 3u8) << 2u8);
+                            out[position + 1u64] = 0x8du8;
+                            out[position + 2u64] = 0x05u8 | ((reg_code & 7u8) << 3u8);
+                            write_u32_le(out, position + 3u64, 0u32);
+                            EncodeResult { ok: true, next_pos: position + 7u64 }
                         }
                     },
                 false ->
                     match ref_kind <= |recipe|::X86_REF_LOAD_RCX {
-                        false -> EncodeResult { ok: false, next_pos: pos },
+                        false -> EncodeResult { ok: false, next_pos: position },
                         true -> {
-                            out[pos] = 0x48u8;
-                            out[pos + 1u64] = match ref_kind == |recipe|::X86_REF_STORE_RSP || ref_kind == |recipe|::X86_REF_STORE_RAX {
+                            out[position] = 0x48u8;
+                            out[position + 1u64] = match ref_kind == |recipe|::X86_REF_STORE_RSP || ref_kind == |recipe|::X86_REF_STORE_RAX {
                                 true -> 0x89u8,
                                 false -> 0x8bu8
                             };
-                            out[pos + 2u64] = match ref_kind == |recipe|::X86_REF_STORE_RSP || ref_kind == |recipe|::X86_REF_LOAD_RSP {
+                            out[position + 2u64] = match ref_kind == |recipe|::X86_REF_STORE_RSP || ref_kind == |recipe|::X86_REF_LOAD_RSP {
                                 true -> 0x25u8,
                                 false ->
                                     match ref_kind == |recipe|::X86_REF_STORE_RAX {
@@ -316,8 +316,8 @@ public machine encode_hosted_x86_reference(
                                         false -> 0x0du8
                                     }
                             };
-                            write_u32_le(out, pos + 3u64, 0u32);
-                            EncodeResult { ok: true, next_pos: pos + 7u64 }
+                            write_u32_le(out, position + 3u64, 0u32);
+                            EncodeResult { ok: true, next_pos: position + 7u64 }
                         }
                     }
             }
@@ -328,18 +328,18 @@ public machine encode_hosted_failure_branch(
     arch: u8,
     cond: u8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> FailureBranchResult {
     match cond <= |recipe|::FAIL_ABOVE_OR_EQUAL {
-        false -> FailureBranchResult { ok: false, patch_offset: 0u64, next_pos: pos },
+        false -> FailureBranchResult { ok: false, patch_offset: 0u64, next_pos: position },
         true ->
             match arch == |tp|::ARCH_X86_64 {
                 true ->
-                    match out.length >= 6u64 && pos <= out.length - 6u64 {
-                        false -> FailureBranchResult { ok: false, patch_offset: 0u64, next_pos: pos },
+                    match out.length >= 6u64 && position <= out.length - 6u64 {
+                        false -> FailureBranchResult { ok: false, patch_offset: 0u64, next_pos: position },
                         true -> {
-                            out[pos] = 0x0fu8;
-                            out[pos + 1u64] = match cond == |recipe|::FAIL_ZERO {
+                            out[position] = 0x0fu8;
+                            out[position + 1u64] = match cond == |recipe|::FAIL_ZERO {
                                 true -> 0x84u8,
                                 false ->
                                     match cond == |recipe|::FAIL_NOT_EQUAL {
@@ -347,13 +347,17 @@ public machine encode_hosted_failure_branch(
                                         false -> 0x83u8
                                     }
                             };
-                            write_u32_le(out, pos + 2u64, 0u32);
-                            FailureBranchResult { ok: true, patch_offset: pos + 2u64, next_pos: pos + 6u64 }
+                            write_u32_le(out, position + 2u64, 0u32);
+                            FailureBranchResult {
+                                ok: true,
+                                patch_offset: position + 2u64,
+                                next_pos: position + 6u64
+                            }
                         }
                     },
                 false ->
-                    match arch == |tp|::ARCH_AARCH64 && out.length >= 8u64 && pos <= out.length - 8u64 {
-                        false -> FailureBranchResult { ok: false, patch_offset: 0u64, next_pos: pos },
+                    match arch == |tp|::ARCH_AARCH64 && out.length >= 8u64 && position <= out.length - 8u64 {
+                        false -> FailureBranchResult { ok: false, patch_offset: 0u64, next_pos: position },
                         true -> {
                             let skip_cond: u32 = match cond == |recipe|::FAIL_ZERO {
                                 true -> 1u32,
@@ -363,9 +367,13 @@ public machine encode_hosted_failure_branch(
                                         false -> 3u32
                                     }
                             };
-                            write_u32_le(out, pos, 0x54000040u32 | skip_cond);
-                            write_u32_le(out, pos + 4u64, 0x14000000u32);
-                            FailureBranchResult { ok: true, patch_offset: pos + 4u64, next_pos: pos + 8u64 }
+                            write_u32_le(out, position, 0x54000040u32 | skip_cond);
+                            write_u32_le(out, position + 4u64, 0x14000000u32);
+                            FailureBranchResult {
+                                ok: true,
+                                patch_offset: position + 4u64,
+                                next_pos: position + 8u64
+                            }
                         }
                     }
             }
@@ -439,34 +447,34 @@ public machine patch_hosted_failure_branch(
 }
 
 public machine encode_hosted_a64_address(
-    reg: u8,
+    register: u8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
-    match reg < 32u8 && out.length >= 8u64 && pos <= out.length - 8u64 {
-        false -> EncodeResult { ok: false, next_pos: pos },
+    match register < 32u8 && out.length >= 8u64 && position <= out.length - 8u64 {
+        false -> EncodeResult { ok: false, next_pos: position },
         true -> {
-            let r: u32 = reg as u32;
-            write_u32_le(out, pos, 0x90000000u32 | r);
-            write_u32_le(out, pos + 4u64, 0x91000000u32 | (r << 5u32) | r);
-            EncodeResult { ok: true, next_pos: pos + 8u64 }
+            let range_value: u32 = register as u32;
+            write_u32_le(out, position, 0x90000000u32 | range_value);
+            write_u32_le(out, position + 4u64, 0x91000000u32 | (range_value << 5u32) | range_value);
+            EncodeResult { ok: true, next_pos: position + 8u64 }
         }
     }
 }
 
 public machine encode_hosted_a64_count(
-    reg: u8,
+    register: u8,
     value: u32,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
-    match reg < 32u8 && out.length >= 8u64 && pos <= out.length - 8u64 {
-        false -> EncodeResult { ok: false, next_pos: pos },
+    match register < 32u8 && out.length >= 8u64 && position <= out.length - 8u64 {
+        false -> EncodeResult { ok: false, next_pos: position },
         true -> {
-            let r: u32 = reg as u32;
-            write_u32_le(out, pos, 0xd2800000u32 | ((value & 0xffffu32) << 5u32) | r);
-            write_u32_le(out, pos + 4u64, 0xf2a00000u32 | ((value >> 16u32) << 5u32) | r);
-            EncodeResult { ok: true, next_pos: pos + 8u64 }
+            let range_value: u32 = register as u32;
+            write_u32_le(out, position, 0xd2800000u32 | ((value & 0xffffu32) << 5u32) | range_value);
+            write_u32_le(out, position + 4u64, 0xf2a00000u32 | ((value >> 16u32) << 5u32) | range_value);
+            EncodeResult { ok: true, next_pos: position + 8u64 }
         }
     }
 }
@@ -474,80 +482,80 @@ public machine encode_hosted_a64_count(
 public machine encode_stack_transfer(
     transfer: StackTransfer,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
     // x86-64 ModRM disp32 is signed; reject source/destination > i32::MAX and widths outside {1, 2, 4, 8}.
     match transfer.source <= 0x7fffffffu32 && transfer.destination <= 0x7fffffffu32 {
-        false -> EncodeResult { ok: false, next_pos: pos },
+        false -> EncodeResult { ok: false, next_pos: position },
         true -> {
-            let w: u8 = transfer.width;
-            match w == 8u8 {
+            let word: u8 = transfer.width;
+            match word == 8u8 {
                 true ->
-                    match out.length >= 15u64 && pos <= out.length - 15u64 {
-                        false -> EncodeResult { ok: false, next_pos: pos },
+                    match out.length >= 15u64 && position <= out.length - 15u64 {
+                        false -> EncodeResult { ok: false, next_pos: position },
                         true -> {
-                            out[pos] = 0x49u8;
-                            out[pos + 1u64] = 0x8bu8;
-                            out[pos + 2u64] = 0x82u8;
-                            write_u32_le(out, pos + 3u64, transfer.source);
-                            out[pos + 7u64] = 0x48u8;
-                            out[pos + 8u64] = 0x89u8;
-                            out[pos + 9u64] = 0x84u8;
-                            out[pos + 10u64] = 0x24u8;
-                            write_u32_le(out, pos + 11u64, transfer.destination);
-                            EncodeResult { ok: true, next_pos: pos + 15u64 }
+                            out[position] = 0x49u8;
+                            out[position + 1u64] = 0x8bu8;
+                            out[position + 2u64] = 0x82u8;
+                            write_u32_le(out, position + 3u64, transfer.source);
+                            out[position + 7u64] = 0x48u8;
+                            out[position + 8u64] = 0x89u8;
+                            out[position + 9u64] = 0x84u8;
+                            out[position + 10u64] = 0x24u8;
+                            write_u32_le(out, position + 11u64, transfer.destination);
+                            EncodeResult { ok: true, next_pos: position + 15u64 }
                         }
                     },
                 false ->
-                    match w == 4u8 {
+                    match word == 4u8 {
                         true ->
-                            match out.length >= 14u64 && pos <= out.length - 14u64 {
-                                false -> EncodeResult { ok: false, next_pos: pos },
+                            match out.length >= 14u64 && position <= out.length - 14u64 {
+                                false -> EncodeResult { ok: false, next_pos: position },
                                 true -> {
-                                    out[pos] = 0x41u8;
-                                    out[pos + 1u64] = 0x8bu8;
-                                    out[pos + 2u64] = 0x82u8;
-                                    write_u32_le(out, pos + 3u64, transfer.source);
-                                    out[pos + 7u64] = 0x89u8;
-                                    out[pos + 8u64] = 0x84u8;
-                                    out[pos + 9u64] = 0x24u8;
-                                    write_u32_le(out, pos + 10u64, transfer.destination);
-                                    EncodeResult { ok: true, next_pos: pos + 14u64 }
+                                    out[position] = 0x41u8;
+                                    out[position + 1u64] = 0x8bu8;
+                                    out[position + 2u64] = 0x82u8;
+                                    write_u32_le(out, position + 3u64, transfer.source);
+                                    out[position + 7u64] = 0x89u8;
+                                    out[position + 8u64] = 0x84u8;
+                                    out[position + 9u64] = 0x24u8;
+                                    write_u32_le(out, position + 10u64, transfer.destination);
+                                    EncodeResult { ok: true, next_pos: position + 14u64 }
                                 }
                             },
                         false ->
-                            match w == 2u8 {
+                            match word == 2u8 {
                                 true ->
-                                    match out.length >= 16u64 && pos <= out.length - 16u64 {
-                                        false -> EncodeResult { ok: false, next_pos: pos },
+                                    match out.length >= 16u64 && position <= out.length - 16u64 {
+                                        false -> EncodeResult { ok: false, next_pos: position },
                                         true -> {
-                                            out[pos] = 0x41u8;
-                                            out[pos + 1u64] = 0x0fu8;
-                                            out[pos + 2u64] = 0xb7u8;
-                                            out[pos + 3u64] = 0x82u8;
-                                            write_u32_le(out, pos + 4u64, transfer.source);
-                                            out[pos + 8u64] = 0x66u8;
-                                            out[pos + 9u64] = 0x89u8;
-                                            out[pos + 10u64] = 0x84u8;
-                                            out[pos + 11u64] = 0x24u8;
-                                            write_u32_le(out, pos + 12u64, transfer.destination);
-                                            EncodeResult { ok: true, next_pos: pos + 16u64 }
+                                            out[position] = 0x41u8;
+                                            out[position + 1u64] = 0x0fu8;
+                                            out[position + 2u64] = 0xb7u8;
+                                            out[position + 3u64] = 0x82u8;
+                                            write_u32_le(out, position + 4u64, transfer.source);
+                                            out[position + 8u64] = 0x66u8;
+                                            out[position + 9u64] = 0x89u8;
+                                            out[position + 10u64] = 0x84u8;
+                                            out[position + 11u64] = 0x24u8;
+                                            write_u32_le(out, position + 12u64, transfer.destination);
+                                            EncodeResult { ok: true, next_pos: position + 16u64 }
                                         }
                                     },
                                 false ->
-                                    match w == 1u8 && out.length >= 15u64 && pos <= out.length - 15u64 {
-                                        false -> EncodeResult { ok: false, next_pos: pos },
+                                    match word == 1u8 && out.length >= 15u64 && position <= out.length - 15u64 {
+                                        false -> EncodeResult { ok: false, next_pos: position },
                                         true -> {
-                                            out[pos] = 0x41u8;
-                                            out[pos + 1u64] = 0x0fu8;
-                                            out[pos + 2u64] = 0xb6u8;
-                                            out[pos + 3u64] = 0x82u8;
-                                            write_u32_le(out, pos + 4u64, transfer.source);
-                                            out[pos + 8u64] = 0x88u8;
-                                            out[pos + 9u64] = 0x84u8;
-                                            out[pos + 10u64] = 0x24u8;
-                                            write_u32_le(out, pos + 11u64, transfer.destination);
-                                            EncodeResult { ok: true, next_pos: pos + 15u64 }
+                                            out[position] = 0x41u8;
+                                            out[position + 1u64] = 0x0fu8;
+                                            out[position + 2u64] = 0xb6u8;
+                                            out[position + 3u64] = 0x82u8;
+                                            write_u32_le(out, position + 4u64, transfer.source);
+                                            out[position + 8u64] = 0x88u8;
+                                            out[position + 9u64] = 0x84u8;
+                                            out[position + 10u64] = 0x24u8;
+                                            write_u32_le(out, position + 11u64, transfer.destination);
+                                            EncodeResult { ok: true, next_pos: position + 15u64 }
                                         }
                                     }
                             }
@@ -581,39 +589,39 @@ public data StackSwitchEncodeResult [copy] {
 }
 
 machine copy_bytes_loop(
-    src: @[u8],
+    source: @[u8],
     out: @mutable [u8],
-    pos: u64,
-    idx: u64
+    position: u64,
+    index: u64
 )
-    requires pos <= out.length && src.length <= out.length - pos && idx <= src.length
-    terminates by src.length - idx {
-    transition src.length >= 8u64 && idx <= src.length - 8u64 && out.length >= 8u64 && pos <= out.length - 8u64 && idx <= out.length - pos - 8u64 {
+    requires position <= out.length && source.length <= out.length - position && index <= source.length
+    terminates by source.length - index {
+    transition source.length >= 8u64 && index <= source.length - 8u64 && out.length >= 8u64 && position <= out.length - 8u64 && index <= out.length - position - 8u64 {
         true -> {
-            |byte_obs|::store_u64_le(out, pos + idx, |byte_obs|::load_u64_le(src, idx));
-            copy_bytes_loop(src, out, pos, idx + 8u64)
+            |byte_obs|::store_u64_le(out, position + index, |byte_obs|::load_u64_le(source, index));
+            copy_bytes_loop(source, out, position, index + 8u64)
         },
         false ->
-            match idx < src.length {
+            match index < source.length {
                 false -> {},
                 true -> {
-                    out[pos + idx] = src[idx];
-                    copy_bytes_loop(src, out, pos, idx + 1u64)
+                    out[position + index] = source[index];
+                    copy_bytes_loop(source, out, position, index + 1u64)
                 }
             }
     }
 }
 
 machine append_bytes(
-    src: @[u8],
+    source: @[u8],
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
-    match pos <= out.length && src.length <= out.length - pos {
-        false -> EncodeResult { ok: false, next_pos: pos },
+    match position <= out.length && source.length <= out.length - position {
+        false -> EncodeResult { ok: false, next_pos: position },
         true -> {
-            copy_bytes_loop(src, out, pos, 0u64);
-            EncodeResult { ok: true, next_pos: pos + src.length }
+            copy_bytes_loop(source, out, position, 0u64);
+            EncodeResult { ok: true, next_pos: position + source.length }
         }
     }
 }
@@ -621,68 +629,68 @@ machine append_bytes(
 machine append_u32_words_loop(
     words: @[u32],
     out: @mutable [u8],
-    pos: u64,
-    idx: u64
+    position: u64,
+    index: u64
 ) -> EncodeResult
-    requires idx <= words.length
-    terminates by words.length - idx {
-    transition idx < words.length {
-        false -> EncodeResult { ok: true, next_pos: pos },
+    requires index <= words.length
+    terminates by words.length - index {
+    transition index < words.length {
+        false -> EncodeResult { ok: true, next_pos: position },
         true ->
-            match out.length >= 4u64 && pos <= out.length - 4u64 {
-                false -> EncodeResult { ok: false, next_pos: pos },
+            match out.length >= 4u64 && position <= out.length - 4u64 {
+                false -> EncodeResult { ok: false, next_pos: position },
                 true -> {
-                    write_u32_le(out, pos, words[idx]);
-                    append_u32_words_loop(words, out, pos + 4u64, idx + 1u64)
+                    write_u32_le(out, position, words[index]);
+                    append_u32_words_loop(words, out, position + 4u64, index + 1u64)
                 }
             }
     }
 }
 
 machine emit_x86_env_bytes_loop(
-    env: @[u8],
+    environment: @[u8],
     out: @mutable [u8],
-    pos: u64,
-    idx: u64
+    position: u64,
+    index: u64
 ) -> EncodeResult
-    requires env.length <= 64u64 && idx <= env.length
-    terminates by env.length - idx {
-    transition idx < env.length {
-        false -> EncodeResult { ok: true, next_pos: pos },
+    requires environment.length <= 64u64 && index <= environment.length
+    terminates by environment.length - index {
+    transition index < environment.length {
+        false -> EncodeResult { ok: true, next_pos: position },
         true ->
-            match out.length >= 5u64 && pos <= out.length - 5u64 {
-                false -> EncodeResult { ok: false, next_pos: pos },
+            match out.length >= 5u64 && position <= out.length - 5u64 {
+                false -> EncodeResult { ok: false, next_pos: position },
                 true -> {
-                    out[pos] = 0xc6u8;
-                    out[pos + 1u64] = 0x44u8;
-                    out[pos + 2u64] = 0x24u8;
-                    out[pos + 3u64] = (64u64 + idx) as u8;
-                    out[pos + 4u64] = env[idx];
-                    emit_x86_env_bytes_loop(env, out, pos + 5u64, idx + 1u64)
+                    out[position] = 0xc6u8;
+                    out[position + 1u64] = 0x44u8;
+                    out[position + 2u64] = 0x24u8;
+                    out[position + 3u64] = (64u64 + index) as u8;
+                    out[position + 4u64] = environment[index];
+                    emit_x86_env_bytes_loop(environment, out, position + 5u64, index + 1u64)
                 }
             }
     }
 }
 
 machine emit_a64_env_bytes_loop(
-    env: @[u8],
+    environment: @[u8],
     out: @mutable [u8],
-    pos: u64,
-    idx: u64
+    position: u64,
+    index: u64
 ) -> EncodeResult
-    requires env.length <= 64u64 && idx <= env.length
-    terminates by env.length - idx {
-    transition idx < env.length {
-        false -> EncodeResult { ok: true, next_pos: pos },
+    requires environment.length <= 64u64 && index <= environment.length
+    terminates by environment.length - index {
+    transition index < environment.length {
+        false -> EncodeResult { ok: true, next_pos: position },
         true ->
-            match out.length >= 8u64 && pos <= out.length - 8u64 {
-                false -> EncodeResult { ok: false, next_pos: pos },
+            match out.length >= 8u64 && position <= out.length - 8u64 {
+                false -> EncodeResult { ok: false, next_pos: position },
                 true -> {
-                    let b: u32 = env[idx] as u32;
-                    let off: u32 = (64u64 + idx) as u32;
-                    write_u32_le(out, pos, 0x5280000au32 | (b << 5u32));
-                    write_u32_le(out, pos + 4u64, 0x390003eau32 | (off << 10u32));
-                    emit_a64_env_bytes_loop(env, out, pos + 8u64, idx + 1u64)
+                    let right: u32 = environment[index] as u32;
+                    let offset: u32 = (64u64 + index) as u32;
+                    write_u32_le(out, position, 0x5280000au32 | (right << 5u32));
+                    write_u32_le(out, position + 4u64, 0x390003eau32 | (offset << 10u32));
+                    emit_a64_env_bytes_loop(environment, out, position + 8u64, index + 1u64)
                 }
             }
     }
@@ -694,15 +702,15 @@ public machine encode_linux_entry(
     arch: u8,
     mapping_bytes: u64,
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     body: u64
 ) -> EncodeResult {
-    let failed: EncodeResult = EncodeResult { ok: false, next_pos: pos };
-    let setup: EncodeResult = encode_linux_stack(arch, mapping_bytes, out, pos);
+    let failed: EncodeResult = EncodeResult { ok: false, next_pos: position };
+    let setup: EncodeResult = encode_linux_stack(arch, mapping_bytes, out, position);
     let site: u64 = setup.next_pos;
     let distance: u64 = site -| body;
     transition {
-        !setup.ok || mapping_bytes == 0 || body >= pos || site < pos -> failed,
+        !setup.ok || mapping_bytes == 0 || body >= position || site < position -> failed,
         arch == |tp|::ARCH_X86_64 && distance <= 2147483643u64 && out.length >= 5 && site <= out.length - 5 -> {
             out[site] = 0xe9;
             write_u32_le(out, site + 1, 0u32 -% ((distance + 5) as u32));
@@ -724,12 +732,12 @@ public machine encode_linux_stack(
     arch: u8,
     mapping_bytes: u64,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
     transition {
-        arch != |tp|::ARCH_X86_64 && arch != |tp|::ARCH_AARCH64 -> EncodeResult { ok: false, next_pos: pos },
-        mapping_bytes == 0 -> EncodeResult { ok: pos <= out.length, next_pos: pos },
-        !|recipe|::valid_linux_mapping(mapping_bytes) -> EncodeResult { ok: false, next_pos: pos },
+        arch != |tp|::ARCH_X86_64 && arch != |tp|::ARCH_AARCH64 -> EncodeResult { ok: false, next_pos: position },
+        mapping_bytes == 0 -> EncodeResult { ok: position <= out.length, next_pos: position },
+        !|recipe|::valid_linux_mapping(mapping_bytes) -> EncodeResult { ok: false, next_pos: position },
         arch == |tp|::ARCH_X86_64 -> {
             mutable code: [u8; 97] = [
                 0x57u8, 0x56u8, 0x31u8, 0xffu8, 0x48u8, 0xbeu8, 0x0u8, 0x0u8, 0x0u8, 0x0u8, 0x0u8, 0x0u8, 0x0u8, 0x0u8, 0xbau8, 0x3u8, 0x0u8, 0x0u8, 0x0u8,
@@ -741,7 +749,7 @@ public machine encode_linux_stack(
             ];
             write_u32_le(@mutable code[..], 6, (mapping_bytes & 4294967295u64) as u32);
             write_u32_le(@mutable code[..], 10, (mapping_bytes >> 32u64) as u32);
-            append_bytes(@code[..], out, pos)
+            append_bytes(@code[..], out, position)
         },
         _ -> {
             let code: [u32; 26] = [
@@ -772,7 +780,7 @@ public machine encode_linux_stack(
                 0xd4000001u32,
                 0xd4200000u32
             ];
-            append_u32_words_loop(@code[..], out, pos, 0)
+            append_u32_words_loop(@code[..], out, position, 0)
         }
     }
 }
@@ -781,7 +789,7 @@ public machine encode_linux_stack(
 public machine encode_hosted_x86_template(
     template: u8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
     match {
         template == |recipe|::X86_TMPL_LINUX_ARGUMENT_VIEWS -> {
@@ -795,23 +803,23 @@ public machine encode_hosted_x86_template(
                 0xc0u8, 0x08u8, 0x49u8, 0x83u8, 0xc1u8, 0x10u8, 0x48u8, 0xffu8, 0xc9u8, 0x75u8, 0xdcu8, 0xebu8, 0x02u8, 0x0fu8, 0x0bu8, 0x56u8, 0x57u8, 0x48u8,
                 0x89u8, 0xe7u8
             ];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == |recipe|::X86_TMPL_ALIGN_STACK -> {
             let seq: [u8; 4] = [0x48u8, 0x83u8, 0xe4u8, 0xf0u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == |recipe|::X86_TMPL_OBSERVER_FRAME -> {
             let seq: [u8; 7] = [0x48u8, 0x81u8, 0xecu8, 0u8, 1u8, 0u8, 0u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == |recipe|::X86_TMPL_ENVIRONMENT_ARGUMENT -> {
             // "OMEGA_PRIVATE_OBSERVATION_PIPE\0" (31 bytes).
-            let env: [u8; 31] = [
+            let environment: [u8; 31] = [
                 79u8, 77u8, 69u8, 71u8, 65u8, 95u8, 80u8, 82u8, 73u8, 86u8, 65u8, 84u8, 69u8, 95u8, 79u8, 66u8, 83u8, 69u8, 82u8, 86u8, 65u8, 84u8, 73u8, 79u8,
                 78u8, 95u8, 80u8, 73u8, 80u8, 69u8, 0u8
             ];
-            let env_res: EncodeResult = emit_x86_env_bytes_loop(@env[..], out, pos, 0u64);
+            let env_res: EncodeResult = emit_x86_env_bytes_loop(@environment[..], out, position, 0u64);
             match !env_res.ok {
                 true -> env_res,
                 false -> {
@@ -826,71 +834,71 @@ public machine encode_hosted_x86_template(
             let seq: [u8; 16] = [
                 0x48u8, 0x8du8, 0x4cu8, 0x24u8, 96u8, 0xbau8, 0u8, 0u8, 0u8, 0x40u8, 0x45u8, 0x31u8, 0xc0u8, 0x45u8, 0x31u8, 0xc9u8
             ];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == |recipe|::X86_TMPL_FIFTH_POINTER -> {
             let seq: [u8; 5] = [0x48u8, 0x89u8, 0x44u8, 0x24u8, 32u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == |recipe|::X86_TMPL_OBSERVER_STACK -> {
             let seq: [u8; 8] = [0x48u8, 0x83u8, 0xe4u8, 0xf0u8, 0x48u8, 0x83u8, 0xecu8, 64u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == |recipe|::X86_TMPL_TEST_EAX -> {
             let seq: [u8; 2] = [0x85u8, 0xc0u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == |recipe|::X86_TMPL_CHECK_ENVIRONMENT_EXTENT -> {
             let seq: [u8; 5] = [0x3du8, 128u8, 0u8, 0u8, 0u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == |recipe|::X86_TMPL_CHECK_FILE_HANDLE -> {
             let seq: [u8; 4] = [0x48u8, 0x83u8, 0xf8u8, 0xffu8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == |recipe|::X86_TMPL_WRITE_ARGUMENTS -> {
             let seq: [u8; 14] = [
                 0x4cu8, 0x8du8, 0x4cu8, 0x24u8, 48u8, 0x48u8, 0xc7u8, 0x44u8, 0x24u8, 32u8, 0u8, 0u8, 0u8, 0u8
             ];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == |recipe|::X86_TMPL_WINDOWS_EXIT_STATUS_ZERO -> {
             let seq: [u8; 2] = [0x31u8, 0xc9u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == |recipe|::X86_TMPL_RETURN_ZERO -> {
             let seq: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == |recipe|::X86_TMPL_RETURN -> {
             let seq: [u8; 1] = [0xc3u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == |recipe|::X86_TMPL_LINUX_EXIT_ZERO || template == |recipe|::X86_TMPL_LINUX_UNIT_EXIT_ZERO -> {
             let seq: [u8; 11] = [
                 0x31u8, 0xffu8, 0xb8u8, 0xe7u8, 0u8, 0u8, 0u8, 0x0fu8, 0x05u8, 0x0fu8, 0x0bu8
             ];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == |recipe|::X86_TMPL_LINUX_WRITE_START -> {
             let seq: [u8; 10] = [0xb8u8, 1u8, 0u8, 0u8, 0u8, 0xbfu8, 3u8, 0u8, 0u8, 0u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == |recipe|::X86_TMPL_LINUX_WRITE_CHECK -> {
             let seq: [u8; 16] = [
                 0x74u8, 14u8, 0xbfu8, 200u8, 0u8, 0u8, 0u8, 0xb8u8, 0xe7u8, 0u8, 0u8, 0u8, 0x0fu8, 0x05u8, 0x0fu8, 0x0bu8
             ];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == |recipe|::X86_TMPL_OBSERVER_SUCCESS -> {
             let seq: [u8; 4] = [0x31u8, 0xc0u8, 0xebu8, 5u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == |recipe|::X86_TMPL_OBSERVER_FAILURE -> {
             let seq: [u8; 5] = [0xb8u8, 200u8, 0u8, 0u8, 0u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
-        _ -> EncodeResult { ok: false, next_pos: pos }
+        _ -> EncodeResult { ok: false, next_pos: position }
     }
 }
 
@@ -898,7 +906,7 @@ public machine encode_hosted_x86_template(
 public machine encode_hosted_a64_template(
     template: u8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
     match {
         template == |recipe|::A64_TMPL_LINUX_ARGUMENT_VIEWS -> {
@@ -908,90 +916,90 @@ public machine encode_hosted_a64_template(
                 0xaa0103e4u32, 0xf8408445u32, 0xd2800006u32, 0x386668a7u32, 0x34000067u32, 0x910004c6u32, 0x17fffffdu32, 0xa8811865u32, 0xf1000484u32,
                 0x54ffff01u32, 0x14000002u32, 0xd4200000u32, 0xa9bf07e0u32, 0x910003e0u32
             ];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_SAVE_STACK_LINK -> {
             let seq: [u32; 2] = [0x910003eau32, 0xa900792au32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_SWITCH_STACK -> {
             let seq: [u32; 1] = [0x9100015fu32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_LOAD_FD -> {
             let seq: [u32; 1] = [0xd2800060u32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_DARWIN_WRITE -> {
             let seq: [u32; 3] = [0xd2800090u32, 0xd4001001u32, 0x540000a2u32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_LINUX_WRITE -> {
             let seq: [u32; 2] = [0xd2800808u32, 0xd4000001u32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_CHECK_WRITE -> {
             let seq: [u32; 2] = [0xeb09001fu32, 0x540000a0u32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_DARWIN_FAILURE -> {
             let seq: [u32; 4] = [0xd2801900u32, 0xd2800030u32, 0xd4001001u32, 0xd4200000u32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_LINUX_FAILURE -> {
             let seq: [u32; 4] = [0xd2801900u32, 0xd2800bc8u32, 0xd4000001u32, 0xd4200000u32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_DARWIN_COMPLETE -> {
             let seq: [u32; 4] = [0xa940792au32, 0x9100015fu32, 0x52800000u32, 0xd65f03c0u32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_LINUX_COMPLETE -> {
             let seq: [u32; 6] = [
                 0xa940792au32, 0x9100015fu32, 0x52800000u32, 0xd2800bc8u32, 0xd4000001u32, 0xd4200000u32
             ];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_SAVE_LOADER_FRAME -> {
             let seq: [u32; 2] = [0xa9bf7bfdu32, 0x910003fdu32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_RESTORE_LOADER_FRAME -> {
             let seq: [u32; 1] = [0xa8c17bfdu32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_WINDOWS_EXIT_STATUS_ZERO -> {
             let seq: [u32; 1] = [0x52800000u32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_RETURN_ZERO -> {
             let seq: [u32; 2] = [0x52800000u32, 0xd65f03c0u32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
-        _ -> encode_hosted_a64_template_win(template, out, pos)
+        _ -> encode_hosted_a64_template_win(template, out, position)
     }
 }
 
 machine encode_hosted_a64_template_win(
     template: u8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
     match {
         template == |recipe|::A64_TMPL_LINUX_EXIT_ZERO -> {
             let seq: [u32; 4] = [0xd2800000u32, 0xd2800bc8u32, 0xd4000001u32, 0xd4200000u32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_WINDOWS_SAVE_LOADER_STACK -> {
             let seq: [u32; 3] = [0x910003eau32, 0xf900012au32, 0xd10403ffu32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_WINDOWS_ENVIRONMENT_ARGUMENTS -> {
-            let env: [u8; 31] = [
+            let environment: [u8; 31] = [
                 79u8, 77u8, 69u8, 71u8, 65u8, 95u8, 80u8, 82u8, 73u8, 86u8, 65u8, 84u8, 69u8, 95u8, 79u8, 66u8, 83u8, 69u8, 82u8, 86u8, 65u8, 84u8, 73u8, 79u8,
                 78u8, 95u8, 80u8, 73u8, 80u8, 69u8, 0u8
             ];
-            let env_res: EncodeResult = emit_a64_env_bytes_loop(@env[..], out, pos, 0u64);
+            let env_res: EncodeResult = emit_a64_env_bytes_loop(@environment[..], out, position, 0u64);
             match !env_res.ok {
                 true -> env_res,
                 false -> {
@@ -1006,11 +1014,11 @@ machine encode_hosted_a64_template_win(
         },
         template == |recipe|::A64_TMPL_WINDOWS_CHECK_BOOL -> {
             let seq: [u32; 1] = [0x7100001fu32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_WINDOWS_CHECK_ENVIRONMENT_EXTENT -> {
             let seq: [u32; 1] = [0x7100001fu32 | (WINDOWS_OBSERVATION_PIPE_BUFFER_BYTES << 10u32)];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_WINDOWS_OPEN_FILE_ARGUMENTS -> {
             let seq: [u32; 7] = [
@@ -1022,45 +1030,45 @@ machine encode_hosted_a64_template_win(
                 0x52800005u32,
                 0xd2800006u32
             ];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_WINDOWS_CHECK_FILE_HANDLE -> {
             let seq: [u32; 1] = [0xb100041fu32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_WINDOWS_STORE_HANDLE -> {
             let seq: [u32; 1] = [0xf9000520u32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_WINDOWS_RESTORE_OBSERVER_STACK -> {
             let seq: [u32; 2] = [0xf940012au32, 0xd101015fu32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_WINDOWS_LOAD_HANDLE -> {
             let seq: [u32; 1] = [0xf9400520u32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_WINDOWS_WRITE_ARGUMENTS -> {
             let seq: [u32; 2] = [0x9100c3e3u32, 0xd2800004u32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_WINDOWS_CHECK_WRITTEN -> {
             let seq: [u32; 2] = [0xb94033e9u32, 0x6b0a013fu32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_WINDOWS_OBSERVER_SUCCESS -> {
             let seq: [u32; 2] = [0x52800000u32, 0x14000002u32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_WINDOWS_OBSERVER_FAILURE -> {
             let seq: [u32; 1] = [0x52800000u32 | (HOSTED_OBSERVATION_FAILURE_EXIT_CODE << 5u32)];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
         template == |recipe|::A64_TMPL_WINDOWS_RESTORE_AND_RETURN -> {
             let seq: [u32; 4] = [0xf940012au32, 0x9100015fu32, 0xa8c17bfdu32, 0xd65f03c0u32];
-            append_u32_words_loop(@seq[..], out, pos, 0u64)
+            append_u32_words_loop(@seq[..], out, position, 0u64)
         },
-        _ -> EncodeResult { ok: false, next_pos: pos }
+        _ -> EncodeResult { ok: false, next_pos: position }
     }
 }
 
@@ -1070,19 +1078,19 @@ machine emit_rip_rel32_ref(
     b2: u8,
     dest: u8,
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     fixups: @mutable [StackSwitchFixup],
     fixup_idx: u64
 ) -> EncodeResult {
-    match out.length >= 7u64 && pos <= out.length - 7u64 && fixup_idx < fixups.length {
-        false -> EncodeResult { ok: false, next_pos: pos },
+    match out.length >= 7u64 && position <= out.length - 7u64 && fixup_idx < fixups.length {
+        false -> EncodeResult { ok: false, next_pos: position },
         true -> {
-            out[pos] = b0;
-            out[pos + 1u64] = b1;
-            out[pos + 2u64] = b2;
-            write_u32_le(out, pos + 3u64, 0u32);
-            fixups[fixup_idx] = StackSwitchFixup { field: pos + 3u64, destination: dest };
-            EncodeResult { ok: true, next_pos: pos + 7u64 }
+            out[position] = b0;
+            out[position + 1u64] = b1;
+            out[position + 2u64] = b2;
+            write_u32_le(out, position + 3u64, 0u32);
+            fixups[fixup_idx] = StackSwitchFixup { field: position + 3u64, destination: dest };
+            EncodeResult { ok: true, next_pos: position + 7u64 }
         }
     }
 }
@@ -1090,18 +1098,18 @@ machine emit_rip_rel32_ref(
 machine encode_stack_transfers_loop(
     transfers: @[StackTransfer],
     out: @mutable [u8],
-    pos: u64,
-    idx: u64
+    position: u64,
+    index: u64
 ) -> EncodeResult
-    requires idx <= transfers.length
-    terminates by transfers.length - idx {
-    transition idx < transfers.length {
-        false -> EncodeResult { ok: true, next_pos: pos },
+    requires index <= transfers.length
+    terminates by transfers.length - index {
+    transition index < transfers.length {
+        false -> EncodeResult { ok: true, next_pos: position },
         true -> {
-            let r: EncodeResult = encode_stack_transfer(transfers[idx], out, pos);
-            match !r.ok {
-                true -> r,
-                false -> encode_stack_transfers_loop(transfers, out, r.next_pos, idx + 1u64)
+            let range_value: EncodeResult = encode_stack_transfer(transfers[index], out, position);
+            match !range_value.ok {
+                true -> range_value,
+                false -> encode_stack_transfers_loop(transfers, out, range_value.next_pos, index + 1u64)
             }
         }
     }
@@ -1206,9 +1214,9 @@ public machine encode_physical_stack_switch(
     match out_fixups.length < 8u64 || bridge_call_field_offset > bridge_bytes.length || outgoing_frame_bytes > 0x7fffffffu32 {
         true -> fail_res,
         false -> {
-            let r0: EncodeResult = emit_rip_rel32_ref(0x48u8, 0x89u8, 0x25u8, STACK_SWITCH_DEST_SAVED_STACK, out, 0u64, out_fixups, 0u64);
-            let r1: EncodeResult = step_rip_rel32_ref(r0, 0x48u8, 0x89u8, 0x05u8, STACK_SWITCH_DEST_SAVED_ACCUMULATOR, out, out_fixups, 1u64);
-            let r2: EncodeResult = step_rip_rel32_ref(r1, 0x4cu8, 0x89u8, 0x15u8, STACK_SWITCH_DEST_SAVED_SCRATCH, out, out_fixups, 2u64);
+            let first_value: EncodeResult = emit_rip_rel32_ref(0x48u8, 0x89u8, 0x25u8, STACK_SWITCH_DEST_SAVED_STACK, out, 0u64, out_fixups, 0u64);
+            let second_value: EncodeResult = step_rip_rel32_ref(first_value, 0x48u8, 0x89u8, 0x05u8, STACK_SWITCH_DEST_SAVED_ACCUMULATOR, out, out_fixups, 1u64);
+            let r2: EncodeResult = step_rip_rel32_ref(second_value, 0x4cu8, 0x89u8, 0x15u8, STACK_SWITCH_DEST_SAVED_SCRATCH, out, out_fixups, 2u64);
             let r2b: EncodeResult = step_emit_bytes3(r2, 0x49u8, 0x89u8, 0xe2u8, out);
             let r3: EncodeResult = step_rip_rel32_ref(r2b, 0x48u8, 0x8du8, 0x25u8, STACK_SWITCH_DEST_STACK_TOP, out, out_fixups, 3u64);
             let r3b: EncodeResult = step_emit_sub_rsp_imm32(r3, outgoing_frame_bytes, out);
@@ -1273,95 +1281,95 @@ public const ADAPTER_TMPL_COMPARE_PROVIDER: u8 = 17u8;
 public machine encode_x86_adapter_template(
     template: u8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
     match {
         template == ADAPTER_TMPL_ALIGN_STACK -> {
             let seq: [u8; 4] = [0x48u8, 0x83u8, 0xe4u8, 0xf0u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == ADAPTER_TMPL_MASK_AND_TEST_IST -> {
             let seq: [u8; 5] = [0x83u8, 0xe0u8, 7u8, 0x85u8, 0xc0u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == ADAPTER_TMPL_SHIFT_HIGH_GATE_ADDR -> {
             let seq: [u8; 7] = [0x48u8, 0xc1u8, 0xe0u8, 32u8, 0x48u8, 0x89u8, 0xc1u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == ADAPTER_TMPL_MERGE_MIDDLE_GATE_ADDR -> {
             let seq: [u8; 7] = [0x48u8, 0xc1u8, 0xe0u8, 16u8, 0x48u8, 0x09u8, 0xc1u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == ADAPTER_TMPL_MERGE_LOW_GATE_ADDR -> {
             let seq: [u8; 3] = [0x48u8, 0x09u8, 0xc8u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == ADAPTER_TMPL_READ_TASK_SELECTOR -> {
             let seq: [u8; 6] = [0x0fu8, 0x00u8, 0xc8u8, 0x0fu8, 0xb7u8, 0xc0u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == ADAPTER_TMPL_TEST_SELECTOR_ALIGN -> {
             let seq: [u8; 5] = [0xa9u8, 7u8, 0u8, 0u8, 0u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == ADAPTER_TMPL_TEST_SELECTOR_NONZERO -> {
             let seq: [u8; 2] = [0x85u8, 0xc0u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == ADAPTER_TMPL_SELECTOR_LIMIT -> {
             let seq: [u8; 6] = [0x48u8, 0x89u8, 0xc1u8, 0x83u8, 0xc0u8, 15u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
-        _ -> encode_x86_adapter_template_hi(template, out, pos)
+        _ -> encode_x86_adapter_template_hi(template, out, position)
     }
 }
 
 machine encode_x86_adapter_template_hi(
     template: u8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> EncodeResult {
     match {
         template == ADAPTER_TMPL_COMPARE_DESC_LIMIT -> {
             let seq: [u8; 2] = [0x39u8, 0xd0u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == ADAPTER_TMPL_ADD_DESC_BASE -> {
             let seq: [u8; 3] = [0x48u8, 0x01u8, 0xcau8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == ADAPTER_TMPL_HIGH_DESC_BASE -> {
             let seq: [u8; 8] = [0x25u8, 0u8, 0u8, 0u8, 0xffu8, 0x48u8, 0x89u8, 0xc1u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == ADAPTER_TMPL_MERGE_DESC_BASE -> {
             let seq: [u8; 3] = [0x48u8, 0x09u8, 0xc1u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == ADAPTER_TMPL_FINISH_DESC_BASE -> {
             let seq: [u8; 10] = [
                 0x48u8, 0xc1u8, 0xe0u8, 32u8, 0x48u8, 0x09u8, 0xc8u8, 0x48u8, 0x89u8, 0xc2u8
             ];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == ADAPTER_TMPL_LOAD_IST_TOP -> {
             let seq: [u8; 5] = [0x48u8, 0x8bu8, 0x54u8, 0xcau8, 28u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == ADAPTER_TMPL_LOAD_IST_ROOT -> {
             let seq: [u8; 4] = [0x48u8, 0x8bu8, 0x52u8, 0xc8u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == ADAPTER_TMPL_COMPARE_ACTIVE_ROOT -> {
             // `runtime_abi::static_interrupts::root::ACTIVE == 2`.
             let seq: [u8; 4] = [0x48u8, 0x83u8, 0xf8u8, 2u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
         template == ADAPTER_TMPL_COMPARE_PROVIDER -> {
             let seq: [u8; 3] = [0x48u8, 0x39u8, 0xc8u8];
-            append_bytes(@seq[..], out, pos)
+            append_bytes(@seq[..], out, position)
         },
-        _ -> EncodeResult { ok: false, next_pos: pos }
+        _ -> EncodeResult { ok: false, next_pos: position }
     }
 }
 
@@ -1392,29 +1400,29 @@ machine emit_x86_init_bytes_loop(
     destination: |recipe|::EntrySymbol,
     out: @mutable [u8],
     out_fixups: @mutable [|mc|::EntryFixup],
-    pos: u64,
+    position: u64,
     fixup_count: u64,
-    idx: u64
+    index: u64
 ) -> HostedInitStep
-    requires init_off <= init_pool.length && init_len <= init_pool.length - init_off && idx <= init_len && fixup_count <= out_fixups.length
-    terminates by init_len - idx {
-    transition idx < init_len {
-        false -> HostedInitStep { ok: true, next_pos: pos, next_fixups: fixup_count },
+    requires init_off <= init_pool.length && init_len <= init_pool.length - init_off && index <= init_len && fixup_count <= out_fixups.length
+    terminates by init_len - index {
+    transition index < init_len {
+        false -> HostedInitStep { ok: true, next_pos: position, next_fixups: fixup_count },
         true ->
-            match out.length < 7u64 || pos > out.length - 7u64 || fixup_count >= out_fixups.length || idx > 0x7fffffffu64 {
-                true -> HostedInitStep { ok: false, next_pos: pos, next_fixups: fixup_count },
+            match out.length < 7u64 || position > out.length - 7u64 || fixup_count >= out_fixups.length || index > 0x7fffffffu64 {
+                true -> HostedInitStep { ok: false, next_pos: position, next_fixups: fixup_count },
                 false -> {
-                    out[pos] = 0xc6u8;
-                    out[pos + 1u64] = 0x05u8;
-                    write_u32_le(out, pos + 2u64, 0u32);
-                    out[pos + 6u64] = init_pool[init_off + idx];
+                    out[position] = 0xc6u8;
+                    out[position + 1u64] = 0x05u8;
+                    write_u32_le(out, position + 2u64, 0u32);
+                    out[position + 6u64] = init_pool[init_off + index];
                     out_fixups[fixup_count] = |mc|::EntryFixup {
-                        offset: pos + 2u64,
+                        offset: position + 2u64,
                         destination: destination,
-                        addend: (idx as i64) - 1i64,
+                        addend: (index as i64) - 1i64,
                         kind: |mc|::EntryFixupKind::X86Relative32
                     };
-                    emit_x86_init_bytes_loop(init_pool, init_off, init_len, destination, out, out_fixups, pos + 7u64, fixup_count + 1u64, idx + 1u64)
+                    emit_x86_init_bytes_loop(init_pool, init_off, init_len, destination, out, out_fixups, position + 7u64, fixup_count + 1u64, index + 1u64)
                 }
             }
     }
@@ -1425,22 +1433,22 @@ machine emit_a64_init_bytes_loop(
     init_off: u64,
     init_len: u64,
     out: @mutable [u8],
-    pos: u64,
-    idx: u64
+    position: u64,
+    index: u64
 ) -> EncodeResult
-    requires init_off <= init_pool.length && init_len <= init_pool.length - init_off && idx <= init_len
-    terminates by init_len - idx {
-    transition idx < init_len {
-        false -> EncodeResult { ok: true, next_pos: pos },
+    requires init_off <= init_pool.length && init_len <= init_pool.length - init_off && index <= init_len
+    terminates by init_len - index {
+    transition index < init_len {
+        false -> EncodeResult { ok: true, next_pos: position },
         true ->
-            match out.length < 12u64 || pos > out.length - 12u64 {
-                true -> EncodeResult { ok: false, next_pos: pos },
+            match out.length < 12u64 || position > out.length - 12u64 {
+                true -> EncodeResult { ok: false, next_pos: position },
                 false -> {
-                    let b: u32 = init_pool[init_off + idx] as u32;
-                    write_u32_le(out, pos, 0x5280000au32 | (b << 5u32));
-                    write_u32_le(out, pos + 4u64, 0x3900012au32);
-                    write_u32_le(out, pos + 8u64, 0x91000529u32);
-                    emit_a64_init_bytes_loop(init_pool, init_off, init_len, out, pos + 12u64, idx + 1u64)
+                    let right: u32 = init_pool[init_off + index] as u32;
+                    write_u32_le(out, position, 0x5280000au32 | (right << 5u32));
+                    write_u32_le(out, position + 4u64, 0x3900012au32);
+                    write_u32_le(out, position + 8u64, 0x91000529u32);
+                    emit_a64_init_bytes_loop(init_pool, init_off, init_len, out, position + 12u64, index + 1u64)
                 }
             }
     }
@@ -1452,16 +1460,16 @@ machine patch_all_hosted_failures_loop(
     failures: @[u64],
     fail_count: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires fail_count <= failures.length && idx <= fail_count
-    terminates by fail_count - idx {
-    transition idx < fail_count {
+    requires fail_count <= failures.length && index <= fail_count
+    terminates by fail_count - index {
+    transition index < fail_count {
         false -> true,
         true ->
-            match patch_hosted_failure_branch(arch, out, failures[idx], target) {
+            match patch_hosted_failure_branch(arch, out, failures[index], target) {
                 false -> false,
-                true -> patch_all_hosted_failures_loop(arch, out, failures, fail_count, target, idx + 1u64)
+                true -> patch_all_hosted_failures_loop(arch, out, failures, fail_count, target, index + 1u64)
             }
     }
 }
@@ -1488,7 +1496,7 @@ machine encode_hosted_operation(
     out: @mutable [u8],
     out_fixups: @mutable [|mc|::EntryFixup],
     scratch_failures: @mutable [u64],
-    pos: u64,
+    position: u64,
     fixup_count: u64,
     fail_count: u64,
     has_fail_label: bool8,
@@ -1497,12 +1505,12 @@ machine encode_hosted_operation(
     requires fixup_count <= out_fixups.length && fail_count <= scratch_failures.length {
     match operation {
         |recipe|::HostedEntryOperation::MapLinuxStack { mapping_bytes } -> {
-            let r: EncodeResult = encode_linux_stack(arch, mapping_bytes, out, pos);
-            match !r.ok {
+            let range_value: EncodeResult = encode_linux_stack(arch, mapping_bytes, out, position);
+            match !range_value.ok {
                 true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                 false ->
                     HostedCursor {
-                        pos: r.next_pos,
+                        pos: range_value.next_pos,
                         fixups: fixup_count,
                         failures: fail_count,
                         has_label: has_fail_label,
@@ -1515,12 +1523,12 @@ machine encode_hosted_operation(
             transition {
                 arch != |tp|::ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 _ -> {
-                    let r: EncodeResult = encode_hosted_x86_template(template, out, pos);
-                    match !r.ok {
+                    let right_value: EncodeResult = encode_hosted_x86_template(template, out, position);
+                    match !right_value.ok {
                         true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                         false ->
                             HostedCursor {
-                                pos: r.next_pos,
+                                pos: right_value.next_pos,
                                 fixups: fixup_count,
                                 failures: fail_count,
                                 has_label: has_fail_label,
@@ -1539,18 +1547,18 @@ machine encode_hosted_operation(
                     match fixup_count >= out_fixups.length {
                         true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                         false -> {
-                            let r: EncodeResult = encode_hosted_x86_reference(reference, reg as u8, out, pos);
-                            match !r.ok || out.length < 7u64 || pos > out.length - 7u64 {
+                            let row: EncodeResult = encode_hosted_x86_reference(reference, reg as u8, out, position);
+                            match !row.ok || out.length < 7u64 || position > out.length - 7u64 {
                                 true -> failed_hosted(HOSTED_ENCODE_ERR_OP),
                                 false -> {
                                     out_fixups[fixup_count] = |mc|::EntryFixup {
-                                        offset: pos + 3u64,
+                                        offset: position + 3u64,
                                         destination: destination,
                                         addend: addend,
                                         kind: |mc|::EntryFixupKind::X86Relative32
                                     };
                                     HostedCursor {
-                                        pos: r.next_pos,
+                                        pos: row.next_pos,
                                         fixups: fixup_count + 1u64,
                                         failures: fail_count,
                                         has_label: has_fail_label,
@@ -1570,7 +1578,17 @@ machine encode_hosted_operation(
                     match start > init_pool.length || length > init_pool.length - start {
                         true -> failed_hosted(HOSTED_ENCODE_ERR_OP),
                         false -> {
-                            let st: HostedInitStep = emit_x86_init_bytes_loop(init_pool, start, length, destination, out, out_fixups, pos, fixup_count, 0u64);
+                            let st: HostedInitStep = emit_x86_init_bytes_loop(
+                                init_pool,
+                                start,
+                                length,
+                                destination,
+                                out,
+                                out_fixups,
+                                position,
+                                fixup_count,
+                                0u64
+                            );
                             match !st.ok || st.next_fixups > out_fixups.length {
                                 true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                                 false ->
@@ -1592,18 +1610,18 @@ machine encode_hosted_operation(
                 arch != |tp|::ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 bytes > 127 -> failed_hosted(HOSTED_ENCODE_ERR_OP),
                 _ ->
-                    match out.length < 4u64 || pos > out.length - 4u64 {
+                    match out.length < 4u64 || position > out.length - 4u64 {
                         true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                         false -> {
-                            out[pos] = 0x48u8;
-                            out[pos + 1u64] = 0x83u8;
-                            out[pos + 2u64] = match release {
+                            out[position] = 0x48u8;
+                            out[position + 1u64] = 0x83u8;
+                            out[position + 2u64] = match release {
                                 true -> 0xc4u8,
                                 false -> 0xecu8
                             };
-                            out[pos + 3u64] = bytes as u8;
+                            out[position + 3u64] = bytes as u8;
                             HostedCursor {
-                                pos: pos + 4u64,
+                                pos: position + 4u64,
                                 fixups: fixup_count,
                                 failures: fail_count,
                                 has_label: has_fail_label,
@@ -1619,17 +1637,17 @@ machine encode_hosted_operation(
                 arch != |tp|::ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 offset > 127 -> failed_hosted(HOSTED_ENCODE_ERR_OP),
                 _ ->
-                    match out.length < 9u64 || pos > out.length - 9u64 {
+                    match out.length < 9u64 || position > out.length - 9u64 {
                         true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                         false -> {
-                            out[pos] = 0x48u8;
-                            out[pos + 1u64] = 0xc7u8;
-                            out[pos + 2u64] = 0x44u8;
-                            out[pos + 3u64] = 0x24u8;
-                            out[pos + 4u64] = offset as u8;
-                            write_u32_le(out, pos + 5u64, value);
+                            out[position] = 0x48u8;
+                            out[position + 1u64] = 0xc7u8;
+                            out[position + 2u64] = 0x44u8;
+                            out[position + 3u64] = 0x24u8;
+                            out[position + 4u64] = offset as u8;
+                            write_u32_le(out, position + 5u64, value);
                             HostedCursor {
-                                pos: pos + 9u64,
+                                pos: position + 9u64,
                                 fixups: fixup_count,
                                 failures: fail_count,
                                 has_label: has_fail_label,
@@ -1646,14 +1664,14 @@ machine encode_hosted_operation(
                 _ ->
                     match windows {
                         true ->
-                            match out.length < 6u64 || pos > out.length - 6u64 {
+                            match out.length < 6u64 || position > out.length - 6u64 {
                                 true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                                 false -> {
-                                    out[pos] = 0x41u8;
-                                    out[pos + 1u64] = 0xb8u8;
-                                    write_u32_le(out, pos + 2u64, bytes);
+                                    out[position] = 0x41u8;
+                                    out[position + 1u64] = 0xb8u8;
+                                    write_u32_le(out, position + 2u64, bytes);
                                     HostedCursor {
-                                        pos: pos + 6u64,
+                                        pos: position + 6u64,
                                         fixups: fixup_count,
                                         failures: fail_count,
                                         has_label: has_fail_label,
@@ -1663,13 +1681,13 @@ machine encode_hosted_operation(
                                 }
                             },
                         false ->
-                            match out.length < 5u64 || pos > out.length - 5u64 {
+                            match out.length < 5u64 || position > out.length - 5u64 {
                                 true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                                 false -> {
-                                    out[pos] = 0xbau8;
-                                    write_u32_le(out, pos + 1u64, bytes);
+                                    out[position] = 0xbau8;
+                                    write_u32_le(out, position + 1u64, bytes);
                                     HostedCursor {
-                                        pos: pos + 5u64,
+                                        pos: position + 5u64,
                                         fixups: fixup_count,
                                         failures: fail_count,
                                         has_label: has_fail_label,
@@ -1685,26 +1703,26 @@ machine encode_hosted_operation(
             transition {
                 arch != |tp|::ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 _ ->
-                    match out.length < 8u64 || pos > out.length - 8u64 {
+                    match out.length < 8u64 || position > out.length - 8u64 {
                         true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                         false -> {
                             match windows {
                                 true -> {
-                                    out[pos] = 0x81u8;
-                                    out[pos + 1u64] = 0x7cu8;
-                                    out[pos + 2u64] = 0x24u8;
-                                    out[pos + 3u64] = 48u8;
+                                    out[position] = 0x81u8;
+                                    out[position + 1u64] = 0x7cu8;
+                                    out[position + 2u64] = 0x24u8;
+                                    out[position + 3u64] = 48u8;
                                 },
                                 false -> {
-                                    out[pos] = 0x0fu8;
-                                    out[pos + 1u64] = 0x05u8;
-                                    out[pos + 2u64] = 0x48u8;
-                                    out[pos + 3u64] = 0x3du8;
+                                    out[position] = 0x0fu8;
+                                    out[position + 1u64] = 0x05u8;
+                                    out[position + 2u64] = 0x48u8;
+                                    out[position + 3u64] = 0x3du8;
                                 }
                             };
-                            write_u32_le(out, pos + 4u64, bytes);
+                            write_u32_le(out, position + 4u64, bytes);
                             HostedCursor {
-                                pos: pos + 8u64,
+                                pos: position + 8u64,
                                 fixups: fixup_count,
                                 failures: fail_count,
                                 has_label: has_fail_label,
@@ -1719,7 +1737,7 @@ machine encode_hosted_operation(
             match fail_count >= scratch_failures.length {
                 true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                 false -> {
-                    let fb: FailureBranchResult = encode_hosted_failure_branch(arch, condition, out, pos);
+                    let fb: FailureBranchResult = encode_hosted_failure_branch(arch, condition, out, position);
                     match !fb.ok {
                         true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                         false -> {
@@ -1740,11 +1758,11 @@ machine encode_hosted_operation(
             match has_fail_label {
                 true -> failed_hosted(HOSTED_ENCODE_ERR_DUP_FAILURE_LABEL),
                 false -> HostedCursor {
-                        pos: pos,
+                        pos: position,
                         fixups: fixup_count,
                         failures: fail_count,
                         has_label: true,
-                        label: pos,
+                        label: position,
                         status: HOSTED_ENCODE_OK
                     }
             },
@@ -1752,12 +1770,12 @@ machine encode_hosted_operation(
             transition {
                 arch != |tp|::ARCH_AARCH64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 _ -> {
-                    let r: EncodeResult = encode_hosted_a64_template(template, out, pos);
-                    match !r.ok {
+                    let remainder: EncodeResult = encode_hosted_a64_template(template, out, position);
+                    match !remainder.ok {
                         true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                         false ->
                             HostedCursor {
-                                pos: r.next_pos,
+                                pos: remainder.next_pos,
                                 fixups: fixup_count,
                                 failures: fail_count,
                                 has_label: has_fail_label,
@@ -1776,24 +1794,24 @@ machine encode_hosted_operation(
                     match out_fixups.length < 2u64 || fixup_count > out_fixups.length - 2u64 {
                         true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                         false -> {
-                            let r: EncodeResult = encode_hosted_a64_address(reg as u8, out, pos);
-                            match !r.ok || out.length < 8u64 || pos > out.length - 8u64 {
+                            let outcome: EncodeResult = encode_hosted_a64_address(reg as u8, out, position);
+                            match !outcome.ok || out.length < 8u64 || position > out.length - 8u64 {
                                 true -> failed_hosted(HOSTED_ENCODE_ERR_OP),
                                 false -> {
                                     out_fixups[fixup_count] = |mc|::EntryFixup {
-                                        offset: pos,
+                                        offset: position,
                                         destination: destination,
                                         addend: 0i64,
                                         kind: |mc|::EntryFixupKind::Aarch64Page21
                                     };
                                     out_fixups[fixup_count + 1u64] = |mc|::EntryFixup {
-                                        offset: pos + 4u64,
+                                        offset: position + 4u64,
                                         destination: destination,
                                         addend: 0i64,
                                         kind: |mc|::EntryFixupKind::Aarch64PageOffset12
                                     };
                                     HostedCursor {
-                                        pos: r.next_pos,
+                                        pos: outcome.next_pos,
                                         fixups: fixup_count + 2u64,
                                         failures: fail_count,
                                         has_label: has_fail_label,
@@ -1813,18 +1831,18 @@ machine encode_hosted_operation(
                     match start > init_pool.length || length > init_pool.length - start || out_fixups.length < 2u64 || fixup_count > out_fixups.length - 2u64 {
                         true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                         false -> {
-                            let ra: EncodeResult = encode_hosted_a64_address(9u8, out, pos);
-                            match !ra.ok || out.length < 8u64 || pos > out.length - 8u64 {
+                            let ra: EncodeResult = encode_hosted_a64_address(9u8, out, position);
+                            match !ra.ok || out.length < 8u64 || position > out.length - 8u64 {
                                 true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                                 false -> {
                                     out_fixups[fixup_count] = |mc|::EntryFixup {
-                                        offset: pos,
+                                        offset: position,
                                         destination: destination,
                                         addend: 0i64,
                                         kind: |mc|::EntryFixupKind::Aarch64Page21
                                     };
                                     out_fixups[fixup_count + 1u64] = |mc|::EntryFixup {
-                                        offset: pos + 4u64,
+                                        offset: position + 4u64,
                                         destination: destination,
                                         addend: 0i64,
                                         kind: |mc|::EntryFixupKind::Aarch64PageOffset12
@@ -1853,12 +1871,12 @@ machine encode_hosted_operation(
                 arch != |tp|::ARCH_AARCH64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 reg > 31 -> failed_hosted(HOSTED_ENCODE_ERR_OP),
                 _ -> {
-                    let r: EncodeResult = encode_hosted_a64_count(reg as u8, value, out, pos);
-                    match !r.ok {
+                    let value_r: EncodeResult = encode_hosted_a64_count(reg as u8, value, out, position);
+                    match !value_r.ok {
                         true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                         false ->
                             HostedCursor {
-                                pos: r.next_pos,
+                                pos: value_r.next_pos,
                                 fixups: fixup_count,
                                 failures: fail_count,
                                 has_label: has_fail_label,
@@ -1875,19 +1893,19 @@ machine encode_hosted_operation(
                 false ->
                     match arch == |tp|::ARCH_X86_64 {
                         true ->
-                            match out.length < 5u64 || pos > out.length - 5u64 {
+                            match out.length < 5u64 || position > out.length - 5u64 {
                                 true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                                 false -> {
-                                    out[pos] = 0xe8u8;
-                                    write_u32_le(out, pos + 1u64, 0u32);
+                                    out[position] = 0xe8u8;
+                                    write_u32_le(out, position + 1u64, 0u32);
                                     out_fixups[fixup_count] = |mc|::EntryFixup {
-                                        offset: pos + 1u64,
+                                        offset: position + 1u64,
                                         destination: destination,
                                         addend: 0i64,
                                         kind: |mc|::EntryFixupKind::X86Relative32
                                     };
                                     HostedCursor {
-                                        pos: pos + 5u64,
+                                        pos: position + 5u64,
                                         fixups: fixup_count + 1u64,
                                         failures: fail_count,
                                         has_label: has_fail_label,
@@ -1897,18 +1915,18 @@ machine encode_hosted_operation(
                                 }
                             },
                         false ->
-                            match out.length < 4u64 || pos > out.length - 4u64 {
+                            match out.length < 4u64 || position > out.length - 4u64 {
                                 true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                                 false -> {
-                                    write_u32_le(out, pos, 0x94000000u32);
+                                    write_u32_le(out, position, 0x94000000u32);
                                     out_fixups[fixup_count] = |mc|::EntryFixup {
-                                        offset: pos,
+                                        offset: position,
                                         destination: destination,
                                         addend: 0i64,
                                         kind: |mc|::EntryFixupKind::Aarch64Branch26
                                     };
                                     HostedCursor {
-                                        pos: pos + 4u64,
+                                        pos: position + 4u64,
                                         fixups: fixup_count + 1u64,
                                         failures: fail_count,
                                         has_label: has_fail_label,
@@ -1929,21 +1947,21 @@ machine encode_hosted_ops_loop(
     out: @mutable [u8],
     out_fixups: @mutable [|mc|::EntryFixup],
     scratch_failures: @mutable [u64],
-    idx: u64,
-    pos: u64,
+    index: u64,
+    position: u64,
     fixup_count: u64,
     fail_count: u64,
     has_fail_label: bool8,
     fail_label_pos: u64
 ) -> HostedEntryEncodeResult
-    requires idx <= ops.length && fixup_count <= out_fixups.length && fail_count <= scratch_failures.length
-    terminates by ops.length - idx {
-    transition idx < ops.length {
+    requires index <= ops.length && fixup_count <= out_fixups.length && fail_count <= scratch_failures.length
+    terminates by ops.length - index {
+    transition index < ops.length {
         false ->
             match fail_count > 0u64 {
                 false -> HostedEntryEncodeResult {
                         status: HOSTED_ENCODE_OK,
-                        bytes_written: pos,
+                        bytes_written: position,
                         fixup_count: fixup_count
                     },
                 true ->
@@ -1962,7 +1980,7 @@ machine encode_hosted_ops_loop(
                                     },
                                 true -> HostedEntryEncodeResult {
                                         status: HOSTED_ENCODE_OK,
-                                        bytes_written: pos,
+                                        bytes_written: position,
                                         fixup_count: fixup_count
                                     }
                             }
@@ -1971,12 +1989,12 @@ machine encode_hosted_ops_loop(
         true -> {
             let next: HostedCursor = encode_hosted_operation(
                 arch,
-                ops[idx],
+                ops[index],
                 init_pool,
                 out,
                 out_fixups,
                 scratch_failures,
-                pos,
+                position,
                 fixup_count,
                 fail_count,
                 has_fail_label,
@@ -1993,7 +2011,7 @@ machine encode_hosted_ops_loop(
                         out,
                         out_fixups,
                         scratch_failures,
-                        idx + 1,
+                        index + 1,
                         next.pos,
                         next.fixups,
                         next.failures,

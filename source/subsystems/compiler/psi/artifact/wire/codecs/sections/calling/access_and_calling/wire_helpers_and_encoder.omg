@@ -76,20 +76,20 @@ public machine bytes_range_all_zero(
 
     machine range_zero_words(
         view: @[u8],
-        pos: u64
+        position: u64
     ) -> bool8
-        requires pos <= view.length
-        terminates by view.length - pos {
+        requires position <= view.length
+        terminates by view.length - position {
         transition {
-            view.length >= 8u64 && pos <= view.length - 8u64 ->
-                match |byte_obs|::load_u64_le(view, pos) != 0u64 {
+            view.length >= 8u64 && position <= view.length - 8u64 ->
+                match |byte_obs|::load_u64_le(view, position) != 0u64 {
                     true -> false,
-                    false -> range_zero_words(view, pos + 8u64)
+                    false -> range_zero_words(view, position + 8u64)
                 },
-            pos < view.length ->
-                match view[pos] != 0u8 {
+            position < view.length ->
+                match view[position] != 0u8 {
                     true -> false,
-                    false -> range_zero_words(view, pos + 1u64)
+                    false -> range_zero_words(view, position + 1u64)
                 },
             _ -> true
         }
@@ -114,20 +114,20 @@ public machine bytes_ranges_equal(
     machine ranges_eq_words(
         left: @[u8],
         right: @[u8],
-        pos: u64
+        position: u64
     ) -> bool8
-        requires left.length == right.length && pos <= left.length
-        terminates by left.length - pos {
+        requires left.length == right.length && position <= left.length
+        terminates by left.length - position {
         transition {
-            left.length >= 8u64 && pos <= left.length - 8u64 ->
-                match |byte_obs|::load_u64_le(left, pos) != |byte_obs|::load_u64_le(right, pos) {
+            left.length >= 8u64 && position <= left.length - 8u64 ->
+                match |byte_obs|::load_u64_le(left, position) != |byte_obs|::load_u64_le(right, position) {
                     true -> false,
-                    false -> ranges_eq_words(left, right, pos + 8u64)
+                    false -> ranges_eq_words(left, right, position + 8u64)
                 },
-            pos < left.length ->
-                match left[pos] != right[pos] {
+            position < left.length ->
+                match left[position] != right[position] {
                     true -> false,
-                    false -> ranges_eq_words(left, right, pos + 1u64)
+                    false -> ranges_eq_words(left, right, position + 1u64)
                 },
             _ -> true
         }
@@ -667,17 +667,17 @@ machine write_parameter_kinds(
         writer: @mutable |wire|::WireWriter,
         buffer: @mutable [u8],
         kinds: @[u8],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= kinds.length
-        terminates by kinds.length - idx {
+        requires index <= kinds.length
+        terminates by kinds.length - index {
         transition {
-            idx == kinds.length -> |codec|::CODEC_OK,
-            kinds[idx] > |cat_root|::PARAMETER_KIND_STRUCTURAL -> |codec|::CODEC_ERR_INVALID_TAG,
+            index == kinds.length -> |codec|::CODEC_OK,
+            kinds[index] > |cat_root|::PARAMETER_KIND_STRUCTURAL -> |codec|::CODEC_ERR_INVALID_TAG,
             _ -> {
-                let st: u8 = |wire|::write_u8(writer, buffer, kinds[idx]);
+                let st: u8 = |wire|::write_u8(writer, buffer, kinds[index]);
                 match st == |codec|::CODEC_OK {
-                    true -> loop_kinds(writer, buffer, kinds, idx + 1u64),
+                    true -> loop_kinds(writer, buffer, kinds, index + 1u64),
                     false -> st
                 }
             }
@@ -700,16 +700,16 @@ machine write_scalar_type_list(
         writer: @mutable |wire|::WireWriter,
         buffer: @mutable [u8],
         scalars: @[|places|::ScalarTypeWire],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= scalars.length
-        terminates by scalars.length - idx {
-        match idx == scalars.length {
+        requires index <= scalars.length
+        terminates by scalars.length - index {
+        match index == scalars.length {
             true -> |codec|::CODEC_OK,
             false -> {
-                let st: u8 = |places|::encode_scalar_type_wire(writer, buffer, scalars[idx]);
+                let st: u8 = |places|::encode_scalar_type_wire(writer, buffer, scalars[index]);
                 match st == |codec|::CODEC_OK {
-                    true -> loop_scalars(writer, buffer, scalars, idx + 1u64),
+                    true -> loop_scalars(writer, buffer, scalars, index + 1u64),
                     false -> st
                 }
             }
@@ -734,16 +734,16 @@ public machine write_structural_param_list(
         buffer: @mutable [u8],
         params: @[|cat_root|::BoundaryStructuralParamWire],
         record: |cat_root|::ParameterRecord,
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= params.length
-        terminates by params.length - idx {
-        match idx == params.length {
+        requires index <= params.length
+        terminates by params.length - index {
+        match index == params.length {
             true -> |codec|::CODEC_OK,
             false -> {
-                let st: u8 = write_one_structural_param(writer, buffer, params[idx], record, idx);
+                let st: u8 = write_one_structural_param(writer, buffer, params[index], record, index);
                 match st == |codec|::CODEC_OK {
-                    true -> loop_params(writer, buffer, params, record, idx + 1u64),
+                    true -> loop_params(writer, buffer, params, record, index + 1u64),
                     false -> st
                 }
             }
@@ -856,16 +856,16 @@ public machine write_domain_req_list(
         writer: @mutable |wire|::WireWriter,
         buffer: @mutable [u8],
         requires: @[|cat_root|::BoundaryDomainReqWire],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <=
+        requires index <=
         requires.length
         terminates by
-        requires.length - idx {
-        match idx == requires.length {
+        requires.length - index {
+        match index == requires.length {
             true -> |codec|::CODEC_OK,
             false -> {
-                let req: |cat_root|::BoundaryDomainReqWire = requires [idx];
+                let req: |cat_root|::BoundaryDomainReqWire = requires [index];
                 let s0: u8 = |wire|::write_u32(writer, buffer, req.argument_index);
                 let s1: u8 = match s0 == |codec|::CODEC_OK {
                     true -> |wire|::write_u32(writer, buffer, 0u32),
@@ -876,7 +876,7 @@ public machine write_domain_req_list(
                     false -> s1
                 };
                 match s2 == |codec|::CODEC_OK {
-                    true -> loop_reqs(writer, buffer, requires, idx + 1u64),
+                    true -> loop_reqs(writer, buffer, requires, index + 1u64),
                     false -> s2
                 }
             }

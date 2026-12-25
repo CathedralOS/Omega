@@ -105,65 +105,68 @@ public machine unit_mask_singleton(
 }
 
 public machine unit_mask_union(
-    a: UnitMask,
-    b: UnitMask
+    left: UnitMask,
+    right: UnitMask
 ) -> UnitMask {
-    UnitMask { low: a.low | b.low, high: a.high | b.high }
+    UnitMask { low: left.low | right.low, high: left.high | right.high }
 }
 
 public machine unit_mask_intersect(
-    a: UnitMask,
-    b: UnitMask
+    left: UnitMask,
+    right: UnitMask
 ) -> UnitMask {
-    UnitMask { low: a.low & b.low, high: a.high & b.high }
+    UnitMask { low: left.low & right.low, high: left.high & right.high }
 }
 
 public machine unit_mask_diff(
-    a: UnitMask,
-    b: UnitMask
+    left: UnitMask,
+    right: UnitMask
 ) -> UnitMask {
-    UnitMask { low: a.low & (~b.low), high: a.high & (~b.high) }
+    UnitMask {
+        low: left.low & (~right.low),
+        high: left.high & (~right.high)
+    }
 }
 
 public machine unit_mask_is_empty(
-    a: UnitMask
+    left: UnitMask
 ) -> bool8 {
-    a.low == 0u64 && a.high == 0u64
+    left.low == 0u64 && left.high == 0u64
 }
 
 public machine unit_mask_eq(
-    a: UnitMask,
-    b: UnitMask
+    left: UnitMask,
+    right: UnitMask
 ) -> bool8 {
-    a.low == b.low && a.high == b.high
+    left.low == right.low && left.high == right.high
 }
 
 machine first_set_bit_loop(
     bits: u64,
-    idx: u16
+    index: u16
 ) -> u16
-    requires idx <= 64u16
+    requires index <= 64u16
     ensures result <= 64u16
-    terminates by 64u16 - idx {
-    transition (idx < 64u16) {
+    terminates by 64u16 - index {
+    transition (index < 64u16) {
         false -> 64u16,
         true -> {
-            match (bits & (1u64 << ((idx as u64) & 63u64))) != 0u64 {
-                true -> idx,
-                false -> first_set_bit_loop(bits, idx + 1u16)
+            match (bits & (1u64 << ((index as u64) & 63u64))) != 0u64 {
+                true -> index,
+                false -> first_set_bit_loop(bits, index + 1u16)
             }
         }
     }
 }
 
 public machine unit_mask_first_unit(
-    m: UnitMask
+    mask: UnitMask
 ) -> u16 {
-    match m.low != 0u64 {
-        true -> first_set_bit_loop(m.low, 0u16),
+    match mask.low != 0u64 {
+        true -> first_set_bit_loop(mask.low, 0u16),
         false ->
-            match m.high != 0u64 {
-                true -> 64u16 + first_set_bit_loop(m.high, 0u16),
+            match mask.high != 0u64 {
+                true -> 64u16 + first_set_bit_loop(mask.high, 0u16),
                 false -> 128u16
             }
     }
@@ -264,18 +267,18 @@ public machine validate_return_row(
 
 machine rows_strictly_increasing_loop(
     rows: @[ExitInstRow],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     prev_id: u32
 ) -> bool8
-    requires len <= rows.length && idx <= len
-    terminates by len - idx {
-    transition (idx < len) {
+    requires byte_length <= rows.length && index <= byte_length
+    terminates by byte_length - index {
+    transition (index < byte_length) {
         false -> true,
         true -> {
-            let cur: u32 = rows[idx].instruction_id;
-            match cur > prev_id {
-                true -> rows_strictly_increasing_loop(rows, len, idx + 1u64, cur),
+            let current: u32 = rows[index].instruction_id;
+            match current > prev_id {
+                true -> rows_strictly_increasing_loop(rows, byte_length, index + 1u64, current),
                 false -> false
             }
         }
@@ -284,29 +287,29 @@ machine rows_strictly_increasing_loop(
 
 public machine rows_strictly_increasing_inst_ids(
     rows: @[ExitInstRow],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= rows.length {
-    match len <= 1u64 {
+    requires byte_length <= rows.length {
+    match byte_length <= 1u64 {
         true -> true,
-        false -> rows_strictly_increasing_loop(rows, len, 1u64, rows[0u64].instruction_id)
+        false -> rows_strictly_increasing_loop(rows, byte_length, 1u64, rows[0u64].instruction_id)
     }
 }
 
 machine has_dup_inst_inner_loop(
     rows: @[ExitInstRow],
-    len: u64,
+    byte_length: u64,
     target_id: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= rows.length && idx <= len
-    terminates by len - idx {
-    transition (idx < len) {
+    requires byte_length <= rows.length && index <= byte_length
+    terminates by byte_length - index {
+    transition (index < byte_length) {
         false -> false,
         true -> {
-            match rows[idx].instruction_id == target_id {
+            match rows[index].instruction_id == target_id {
                 true -> true,
-                false -> has_dup_inst_inner_loop(rows, len, target_id, idx + 1u64)
+                false -> has_dup_inst_inner_loop(rows, byte_length, target_id, index + 1u64)
             }
         }
     }
@@ -314,18 +317,18 @@ machine has_dup_inst_inner_loop(
 
 machine find_dup_inst_loop(
     rows: @[ExitInstRow],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> u64
-    requires len <= rows.length && idx <= len
-    ensures result <= len
-    terminates by len - idx {
-    transition (idx < len) {
-        false -> len,
+    requires byte_length <= rows.length && index <= byte_length
+    ensures result <= byte_length
+    terminates by byte_length - index {
+    transition (index < byte_length) {
+        false -> byte_length,
         true -> {
-            match has_dup_inst_inner_loop(rows, len, rows[idx].instruction_id, idx + 1u64) {
-                true -> idx,
-                false -> find_dup_inst_loop(rows, len, idx + 1u64)
+            match has_dup_inst_inner_loop(rows, byte_length, rows[index].instruction_id, index + 1u64) {
+                true -> index,
+                false -> find_dup_inst_loop(rows, byte_length, index + 1u64)
             }
         }
     }
@@ -333,13 +336,13 @@ machine find_dup_inst_loop(
 
 machine find_dup_inst(
     rows: @[ExitInstRow],
-    len: u64
+    byte_length: u64
 ) -> u64
-    requires len <= rows.length
-    ensures result <= len {
-    match rows_strictly_increasing_inst_ids(rows, len) {
-        true -> len,
-        false -> find_dup_inst_loop(rows, len, 0u64)
+    requires byte_length <= rows.length
+    ensures result <= byte_length {
+    match rows_strictly_increasing_inst_ids(rows, byte_length) {
+        true -> byte_length,
+        false -> find_dup_inst_loop(rows, byte_length, 0u64)
     }
 }
 
@@ -354,15 +357,15 @@ machine check_exit_rows_loop(
     stack_units: UnitMask,
     rows: @[ExitInstRow],
     row_count: u64,
-    idx: u64,
+    index: u64,
     modified: UnitMask,
     ret_cnt: u64,
     exit_cnt: u64,
     trap_cnt: u64
 ) -> ExitCheckResult
-    requires row_count <= rows.length && idx <= row_count && ret_cnt <= idx && exit_cnt <= idx && trap_cnt <= idx
-    terminates by row_count - idx {
-    transition (idx < row_count) {
+    requires row_count <= rows.length && index <= row_count && ret_cnt <= index && exit_cnt <= index && trap_cnt <= index
+    terminates by row_count - index {
+    transition (index < row_count) {
         false -> {
             match has_frame && !unit_mask_eq(modified, allowed_callee_saved) {
                 true ->
@@ -388,7 +391,7 @@ machine check_exit_rows_loop(
             }
         },
         true -> {
-            let row: ExitInstRow = rows[idx];
+            let row: ExitInstRow = rows[index];
             // 1. Callee-saved and link-register preservation checks.
             let cs_written: UnitMask = match exact_control_privileged_exit {
                 true -> unit_mask_empty(),
@@ -451,7 +454,7 @@ machine check_exit_rows_loop(
                                                 stack_units,
                                                 rows,
                                                 row_count,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 next_mod,
                                                 ret_cnt + 1u64,
                                                 exit_cnt,
@@ -487,7 +490,7 @@ machine check_exit_rows_loop(
                                                         stack_units,
                                                         rows,
                                                         row_count,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         next_mod,
                                                         ret_cnt,
                                                         exit_cnt,
@@ -537,7 +540,7 @@ machine check_exit_rows_loop(
                                                                         stack_units,
                                                                         rows,
                                                                         row_count,
-                                                                        idx + 1u64,
+                                                                        index + 1u64,
                                                                         next_mod,
                                                                         ret_cnt,
                                                                         exit_cnt + 1u64,
@@ -592,7 +595,7 @@ machine check_exit_rows_loop(
                                                                                 stack_units,
                                                                                 rows,
                                                                                 row_count,
-                                                                                idx + 1u64,
+                                                                                index + 1u64,
                                                                                 next_mod,
                                                                                 ret_cnt,
                                                                                 exit_cnt,
@@ -654,7 +657,7 @@ machine check_exit_rows_loop(
                                                                                         stack_units,
                                                                                         rows,
                                                                                         row_count,
-                                                                                        idx + 1u64,
+                                                                                        index + 1u64,
                                                                                         next_mod,
                                                                                         ret_cnt,
                                                                                         exit_cnt,
@@ -702,7 +705,7 @@ machine check_exit_rows_loop(
                                                                                                 stack_units,
                                                                                                 rows,
                                                                                                 row_count,
-                                                                                                idx + 1u64,
+                                                                                                index + 1u64,
                                                                                                 next_mod,
                                                                                                 ret_cnt,
                                                                                                 exit_cnt,
@@ -736,7 +739,7 @@ machine check_exit_rows_loop(
                                                                                                 stack_units,
                                                                                                 rows,
                                                                                                 row_count,
-                                                                                                idx + 1u64,
+                                                                                                index + 1u64,
                                                                                                 next_mod,
                                                                                                 ret_cnt,
                                                                                                 exit_cnt,
@@ -839,18 +842,18 @@ public machine exit_instruction_ids_strictly_increasing(
 
     machine scan_strictly_increasing(
         ids: @[u32],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= ids.length
-        terminates by ids.length - idx {
-        transition idx < ids.length {
+        requires index >= 1u64 && index <= ids.length
+        terminates by ids.length - index {
+        transition index < ids.length {
             false -> true,
             true -> {
-                let prev: u32 = ids[idx - 1u64];
-                let curr: u32 = ids[idx];
+                let prev: u32 = ids[index - 1u64];
+                let curr: u32 = ids[index];
                 match prev < curr {
                     false -> false,
-                    true -> scan_strictly_increasing(ids, idx + 1u64)
+                    true -> scan_strictly_increasing(ids, index + 1u64)
                 }
             }
         }
@@ -884,11 +887,11 @@ public machine find_exit_instruction_index(
         ensures result <= ids.length {
         match sorted {
             true -> {
-                let pos: u64 = lower_bound_u32(ids, target, 0u64, ids.length);
-                match pos < ids.length {
+                let position: u64 = lower_bound_u32(ids, target, 0u64, ids.length);
+                match position < ids.length {
                     true ->
-                        match ids[pos] == target {
-                            true -> pos,
+                        match ids[position] == target {
+                            true -> position,
                             false -> ids.length
                         },
                     false -> ids.length
@@ -902,21 +905,21 @@ public machine find_exit_instruction_index(
         ids: @[u32],
         target: u32,
         lo: u64,
-        len: u64
+        byte_length: u64
     ) -> u64
-        requires lo <= ids.length && len <= ids.length - lo
+        requires lo <= ids.length && byte_length <= ids.length - lo
         ensures result <= ids.length
-        terminates by len {
-        match len == 0u64 {
+        terminates by byte_length {
+        match byte_length == 0u64 {
             true -> lo,
             false -> {
-                let half: u64 = len / 2u64;
-                match half < len && half < ids.length - lo {
+                let half: u64 = byte_length / 2u64;
+                match half < byte_length && half < ids.length - lo {
                     false -> lo,
                     true -> {
                         let mid: u64 = lo + half;
                         match ids[mid] < target {
-                            true -> lower_bound_u32(ids, target, mid + 1u64, len - half - 1u64),
+                            true -> lower_bound_u32(ids, target, mid + 1u64, byte_length - half - 1u64),
                             false -> lower_bound_u32(ids, target, lo, half)
                         }
                     }
@@ -928,17 +931,17 @@ public machine find_exit_instruction_index(
     machine scan_linear_u32(
         ids: @[u32],
         target: u32,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= ids.length
+        requires index <= ids.length
         ensures result <= ids.length
-        terminates by ids.length - idx {
-        transition idx < ids.length {
+        terminates by ids.length - index {
+        transition index < ids.length {
             false -> ids.length,
             true ->
-                match ids[idx] == target {
-                    true -> idx,
-                    false -> scan_linear_u32(ids, target, idx + 1u64)
+                match ids[index] == target {
+                    true -> index,
+                    false -> scan_linear_u32(ids, target, index + 1u64)
                 }
         }
     }

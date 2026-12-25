@@ -51,15 +51,15 @@ public data UnoptimizedBehaviorOp [copy] {
 }
 
 machine classify_op_reach(
-    op: OperationReachRow
+    operation: OperationReachRow
 ) -> u8 {
-    transition op.reach_kind == REACH_MACHINE {
+    transition operation.reach_kind == REACH_MACHINE {
         true -> BEHAVIOR_INVOCATION,
         false -> {
-            transition op.reach_kind == REACH_BOUNDARY {
+            transition operation.reach_kind == REACH_BOUNDARY {
                 true -> BEHAVIOR_BOUNDARY_INVOCATION,
                 false -> {
-                    transition op.reach_kind == REACH_INSTRUCTION_SERVICE && op.has_target {
+                    transition operation.reach_kind == REACH_INSTRUCTION_SERVICE && operation.has_target {
                         true -> BEHAVIOR_INSTRUCTION_SERVICE,
                         false -> 0u8
                     }
@@ -145,37 +145,37 @@ machine capture_cleanups_step(
 }
 
 machine emit_terminator_reach(
-    blk: BlockBehaviorSummary,
+    block: BlockBehaviorSummary,
     out: @mutable [UnoptimizedBehaviorOp],
     out_len: u64
 ) -> u64
     requires out_len <= out.length {
-    transition blk.term_reach_kind == REACH_MACHINE {
+    transition block.term_reach_kind == REACH_MACHINE {
         true -> {
             transition out_len < out.length {
                 false -> out_len,
                 true -> {
                     out[out_len] = UnoptimizedBehaviorOp {
                         kind: BEHAVIOR_INVOCATION,
-                        block_id: blk.block_id,
+                        block_id: block.block_id,
                         site_id: 0u64,
-                        target_or_cause: blk.term_reach_target
+                        target_or_cause: block.term_reach_target
                     };
                     out_len + 1u64
                 }
             }
         },
         false -> {
-            transition blk.term_reach_kind == REACH_BOUNDARY {
+            transition block.term_reach_kind == REACH_BOUNDARY {
                 true -> {
                     transition out_len < out.length {
                         false -> out_len,
                         true -> {
                             out[out_len] = UnoptimizedBehaviorOp {
                                 kind: BEHAVIOR_BOUNDARY_INVOCATION,
-                                block_id: blk.block_id,
+                                block_id: block.block_id,
                                 site_id: 0u64,
-                                target_or_cause: blk.term_reach_target
+                                target_or_cause: block.term_reach_target
                             };
                             out_len + 1u64
                         }
@@ -188,12 +188,12 @@ machine emit_terminator_reach(
 }
 
 machine emit_terminator_crash(
-    blk: BlockBehaviorSummary,
+    block: BlockBehaviorSummary,
     out: @mutable [UnoptimizedBehaviorOp],
     out_len: u64
 ) -> u64
     requires out_len <= out.length {
-    transition blk.term_is_crash {
+    transition block.term_is_crash {
         false -> out_len,
         true -> {
             transition out_len < out.length {
@@ -201,9 +201,9 @@ machine emit_terminator_crash(
                 true -> {
                     out[out_len] = UnoptimizedBehaviorOp {
                         kind: BEHAVIOR_CRASH,
-                        block_id: blk.block_id,
+                        block_id: block.block_id,
                         site_id: 0u64,
-                        target_or_cause: blk.term_crash_cause as u64
+                        target_or_cause: block.term_crash_cause as u64
                     };
                     out_len + 1u64
                 }
@@ -213,36 +213,36 @@ machine emit_terminator_crash(
 }
 
 machine capture_block_ops_checked(
-    blk: BlockBehaviorSummary,
+    block: BlockBehaviorSummary,
     ops: @[OperationReachRow],
     out: @mutable [UnoptimizedBehaviorOp],
     out_len: u64
 ) -> u64
     requires out_len <= out.length {
-    transition blk.ops_start <= ops.length {
+    transition block.ops_start <= ops.length {
         false -> out_len,
         true -> {
-            transition blk.ops_len <= ops.length - blk.ops_start {
+            transition block.ops_len <= ops.length - block.ops_start {
                 false -> out_len,
-                true -> capture_block_ops_step(blk.block_id, ops, blk.ops_start, blk.ops_start + blk.ops_len, out, out_len)
+                true -> capture_block_ops_step(block.block_id, ops, block.ops_start, block.ops_start + block.ops_len, out, out_len)
             }
         }
     }
 }
 
 machine capture_block_cleanups_checked(
-    blk: BlockBehaviorSummary,
+    block: BlockBehaviorSummary,
     cleanups: @[CleanupActionRow],
     out: @mutable [UnoptimizedBehaviorOp],
     out_len: u64
 ) -> u64
     requires out_len <= out.length {
-    transition blk.cleanups_start <= cleanups.length {
+    transition block.cleanups_start <= cleanups.length {
         false -> out_len,
         true -> {
-            transition blk.cleanups_len <= cleanups.length - blk.cleanups_start {
+            transition block.cleanups_len <= cleanups.length - block.cleanups_start {
                 false -> out_len,
-                true -> capture_cleanups_step(blk.block_id, cleanups, blk.cleanups_start, blk.cleanups_start + blk.cleanups_len, out, out_len)
+                true -> capture_cleanups_step(block.block_id, cleanups, block.cleanups_start, block.cleanups_start + block.cleanups_len, out, out_len)
             }
         }
     }

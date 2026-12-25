@@ -65,10 +65,10 @@ public machine encode_tail_copy(
     destination: u8,
     source: u8
 ) -> u32 {
-    let d: u32 = (destination as u32) & 31u32;
+    let depth: u32 = (destination as u32) & 31u32;
     match source == A64_COPY_ZERO {
-        true -> A64_MOV_ZERO | d,
-        false -> A64_MOV_REG | (((source as u32) & 31u32) <<% 16u32) | d
+        true -> A64_MOV_ZERO | depth,
+        false -> A64_MOV_REG | (((source as u32) & 31u32) <<% 16u32) | depth
     }
 }
 
@@ -147,21 +147,21 @@ public machine reschedule_tail_copies(
 
     machine collect_origins_loop(
         ws: @[u32],
-        idx: u64,
+        index: u64,
         origin_map: @mutable [u8],
         pending_acc: u32,
         orig_len: u64
     ) -> CollectResult
-        requires origin_map.length == 32u64 && idx <= ws.length && orig_len <= idx
-        terminates by ws.length - idx {
-        transition idx < ws.length {
+        requires origin_map.length == 32u64 && index <= ws.length && orig_len <= index
+        terminates by ws.length - index {
+        transition index < ws.length {
             false -> CollectResult { ok: true, pending: pending_acc, original_length: orig_len },
             true -> {
-                let w: u32 = ws[idx];
-                match w == |ldp|::WORD_ELIDED {
-                    true -> collect_origins_loop(ws, idx + 1u64, origin_map, pending_acc, orig_len),
+                let width: u32 = ws[index];
+                match width == |ldp|::WORD_ELIDED {
+                    true -> collect_origins_loop(ws, index + 1u64, origin_map, pending_acc, orig_len),
                     false -> {
-                        let cp: A64CopyPair = decode_tail_copy(w);
+                        let cp: A64CopyPair = decode_tail_copy(width);
                         match cp.matched && cp.destination < 31u8 && cp.source < 32u8 {
                             false -> CollectResult { ok: false, pending: 0u32, original_length: 0u64 },
                             true -> {
@@ -169,7 +169,7 @@ public machine reschedule_tail_copies(
                                 let src64: u64 = cp.source as u64;
                                 origin_map[dst64] = origin_map[src64];
                                 let next_pending: u32 = pending_acc | (1u32 <<% (cp.destination as u32));
-                                collect_origins_loop(ws, idx + 1u64, origin_map, next_pending, orig_len + 1u64)
+                                collect_origins_loop(ws, index + 1u64, origin_map, next_pending, orig_len + 1u64)
                             }
                         }
                     }
@@ -195,22 +195,22 @@ public machine reschedule_tail_copies(
                 match (initial_pending & dbit) == 0u32 {
                     true -> scan_pending_uses_loop(origin_map, initial_pending, dest + 1u64, pending_acc, blocked_acc, uses_out),
                     false -> {
-                        let src: u64 = origin_map[dest] as u64;
-                        match src == dest {
+                        let source: u64 = origin_map[dest] as u64;
+                        match source == dest {
                             true -> {
                                 let next_pending: u32 = pending_acc & (dbit ^ 0xffff_ffffu32);
                                 scan_pending_uses_loop(origin_map, initial_pending, dest + 1u64, next_pending, blocked_acc, uses_out)
                             },
                             false ->
-                                match src < 32u64 {
+                                match source < 32u64 {
                                     true -> {
-                                        let cur_uses: u8 = uses_out[src];
+                                        let cur_uses: u8 = uses_out[source];
                                         let next_uses: u8 = match cur_uses < 255u8 {
                                             true -> cur_uses + 1u8,
                                             false -> 255u8
                                         };
-                                        uses_out[src] = next_uses;
-                                        let next_blocked: u32 = blocked_acc | (1u32 <<% (src as u32));
+                                        uses_out[source] = next_uses;
+                                        let next_blocked: u32 = blocked_acc | (1u32 <<% (source as u32));
                                         scan_pending_uses_loop(origin_map, initial_pending, dest + 1u64, pending_acc, next_blocked, uses_out)
                                     },
                                     false -> scan_pending_uses_loop(origin_map, initial_pending, dest + 1u64, pending_acc, blocked_acc, uses_out)
@@ -244,21 +244,21 @@ public machine reschedule_tail_copies(
                     true -> {
                         let dbit: u32 = 1u32 <<% (dest as u32);
                         let src_u8: u8 = origin_map[dest];
-                        let src: u64 = src_u8 as u64;
+                        let source: u64 = src_u8 as u64;
                         let next_ready_base: u32 = ready_mask & (dbit ^ 0xffff_ffffu32);
                         let next_pending: u32 = pending_mask & (dbit ^ 0xffff_ffffu32);
                         sched_out[written] = encode_tail_copy(dest as u8, src_u8);
-                        let next_ready: u32 = match src < 32u64 {
+                        let next_ready: u32 = match source < 32u64 {
                             false -> next_ready_base,
                             true -> {
-                                let cur_u: u8 = uses_arr[src];
+                                let cur_u: u8 = uses_arr[source];
                                 let dec_u: u8 = match cur_u > 0u8 {
                                     true -> cur_u - 1u8,
                                     false -> 0u8
                                 };
-                                uses_arr[src] = dec_u;
+                                uses_arr[source] = dec_u;
                                 match dec_u == 0u8 {
-                                    true -> next_ready_base | (next_pending & (1u32 <<% (src as u32))),
+                                    true -> next_ready_base | (next_pending & (1u32 <<% (source as u32))),
                                     false -> next_ready_base
                                 }
                             }
@@ -274,26 +274,26 @@ public machine reschedule_tail_copies(
         ws: @mutable [u32],
         sched: @[u32],
         sched_len: u64,
-        idx: u64,
+        index: u64,
         non_empty_idx: u64
     )
-        requires sched_len <= sched.length && idx <= ws.length && non_empty_idx <= idx
-        terminates by ws.length - idx {
-        transition idx < ws.length {
+        requires sched_len <= sched.length && index <= ws.length && non_empty_idx <= index
+        terminates by ws.length - index {
+        transition index < ws.length {
             false -> {},
             true ->
-                match ws[idx] == |ldp|::WORD_ELIDED {
-                    true -> write_back_loop(ws, sched, sched_len, idx + 1u64, non_empty_idx),
+                match ws[index] == |ldp|::WORD_ELIDED {
+                    true -> write_back_loop(ws, sched, sched_len, index + 1u64, non_empty_idx),
                     false -> {
                         match non_empty_idx < sched_len {
                             true -> {
-                                ws[idx] = sched[non_empty_idx];
+                                ws[index] = sched[non_empty_idx];
                             },
                             false -> {
-                                ws[idx] = |ldp|::WORD_ELIDED;
+                                ws[index] = |ldp|::WORD_ELIDED;
                             }
                         };
-                        write_back_loop(ws, sched, sched_len, idx + 1u64, non_empty_idx + 1u64)
+                        write_back_loop(ws, sched, sched_len, index + 1u64, non_empty_idx + 1u64)
                     }
                 }
         }

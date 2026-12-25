@@ -38,15 +38,15 @@ public data ContextVisit [copy] {
 
 machine clear_visits(
     visits: @mutable [ContextVisit],
-    i: u64
+    index: u64
 )
-    requires i <= visits.length
-    terminates by visits.length - i {
-    transition i < visits.length {
+    requires index <= visits.length
+    terminates by visits.length - index {
+    transition index < visits.length {
         false -> {},
         true -> {
-            visits[i] = ContextVisit { .. };
-            clear_visits(visits, i + 1)
+            visits[index] = ContextVisit { .. };
+            clear_visits(visits, index + 1)
         }
     }
 }
@@ -104,12 +104,12 @@ machine check_extent(
     ) -> ContextIndepResult
         requires arena.length == visits.length
         terminates by budget.remaining_steps {
-        let i: u64 = current as u64;
+        let index: u64 = current as u64;
         transition {
-            i >= arena.length -> ContextIndepResult { status: STRICT_ERR_INVALID_HANDLE, budget: budget, .. },
+            index >= arena.length -> ContextIndepResult { status: STRICT_ERR_INVALID_HANDLE, budget: budget, .. },
             _ -> {
-                let node: |tw|::TermNode = arena[i];
-                let row: ContextVisit = visits[i];
+                let node: |tw|::TermNode = arena[index];
+                let row: ContextVisit = visits[index];
                 let count: u64 = |tw|::term_child_count(node.tag);
                 transition {
                     node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT || row.dispatched > count ->
@@ -139,8 +139,8 @@ machine check_extent(
                             slot > 0 -> {
                                 let child: u32 = |tw|::term_child_at(node, slot -| 1);
                                 let ci: u64 = child as u64;
-                                visits[i].extent = extent;
-                                visits[i].dispatched = row.dispatched +| 1;
+                                visits[index].extent = extent;
+                                visits[index].dispatched = row.dispatched +| 1;
                                 transition {
                                     ci >= visits.length -> ContextIndepResult { status: STRICT_ERR_INVALID_HANDLE, budget: next, .. },
                                     visits[ci].done -> walk(arena, visits, root, current, next),
@@ -158,8 +158,8 @@ machine check_extent(
                                     true -> node.payload +| 1,
                                     false -> extent
                                 };
-                                visits[i].extent = required;
-                                visits[i].done = true;
+                                visits[index].extent = required;
+                                visits[index].done = true;
                                 transition current == root {
                                     true -> ContextIndepResult { status: STRICT_OK, independent: required == 0, budget: next },
                                     false -> walk(arena, visits, root, row.parent, next)
@@ -204,7 +204,7 @@ public machine strict_proof_evidence_lift(
 
     machine check_premises(
         arena: @mutable [|tw|::TermNode],
-        len: u32,
+        byte_length: u32,
         context: @[u32],
         term: u32,
         expected: u32,
@@ -213,11 +213,11 @@ public machine strict_proof_evidence_lift(
         budget: |tw|::Budget,
         visits: @mutable [ContextVisit]
     ) -> StrictLiftResult
-        requires (len as u64) <= arena.length && (len as u64) <= visits.length
+        requires (byte_length as u64) <= arena.length && (byte_length as u64) <= visits.length
         requires context.length <= out_context.length && context.length <= 4294967295u64
         requires premise_index <= context.length
         terminates by context.length - premise_index {
-        let count: u64 = len as u64;
+        let count: u64 = byte_length as u64;
         transition premise_index < context.length {
             true -> {
                 let ci: ContextIndepResult = check_extent(@arena[..count], context[premise_index], budget, @mutable visits[..count]);
@@ -226,7 +226,7 @@ public machine strict_proof_evidence_lift(
                         StrictLiftResult {
                             status: ci.status,
                             failed_premise: premise_index,
-                            next_len: len,
+                            next_len: byte_length,
                             term: term,
                             expected: expected,
                             budget: ci.budget
@@ -237,22 +237,23 @@ public machine strict_proof_evidence_lift(
                                 StrictLiftResult {
                                     status: STRICT_ERR_DEPENDENT_PREMISE,
                                     failed_premise: premise_index,
-                                    next_len: len,
+                                    next_len: byte_length,
                                     term: term,
                                     expected: expected,
                                     budget: ci.budget
                                 },
-                            _ -> check_premises(arena, len, context, term, expected, out_context, premise_index + 1u64, ci.budget, visits)
+                            _ -> check_premises(arena, byte_length, context, term, expected, out_context, premise_index + 1u64, ci.budget, visits)
                         }
                 }
             },
             _ -> {
                 let ce: ContextIndepResult = check_extent(@arena[..count], expected, budget, @mutable visits[..count]);
                 match ce.status != STRICT_OK {
-                    true -> StrictLiftResult {
+                    true ->
+                        StrictLiftResult {
                             status: ce.status,
                             failed_premise: 0u64,
-                            next_len: len,
+                            next_len: byte_length,
                             term: term,
                             expected: expected,
                             budget: ce.budget
@@ -263,7 +264,7 @@ public machine strict_proof_evidence_lift(
                                 StrictLiftResult {
                                     status: STRICT_ERR_DEPENDENT_CONCLUSION,
                                     failed_premise: 0u64,
-                                    next_len: len,
+                                    next_len: byte_length,
                                     term: term,
                                     expected: expected,
                                     budget: ce.budget
@@ -271,7 +272,7 @@ public machine strict_proof_evidence_lift(
                             _ -> {
                                 let sq_exp: |tw|::TermOpResult = |tw|::term_push(
                                     arena,
-                                    len,
+                                    byte_length,
                                     |tw|::TermNode {
                                         tag: |tw|::TERM_SQUASH,
                                         payload: 0u32,
@@ -286,7 +287,7 @@ public machine strict_proof_evidence_lift(
                                         StrictLiftResult {
                                             status: STRICT_ERR_ARENA_FULL,
                                             failed_premise: 0u64,
-                                            next_len: len,
+                                            next_len: byte_length,
                                             term: term,
                                             expected: expected,
                                             budget: ce.budget
@@ -377,7 +378,7 @@ public machine strict_proof_evidence_lift(
 
     machine wrap_elims(
         arena: @mutable [|tw|::TermNode],
-        len: u32,
+        byte_length: u32,
         context: @[u32],
         cur_term: u32,
         sq_expected: u32,
@@ -386,17 +387,17 @@ public machine strict_proof_evidence_lift(
         remaining: u64,
         budget: |tw|::Budget
     ) -> StrictLiftResult
-        requires (len as u64) <= arena.length
+        requires (byte_length as u64) <= arena.length
         requires context.length <= out_context.length
         requires remaining <= context.length
         terminates by remaining {
         transition remaining > 0u64 {
             true -> {
-                let idx: u64 = remaining - 1u64;
-                let premise: u32 = context[idx];
+                let index: u64 = remaining - 1u64;
+                let premise: u32 = context[index];
                 let lam: |tw|::TermOpResult = |tw|::term_push(
                     arena,
-                    len,
+                    byte_length,
                     |tw|::TermNode {
                         tag: |tw|::TERM_LAMBDA,
                         payload: 0u32,
@@ -410,8 +411,8 @@ public machine strict_proof_evidence_lift(
                     true ->
                         StrictLiftResult {
                             status: STRICT_ERR_ARENA_FULL,
-                            failed_premise: idx,
-                            next_len: len,
+                            failed_premise: index,
+                            next_len: byte_length,
                             term: cur_term,
                             expected: sq_expected,
                             budget: budget
@@ -433,24 +434,24 @@ public machine strict_proof_evidence_lift(
                             true ->
                                 StrictLiftResult {
                                     status: STRICT_ERR_ARENA_FULL,
-                                    failed_premise: idx,
+                                    failed_premise: index,
                                     next_len: lam.next_len,
                                     term: cur_term,
                                     expected: sq_expected,
                                     budget: budget
                                 },
-                            _ -> wrap_elims(arena, elim.next_len, context, elim.handle, sq_expected, scrutinee, out_context, idx, budget)
+                            _ -> wrap_elims(arena, elim.next_len, context, elim.handle, sq_expected, scrutinee, out_context, index, budget)
                         }
                     }
                 }
             },
-            _ -> squash_context(arena, len, context, cur_term, sq_expected, out_context, 0u64, budget)
+            _ -> squash_context(arena, byte_length, context, cur_term, sq_expected, out_context, 0u64, budget)
         }
     }
 
     machine squash_context(
         arena: @mutable [|tw|::TermNode],
-        len: u32,
+        byte_length: u32,
         context: @[u32],
         final_term: u32,
         sq_expected: u32,
@@ -458,16 +459,16 @@ public machine strict_proof_evidence_lift(
         premise_index: u64,
         budget: |tw|::Budget
     ) -> StrictLiftResult
-        requires (len as u64) <= arena.length
+        requires (byte_length as u64) <= arena.length
         requires context.length <= out_context.length
         requires premise_index <= context.length
         terminates by context.length - premise_index {
-        let count: u64 = len as u64;
+        let count: u64 = byte_length as u64;
         transition premise_index < context.length {
             true -> {
                 let sq_p: |tw|::TermOpResult = |tw|::term_push(
                     arena,
-                    len,
+                    byte_length,
                     |tw|::TermNode {
                         tag: |tw|::TERM_SQUASH,
                         payload: 0u32,
@@ -482,7 +483,7 @@ public machine strict_proof_evidence_lift(
                         StrictLiftResult {
                             status: STRICT_ERR_ARENA_FULL,
                             failed_premise: premise_index,
-                            next_len: len,
+                            next_len: byte_length,
                             term: final_term,
                             expected: sq_expected,
                             budget: budget
@@ -496,7 +497,7 @@ public machine strict_proof_evidence_lift(
             _ -> StrictLiftResult {
                     status: STRICT_OK,
                     failed_premise: 0u64,
-                    next_len: len,
+                    next_len: byte_length,
                     term: final_term,
                     expected: sq_expected,
                     budget: budget

@@ -66,22 +66,22 @@ public data ParseRefusal [copy] {
 
 public machine skip_trivia_within(
     stream: @|cm|::CompactTokenStream,
-    pos: u64,
+    position: u64,
     limit: u64
 ) -> u64
-    requires pos <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
-    ensures result >= pos
+    requires position <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
+    ensures result >= position
     ensures result <= limit {
-    |cm|::next_semantic(@stream.kinds[0u64..limit], pos)
+    |cm|::next_semantic(@stream.kinds[0u64..limit], position)
 }
 
 // Matches `token_limit`: any cursor offset beyond COMPACT_MAX_TOKENS is already past EOF.
 public machine bounded_pos(
-    pos: u64
+    position: u64
 ) -> u32
     ensures (result as u64) <= |cm|::COMPACT_MAX_TOKENS {
-    match pos <= |cm|::COMPACT_MAX_TOKENS {
-        true -> pos as u32,
+    match position <= |cm|::COMPACT_MAX_TOKENS {
+        true -> position as u32,
         false -> |cm|::COMPACT_MAX_TOKENS as u32
     }
 }
@@ -103,12 +103,12 @@ machine token_limit(
 
 public machine skip_trivia_from(
     stream: @|cm|::CompactTokenStream,
-    pos: u64
+    position: u64
 ) -> u64
     ensures result <= |cm|::COMPACT_MAX_TOKENS {
     let limit: u64 = token_limit(stream, stream.token_len);
-    match pos < limit {
-        true -> skip_trivia_within(stream, pos, limit),
+    match position < limit {
+        true -> skip_trivia_within(stream, position, limit),
         _ -> limit
     }
 }

@@ -173,13 +173,13 @@ machine find_formal_count_loop(
     formals: @[FormalParamRow],
     machine_id: u64,
     binder: u64,
-    idx: u64,
+    index: u64,
     found_one: bool8,
     first_pos: u64
 ) -> TheoremSourceResult
-    requires idx <= formals.length
-    terminates by formals.length - idx {
-    match idx < formals.length {
+    requires index <= formals.length
+    terminates by formals.length - index {
+    match index < formals.length {
         false ->
             match found_one {
                 true -> TheoremSourceResult {
@@ -190,14 +190,14 @@ machine find_formal_count_loop(
                 false -> thm_err(THM_FOREIGN)
             },
         true -> {
-            let row: FormalParamRow = formals[idx];
+            let row: FormalParamRow = formals[index];
             match row.machine_id == machine_id && row.binder == binder {
                 true ->
                     match found_one {
                         true -> thm_err(THM_FOREIGN),
-                        false -> find_formal_count_loop(formals, machine_id, binder, idx + 1u64, true, row.proof_position)
+                        false -> find_formal_count_loop(formals, machine_id, binder, index + 1u64, true, row.proof_position)
                     },
-                false -> find_formal_count_loop(formals, machine_id, binder, idx + 1u64, found_one, first_pos)
+                false -> find_formal_count_loop(formals, machine_id, binder, index + 1u64, found_one, first_pos)
             }
         }
     }
@@ -300,17 +300,17 @@ machine visited_contains_loop(
     visited: @[u64],
     count: u64,
     sym: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= visited.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> false,
         true ->
-            match visited[idx] == sym {
+            match visited[index] == sym {
                 true -> true,
-                false -> visited_contains_loop(visited, count, sym, idx + 1u64)
+                false -> visited_contains_loop(visited, count, sym, index + 1u64)
             }
     }
 }
@@ -318,17 +318,17 @@ machine visited_contains_loop(
 machine find_binding_loop(
     bindings: @[StoredBinding],
     sym: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= bindings.length
+    requires index <= bindings.length
     ensures result <= bindings.length
-    terminates by bindings.length - idx {
-    match idx < bindings.length {
+    terminates by bindings.length - index {
+    match index < bindings.length {
         false -> bindings.length,
         true ->
-            match bindings[idx].symbol == sym {
-                true -> idx,
-                false -> find_binding_loop(bindings, sym, idx + 1u64)
+            match bindings[index].symbol == sym {
+                true -> index,
+                false -> find_binding_loop(bindings, sym, index + 1u64)
             }
     }
 }
@@ -337,27 +337,27 @@ machine find_unique_field_loop(
     fields: @[StoredField],
     end_idx: u64,
     atom: u64,
-    idx: u64,
+    index: u64,
     found_one: bool8,
     val_expr: u64
 ) -> UniqueFieldMatch
     requires end_idx <= fields.length
-    requires idx <= end_idx
-    terminates by end_idx - idx {
-    match idx < end_idx {
+    requires index <= end_idx
+    terminates by end_idx - index {
+    match index < end_idx {
         false ->
             match found_one {
                 true -> UniqueFieldMatch { status: THM_OK, value_expr: val_expr },
                 false -> UniqueFieldMatch { status: THM_FOREIGN, value_expr: 0u64 }
             },
         true ->
-            match fields[idx].name_atom == atom {
+            match fields[index].name_atom == atom {
                 true ->
                     match found_one {
                         true -> UniqueFieldMatch { status: THM_FOREIGN, value_expr: 0u64 },
-                        false -> find_unique_field_loop(fields, end_idx, atom, idx + 1u64, true, fields[idx].value_expr)
+                        false -> find_unique_field_loop(fields, end_idx, atom, index + 1u64, true, fields[index].value_expr)
                     },
-                false -> find_unique_field_loop(fields, end_idx, atom, idx + 1u64, found_one, val_expr)
+                false -> find_unique_field_loop(fields, end_idx, atom, index + 1u64, found_one, val_expr)
             }
     }
 }
@@ -393,8 +393,8 @@ machine resolve_stored_loop(
                     match b_idx < bindings.length {
                         false -> thm_err(THM_REJECT),
                         true -> {
-                            let b: StoredBinding = bindings[b_idx];
-                            match !b.is_const_with_value && !b.is_immutable_local {
+                            let right: StoredBinding = bindings[b_idx];
+                            match !right.is_const_with_value && !right.is_immutable_local {
                                 true -> thm_err(THM_REJECT),
                                 false ->
                                     match visited_len < visited.length && rem_visited > 0u64 {
@@ -406,7 +406,7 @@ machine resolve_stored_loop(
                                                 exprs,
                                                 fields,
                                                 false,
-                                                b.init_expr,
+                                                right.init_expr,
                                                 visited,
                                                 visited_len + 1u64,
                                                 member_stack,
@@ -538,15 +538,15 @@ public const MAX_THEOREM_NODES: u64 = 1048576u64;
 machine zero_seen_exprs_loop(
     seen_exprs: @mutable [bool8],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= seen_exprs.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= seen_exprs.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> {},
         true -> {
-            seen_exprs[idx] = false;
-            zero_seen_exprs_loop(seen_exprs, limit, idx + 1u64)
+            seen_exprs[index] = false;
+            zero_seen_exprs_loop(seen_exprs, limit, index + 1u64)
         }
     }
 }
@@ -583,19 +583,19 @@ machine validate_sum_fields_loop(
     fields: @[FlatFieldDesc],
     end_idx: u64,
     sum_type_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires end_idx <= fields.length
-    requires idx <= end_idx
-    terminates by end_idx - idx {
-    match idx < end_idx {
+    requires index <= end_idx
+    terminates by end_idx - index {
+    match index < end_idx {
         false -> THM_OK,
         true -> {
-            let f: FlatFieldDesc = fields[idx];
-            let valid: bool8 = f.kind == SHAPE_SCALAR || (f.kind == SHAPE_SUM && f.scalar_or_type_id == sum_type_id);
+            let field: FlatFieldDesc = fields[index];
+            let valid: bool8 = field.kind == SHAPE_SCALAR || (field.kind == SHAPE_SUM && field.scalar_or_type_id == sum_type_id);
             match valid {
                 false -> THM_UNSERVED,
-                true -> validate_sum_fields_loop(fields, end_idx, sum_type_id, idx + 1u64)
+                true -> validate_sum_fields_loop(fields, end_idx, sum_type_id, index + 1u64)
             }
         }
     }
@@ -609,16 +609,16 @@ public machine validate_sum_shape(
     match rec_idx < records.length {
         false -> THM_FOREIGN,
         true -> {
-            let rec: FlatRecordDesc = records[rec_idx];
-            match rec.shape != SHAPE_SUM {
+            let record: FlatRecordDesc = records[rec_idx];
+            match record.shape != SHAPE_SUM {
                 true -> THM_FOREIGN,
                 false ->
-                    match rec.invariants_len > 0u64 || rec.has_erased_payload {
+                    match record.invariants_len > 0u64 || record.has_erased_payload {
                         true -> THM_UNSERVED,
                         false ->
-                            match rec.fields_start <= fields.length && rec.fields_len <= fields.length - rec.fields_start {
+                            match record.fields_start <= fields.length && record.fields_len <= fields.length - record.fields_start {
                                 false -> THM_FOREIGN,
-                                true -> validate_sum_fields_loop(fields, rec.fields_start + rec.fields_len, rec.type_id, rec.fields_start)
+                                true -> validate_sum_fields_loop(fields, record.fields_start + record.fields_len, record.type_id, record.fields_start)
                             }
                     }
             }
@@ -632,42 +632,42 @@ machine flatten_inputs_loop(
     param_shapes: @[u64],
     param_types: @[u64],
     out_subjects: @mutable [InputSubjectRow],
-    idx: u64,
+    index: u64,
     structural_count: u64
 ) -> FlattenInputsResult
     requires param_shapes.length == param_types.length
     requires param_shapes.length <= out_subjects.length
-    requires idx <= param_shapes.length
-    requires structural_count <= idx
-    terminates by param_shapes.length - idx {
-    match idx < param_shapes.length {
+    requires index <= param_shapes.length
+    requires structural_count <= index
+    terminates by param_shapes.length - index {
+    match index < param_shapes.length {
         false -> FlattenInputsResult {
                 status: THM_OK,
-                subject_count: idx,
+                subject_count: index,
                 structural_count: structural_count
             },
         true -> {
-            let sh: u64 = param_shapes[idx];
-            let tid: u64 = param_types[idx];
+            let sh: u64 = param_shapes[index];
+            let tid: u64 = param_types[index];
             match sh == SHAPE_SCALAR {
                 true -> {
-                    out_subjects[idx] = InputSubjectRow {
+                    out_subjects[index] = InputSubjectRow {
                         kind: SHAPE_SCALAR,
-                        value_or_place_id: idx + 1u64,
+                        value_or_place_id: index + 1u64,
                         type_id: tid
                     };
-                    flatten_inputs_loop(param_shapes, param_types, out_subjects, idx + 1u64, structural_count)
+                    flatten_inputs_loop(param_shapes, param_types, out_subjects, index + 1u64, structural_count)
                 },
                 false ->
                     match sh == SHAPE_SUM || sh == SHAPE_RECORD {
                         true -> {
                             let next_place: u64 = structural_count + 1u64;
-                            out_subjects[idx] = InputSubjectRow { kind: sh, value_or_place_id: next_place, type_id: tid };
-                            flatten_inputs_loop(param_shapes, param_types, out_subjects, idx + 1u64, next_place)
+                            out_subjects[index] = InputSubjectRow { kind: sh, value_or_place_id: next_place, type_id: tid };
+                            flatten_inputs_loop(param_shapes, param_types, out_subjects, index + 1u64, next_place)
                         },
                         false -> FlattenInputsResult {
                                 status: THM_UNSERVED,
-                                subject_count: idx,
+                                subject_count: index,
                                 structural_count: structural_count
                             }
                     }
@@ -691,21 +691,21 @@ machine copy_prefix_loop(
     prefix: @[u64],
     prefix_len: u64,
     arena: @mutable [u64],
-    dst: u64,
-    idx: u64
+    destination: u64,
+    index: u64
 ) -> bool8
     requires prefix_len <= prefix.length
-    requires idx <= prefix_len
-    requires dst <= arena.length
-    terminates by prefix_len - idx {
-    match idx < prefix_len {
+    requires index <= prefix_len
+    requires destination <= arena.length
+    terminates by prefix_len - index {
+    match index < prefix_len {
         false -> true,
         true ->
-            match dst < arena.length {
+            match destination < arena.length {
                 false -> false,
                 true -> {
-                    arena[dst] = prefix[idx];
-                    copy_prefix_loop(prefix, prefix_len, arena, dst + 1u64, idx + 1u64)
+                    arena[destination] = prefix[index];
+                    copy_prefix_loop(prefix, prefix_len, arena, destination + 1u64, index + 1u64)
                 }
             }
     }
@@ -714,7 +714,7 @@ machine copy_prefix_loop(
 machine emit_record_invariants_loop(
     invariants: @[u64],
     end_idx: u64,
-    idx: u64,
+    index: u64,
     prefix: @[u64],
     prefix_len: u64,
     path_arena: @mutable [u64],
@@ -723,12 +723,12 @@ machine emit_record_invariants_loop(
     inv_len: u64
 ) -> FlattenRecordResult
     requires end_idx <= invariants.length
-    requires idx <= end_idx
+    requires index <= end_idx
     requires prefix_len <= prefix.length
     requires arena_len <= path_arena.length
     requires inv_len <= out_invariants.length
-    terminates by end_idx - idx {
-    match idx < end_idx {
+    terminates by end_idx - index {
+    match index < end_idx {
         false -> FlattenRecordResult {
                 status: THM_OK,
                 leaf_count: 0u64,
@@ -756,12 +756,12 @@ machine emit_record_invariants_loop(
                             out_invariants[inv_len] = FlattenedInvariant {
                                 path_start: arena_len,
                                 path_len: prefix_len,
-                                clause_id: invariants[idx]
+                                clause_id: invariants[index]
                             };
                             emit_record_invariants_loop(
                                 invariants,
                                 end_idx,
-                                idx + 1u64,
+                                index + 1u64,
                                 prefix,
                                 prefix_len,
                                 path_arena,
@@ -789,56 +789,66 @@ data RecordWorkScan [copy] {
 machine scan_record_fields_work(
     records: @[FlatRecordDesc],
     fields: @[FlatFieldDesc],
-    rec: FlatRecordDesc,
+    record: FlatRecordDesc,
     f_off: u64,
-    acc: u64,
+    accumulator: u64,
     work: @[u64],
     state: @[u64]
 ) -> RecordWorkScan
     requires records.length <= work.length
     requires records.length <= state.length
-    requires f_off <= rec.fields_len
-    requires acc <= 1000000000u64
-    terminates by rec.fields_len - f_off {
-    match f_off < rec.fields_len {
-        false -> RecordWorkScan { kind: 0u64, next_off: f_off, acc: acc, child_rec: 0u64 },
+    requires f_off <= record.fields_len
+    requires accumulator <= 1000000000u64
+    terminates by record.fields_len - f_off {
+    match f_off < record.fields_len {
+        false -> RecordWorkScan {
+                kind: 0u64,
+                next_off: f_off,
+                acc: accumulator,
+                child_rec: 0u64
+            },
         true ->
-            match rec.fields_start <= fields.length && f_off < fields.length - rec.fields_start {
+            match record.fields_start <= fields.length && f_off < fields.length - record.fields_start {
                 false -> RecordWorkScan {
                         kind: 0u64,
                         next_off: f_off,
-                        acc: acc + 1u64,
+                        acc: accumulator + 1u64,
                         child_rec: 0u64
                     },
                 true -> {
-                    let f: FlatFieldDesc = fields[rec.fields_start + f_off];
-                    match f.kind == SHAPE_RECORD {
+                    let field: FlatFieldDesc = fields[record.fields_start + f_off];
+                    match field.kind == SHAPE_RECORD {
                         false ->
-                            match acc + 1u64 <= 1000000000u64 {
-                                true -> scan_record_fields_work(records, fields, rec, f_off + 1u64, acc + 1u64, work, state),
+                            match accumulator + 1u64 <= 1000000000u64 {
+                                true -> scan_record_fields_work(records, fields, record, f_off + 1u64, accumulator + 1u64, work, state),
                                 false -> RecordWorkScan { kind: 2u64, next_off: f_off, acc: 0u64, child_rec: 0u64 }
                             },
                         true -> {
-                            let child: u64 = f.scalar_or_type_id;
+                            let child: u64 = field.scalar_or_type_id;
                             match child < records.length {
                                 false ->
-                                    match acc + 1u64 <= 1000000000u64 {
-                                        true -> scan_record_fields_work(records, fields, rec, f_off + 1u64, acc + 1u64, work, state),
+                                    match accumulator + 1u64 <= 1000000000u64 {
+                                        true -> scan_record_fields_work(records, fields, record, f_off + 1u64, accumulator + 1u64, work, state),
                                         false -> RecordWorkScan { kind: 2u64, next_off: f_off, acc: 0u64, child_rec: 0u64 }
                                     },
                                 true ->
                                     match state [child] == 2u64 {
                                         true -> {
-                                            let w: u64 = work[child];
-                                            match w <= 1000000000u64 && acc + 1u64 + w <= 1000000000u64 {
-                                                true -> scan_record_fields_work(records, fields, rec, f_off + 1u64, acc + 1u64 + w, work, state),
+                                            let width: u64 = work[child];
+                                            match width <= 1000000000u64 && accumulator + 1u64 + width <= 1000000000u64 {
+                                                true -> scan_record_fields_work(records, fields, record, f_off + 1u64, accumulator + 1u64 + width, work, state),
                                                 false -> RecordWorkScan { kind: 2u64, next_off: f_off, acc: 0u64, child_rec: 0u64 }
                                             }
                                         },
                                         false ->
                                             match state [child] == 1u64 {
                                                 true -> RecordWorkScan { kind: 2u64, next_off: f_off, acc: 0u64, child_rec: 0u64 },
-                                                false -> RecordWorkScan { kind: 1u64, next_off: f_off, acc: acc, child_rec: child }
+                                                false -> RecordWorkScan {
+                                                        kind: 1u64,
+                                                        next_off: f_off,
+                                                        acc: accumulator,
+                                                        child_rec: child
+                                                    }
                                             }
                                     }
                             }
@@ -879,8 +889,8 @@ machine compute_record_work_loop(
                     match rec_idx < records.length {
                         false -> false,
                         true -> {
-                            let rec: FlatRecordDesc = records[rec_idx];
-                            match rec.shape != SHAPE_RECORD {
+                            let record: FlatRecordDesc = records[rec_idx];
+                            match record.shape != SHAPE_RECORD {
                                 true -> {
                                     work[rec_idx] = 1u64;
                                     state [rec_idx] = 2u64;
@@ -889,10 +899,10 @@ machine compute_record_work_loop(
                                 false -> {
                                     let cur_off: u64 = w_off[top];
                                     let cur_acc: u64 = w_acc[top];
-                                    match cur_off <= rec.fields_len && cur_acc <= 1000000000u64 {
+                                    match cur_off <= record.fields_len && cur_acc <= 1000000000u64 {
                                         false -> false,
                                         true -> {
-                                            let sc: RecordWorkScan = scan_record_fields_work(records, fields, rec, cur_off, cur_acc, @work[..], @state [..]);
+                                            let sc: RecordWorkScan = scan_record_fields_work(records, fields, record, cur_off, cur_acc, @work[..], @state [..]);
                                             match sc.kind == 2u64 {
                                                 true -> false,
                                                 false ->
@@ -990,8 +1000,8 @@ machine flatten_record_loop(
                                 path_arena_len: arena_len
                             },
                         true -> {
-                            let rec: FlatRecordDesc = records[rec_idx];
-                            match rec.shape != SHAPE_RECORD {
+                            let record: FlatRecordDesc = records[rec_idx];
+                            match record.shape != SHAPE_RECORD {
                                 true -> FlattenRecordResult {
                                         status: THM_UNSERVED,
                                         leaf_count: leaf_len,
@@ -1002,7 +1012,7 @@ machine flatten_record_loop(
                                     match !frame_inv_done[top] {
                                         true -> {
                                             frame_inv_done[top] = true;
-                                            match rec.invariants_start <= invariants.length && rec.invariants_len <= invariants.length - rec.invariants_start {
+                                            match record.invariants_start <= invariants.length && record.invariants_len <= invariants.length - record.invariants_start {
                                                 false ->
                                                     FlattenRecordResult {
                                                         status: THM_FOREIGN,
@@ -1013,8 +1023,8 @@ machine flatten_record_loop(
                                                 true -> {
                                                     let emitted: FlattenRecordResult = emit_record_invariants_loop(
                                                         invariants,
-                                                        rec.invariants_start + rec.invariants_len,
-                                                        rec.invariants_start,
+                                                        record.invariants_start + record.invariants_len,
+                                                        record.invariants_start,
                                                         @prefix[..],
                                                         prefix_len,
                                                         path_arena,
@@ -1055,7 +1065,7 @@ machine flatten_record_loop(
                                         },
                                         false -> {
                                             let f_off: u64 = frame_next_field[top];
-                                            match f_off < rec.fields_len {
+                                            match f_off < record.fields_len {
                                                 false -> {
                                                     let next_prefix: u64 = match prefix_len > 0u64 {
                                                         true -> prefix_len - 1u64,
@@ -1081,7 +1091,7 @@ machine flatten_record_loop(
                                                     )
                                                 },
                                                 true ->
-                                                    match rec.fields_start <= fields.length && f_off < fields.length - rec.fields_start {
+                                                    match record.fields_start <= fields.length && f_off < fields.length - record.fields_start {
                                                         false ->
                                                             FlattenRecordResult {
                                                                 status: THM_FOREIGN,
@@ -1091,8 +1101,8 @@ machine flatten_record_loop(
                                                             },
                                                         true -> {
                                                             frame_next_field[top] = f_off + 1u64;
-                                                            let f: FlatFieldDesc = fields[rec.fields_start + f_off];
-                                                            match f.kind == SHAPE_SCALAR {
+                                                            let field: FlatFieldDesc = fields[record.fields_start + f_off];
+                                                            match field.kind == SHAPE_SCALAR {
                                                                 true ->
                                                                     match leaf_len < out_leaves.length && prefix_len < path_arena.length - arena_len {
                                                                         false ->
@@ -1121,11 +1131,11 @@ machine flatten_record_loop(
                                                                                     },
                                                                                 true -> {
                                                                                     let next_arena: u64 = arena_len + prefix_len;
-                                                                                    path_arena[next_arena] = f.field_id;
+                                                                                    path_arena[next_arena] = field.field_id;
                                                                                     out_leaves[leaf_len] = FlattenedLeaf {
                                                                                         path_start: arena_len,
                                                                                         path_len: full_len,
-                                                                                        scalar_type: f.scalar_or_type_id
+                                                                                        scalar_type: field.scalar_or_type_id
                                                                                     };
                                                                                     flatten_record_loop(
                                                                                         records,
@@ -1150,10 +1160,10 @@ machine flatten_record_loop(
                                                                         }
                                                                     },
                                                                 false ->
-                                                                    match f.kind == SHAPE_RECORD && sp < frame_rec.length && prefix_len < prefix.length {
+                                                                    match field.kind == SHAPE_RECORD && sp < frame_rec.length && prefix_len < prefix.length {
                                                                         true -> {
-                                                                            prefix[prefix_len] = f.field_id;
-                                                                            frame_rec[sp] = f.scalar_or_type_id;
+                                                                            prefix[prefix_len] = field.field_id;
+                                                                            frame_rec[sp] = field.scalar_or_type_id;
                                                                             frame_next_field[sp] = 0u64;
                                                                             frame_inv_done[sp] = false;
                                                                             flatten_record_loop(
@@ -1201,16 +1211,16 @@ machine zero_record_work_scratch_loop(
     work: @mutable [u64],
     state: @mutable [u64],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= work.length && limit <= state.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= work.length && limit <= state.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> {},
         true -> {
-            work[idx] = 0u64;
-            state [idx] = 0u64;
-            zero_record_work_scratch_loop(work, state, limit, idx + 1u64)
+            work[index] = 0u64;
+            state [index] = 0u64;
+            zero_record_work_scratch_loop(work, state, limit, index + 1u64)
         }
     }
 }
@@ -1236,8 +1246,9 @@ public machine flatten_record_subject_into(
     requires frame_rec.length > 0u64
     requires frame_rec.length == frame_next_field.length
     requires frame_rec.length == frame_inv_done.length {
-    let n: u64 = records.length;
-    match root_rec_idx < n && n <= MAX_THEOREM_NODES && n <= w_rec.length && n <= w_off.length && n <= w_acc.length && n <= work.length && n <= state.length {
+    let count: u64 = records.length;
+    match root_rec_idx < count && count <= MAX_THEOREM_NODES && count <= w_rec.length && count <= w_off.length && count <= w_acc.length && count <= work.length
+            && count <= state.length {
         false -> FlattenRecordResult {
                 status: THM_FOREIGN,
                 leaf_count: 0u64,
@@ -1245,12 +1256,12 @@ public machine flatten_record_subject_into(
                 path_arena_len: 0u64
             },
         true -> {
-            zero_record_work_scratch_loop(work, state, n, 0u64);
+            zero_record_work_scratch_loop(work, state, count, 0u64);
             state [root_rec_idx] = 1u64;
             w_rec[0u64] = root_rec_idx;
             w_off[0u64] = 0u64;
             w_acc[0u64] = 2u64;
-            let step_budget: u64 = n * 2u64 + 1u64;
+            let step_budget: u64 = count * 2u64 + 1u64;
             let acyclic: bool8 = compute_record_work_loop(records, fields, w_rec, w_off, w_acc, 1u64, work, state, step_budget);
             match acyclic {
                 false -> FlattenRecordResult {
@@ -1315,8 +1326,8 @@ machine peel_arrows_loop(
                 codomain_node: current
             },
         false -> {
-            let cur: MathTypeNode = nodes[current];
-            match cur.kind != MATH_ARROW {
+            let current_value: MathTypeNode = nodes[current];
+            match current_value.kind != MATH_ARROW {
                 true ->
                     EvidencePeelResult {
                         status: THM_OK,
@@ -1326,7 +1337,7 @@ machine peel_arrows_loop(
                         codomain_node: current
                     },
                 false ->
-                    match cur.domain_node < nodes.length {
+                    match current_value.domain_node < nodes.length {
                         false ->
                             EvidencePeelResult {
                                 status: THM_FOREIGN,
@@ -1336,14 +1347,14 @@ machine peel_arrows_loop(
                                 codomain_node: current
                             },
                         true -> {
-                            let dom: MathTypeNode = nodes[cur.domain_node];
+                            let dom: MathTypeNode = nodes[current_value.domain_node];
                             match dom.kind == MATH_ORDINARY {
                                 true ->
                                     match dom.ordinary_shape == SHAPE_SCALAR {
                                         true ->
                                             peel_arrows_loop(
                                                 nodes,
-                                                cur.codomain_node,
+                                                current_value.codomain_node,
                                                 scalar_count + 1u64,
                                                 structural_count,
                                                 premise_count,
@@ -1356,7 +1367,7 @@ machine peel_arrows_loop(
                                                 true ->
                                                     peel_arrows_loop(
                                                         nodes,
-                                                        cur.codomain_node,
+                                                        current_value.codomain_node,
                                                         scalar_count,
                                                         structural_count + 1u64,
                                                         premise_count,
@@ -1387,10 +1398,10 @@ machine peel_arrows_loop(
                                                         codomain_node: current
                                                     },
                                                 true -> {
-                                                    out_premises[premise_count] = cur.domain_node;
+                                                    out_premises[premise_count] = current_value.domain_node;
                                                     peel_arrows_loop(
                                                         nodes,
-                                                        cur.codomain_node,
+                                                        current_value.codomain_node,
                                                         scalar_count,
                                                         structural_count,
                                                         premise_count + 1u64,
@@ -1448,28 +1459,28 @@ machine nibble_to_hex(
 
 machine encode_hex_loop(
     key: @[u8],
-    idx: u64,
+    index: u64,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> u64
-    requires idx <= key.length
-    requires pos <= out.length
-    terminates by key.length - idx {
-    match idx < key.length {
-        false -> pos,
+    requires index <= key.length
+    requires position <= out.length
+    terminates by key.length - index {
+    match index < key.length {
+        false -> position,
         true ->
-            match pos < out.length {
-                false -> pos,
+            match position < out.length {
+                false -> position,
                 true ->
-                    match pos + 1u64 < out.length {
-                        false -> pos,
+                    match position + 1u64 < out.length {
+                        false -> position,
                         true -> {
-                            let b: u8 = key[idx];
-                            let hi: u8 = b / 16u8;
-                            let lo: u8 = b % 16u8;
-                            out[pos] = nibble_to_hex(hi);
-                            out[pos + 1u64] = nibble_to_hex(lo);
-                            encode_hex_loop(key, idx + 1u64, out, pos + 2u64)
+                            let byte: u8 = key[index];
+                            let hi: u8 = byte / 16u8;
+                            let lo: u8 = byte % 16u8;
+                            out[position] = nibble_to_hex(hi);
+                            out[position + 1u64] = nibble_to_hex(lo);
+                            encode_hex_loop(key, index + 1u64, out, position + 2u64)
                         }
                     }
             }

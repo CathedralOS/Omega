@@ -51,33 +51,33 @@ public data CollectBindingsOutcome [copy] {
 }
 
 machine binding_less(
-    a: BindingInventoryRow,
-    b: BindingInventoryRow
+    left: BindingInventoryRow,
+    right: BindingInventoryRow
 ) -> bool8 {
-    match a.program_fingerprint < b.program_fingerprint {
+    match left.program_fingerprint < right.program_fingerprint {
         true -> true,
         false ->
-            match a.program_fingerprint > b.program_fingerprint {
+            match left.program_fingerprint > right.program_fingerprint {
                 true -> false,
                 false ->
-                    match a.boundary_id < b.boundary_id {
+                    match left.boundary_id < right.boundary_id {
                         true -> true,
                         false ->
-                            match a.boundary_id > b.boundary_id {
+                            match left.boundary_id > right.boundary_id {
                                 true -> false,
                                 false ->
-                                    match a.mechanism < b.mechanism {
+                                    match left.mechanism < right.mechanism {
                                         true -> true,
                                         false ->
-                                            match a.mechanism > b.mechanism {
+                                            match left.mechanism > right.mechanism {
                                                 true -> false,
                                                 false ->
-                                                    match a.target_id < b.target_id {
+                                                    match left.target_id < right.target_id {
                                                         true -> true,
                                                         false ->
-                                                            match a.target_id > b.target_id {
+                                                            match left.target_id > right.target_id {
                                                                 true -> false,
-                                                                false -> a.secondary_id < b.secondary_id
+                                                                false -> left.secondary_id < right.secondary_id
                                                             }
                                                     }
                                             }
@@ -90,19 +90,19 @@ machine binding_less(
 
 machine bindings_is_sorted(
     rows: @[BindingInventoryRow],
-    n: u64,
-    idx: u64
+    count: u64,
+    index: u64
 ) -> bool8
-    requires n <= rows.length
-    requires idx >= 1u64
-    requires idx <= n
-    terminates by n - idx {
-    transition idx < n {
+    requires count <= rows.length
+    requires index >= 1u64
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match binding_less(rows[idx], rows[idx - 1u64]) {
+            match binding_less(rows[index], rows[index - 1u64]) {
                 true -> false,
-                false -> bindings_is_sorted(rows, n, idx + 1u64)
+                false -> bindings_is_sorted(rows, count, index + 1u64)
             }
     }
 }
@@ -183,18 +183,18 @@ machine drain_bindings_heap(
 
 machine sort_bindings(
     rows: @mutable [BindingInventoryRow],
-    n: u64,
+    count: u64,
     _i: u64
 )
-    requires n <= rows.length {
-    match n <= 1u64 {
+    requires count <= rows.length {
+    match count <= 1u64 {
         true -> {},
         false ->
-            match bindings_is_sorted(@rows[..], n, 1u64) {
+            match bindings_is_sorted(@rows[..], count, 1u64) {
                 true -> {},
                 false -> {
-                    build_bindings_heap(rows, n, n / 2u64);
-                    drain_bindings_heap(rows, n);
+                    build_bindings_heap(rows, count, count / 2u64);
+                    drain_bindings_heap(rows, count);
                 }
             }
     }
@@ -228,16 +228,16 @@ public machine collect_binding_inventory(
     }
 
     machine copy_rows(
-        src: @[BindingInventoryRow],
-        dst: @mutable [BindingInventoryRow],
-        idx: u64
+        source: @[BindingInventoryRow],
+        destination: @mutable [BindingInventoryRow],
+        index: u64
     )
-        requires idx <= src.length && src.length <= dst.length
-        terminates by src.length - idx {
-        transition idx < src.length {
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[idx] = src[idx];
-                copy_rows(src, dst, idx + 1u64)
+                destination[index] = source[index];
+                copy_rows(source, destination, index + 1u64)
             },
             false -> {}
         }

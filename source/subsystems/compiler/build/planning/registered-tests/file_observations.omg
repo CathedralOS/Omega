@@ -64,19 +64,19 @@ public data CompareFilesResult [copy] {
 
 machine compare_spans_at(
     pool_a: @[u8],
-    a: ByteSpan,
+    first: ByteSpan,
     pool_b: @[u8],
-    b: ByteSpan,
+    buffer: ByteSpan,
     offset: u64
 ) -> i8
-    requires a.start <= pool_a.length
-    requires a.len <= pool_a.length - a.start
-    requires b.start <= pool_b.length
-    requires b.len <= pool_b.length - b.start
-    requires offset <= a.len
-    requires offset <= b.len
-    terminates by a.len - offset {
-    compare_sliced(@pool_a[a.start..a.start + a.len], @pool_b[b.start..b.start + b.len], offset)
+    requires first.start <= pool_a.length
+    requires first.len <= pool_a.length - first.start
+    requires buffer.start <= pool_b.length
+    requires buffer.len <= pool_b.length - buffer.start
+    requires offset <= first.len
+    requires offset <= buffer.len
+    terminates by first.len - offset {
+    compare_sliced(@pool_a[first.start..first.start + first.len], @pool_b[buffer.start..buffer.start + buffer.len], offset)
 
     machine compare_sliced(
         left: @[u8],
@@ -115,26 +115,26 @@ machine compare_spans_at(
 
 machine first_span_diff_at(
     pool_a: @[u8],
-    a: ByteSpan,
+    left: ByteSpan,
     pool_b: @[u8],
-    b: ByteSpan,
+    buffer: ByteSpan,
     offset: u64
 ) -> ByteDiff
-    requires a.start <= pool_a.length
-    requires a.len <= pool_a.length - a.start
-    requires b.start <= pool_b.length
-    requires b.len <= pool_b.length - b.start
-    requires offset <= a.len
-    requires offset <= b.len
-    terminates by a.len - offset {
-    match offset < a.len && offset < b.len {
+    requires left.start <= pool_a.length
+    requires left.len <= pool_a.length - left.start
+    requires buffer.start <= pool_b.length
+    requires buffer.len <= pool_b.length - buffer.start
+    requires offset <= left.len
+    requires offset <= buffer.len
+    terminates by left.len - offset {
+    match offset < left.len && offset < buffer.len {
         true ->
-            match pool_a[a.start + offset] == pool_b[b.start + offset] {
-                true -> first_span_diff_at(pool_a, a, pool_b, b, offset + 1u64),
+            match pool_a[left.start + offset] == pool_b[buffer.start + offset] {
+                true -> first_span_diff_at(pool_a, left, pool_b, buffer, offset + 1u64),
                 false -> ByteDiff { differs: true, offset: offset }
             },
         false ->
-            match a.len == b.len {
+            match left.len == buffer.len {
                 true -> ByteDiff { differs: false, offset: 0u64 },
                 false -> ByteDiff { differs: true, offset: offset }
             }
@@ -147,18 +147,18 @@ machine search_observed_file(
     target_pool: @[u8],
     target: ByteSpan,
     lo: u64,
-    len: u64
+    byte_length: u64
 ) -> LookupResult
     requires target.start <= target_pool.length
     requires target.len <= target_pool.length - target.start
     requires lo <= observed.length
-    requires len <= observed.length - lo
-    terminates by len {
-    match len == 0u64 {
+    requires byte_length <= observed.length - lo
+    terminates by byte_length {
+    match byte_length == 0u64 {
         true -> LookupResult { found: false, index: lo },
         false -> {
-            let half: u64 = len / 2u64;
-            match half < len && half <= observed.length - lo {
+            let half: u64 = byte_length / 2u64;
+            match half < byte_length && half <= observed.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
                     let entry: ObservedFileEntry = observed[mid];
@@ -170,9 +170,9 @@ machine search_observed_file(
                                 false ->
                                     match ord < 0i8 {
                                         true -> {
-                                            let rem: u64 = len - half;
-                                            match rem >= 1u64 {
-                                                true -> search_observed_file(obs_pool, observed, target_pool, target, mid + 1u64, rem - 1u64),
+                                            let remaining: u64 = byte_length - half;
+                                            match remaining >= 1u64 {
+                                                true -> search_observed_file(obs_pool, observed, target_pool, target, mid + 1u64, remaining - 1u64),
                                                 false -> LookupResult { found: false, index: mid + 1u64 }
                                             }
                                         },
@@ -339,34 +339,34 @@ machine check_expectations_from(
     expectations: @[FileExpectationEntry],
     obs_pool: @[u8],
     observed: @[ObservedFileEntry],
-    idx: u64
+    item_index: u64
 ) -> ExpectCheckResult
-    requires idx <= expectations.length
-    terminates by expectations.length - idx {
-    match idx < expectations.length {
+    requires item_index <= expectations.length
+    terminates by expectations.length - item_index {
+    match item_index < expectations.length {
         true -> {
-            let exp: FileExpectationEntry = expectations[idx];
+            let exp: FileExpectationEntry = expectations[item_index];
             match exp.path.start <= exp_pool.length && exp.path.len <= exp_pool.length - exp.path.start {
                 true -> {
                     let found: LookupResult = lookup_observed_file(obs_pool, observed, exp_pool, exp.path);
                     match found.found && found.index < observed.length {
                         true -> {
-                            let res: ExpectCheckResult = check_single_expectation(exp_pool, exp, obs_pool, observed[found.index], idx);
-                            match res.verdict == CHECK_OK {
-                                true -> check_expectations_from(exp_pool, expectations, obs_pool, observed, idx + 1u64),
-                                false -> res
+                            let outcome: ExpectCheckResult = check_single_expectation(exp_pool, exp, obs_pool, observed[found.index], item_index);
+                            match outcome.verdict == CHECK_OK {
+                                true -> check_expectations_from(exp_pool, expectations, obs_pool, observed, item_index + 1u64),
+                                false -> outcome
                             }
                         },
                         false -> ExpectCheckResult {
                                 verdict: CHECK_NO_OBSERVATION,
-                                entry_index: idx,
+                                entry_index: item_index,
                                 diff_offset: 0u64
                             }
                     }
                 },
                 false -> ExpectCheckResult {
                         verdict: CHECK_NO_OBSERVATION,
-                        entry_index: idx,
+                        entry_index: item_index,
                         diff_offset: 0u64
                     }
             }
@@ -389,57 +389,68 @@ machine compare_sorted_files_from(
     psi_files: @[ObservedFileEntry],
     native_pool: @[u8],
     native_files: @[ObservedFileEntry],
-    idx: u64
+    index: u64
 ) -> CompareFilesResult
     requires psi_files.length == native_files.length
-    requires idx <= psi_files.length
-    terminates by psi_files.length - idx {
-    match idx < psi_files.length {
+    requires index <= psi_files.length
+    terminates by psi_files.length - index {
+    match index < psi_files.length {
         true -> {
-            let p: ObservedFileEntry = psi_files[idx];
-            let n: ObservedFileEntry = native_files[idx];
-            match p.path.start <= psi_pool.length && p.path.len <= psi_pool.length - p.path.start && n.path.start <= native_pool.length && n.path.len <= native_pool.length - n.path.start {
+            let position: ObservedFileEntry = psi_files[index];
+            let count: ObservedFileEntry = native_files[index];
+            match position.path.start <= psi_pool.length && position.path.len <= psi_pool.length - position.path.start && count.path.start <= native_pool.length
+                    && count.path.len <= native_pool.length - count.path.start {
                 true -> {
-                    let name_ord: i8 = compare_spans_at(psi_pool, p.path, native_pool, n.path, 0u64);
+                    let name_ord: i8 = compare_spans_at(psi_pool, position.path, native_pool, count.path, 0u64);
                     match name_ord != 0i8 {
                         true -> CompareFilesResult {
                                 verdict: CMP_NAMES_DIFFER,
-                                entry_index: idx,
+                                entry_index: index,
                                 diff_offset: 0u64
                             },
                         false ->
-                            match (p.kind == FILE_OBS_ABSENT || p.kind == FILE_OBS_PRESENT) && (n.kind == FILE_OBS_ABSENT || n.kind == FILE_OBS_PRESENT) {
+                            match (position.kind == FILE_OBS_ABSENT || position.kind == FILE_OBS_PRESENT) && (count.kind == FILE_OBS_ABSENT || count.kind == FILE_OBS_PRESENT) {
                                 false -> CompareFilesResult {
                                         verdict: CMP_INVALID_KIND,
-                                        entry_index: idx,
+                                        entry_index: index,
                                         diff_offset: 0u64
                                     },
                                 true ->
-                                    match p.kind != n.kind {
+                                    match position.kind != count.kind {
                                         true -> CompareFilesResult {
                                                 verdict: CMP_PRESENCE_DIFF,
-                                                entry_index: idx,
+                                                entry_index: index,
                                                 diff_offset: 0u64
                                             },
                                         false ->
-                                            match p.kind == FILE_OBS_ABSENT {
-                                                true -> compare_sorted_files_from(psi_pool, psi_files, native_pool, native_files, idx + 1u64),
+                                            match position.kind == FILE_OBS_ABSENT {
+                                                true -> compare_sorted_files_from(psi_pool, psi_files, native_pool, native_files, index + 1u64),
                                                 false ->
-                                                    match p.content.start <= psi_pool.length && p.content.len <= psi_pool.length - p.content.start
-                                                            && n.content.start <= native_pool.length && n.content.len <= native_pool.length - n.content.start {
+                                                    match position.content.start <= psi_pool.length && position.content.len <= psi_pool.length - position.content.start
+                                                            && count.content.start <= native_pool.length && count.content.len <= native_pool.length - count.content.start {
                                                         true -> {
-                                                            let diff: ByteDiff = first_span_diff_at(psi_pool, p.content, native_pool, n.content, 0u64);
+                                                            let diff: ByteDiff = first_span_diff_at(
+                                                                psi_pool,
+                                                                position.content,
+                                                                native_pool,
+                                                                count.content,
+                                                                0u64
+                                                            );
                                                             match diff.differs {
                                                                 true ->
                                                                     CompareFilesResult {
                                                                         verdict: CMP_BYTE_DIFF,
-                                                                        entry_index: idx,
+                                                                        entry_index: index,
                                                                         diff_offset: diff.offset
                                                                     },
-                                                                false -> compare_sorted_files_from(psi_pool, psi_files, native_pool, native_files, idx + 1u64)
+                                                                false -> compare_sorted_files_from(psi_pool, psi_files, native_pool, native_files, index + 1u64)
                                                             }
                                                         },
-                                                        false -> CompareFilesResult { verdict: CMP_BYTE_DIFF, entry_index: idx, diff_offset: 0u64 }
+                                                        false -> CompareFilesResult {
+                                                                verdict: CMP_BYTE_DIFF,
+                                                                entry_index: index,
+                                                                diff_offset: 0u64
+                                                            }
                                                     }
                                             }
                                     }
@@ -448,7 +459,7 @@ machine compare_sorted_files_from(
                 },
                 false -> CompareFilesResult {
                         verdict: CMP_NAMES_DIFFER,
-                        entry_index: idx,
+                        entry_index: index,
                         diff_offset: 0u64
                     }
             }

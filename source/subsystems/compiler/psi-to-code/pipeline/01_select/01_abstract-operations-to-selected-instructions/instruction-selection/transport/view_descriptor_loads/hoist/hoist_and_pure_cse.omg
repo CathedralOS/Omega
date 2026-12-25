@@ -506,20 +506,20 @@ public machine binary_search_sorted_u32(
 machine is_sorted_u32_loop(
     values: @[u32],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= values.length
-    requires idx <= count
-    terminates by count - idx {
-    transition (idx < count) {
+    requires index <= count
+    terminates by count - index {
+    transition (index < count) {
         false -> true,
         true ->
-            match idx == 0u64 {
-                true -> is_sorted_u32_loop(values, count, idx + 1u64),
+            match index == 0u64 {
+                true -> is_sorted_u32_loop(values, count, index + 1u64),
                 false ->
-                    match values[idx - 1u64] <= values[idx] {
+                    match values[index - 1u64] <= values[index] {
                         false -> false,
-                        true -> is_sorted_u32_loop(values, count, idx + 1u64)
+                        true -> is_sorted_u32_loop(values, count, index + 1u64)
                     }
             }
     }
@@ -528,20 +528,20 @@ machine is_sorted_u32_loop(
 machine insertion_shift_u32_loop(
     values: @mutable [u32],
     key: u32,
-    pos: u64
+    position: u64
 ) -> u64
-    requires pos < values.length
-    ensures result <= pos
-    terminates by pos {
-    transition (pos > 0u64) {
+    requires position < values.length
+    ensures result <= position
+    terminates by position {
+    transition (position > 0u64) {
         false -> 0u64,
         true -> {
-            let prev: u32 = values[pos - 1u64];
+            let prev: u32 = values[position - 1u64];
             match prev > key {
-                false -> pos,
+                false -> position,
                 true -> {
-                    values[pos] = prev;
-                    insertion_shift_u32_loop(values, key, pos - 1u64)
+                    values[position] = prev;
+                    insertion_shift_u32_loop(values, key, position - 1u64)
                 }
             }
         }
@@ -551,18 +551,18 @@ machine insertion_shift_u32_loop(
 machine insertion_sort_u32_loop(
     values: @mutable [u32],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= values.length
-    requires idx <= count
-    terminates by count - idx {
-    transition (idx < count) {
+    requires index <= count
+    terminates by count - index {
+    transition (index < count) {
         false -> {},
         true -> {
-            let key: u32 = values[idx];
-            let insert_pos: u64 = insertion_shift_u32_loop(values, key, idx);
+            let key: u32 = values[index];
+            let insert_pos: u64 = insertion_shift_u32_loop(values, key, index);
             values[insert_pos] = key;
-            insertion_sort_u32_loop(values, count, idx + 1u64)
+            insertion_sort_u32_loop(values, count, index + 1u64)
         }
     }
 }
@@ -655,12 +655,12 @@ machine dedup_sorted_u32_loop(
     transition (read_idx < count) {
         false -> write_idx,
         true -> {
-            let cur: u32 = values[read_idx];
+            let current: u32 = values[read_idx];
             let prev: u32 = values[write_idx - 1u64];
-            match cur == prev {
+            match current == prev {
                 true -> dedup_sorted_u32_loop(values, count, read_idx + 1u64, write_idx),
                 false -> {
-                    values[write_idx] = cur;
+                    values[write_idx] = current;
                     dedup_sorted_u32_loop(values, count, read_idx + 1u64, write_idx + 1u64)
                 }
             }

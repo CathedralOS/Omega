@@ -51,40 +51,40 @@ data LoopOut [copy] {
 
 machine empty_effects(
 ) -> WordEffects {
-    let z: |na|::MachineRegister = |na|::reg_aarch64_x(0u8);
+    let third_value: |na|::MachineRegister = |na|::reg_aarch64_x(0u8);
     WordEffects {
         reads_count: 0u8,
-        reads: [z, z],
+        reads: [third_value, third_value],
         writes_count: 0u8,
-        writes: [z],
+        writes: [third_value],
         used: |voc|::mstate_set_empty(),
         clobbered: |voc|::mstate_set_empty()
     }
 }
 
 machine eff_read(
-    e: WordEffects,
-    reg: u8,
+    entry: WordEffects,
+    register: u8,
     stack: bool8,
     vector: bool8
 ) -> WordEffects {
     transition vector {
-        true -> push_read(e, |na|::reg_aarch64_v(reg & 31u8)),
+        true -> push_read(entry, |na|::reg_aarch64_v(register & 31u8)),
         _ -> {
-            transition reg != 31u8 {
-                true -> push_read(e, |na|::reg_aarch64_x(reg & 31u8)),
+            transition register != 31u8 {
+                true -> push_read(entry, |na|::reg_aarch64_x(register & 31u8)),
                 _ -> {
                     transition stack {
                         true ->
                             WordEffects {
-                                reads_count: e.reads_count,
-                                reads: e.reads,
-                                writes_count: e.writes_count,
-                                writes: e.writes,
-                                used: |voc|::mstate_set_union(e.used, |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER) }),
-                                clobbered: e.clobbered
+                                reads_count: entry.reads_count,
+                                reads: entry.reads,
+                                writes_count: entry.writes_count,
+                                writes: entry.writes,
+                                used: |voc|::mstate_set_union(entry.used, |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER) }),
+                                clobbered: entry.clobbered
                             },
-                        _ -> e
+                        _ -> entry
                     }
                 }
             }
@@ -92,36 +92,36 @@ machine eff_read(
     }
 
     machine push_read(
-        e: WordEffects,
-        r: |na|::MachineRegister
+        entry: WordEffects,
+        register: |na|::MachineRegister
     ) -> WordEffects {
-        mutable arr: [|na|::MachineRegister; 2] = e.reads;
-        transition e.reads_count == 0u8 {
+        mutable array: [|na|::MachineRegister; 2] = entry.reads;
+        transition entry.reads_count == 0u8 {
             true -> {
-                arr[0u64] = r;
+                array[0u64] = register;
                 WordEffects {
                     reads_count: 1u8,
-                    reads: arr,
-                    writes_count: e.writes_count,
-                    writes: e.writes,
-                    used: e.used,
-                    clobbered: e.clobbered
+                    reads: array,
+                    writes_count: entry.writes_count,
+                    writes: entry.writes,
+                    used: entry.used,
+                    clobbered: entry.clobbered
                 }
             },
             _ -> {
-                transition e.reads_count == 1u8 {
+                transition entry.reads_count == 1u8 {
                     true -> {
-                        arr[1u64] = r;
+                        array[1u64] = register;
                         WordEffects {
                             reads_count: 2u8,
-                            reads: arr,
-                            writes_count: e.writes_count,
-                            writes: e.writes,
-                            used: e.used,
-                            clobbered: e.clobbered
+                            reads: array,
+                            writes_count: entry.writes_count,
+                            writes: entry.writes,
+                            used: entry.used,
+                            clobbered: entry.clobbered
                         }
                     },
-                    _ -> e
+                    _ -> entry
                 }
             }
         }
@@ -129,20 +129,20 @@ machine eff_read(
 }
 
 machine eff_write(
-    e: WordEffects,
-    reg: u8,
+    entry: WordEffects,
+    register: u8,
     stack: bool8,
     vector: bool8
 ) -> WordEffects {
     transition vector {
-        true -> set_write(e, |na|::reg_aarch64_v(reg & 31u8)),
+        true -> set_write(entry, |na|::reg_aarch64_v(register & 31u8)),
         _ -> {
-            transition reg != 31u8 {
-                true -> set_write(e, |na|::reg_aarch64_x(reg & 31u8)),
+            transition register != 31u8 {
+                true -> set_write(entry, |na|::reg_aarch64_x(register & 31u8)),
                 _ -> {
                     transition stack {
-                        true -> eff_clobber_state(e, |voc|::MSTATE_STACK_POINTER),
-                        _ -> e
+                        true -> eff_clobber_state(entry, |voc|::MSTATE_STACK_POINTER),
+                        _ -> entry
                     }
                 }
             }
@@ -150,33 +150,33 @@ machine eff_write(
     }
 
     machine set_write(
-        e: WordEffects,
-        r: |na|::MachineRegister
+        entry: WordEffects,
+        register: |na|::MachineRegister
     ) -> WordEffects {
-        mutable arr: [|na|::MachineRegister; 1] = e.writes;
-        arr[0u64] = r;
+        mutable array: [|na|::MachineRegister; 1] = entry.writes;
+        array[0u64] = register;
         WordEffects {
-            reads_count: e.reads_count,
-            reads: e.reads,
+            reads_count: entry.reads_count,
+            reads: entry.reads,
             writes_count: 1u8,
-            writes: arr,
-            used: e.used,
-            clobbered: e.clobbered
+            writes: array,
+            used: entry.used,
+            clobbered: entry.clobbered
         }
     }
 }
 
 machine eff_clobber_state(
-    e: WordEffects,
+    entry: WordEffects,
     state_tag: u8
 ) -> WordEffects {
     WordEffects {
-        reads_count: e.reads_count,
-        reads: e.reads,
-        writes_count: e.writes_count,
-        writes: e.writes,
-        used: e.used,
-        clobbered: |voc|::mstate_set_union(e.clobbered, |voc|::MachineStateSet { bits: |voc|::mstate_bit(state_tag) })
+        reads_count: entry.reads_count,
+        reads: entry.reads,
+        writes_count: entry.writes_count,
+        writes: entry.writes,
+        used: entry.used,
+        clobbered: |voc|::mstate_set_union(entry.clobbered, |voc|::MachineStateSet { bits: |voc|::mstate_bit(state_tag) })
     }
 }
 
@@ -195,21 +195,21 @@ public machine valid_logical_immediate(
     }
 
     machine highest_levels(
-        s: u32
+        state: u32
     ) -> u32 {
-        transition s >= 64u32 {
+        transition state >= 64u32 {
             true -> 63u32,
             _ -> {
-                transition s >= 32u32 {
+                transition state >= 32u32 {
                     true -> 31u32,
                     _ -> {
-                        transition s >= 16u32 {
+                        transition state >= 16u32 {
                             true -> 15u32,
                             _ -> {
-                                transition s >= 8u32 {
+                                transition state >= 8u32 {
                                     true -> 7u32,
                                     _ -> {
-                                        transition s >= 4u32 {
+                                        transition state >= 4u32 {
                                             true -> 3u32,
                                             _ -> 1u32
                                         }
@@ -225,11 +225,11 @@ public machine valid_logical_immediate(
 }
 
 machine is_unsigned_ldst(
-    op: u32
+    operation: u32
 ) -> bool8 {
-    op == 956301312u32 || op == 960495616u32 || op == 2030043136u32 || op == 2034237440u32 || op == 3103784960u32 || op == 3107979264u32 || op == 4177526784u32
-        || op == 4181721088u32 || op == 3170893824u32 || op == 3175088128u32 || op == 4244635648u32 || op == 4248829952u32 || op == 1031798784u32
-        || op == 1035993088u32
+    operation == 956301312u32 || operation == 960495616u32 || operation == 2030043136u32 || operation == 2034237440u32 || operation == 3103784960u32
+        || operation == 3107979264u32 || operation == 4177526784u32 || operation == 4181721088u32 || operation == 3170893824u32 || operation == 3175088128u32
+        || operation == 4244635648u32 || operation == 4248829952u32 || operation == 1031798784u32 || operation == 1035993088u32
 }
 
 machine decode_word(
@@ -237,8 +237,8 @@ machine decode_word(
     offset: u32
 ) -> OneWordRes {
     let e0: WordEffects = empty_effects();
-    let src: u8 = ((word >> 5u32) & 31u32) as u8;
-    let dst: u8 = (word & 31u32) as u8;
+    let source: u8 = ((word >> 5u32) & 31u32) as u8;
+    let destination: u8 = (word & 31u32) as u8;
     transition word == ORDINARY_RETURN_WORD {
         true ->
             OneWordRes {
@@ -264,7 +264,7 @@ machine decode_word(
                                 control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
                                 field_byte_offset: 0u32
                             },
-                        _ -> decode_word_b(word, src, dst, e0)
+                        _ -> decode_word_b(word, source, destination, e0)
                     }
                 }
             }
@@ -273,14 +273,14 @@ machine decode_word(
 
     machine decode_word_b(
         word: u32,
-        src: u8,
-        dst: u8,
+        source: u8,
+        destination: u8,
         e0: WordEffects
     ) -> OneWordRes {
         transition (word >> 31u32) == 1u32 && (word & 528482304u32) == 285212672u32 {
             true -> {
                 let sets_flags: bool8 = (word & 536870912u32) != 0u32;
-                let e1: WordEffects = eff_write(eff_read(e0, src, true, false), dst, !sets_flags, false);
+                let e1: WordEffects = eff_write(eff_read(e0, source, true, false), destination, !sets_flags, false);
                 let e2: WordEffects = match sets_flags {
                     true -> eff_clobber_state(e1, |voc|::MSTATE_FLAGS),
                     _ -> e1
@@ -297,10 +297,10 @@ machine decode_word(
                     true -> {
                         let vector: bool8 = (word & 67108864u32) != 0u32;
                         let is_load: bool8 = (word & 4194304u32) != 0u32;
-                        let e1: WordEffects = eff_read(e0, src, true, false);
+                        let e1: WordEffects = eff_read(e0, source, true, false);
                         let e2: WordEffects = match is_load {
-                            true -> eff_write(e1, dst, false, vector),
-                            _ -> eff_read(e1, dst, false, vector)
+                            true -> eff_write(e1, destination, false, vector),
+                            _ -> eff_read(e1, destination, false, vector)
                         };
                         OneWordRes {
                             ok: true,
@@ -314,22 +314,22 @@ machine decode_word(
                         transition (word >> 31u32) == 1u32 && (op7 == 310378496u32 || op7 == 1384120320u32 || op7 == 1920991232u32) {
                             true -> {
                                 let e1: WordEffects = match op7 == 1920991232u32 {
-                                    true -> eff_read(e0, dst, false, false),
+                                    true -> eff_read(e0, destination, false, false),
                                     _ -> e0
                                 };
                                 OneWordRes {
                                     ok: true,
-                                    effects: eff_write(e1, dst, false, false),
+                                    effects: eff_write(e1, destination, false, false),
                                     control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
                                     field_byte_offset: 0u32
                                 }
                             },
                             _ -> {
-                                transition (word >> 31u32) == 1u32 && op7 == 301989888u32 && src != 31u8 && dst != 31u8 && valid_logical_immediate(word) {
+                                transition (word >> 31u32) == 1u32 && op7 == 301989888u32 && source != 31u8 && destination != 31u8 && valid_logical_immediate(word) {
                                     true ->
                                         OneWordRes {
                                             ok: true,
-                                            effects: eff_write(eff_read(e0, src, false, false), dst, false, false),
+                                            effects: eff_write(eff_read(e0, source, false, false), destination, false, false),
                                             control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
                                             field_byte_offset: 0u32
                                         },
@@ -339,7 +339,7 @@ machine decode_word(
                                                 let rm: u8 = ((word >> 16u32) & 31u32) as u8;
                                                 OneWordRes {
                                                     ok: true,
-                                                    effects: eff_write(eff_read(e0, rm, false, false), dst, false, false),
+                                                    effects: eff_write(eff_read(e0, rm, false, false), destination, false, false),
                                                     control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
                                                     field_byte_offset: 0u32
                                                 }
@@ -369,17 +369,17 @@ machine bl_displacement_bytes(
     let imm26: u32 = word & 67108863u32;
     transition imm26 < 33554432u32 {
         true -> {
-            let d: i64 = (imm26 as i64) * 4i64;
-            transition d >= -134217728i64 && d <= 134217724i64 {
-                true -> d,
+            let depth: i64 = (imm26 as i64) * 4i64;
+            transition depth >= -134217728i64 && depth <= 134217724i64 {
+                true -> depth,
                 _ -> 0i64
             }
         },
         _ -> {
             let neg: u32 = 67108864u32 - imm26;
-            let d: i64 = -((neg as i64) * 4i64);
-            transition d >= -134217728i64 && d <= 134217724i64 {
-                true -> d,
+            let delta: i64 = -((neg as i64) * 4i64);
+            transition delta >= -134217728i64 && delta <= 134217724i64 {
+                true -> delta,
                 _ -> 0i64
             }
         }
@@ -440,11 +440,11 @@ public machine decode_aarch64_generated_entry(
     }
 
     machine fail_dec(
-        err: u8,
+        failure: u8,
         ev_err: u8
     ) -> A64GeneratedEntryDecode {
         A64GeneratedEntryDecode {
-            error: err,
+            error: failure,
             evidence_error: ev_err,
             inst_count: 0u64,
             reads_count: 0u64,
@@ -455,21 +455,21 @@ public machine decode_aarch64_generated_entry(
     }
 
     machine append_regs(
-        src: @[|na|::MachineRegister],
+        source: @[|na|::MachineRegister],
         count: u64,
-        dst: @mutable [|na|::MachineRegister],
-        pos: u64,
+        destination: @mutable [|na|::MachineRegister],
+        position: u64,
         reg_index: u64
     ) -> u64
-        requires count <= src.length && reg_index <= count && pos <= dst.length
-        ensures result <= dst.length
+        requires count <= source.length && reg_index <= count && position <= destination.length
+        ensures result <= destination.length
         terminates by count - reg_index {
-        transition reg_index < count && pos < dst.length {
+        transition reg_index < count && position < destination.length {
             true -> {
-                dst[pos] = src[reg_index];
-                append_regs(src, count, dst, pos + 1u64, reg_index + 1u64)
+                destination[position] = source[reg_index];
+                append_regs(source, count, destination, position + 1u64, reg_index + 1u64)
             },
-            _ -> pos
+            _ -> position
         }
     }
 

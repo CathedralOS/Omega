@@ -28,11 +28,11 @@ machine case_set_bsearch(
                 false -> false,
                 true -> {
                     let mid: u64 = lo + half;
-                    let val: u64 = items[mid];
-                    transition (val == target) {
+                    let value: u64 = items[mid];
+                    transition (value == target) {
                         true -> true,
                         false -> {
-                            transition (val < target) {
+                            transition (value < target) {
                                 true -> case_set_bsearch(items, mid + 1u64, span_m1 - half, target),
                                 false -> case_set_bsearch(items, lo, half, target)
                             }
@@ -47,36 +47,36 @@ machine case_set_bsearch(
 // O(log N) membership query over a sorted slice of case IDs.
 public machine case_set_contains_slice(
     items: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64
 ) -> bool8
-    requires len <= items.length {
-    case_set_bsearch(items, 0u64, len, target)
+    requires byte_length <= items.length {
+    case_set_bsearch(items, 0u64, byte_length, target)
 }
 
 public machine case_set_unique_slice(
     items: @[u64],
-    len: u64
+    byte_length: u64
 ) -> UniqueCase
-    requires len <= items.length {
-    transition (len == 1u64) {
+    requires byte_length <= items.length {
+    transition (byte_length == 1u64) {
         true -> UniqueCase { has_unique: true, case_id: items[0u64] },
         false -> UniqueCase { has_unique: false, case_id: 0u64 }
     }
 }
 
 machine merge_case_sets_slice(
-    a: @[u64],
+    left_slice: @[u64],
     a_len: u64,
-    b: @[u64],
+    bytes: @[u64],
     b_len: u64,
     ai: u64,
     bi: u64,
     out: @mutable [u64],
     olen: u64
 ) -> CaseSetUnionResult
-    requires a_len <= a.length
-    requires b_len <= b.length
+    requires a_len <= left_slice.length
+    requires b_len <= bytes.length
     requires ai <= a_len
     requires bi <= b_len
     requires olen <= out.length
@@ -90,22 +90,22 @@ machine merge_case_sets_slice(
                 false -> {
                     transition (ai < a_len && bi < b_len) {
                         true -> {
-                            let av: u64 = a[ai];
-                            let bv: u64 = b[bi];
+                            let av: u64 = left_slice[ai];
+                            let bv: u64 = bytes[bi];
                             transition (av < bv) {
                                 true -> {
                                     out[olen] = av;
-                                    merge_case_sets_slice(a, a_len, b, b_len, ai + 1u64, bi, out, olen + 1u64)
+                                    merge_case_sets_slice(left_slice, a_len, bytes, b_len, ai + 1u64, bi, out, olen + 1u64)
                                 },
                                 false -> {
                                     transition (bv < av) {
                                         true -> {
                                             out[olen] = bv;
-                                            merge_case_sets_slice(a, a_len, b, b_len, ai, bi + 1u64, out, olen + 1u64)
+                                            merge_case_sets_slice(left_slice, a_len, bytes, b_len, ai, bi + 1u64, out, olen + 1u64)
                                         },
                                         false -> {
                                             out[olen] = av;
-                                            merge_case_sets_slice(a, a_len, b, b_len, ai + 1u64, bi + 1u64, out, olen + 1u64)
+                                            merge_case_sets_slice(left_slice, a_len, bytes, b_len, ai + 1u64, bi + 1u64, out, olen + 1u64)
                                         }
                                     }
                                 }
@@ -114,12 +114,12 @@ machine merge_case_sets_slice(
                         false -> {
                             transition (ai < a_len) {
                                 true -> {
-                                    out[olen] = a[ai];
-                                    merge_case_sets_slice(a, a_len, b, b_len, ai + 1u64, bi, out, olen + 1u64)
+                                    out[olen] = left_slice[ai];
+                                    merge_case_sets_slice(left_slice, a_len, bytes, b_len, ai + 1u64, bi, out, olen + 1u64)
                                 },
                                 false -> {
-                                    out[olen] = b[bi];
-                                    merge_case_sets_slice(a, a_len, b, b_len, ai, bi + 1u64, out, olen + 1u64)
+                                    out[olen] = bytes[bi];
+                                    merge_case_sets_slice(left_slice, a_len, bytes, b_len, ai, bi + 1u64, out, olen + 1u64)
                                 }
                             }
                         }
@@ -133,16 +133,16 @@ machine merge_case_sets_slice(
 // Unbounded sorted set union into caller-owned `out` slice; sets `overflowed = true`
 // if the deduplicated union exceeds `out.length`.
 public machine case_set_union_slices(
-    a: @[u64],
+    left_slice: @[u64],
     a_len: u64,
-    b: @[u64],
+    bytes: @[u64],
     b_len: u64,
     out: @mutable [u64]
 ) -> CaseSetUnionResult
-    requires a_len <= a.length
-    requires b_len <= b.length
+    requires a_len <= left_slice.length
+    requires b_len <= bytes.length
     ensures result.len <= out.length {
-    merge_case_sets_slice(a, a_len, b, b_len, 0u64, 0u64, out, 0u64)
+    merge_case_sets_slice(left_slice, a_len, bytes, b_len, 0u64, 0u64, out, 0u64)
 }
 
 // Survival modes: 0 = All, 1 = Nothing, 2 = Disjoint
@@ -189,14 +189,14 @@ public machine survival_keeps_subject(
 public machine membership_feasibility_slice(
     has_known_cases: bool8,
     items: @[u64],
-    len: u64,
+    byte_length: u64,
     predicate_case: u64
 ) -> u64
-    requires len <= items.length {
+    requires byte_length <= items.length {
     transition (has_known_cases) {
         false -> 0u64,
         true -> {
-            transition (case_set_contains_slice(items, len, predicate_case)) {
+            transition (case_set_contains_slice(items, byte_length, predicate_case)) {
                 true -> 1u64,
                 false -> 2u64
             }

@@ -61,16 +61,16 @@ machine is_supported_width(
 }
 
 machine wrapping_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    let room: u64 = MAX_U64 - b;
-    transition a <= room {
+    let room: u64 = MAX_U64 - right;
+    transition left <= room {
         true -> {
-            a + b
+            left + right
         },
         false -> {
-            let excess: u64 = a - room;
+            let excess: u64 = left - room;
             transition excess >= 1u64 {
                 true -> {
                     excess - 1u64
@@ -82,19 +82,19 @@ machine wrapping_add_u64(
 }
 
 machine wrapping_sub_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition a >= b {
+    transition left >= right {
         true -> {
-            a - b
+            left - right
         },
         false -> {
-            let diff: u64 = b - a;
-            let rem: u64 = MAX_U64 - diff;
-            transition rem < MAX_U64 {
+            let diff: u64 = right - left;
+            let remaining: u64 = MAX_U64 - diff;
+            transition remaining < MAX_U64 {
                 true -> {
-                    rem + 1u64
+                    remaining + 1u64
                 },
                 false -> 0u64
             }
@@ -103,22 +103,22 @@ machine wrapping_sub_u64(
 }
 
 machine eval_atomic_op(
-    op: u8,
+    operation: u8,
     prior_bits: u64,
     operand_bits: u64
 ) -> u64 {
-    transition op == ATOMIC_FETCH_ADD {
+    transition operation == ATOMIC_FETCH_ADD {
         true -> wrapping_add_u64(prior_bits, operand_bits),
         false -> {
-            transition op == ATOMIC_FETCH_SUB {
+            transition operation == ATOMIC_FETCH_SUB {
                 true -> wrapping_sub_u64(prior_bits, operand_bits),
                 false -> {
-                    transition op == ATOMIC_FETCH_AND {
+                    transition operation == ATOMIC_FETCH_AND {
                         true -> {
                             prior_bits & operand_bits
                         },
                         false -> {
-                            transition op == ATOMIC_FETCH_OR {
+                            transition operation == ATOMIC_FETCH_OR {
                                 true -> {
                                     prior_bits | operand_bits
                                 },
@@ -136,19 +136,19 @@ machine eval_atomic_op(
 
 // Mirrors `atomic_read_modify_write(operation, prior, operand)`.
 public machine atomic_read_modify_write(
-    op: u8,
+    operation: u8,
     prior: AtomicScalarValue,
     operand: AtomicScalarValue
 ) -> AtomicUpdateResult {
     let both_int: bool8 = prior.is_integer && operand.is_integer;
     let same_type: bool8 = prior.is_address == operand.is_address && prior.is_signed == operand.is_signed && prior.bit_width == operand.bit_width;
-    let valid_op: bool8 = op <= ATOMIC_FETCH_XOR;
+    let valid_op: bool8 = operation <= ATOMIC_FETCH_XOR;
     let valid_width: bool8 = is_supported_width(prior.bit_width);
     transition both_int && same_type && !prior.is_address && valid_op && valid_width {
         false -> invalid_result(),
         true -> {
             let mask: u64 = width_mask(prior.bit_width);
-            let raw: u64 = eval_atomic_op(op, prior.bits & mask, operand.bits & mask);
+            let raw: u64 = eval_atomic_op(operation, prior.bits & mask, operand.bits & mask);
             AtomicUpdateResult {
                 ok: true,
                 value: AtomicScalarValue {

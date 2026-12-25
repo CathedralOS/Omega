@@ -1562,14 +1562,14 @@ machine earlier_stages_contain_digest(
     terminates by stage_limit - stage_index {
     match stage_index < stage_limit {
         true -> {
-            let rec: BuildStageRecord = stages[stage_index];
+            let record: BuildStageRecord = stages[stage_index];
             let s_start: u64 = match use_restricted {
-                true -> rec.restricted_start,
-                false -> rec.validation_start
+                true -> record.restricted_start,
+                false -> record.validation_start
             };
             let s_count: u64 = match use_restricted {
-                true -> rec.restricted_count,
-                false -> rec.validation_count
+                true -> record.restricted_count,
+                false -> record.validation_count
             };
             let found_here: bool8 = match s_start <= pool.length && s_count <= pool.length - s_start {
                 true -> contains_digest_range(pool, s_start, s_start + s_count, target_digest),
@@ -1667,14 +1667,14 @@ machine check_stages_digests_fit(
     terminates by stage_count - stage_index {
     match stage_index < stage_count {
         true -> {
-            let rec: BuildStageRecord = stages[stage_index];
+            let record: BuildStageRecord = stages[stage_index];
             let s_start: u64 = match use_restricted {
-                true -> rec.restricted_start,
-                false -> rec.validation_start
+                true -> record.restricted_start,
+                false -> record.validation_start
             };
             let s_count: u64 = match use_restricted {
-                true -> rec.restricted_count,
-                false -> rec.validation_count
+                true -> record.restricted_count,
+                false -> record.validation_count
             };
             match s_start <= pool.length && s_count <= pool.length - s_start {
                 false -> false,
@@ -3154,23 +3154,23 @@ public machine register_validation_subject(
     current_activation_id: u64,
     candidate: ValidationSubjectEntry
 ) -> ValidationSubjectMergeResult {
-    let n: u64 = $count;
+    let total_count: u64 = $count;
     let purpose_mismatch: bool8 = (candidate.handle_kind == VAL_HANDLE_INPUT_BINDING && candidate.purpose != DEPENDENCY_PURPOSE_BUILD) || (candidate.handle_kind == VAL_HANDLE_REGISTRATION
         && candidate.purpose != DEPENDENCY_PURPOSE_PRODUCT);
     match {
-        !candidate.is_root_activation -> validation_subject_result(VAL_SUBJECT_ERR_NOT_ROOT, n, false),
+        !candidate.is_root_activation -> validation_subject_result(VAL_SUBJECT_ERR_NOT_ROOT, total_count, false),
         candidate.owning_activation_id == 0u64 || candidate.owning_activation_id != current_activation_id ->
-            validation_subject_result(VAL_SUBJECT_ERR_EXPIRED_ACTIVATION, n, false),
-        candidate.handle_kind > VAL_HANDLE_INPUT_BINDING -> validation_subject_result(VAL_SUBJECT_ERR_INVALID_HANDLE_KIND, n, false),
-        candidate.resolved_instance_id == 0u64 -> validation_subject_result(VAL_SUBJECT_ERR_MISSING_INSTANCE, n, false),
-        purpose_mismatch -> validation_subject_result(VAL_SUBJECT_ERR_PURPOSE_MISMATCH, n, false),
-        n > existing.length -> validation_subject_result(VAL_SUBJECT_ERR_CAPACITY, n, false),
-        validation_subject_exists(@existing[0u64..n], n, candidate, 0u64) -> validation_subject_result(VAL_SUBJECT_OK, n, false),
-        n == existing.length -> validation_subject_result(VAL_SUBJECT_ERR_CAPACITY, n, false),
+            validation_subject_result(VAL_SUBJECT_ERR_EXPIRED_ACTIVATION, total_count, false),
+        candidate.handle_kind > VAL_HANDLE_INPUT_BINDING -> validation_subject_result(VAL_SUBJECT_ERR_INVALID_HANDLE_KIND, total_count, false),
+        candidate.resolved_instance_id == 0u64 -> validation_subject_result(VAL_SUBJECT_ERR_MISSING_INSTANCE, total_count, false),
+        purpose_mismatch -> validation_subject_result(VAL_SUBJECT_ERR_PURPOSE_MISMATCH, total_count, false),
+        total_count > existing.length -> validation_subject_result(VAL_SUBJECT_ERR_CAPACITY, total_count, false),
+        validation_subject_exists(@existing[0u64..total_count], total_count, candidate, 0u64) -> validation_subject_result(VAL_SUBJECT_OK, total_count, false),
+        total_count == existing.length -> validation_subject_result(VAL_SUBJECT_ERR_CAPACITY, total_count, false),
         _ -> {
-            existing[n] = candidate;
-            $count = n + 1u64;
-            validation_subject_result(VAL_SUBJECT_OK, n + 1u64, true)
+            existing[total_count] = candidate;
+            $count = total_count + 1u64;
+            validation_subject_result(VAL_SUBJECT_OK, total_count + 1u64, true)
         }
     }
 }

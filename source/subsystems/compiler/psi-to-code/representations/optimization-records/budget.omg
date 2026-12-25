@@ -61,25 +61,25 @@ public machine budget_new(
 }
 
 public machine budget_equals(
-    a: OptimizationWorkBudget,
-    b: OptimizationWorkBudget
+    left: OptimizationWorkBudget,
+    right: OptimizationWorkBudget
 ) -> bool8
     reaches none {
-    a.rule_evaluations == b.rule_evaluations && a.candidates == b.candidates && a.validation_steps == b.validation_steps && a.commits == b.commits
-        && a.iterations == b.iterations
+    left.rule_evaluations == right.rule_evaluations && left.candidates == right.candidates && left.validation_steps == right.validation_steps
+        && left.commits == right.commits && left.iterations == right.iterations
 }
 
 // Exact saturating 64-bit multiplication via 32-bit half-products (provably overflow-free).
 machine saturating_mul_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
     reaches none {
     let mask32: u64 = 4294967295u64;
-    let a_lo: u64 = a & mask32;
-    let a_hi: u64 = a >> 32u64;
-    let b_lo: u64 = b & mask32;
-    let b_hi: u64 = b >> 32u64;
+    let a_lo: u64 = left & mask32;
+    let a_hi: u64 = left >> 32u64;
+    let b_lo: u64 = right & mask32;
+    let b_hi: u64 = right >> 32u64;
     transition a_hi > 0u64 && b_hi > 0u64 {
         true -> U64_MAX,
         false -> {
@@ -158,28 +158,28 @@ machine encode_work_counters(
     out
 
     machine write_le_u64(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         offset: u64,
         value: u64
     )
-        requires offset <= 32u64, buf.length == 40u64
+        requires offset <= 32u64, buffer.length == 40u64
         reaches none {
-        step(buf, offset, value, 0u64);
+        step(buffer, offset, value, 0u64);
 
         machine step(
-            buf: @mutable [u8],
+            buffer: @mutable [u8],
             offset: u64,
             value: u64,
-            idx: u64
+            index: u64
         )
-            requires idx <= 8u64, offset <= 32u64, buf.length == 40u64
+            requires index <= 8u64, offset <= 32u64, buffer.length == 40u64
             reaches none
-            terminates by 8u64 - idx {
-            transition idx < 8u64 {
+            terminates by 8u64 - index {
+            transition index < 8u64 {
                 true -> {
-                    let shift: u64 = idx * 8u64;
-                    buf[offset + idx] = ((value >> shift) & 255u64) as u8;
-                    step(buf, offset, value, idx + 1u64)
+                    let shift: u64 = index * 8u64;
+                    buffer[offset + index] = ((value >> shift) & 255u64) as u8;
+                    step(buffer, offset, value, index + 1u64)
                 },
                 false -> {}
             }

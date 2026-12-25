@@ -512,19 +512,19 @@ machine prepare_flow_small(
         reached: @[bool8],
         base: u64,
         slot: u64,
-        i: u64
+        index: u64
     )
-        requires i <= parents.length && parents.length <= reached.length && base < |scalar|::MAX_BLOCKS && slot < |scalar|::MAX_BLOCKS
-        terminates by parents.length - i {
-        transition i < parents.length {
+        requires index <= parents.length && parents.length <= reached.length && base < |scalar|::MAX_BLOCKS && slot < |scalar|::MAX_BLOCKS
+        terminates by parents.length - index {
+        transition index < parents.length {
             true -> {
-                match i != slot && !reached[i] {
+                match index != slot && !reached[index] {
                     true -> {
-                        parents[i] = base + slot;
+                        parents[index] = base + slot;
                     },
                     false -> {}
                 };
-                assign_small(parents, reached, base, slot, i + 1)
+                assign_small(parents, reached, base, slot, index + 1)
             },
             false -> {}
         }
@@ -593,19 +593,19 @@ machine prepare_flow_large(
         reached: @[bool8],
         base: u64,
         slot: u64,
-        i: u64
+        index: u64
     )
-        requires i <= parents.length, parents.length <= reached.length, base < |scalar|::MAX_BLOCKS, slot < |scalar|::MAX_BLOCKS
-        terminates by parents.length - i {
-        transition i < parents.length {
+        requires index <= parents.length, parents.length <= reached.length, base < |scalar|::MAX_BLOCKS, slot < |scalar|::MAX_BLOCKS
+        terminates by parents.length - index {
+        transition index < parents.length {
             true -> {
-                match i != slot && !reached[i] {
+                match index != slot && !reached[index] {
                     true -> {
-                        parents[i] = base + slot;
+                        parents[index] = base + slot;
                     },
                     false -> {}
                 };
-                assign(parents, reached, base, slot, i + 1)
+                assign(parents, reached, base, slot, index + 1)
             },
             false -> {}
         }

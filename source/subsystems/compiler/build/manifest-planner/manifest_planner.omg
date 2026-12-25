@@ -655,31 +655,31 @@ machine copy_bytes_into(
 
     machine walk(
         dst_window: @mutable [u8],
-        src: @[u8],
-        idx: u64
+        source: @[u8],
+        index: u64
     )
-        requires dst_window.length == src.length
-        requires idx <= src.length
-        terminates by src.length - idx {
-        transition src.length >= 32u64 && idx <= src.length - 32u64 {
+        requires dst_window.length == source.length
+        requires index <= source.length
+        terminates by source.length - index {
+        transition source.length >= 32u64 && index <= source.length - 32u64 {
             true -> {
-                |byte_obs|::store_u64_le(dst_window, idx, |byte_obs|::load_u64_le(src, idx));
-                |byte_obs|::store_u64_le(dst_window, idx + 8u64, |byte_obs|::load_u64_le(src, idx + 8u64));
-                |byte_obs|::store_u64_le(dst_window, idx + 16u64, |byte_obs|::load_u64_le(src, idx + 16u64));
-                |byte_obs|::store_u64_le(dst_window, idx + 24u64, |byte_obs|::load_u64_le(src, idx + 24u64));
-                walk(dst_window, src, idx + 32u64)
+                |byte_obs|::store_u64_le(dst_window, index, |byte_obs|::load_u64_le(source, index));
+                |byte_obs|::store_u64_le(dst_window, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
+                |byte_obs|::store_u64_le(dst_window, index + 16u64, |byte_obs|::load_u64_le(source, index + 16u64));
+                |byte_obs|::store_u64_le(dst_window, index + 24u64, |byte_obs|::load_u64_le(source, index + 24u64));
+                walk(dst_window, source, index + 32u64)
             },
             false ->
-                match src.length >= 8u64 && idx <= src.length - 8u64 {
+                match source.length >= 8u64 && index <= source.length - 8u64 {
                     true -> {
-                        |byte_obs|::store_u64_le(dst_window, idx, |byte_obs|::load_u64_le(src, idx));
-                        walk(dst_window, src, idx + 8u64)
+                        |byte_obs|::store_u64_le(dst_window, index, |byte_obs|::load_u64_le(source, index));
+                        walk(dst_window, source, index + 8u64)
                     },
                     false ->
-                        match idx < src.length {
+                        match index < source.length {
                             true -> {
-                                dst_window[idx] = src[idx];
-                                walk(dst_window, src, idx + 1u64)
+                                dst_window[index] = source[index];
+                                walk(dst_window, source, index + 1u64)
                             },
                             false -> {}
                         }
@@ -1447,17 +1447,17 @@ data AliasBuckets {
 machine alias_bucket_hash_loop(
     purpose: u8,
     alias: @[u8],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= alias.length && acc < 65536u64
+    requires index <= alias.length && accumulator < 65536u64
     ensures result < ALIAS_TABLE_SLOTS
-    terminates by alias.length - idx {
-    transition idx >= alias.length {
-        true -> (acc + (purpose as u64) * 193u64) & ALIAS_TABLE_MASK,
+    terminates by alias.length - index {
+    transition index >= alias.length {
+        true -> (accumulator + (purpose as u64) * 193u64) & ALIAS_TABLE_MASK,
         false -> {
-            let next_acc: u64 = (((acc & 4095u64) * 131u64) + (alias[idx] as u64)) & 65535u64;
-            alias_bucket_hash_loop(purpose, alias, idx + 1u64, next_acc)
+            let next_acc: u64 = (((accumulator & 4095u64) * 131u64) + (alias[index] as u64)) & 65535u64;
+            alias_bucket_hash_loop(purpose, alias, index + 1u64, next_acc)
         }
     }
 }
@@ -1676,14 +1676,14 @@ machine derive_dependency_identities(
             let span: ManifestTextSpan = row.normalized_locator;
             let text_len: u64 = plan_text.length;
             let start: u64 = span.offset;
-            let len: u64 = span.length;
+            let byte_length: u64 = span.length;
             transition start <= text_len {
                 false -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
                 true -> {
-                    transition len <= text_len - start {
+                    transition byte_length <= text_len - start {
                         false -> PLAN_ERR_INVALID_DEPENDENCY_SOURCE,
                         true -> {
-                            let end: u64 = start + len;
+                            let end: u64 = start + byte_length;
                             let selected: DependencyIdentity = manifest_deps[index].identity;
                             let digest: |dep_graph|::PackageKeyDigest = match selected {
                                 DependencyIdentity::Acquired { digest as key } -> |dep_graph|::PackageKeyDigest { bytes: key },
@@ -1938,12 +1938,12 @@ public machine insert_sorted_digest(
 ) -> u64
     requires count < packages.length
     ensures result <= count + 1u64 {
-    let pos: u64 = find_insert_pos(packages, count, @candidate, 0u64, count);
-    transition pos < count && |dep_graph|::digest_eq(@packages[pos], @candidate) {
+    let position: u64 = find_insert_pos(packages, count, @candidate, 0u64, count);
+    transition position < count && |dep_graph|::digest_eq(@packages[position], @candidate) {
         true -> count,
         false -> {
-            shift_right(packages, pos, count);
-            packages[pos] = candidate;
+            shift_right(packages, position, count);
+            packages[position] = candidate;
             count + 1u64
         }
     }
@@ -2025,9 +2025,9 @@ public machine insert_sorted_edge(
 ) -> u64
     requires count < edges.length
     ensures result == count + 1u64 {
-    let pos: u64 = find_edge_pos(edges, pool, count, candidate, 0u64, count);
-    shift_edges_right(edges, pos, count);
-    edges[pos] = candidate;
+    let position: u64 = find_edge_pos(edges, pool, count, candidate, 0u64, count);
+    shift_edges_right(edges, position, count);
+    edges[position] = candidate;
     count + 1u64
 
     machine find_edge_pos(

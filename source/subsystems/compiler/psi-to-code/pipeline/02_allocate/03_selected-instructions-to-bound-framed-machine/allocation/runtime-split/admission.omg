@@ -85,11 +85,11 @@ public data SplitAdmissionResult [copy] {
 }
 
 public machine sat_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a <= U64_MAX - b {
-        true -> a + b,
+    match left <= U64_MAX - right {
+        true -> left + right,
         false -> U64_MAX
     }
 }
@@ -102,10 +102,10 @@ public machine copy_row_supports_class(
 }
 
 public machine rebindable_use(
-    op: SplitOperandRow,
+    operation: SplitOperandRow,
     victim_class: u64
 ) -> bool8 {
-    op.access == ACCESS_USE && !op.has_tied_to && !op.early_clobber && op.reg_class == victim_class
+    operation.access == ACCESS_USE && !operation.has_tied_to && !operation.early_clobber && operation.reg_class == victim_class
 }
 
 machine split_err(
@@ -127,17 +127,17 @@ machine split_err(
 machine find_def_operand_step(
     operands: @[SplitOperandRow],
     vreg: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= operands.length
-    terminates by operands.length - idx {
-    match idx < operands.length {
+    requires index <= operands.length
+    terminates by operands.length - index {
+    match index < operands.length {
         false -> operands.length,
         true -> {
-            let op: SplitOperandRow = operands[idx];
-            match !op.is_terminator && op.vreg == vreg && op.access != ACCESS_USE {
-                true -> idx,
-                false -> find_def_operand_step(operands, vreg, idx + 1u64)
+            let operation: SplitOperandRow = operands[index];
+            match !operation.is_terminator && operation.vreg == vreg && operation.access != ACCESS_USE {
+                true -> index,
+                false -> find_def_operand_step(operands, vreg, index + 1u64)
             }
         }
     }
@@ -149,20 +149,20 @@ machine count_instr_naming_step(
     block_idx: u64,
     instr_idx: u64,
     vreg: u64,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= operands.length
-    terminates by operands.length - idx {
-    match idx < operands.length {
-        false -> acc,
+    requires index <= operands.length
+    terminates by operands.length - index {
+    match index < operands.length {
+        false -> accumulator,
         true -> {
-            let op: SplitOperandRow = operands[idx];
-            let next_acc: u64 = match !op.is_terminator && op.block_idx == block_idx && op.instr_idx == instr_idx && op.vreg == vreg {
-                true -> sat_add_u64(acc, 1u64),
-                false -> acc
+            let operation: SplitOperandRow = operands[index];
+            let next_acc: u64 = match !operation.is_terminator && operation.block_idx == block_idx && operation.instr_idx == instr_idx && operation.vreg == vreg {
+                true -> sat_add_u64(accumulator, 1u64),
+                false -> accumulator
             };
-            count_instr_naming_step(operands, block_idx, instr_idx, vreg, idx + 1u64, next_acc)
+            count_instr_naming_step(operands, block_idx, instr_idx, vreg, index + 1u64, next_acc)
         }
     }
 }
@@ -171,16 +171,16 @@ machine count_instr_naming_step(
 machine names_structurally_step(
     refs: @[StructuralRefRow],
     vreg: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= refs.length
-    terminates by refs.length - idx {
-    match idx < refs.length {
+    requires index <= refs.length
+    terminates by refs.length - index {
+    match index < refs.length {
         false -> false,
         true ->
-            match refs[idx].vreg == vreg {
+            match refs[index].vreg == vreg {
                 true -> true,
-                false -> names_structurally_step(refs, vreg, idx + 1u64)
+                false -> names_structurally_step(refs, vreg, index + 1u64)
             }
     }
 }
@@ -192,26 +192,26 @@ data RecordUseBlockResult [copy] {
 
 machine record_use_block_step(
     use_blocks: @mutable [u64],
-    len: u64,
+    byte_length: u64,
     block_idx: u64,
-    idx: u64
+    index: u64
 ) -> RecordUseBlockResult
-    requires idx <= len && len <= use_blocks.length
+    requires index <= byte_length && byte_length <= use_blocks.length
     ensures result.len <= use_blocks.length
-    terminates by len - idx {
-    match idx < len {
+    terminates by byte_length - index {
+    match index < byte_length {
         true ->
-            match use_blocks[idx] == block_idx {
-                true -> RecordUseBlockResult { ok: true, len: len },
-                false -> record_use_block_step(use_blocks, len, block_idx, idx + 1u64)
+            match use_blocks[index] == block_idx {
+                true -> RecordUseBlockResult { ok: true, len: byte_length },
+                false -> record_use_block_step(use_blocks, byte_length, block_idx, index + 1u64)
             },
         false ->
-            match len < use_blocks.length {
+            match byte_length < use_blocks.length {
                 true -> {
-                    use_blocks[len] = block_idx;
-                    RecordUseBlockResult { ok: true, len: len + 1u64 }
+                    use_blocks[byte_length] = block_idx;
+                    RecordUseBlockResult { ok: true, len: byte_length + 1u64 }
                 },
-                false -> RecordUseBlockResult { ok: false, len: len }
+                false -> RecordUseBlockResult { ok: false, len: byte_length }
             }
     }
 }
@@ -225,7 +225,7 @@ data UseScanResult [copy] {
 
 machine scan_operand_uses_step(
     operands: @[SplitOperandRow],
-    idx: u64,
+    index: u64,
     victim: VictimSpec,
     def_block: u64,
     def_instr: u64,
@@ -233,10 +233,10 @@ machine scan_operand_uses_step(
     use_blocks_len: u64,
     uses: u64
 ) -> UseScanResult
-    requires idx <= operands.length && use_blocks_len <= use_blocks.length
+    requires index <= operands.length && use_blocks_len <= use_blocks.length
     ensures result.use_blocks_len <= use_blocks.length
-    terminates by operands.length - idx {
-    match idx < operands.length {
+    terminates by operands.length - index {
+    match index < operands.length {
         false -> UseScanResult {
                 ok: true,
                 overflow: false,
@@ -244,15 +244,15 @@ machine scan_operand_uses_step(
                 use_blocks_len: use_blocks_len
             },
         true -> {
-            let op: SplitOperandRow = operands[idx];
-            match op.vreg != victim.vreg {
-                true -> scan_operand_uses_step(operands, idx + 1u64, victim, def_block, def_instr, use_blocks, use_blocks_len, uses),
+            let operation: SplitOperandRow = operands[index];
+            match operation.vreg != victim.vreg {
+                true -> scan_operand_uses_step(operands, index + 1u64, victim, def_block, def_instr, use_blocks, use_blocks_len, uses),
                 false ->
-                    match !op.is_terminator && op.block_idx == def_block && op.instr_idx == def_instr {
-                        true -> scan_operand_uses_step(operands, idx + 1u64, victim, def_block, def_instr, use_blocks, use_blocks_len, uses),
+                    match !operation.is_terminator && operation.block_idx == def_block && operation.instr_idx == def_instr {
+                        true -> scan_operand_uses_step(operands, index + 1u64, victim, def_block, def_instr, use_blocks, use_blocks_len, uses),
                         false -> {
-                            let after_def: bool8 = op.is_terminator || op.block_idx != def_block || op.instr_idx > def_instr;
-                            match !after_def || !rebindable_use(op, victim.reg_class) {
+                            let after_def: bool8 = operation.is_terminator || operation.block_idx != def_block || operation.instr_idx > def_instr;
+                            match !after_def || !rebindable_use(operation, victim.reg_class) {
                                 true -> UseScanResult {
                                         ok: false,
                                         overflow: false,
@@ -260,15 +260,16 @@ machine scan_operand_uses_step(
                                         use_blocks_len: use_blocks_len
                                     },
                                 false -> {
-                                    let rec: RecordUseBlockResult = record_use_block_step(use_blocks, use_blocks_len, op.block_idx, 0u64);
-                                    match !rec.ok || uses == U64_MAX {
+                                    let record: RecordUseBlockResult = record_use_block_step(use_blocks, use_blocks_len, operation.block_idx, 0u64);
+                                    match !record.ok || uses == U64_MAX {
                                         true -> UseScanResult {
                                                 ok: false,
                                                 overflow: true,
                                                 uses: uses,
-                                                use_blocks_len: rec.len
+                                                use_blocks_len: record.len
                                             },
-                                        false -> scan_operand_uses_step(operands, idx + 1u64, victim, def_block, def_instr, use_blocks, rec.len, uses + 1u64)
+                                        false ->
+                                            scan_operand_uses_step(operands, index + 1u64, victim, def_block, def_instr, use_blocks, record.len, uses + 1u64)
                                     }
                                 }
                             }
@@ -281,16 +282,16 @@ machine scan_operand_uses_step(
 
 machine scan_edge_uses_step(
     edges: @[EdgeBindingRow],
-    idx: u64,
+    index: u64,
     victim: VictimSpec,
     use_blocks: @mutable [u64],
     use_blocks_len: u64,
     uses: u64
 ) -> UseScanResult
-    requires idx <= edges.length && use_blocks_len <= use_blocks.length
+    requires index <= edges.length && use_blocks_len <= use_blocks.length
     ensures result.use_blocks_len <= use_blocks.length
-    terminates by edges.length - idx {
-    match idx < edges.length {
+    terminates by edges.length - index {
+    match index < edges.length {
         false -> UseScanResult {
                 ok: true,
                 overflow: false,
@@ -298,8 +299,8 @@ machine scan_edge_uses_step(
                 use_blocks_len: use_blocks_len
             },
         true -> {
-            let e: EdgeBindingRow = edges[idx];
-            match e.parameter_vreg == victim.vreg {
+            let edge: EdgeBindingRow = edges[index];
+            match edge.parameter_vreg == victim.vreg {
                 true -> UseScanResult {
                         ok: false,
                         overflow: false,
@@ -307,10 +308,10 @@ machine scan_edge_uses_step(
                         use_blocks_len: use_blocks_len
                     },
                 false ->
-                    match e.argument_vreg != victim.vreg {
-                        true -> scan_edge_uses_step(edges, idx + 1u64, victim, use_blocks, use_blocks_len, uses),
+                    match edge.argument_vreg != victim.vreg {
+                        true -> scan_edge_uses_step(edges, index + 1u64, victim, use_blocks, use_blocks_len, uses),
                         false ->
-                            match e.semantic_value != victim.source_value || e.semantic_scalar_kind != victim.scalar_kind {
+                            match edge.semantic_value != victim.source_value || edge.semantic_scalar_kind != victim.scalar_kind {
                                 true -> UseScanResult {
                                         ok: false,
                                         overflow: false,
@@ -318,15 +319,15 @@ machine scan_edge_uses_step(
                                         use_blocks_len: use_blocks_len
                                     },
                                 false -> {
-                                    let rec: RecordUseBlockResult = record_use_block_step(use_blocks, use_blocks_len, e.block_idx, 0u64);
-                                    match !rec.ok || uses == U64_MAX {
+                                    let record: RecordUseBlockResult = record_use_block_step(use_blocks, use_blocks_len, edge.block_idx, 0u64);
+                                    match !record.ok || uses == U64_MAX {
                                         true -> UseScanResult {
                                                 ok: false,
                                                 overflow: true,
                                                 uses: uses,
-                                                use_blocks_len: rec.len
+                                                use_blocks_len: record.len
                                             },
-                                        false -> scan_edge_uses_step(edges, idx + 1u64, victim, use_blocks, rec.len, uses + 1u64)
+                                        false -> scan_edge_uses_step(edges, index + 1u64, victim, use_blocks, record.len, uses + 1u64)
                                     }
                                 }
                             }
@@ -341,20 +342,20 @@ machine scan_edge_uses_step(
 machine verify_dominated_uses_euler_step(
     use_blocks: @[u64],
     use_blocks_len: u64,
-    idx: u64,
+    index: u64,
     def_block: u64,
     dom_tin: @[u32],
     dom_tout: @[u32]
 ) -> bool8
-    requires idx <= use_blocks_len
-    terminates by use_blocks_len - idx {
-    match idx < use_blocks_len {
+    requires index <= use_blocks_len
+    terminates by use_blocks_len - index {
+    match index < use_blocks_len {
         false -> true,
         true ->
-            match idx < use_blocks.length && dom_tin.length == dom_tout.length && def_block < dom_tin.length {
+            match index < use_blocks.length && dom_tin.length == dom_tout.length && def_block < dom_tin.length {
                 false -> false,
                 true -> {
-                    let ub: u64 = use_blocks[idx];
+                    let ub: u64 = use_blocks[index];
                     let dom_ok: bool8 = match ub < dom_tin.length {
                         true -> {
                             let def_in: u32 = dom_tin[def_block];
@@ -367,7 +368,7 @@ machine verify_dominated_uses_euler_step(
                     };
                     match dom_ok {
                         false -> false,
-                        true -> verify_dominated_uses_euler_step(use_blocks, use_blocks_len, idx + 1u64, def_block, dom_tin, dom_tout)
+                        true -> verify_dominated_uses_euler_step(use_blocks, use_blocks_len, index + 1u64, def_block, dom_tin, dom_tout)
                     }
                 }
             }

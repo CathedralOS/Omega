@@ -203,19 +203,19 @@ public machine opaque_borrow_transport(
 
 machine all_locations_reg_or_stack(
     locs: @[AbiLocationEntry],
-    idx: u64,
+    index: u64,
     end: u64
 ) -> bool8
     requires end <= locs.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx < end {
+    requires index <= end
+    terminates by end - index {
+    match index < end {
         false -> true,
         true -> {
-            let loc: AbiLocationEntry = locs[idx];
+            let loc: AbiLocationEntry = locs[index];
             match loc.kind == LOC_REGISTER || loc.kind == LOC_STACK {
                 false -> false,
-                true -> all_locations_reg_or_stack(locs, idx + 1u64, end)
+                true -> all_locations_reg_or_stack(locs, index + 1u64, end)
             }
         }
     }
@@ -243,19 +243,19 @@ public machine inline_owned_binding(
 }
 
 machine shapes_equal(
-    a: ValueShapeSpec,
-    b: ValueShapeSpec
+    left: ValueShapeSpec,
+    right: ValueShapeSpec
 ) -> bool8 {
-    a.class_kind == b.class_kind && a.byte_size == b.byte_size && a.alignment == b.alignment
+    left.class_kind == right.class_kind && left.byte_size == right.byte_size && left.alignment == right.alignment
 }
 
 machine locations_equal(
-    a: AbiLocationEntry,
-    b: AbiLocationEntry
+    left: AbiLocationEntry,
+    right: AbiLocationEntry
 ) -> bool8 {
-    a.kind == b.kind && a.register_id == b.register_id && a.value_byte_offset == b.value_byte_offset && a.byte_size == b.byte_size && a.stack_byte_offset == b.stack_byte_offset
-        && a.alignment == b.alignment && a.ptr_kind == b.ptr_kind && a.ptr_alignment == b.ptr_alignment && a.has_copy_stack_byte_offset == b.has_copy_stack_byte_offset
-        && a.copy_stack_byte_offset == b.copy_stack_byte_offset
+    left.kind == right.kind && left.register_id == right.register_id && left.value_byte_offset == right.value_byte_offset && left.byte_size == right.byte_size
+        && left.stack_byte_offset == right.stack_byte_offset && left.alignment == right.alignment && left.ptr_kind == right.ptr_kind && left.ptr_alignment == right.ptr_alignment
+        && left.has_copy_stack_byte_offset == right.has_copy_stack_byte_offset && left.copy_stack_byte_offset == right.copy_stack_byte_offset
 }
 
 machine location_slices_equal(
@@ -263,21 +263,21 @@ machine location_slices_equal(
     start_a: u64,
     locs_b: @[AbiLocationEntry],
     start_b: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64
 ) -> bool8
     requires start_a <= locs_a.length
-    requires len <= locs_a.length - start_a
+    requires byte_length <= locs_a.length - start_a
     requires start_b <= locs_b.length
-    requires len <= locs_b.length - start_b
-    requires offset <= len
-    terminates by len - offset {
-    match offset < len {
+    requires byte_length <= locs_b.length - start_b
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> true,
         true ->
             match locations_equal(locs_a[start_a + offset], locs_b[start_b + offset]) {
                 false -> false,
-                true -> location_slices_equal(locs_a, start_a, locs_b, start_b, len, offset + 1u64)
+                true -> location_slices_equal(locs_a, start_a, locs_b, start_b, byte_length, offset + 1u64)
             }
     }
 }
@@ -412,18 +412,18 @@ data IndexLookup [copy] {
 
 machine find_first_decl(
     decls: @[StructuralTypeDeclRow],
-    idx: u64,
+    entry_index: u64,
     type_id: u64
 ) -> IndexLookup
-    requires idx <= decls.length
+    requires entry_index <= decls.length
     ensures result.found_count == 0u64 || result.index < decls.length
-    terminates by decls.length - idx {
-    match idx < decls.length {
+    terminates by decls.length - entry_index {
+    match entry_index < decls.length {
         false -> IndexLookup { found_count: 0u64, index: 0u64 },
         true ->
-            match decls[idx].type_id == type_id {
-                true -> IndexLookup { found_count: 1u64, index: idx },
-                false -> find_first_decl(decls, idx + 1u64, type_id)
+            match decls[entry_index].type_id == type_id {
+                true -> IndexLookup { found_count: 1u64, index: entry_index },
+                false -> find_first_decl(decls, entry_index + 1u64, type_id)
             }
     }
 }
@@ -444,25 +444,25 @@ public machine parameter_location(
 
 machine find_unique_param_for_slot(
     params: @[IncomingParamRow],
-    idx: u64,
+    entry_index: u64,
     target_slot: u64,
     found_count: u64,
     found_idx: u64
 ) -> IndexLookup
-    requires idx <= params.length
+    requires entry_index <= params.length
     requires found_count == 0u64 || found_idx < params.length
     ensures result.found_count != 1u64 || result.index < params.length
-    terminates by params.length - idx {
-    match idx < params.length {
+    terminates by params.length - entry_index {
+    match entry_index < params.length {
         false -> IndexLookup { found_count: found_count, index: found_idx },
         true ->
-            match params[idx].slot_id == target_slot {
+            match params[entry_index].slot_id == target_slot {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_param_for_slot(params, idx + 1u64, target_slot, 1u64, idx),
+                        true -> find_unique_param_for_slot(params, entry_index + 1u64, target_slot, 1u64, entry_index),
                         false -> IndexLookup { found_count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_param_for_slot(params, idx + 1u64, target_slot, found_count, found_idx)
+                false -> find_unique_param_for_slot(params, entry_index + 1u64, target_slot, found_count, found_idx)
             }
     }
 }
@@ -494,17 +494,17 @@ public machine source_location(
 
 machine any_arg_borrowed_scalar_ref(
     args: @[StructuralArgRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= args.length
-    terminates by args.length - idx {
-    match idx < args.length {
+    requires index <= args.length
+    terminates by args.length - index {
+    match index < args.length {
         false -> false,
         true -> {
-            let a: StructuralArgRow = args[idx];
-            match a.is_structural && a.shape.class_kind == VAL_CLASS_BORROWED_SCALAR_REF {
+            let left: StructuralArgRow = args[index];
+            match left.is_structural && left.shape.class_kind == VAL_CLASS_BORROWED_SCALAR_REF {
                 true -> true,
-                false -> any_arg_borrowed_scalar_ref(args, idx + 1u64)
+                false -> any_arg_borrowed_scalar_ref(args, index + 1u64)
             }
         }
     }
@@ -512,16 +512,16 @@ machine any_arg_borrowed_scalar_ref(
 
 machine any_arg_is_structural(
     args: @[StructuralArgRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= args.length
-    terminates by args.length - idx {
-    match idx < args.length {
+    requires index <= args.length
+    terminates by args.length - index {
+    match index < args.length {
         false -> false,
         true ->
-            match args[idx].is_structural {
+            match args[index].is_structural {
                 true -> true,
-                false -> any_arg_is_structural(args, idx + 1u64)
+                false -> any_arg_is_structural(args, index + 1u64)
             }
     }
 }
@@ -531,31 +531,31 @@ machine matches_inline_owned_param(
     param_locs: @[AbiLocationEntry],
     arg: StructuralArgRow,
     arg_src_locs: @[AbiLocationEntry],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= params.length
-    terminates by params.length - idx {
-    match idx < params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    match index < params.length {
         false -> false,
         true -> {
-            let p: IncomingParamRow = params[idx];
-            let bounds_ok: bool8 = p.loc_start <= param_locs.length && p.loc_len <= param_locs.length - p.loc_start && arg.src_loc_start <= arg_src_locs.length
+            let parameter: IncomingParamRow = params[index];
+            let bounds_ok: bool8 = parameter.loc_start <= param_locs.length && parameter.loc_len <= param_locs.length - parameter.loc_start && arg.src_loc_start <= arg_src_locs.length
                 && arg.src_loc_len <= arg_src_locs.length - arg.src_loc_start;
             let hit: bool8 = match bounds_ok {
                 false -> false,
                 true ->
-                    p.slot_id == arg.slot_id && shapes_equal(p.shape, arg.src_shape) && p.loc_len == arg.src_loc_len && location_slices_equal(
+                    parameter.slot_id == arg.slot_id && shapes_equal(parameter.shape, arg.src_shape) && parameter.loc_len == arg.src_loc_len && location_slices_equal(
                         param_locs,
-                        p.loc_start,
+                        parameter.loc_start,
                         arg_src_locs,
                         arg.src_loc_start,
-                        p.loc_len,
+                        parameter.loc_len,
                         0u64
-                    ) && inline_owned_binding(p.access, p.shape, param_locs, p.loc_start, p.loc_len)
+                    ) && inline_owned_binding(parameter.access, parameter.shape, param_locs, parameter.loc_start, parameter.loc_len)
             };
             match hit {
                 true -> true,
-                false -> matches_inline_owned_param(params, param_locs, arg, arg_src_locs, idx + 1u64)
+                false -> matches_inline_owned_param(params, param_locs, arg, arg_src_locs, index + 1u64)
             }
         }
     }
@@ -563,20 +563,20 @@ machine matches_inline_owned_param(
 
 machine find_block_param(
     block_params: @[BlockParamRow],
-    idx: u64,
+    entry_index: u64,
     block_id: u64,
     slot_id: u64
 ) -> IndexLookup
-    requires idx <= block_params.length
+    requires entry_index <= block_params.length
     ensures result.found_count == 0u64 || result.index < block_params.length
-    terminates by block_params.length - idx {
-    match idx < block_params.length {
+    terminates by block_params.length - entry_index {
+    match entry_index < block_params.length {
         false -> IndexLookup { found_count: 0u64, index: 0u64 },
         true -> {
-            let bp: BlockParamRow = block_params[idx];
+            let bp: BlockParamRow = block_params[entry_index];
             match bp.block_id == block_id && bp.slot_id == slot_id {
-                true -> IndexLookup { found_count: 1u64, index: idx },
-                false -> find_block_param(block_params, idx + 1u64, block_id, slot_id)
+                true -> IndexLookup { found_count: 1u64, index: entry_index },
+                false -> find_block_param(block_params, entry_index + 1u64, block_id, slot_id)
             }
         }
     }
@@ -584,18 +584,18 @@ machine find_block_param(
 
 machine has_borrowed_or_element_view_decl(
     decls: @[StructuralTypeDeclRow],
-    idx: u64,
+    index: u64,
     type_id: u64
 ) -> bool8
-    requires idx <= decls.length
-    terminates by decls.length - idx {
-    match idx < decls.length {
+    requires index <= decls.length
+    terminates by decls.length - index {
+    match index < decls.length {
         false -> false,
         true -> {
-            let d: StructuralTypeDeclRow = decls[idx];
-            match d.type_id == type_id && (d.shape_kind == DECL_BORROWED_VIEW || d.shape_kind == DECL_ELEMENT_VIEW) {
+            let declaration: StructuralTypeDeclRow = decls[index];
+            match declaration.type_id == type_id && (declaration.shape_kind == DECL_BORROWED_VIEW || declaration.shape_kind == DECL_ELEMENT_VIEW) {
                 true -> true,
-                false -> has_borrowed_or_element_view_decl(decls, idx + 1u64, type_id)
+                false -> has_borrowed_or_element_view_decl(decls, index + 1u64, type_id)
             }
         }
     }
@@ -654,7 +654,7 @@ machine arg_blocks_publication(
 
 machine any_arg_blocks_publication(
     args: @[StructuralArgRow],
-    idx: u64,
+    index: u64,
     arg_dest_locs: @[AbiLocationEntry],
     arg_src_locs: @[AbiLocationEntry],
     has_structural_contract: bool8,
@@ -663,15 +663,25 @@ machine any_arg_blocks_publication(
     block_params: @[BlockParamRow],
     decls: @[StructuralTypeDeclRow]
 ) -> bool8
-    requires idx <= args.length
-    terminates by args.length - idx {
-    match idx < args.length {
+    requires index <= args.length
+    terminates by args.length - index {
+    match index < args.length {
         false -> false,
         true ->
-            match arg_blocks_publication(args[idx], arg_dest_locs, arg_src_locs, has_structural_contract, params, param_locs, block_params, decls) {
+            match arg_blocks_publication(args[index], arg_dest_locs, arg_src_locs, has_structural_contract, params, param_locs, block_params, decls) {
                 true -> true,
                 false ->
-                    any_arg_blocks_publication(args, idx + 1u64, arg_dest_locs, arg_src_locs, has_structural_contract, params, param_locs, block_params, decls)
+                    any_arg_blocks_publication(
+                        args,
+                        index + 1u64,
+                        arg_dest_locs,
+                        arg_src_locs,
+                        has_structural_contract,
+                        params,
+                        param_locs,
+                        block_params,
+                        decls
+                    )
             }
     }
 }
@@ -708,20 +718,20 @@ data AppendU32Result [copy] {
 
 machine append_u32_if(
     cond: bool8,
-    buf: @mutable [u32],
-    len: u64,
+    buffer: @mutable [u32],
+    byte_length: u64,
     value: u32
 ) -> AppendU32Result
-    requires len <= buf.length
-    ensures result.new_len <= buf.length {
+    requires byte_length <= buffer.length
+    ensures result.new_len <= buffer.length {
     match cond {
-        false -> AppendU32Result { ok: true, new_len: len },
+        false -> AppendU32Result { ok: true, new_len: byte_length },
         true ->
-            match len < buf.length {
-                false -> AppendU32Result { ok: false, new_len: len },
+            match byte_length < buffer.length {
+                false -> AppendU32Result { ok: false, new_len: byte_length },
                 true -> {
-                    buf[len] = value;
-                    AppendU32Result { ok: true, new_len: len + 1u64 }
+                    buffer[byte_length] = value;
+                    AppendU32Result { ok: true, new_len: byte_length + 1u64 }
                 }
             }
     }
@@ -729,7 +739,7 @@ machine append_u32_if(
 
 machine collect_owned_span_step(
     accesses: @[OwnedMemoryAccessRow],
-    idx: u64,
+    index: u64,
     operation: u64,
     target_slot: u64,
     out_extent: @mutable [u32],
@@ -737,20 +747,20 @@ machine collect_owned_span_step(
     out_transfers: @mutable [u32],
     transfers_len: u64
 ) -> OwnedSpanOutcome
-    requires idx <= accesses.length
+    requires index <= accesses.length
     requires extent_len <= out_extent.length
     requires transfers_len <= out_transfers.length
-    terminates by accesses.length - idx {
-    match idx < accesses.length {
+    terminates by accesses.length - index {
+    match index < accesses.length {
         false -> OwnedSpanOutcome {
                 status: ICP_OK,
                 extent_len: extent_len,
                 transfers_len: transfers_len
             },
         true -> {
-            let row: OwnedMemoryAccessRow = accesses[idx];
+            let row: OwnedMemoryAccessRow = accesses[index];
             match row.origin_is_operation && row.origin_operation == operation && row.slot_id == target_slot {
-                false -> collect_owned_span_step(accesses, idx + 1u64, operation, target_slot, out_extent, extent_len, out_transfers, transfers_len),
+                false -> collect_owned_span_step(accesses, index + 1u64, operation, target_slot, out_extent, extent_len, out_transfers, transfers_len),
                 true -> {
                     let add_extent: bool8 = row.role != MEM_ROLE_ADDRESS_OUTGOING;
                     let add_transfer: bool8 = row.role == MEM_ROLE_READ_TARGET || row.role == MEM_ROLE_WRITE_OUTGOING;
@@ -772,7 +782,7 @@ machine collect_owned_span_step(
                                 true ->
                                     collect_owned_span_step(
                                         accesses,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         operation,
                                         target_slot,
                                         out_extent,
@@ -809,26 +819,26 @@ public machine collect_owned_argument_span(
 
 machine collect_parameter_homes_step(
     params: @[IncomingParamRow],
-    idx: u64,
+    index: u64,
     param_locs: @[AbiLocationEntry],
     decls: @[StructuralTypeDeclRow],
     out_homes: @mutable [ParameterHomeRecord],
     home_count: u64
 ) -> ParameterHomesOutcome
-    requires idx <= params.length
+    requires index <= params.length
     requires home_count <= out_homes.length
-    terminates by params.length - idx {
-    match idx < params.length {
+    terminates by params.length - index {
+    match index < params.length {
         false -> ParameterHomesOutcome { status: ICP_OK, home_count: home_count },
         true -> {
-            let p: IncomingParamRow = params[idx];
-            match p.loc_start <= param_locs.length && p.loc_len <= param_locs.length - p.loc_start {
+            let parameter: IncomingParamRow = params[index];
+            match parameter.loc_start <= param_locs.length && parameter.loc_len <= param_locs.length - parameter.loc_start {
                 false -> ParameterHomesOutcome { status: ICP_ERR_MISMATCH, home_count: home_count },
                 true ->
-                    match inline_owned_binding(p.access, p.shape, param_locs, p.loc_start, p.loc_len) {
-                        true -> collect_parameter_homes_step(params, idx + 1u64, param_locs, decls, out_homes, home_count),
+                    match inline_owned_binding(parameter.access, parameter.shape, param_locs, parameter.loc_start, parameter.loc_len) {
+                        true -> collect_parameter_homes_step(params, index + 1u64, param_locs, decls, out_homes, home_count),
                         false -> {
-                            let loc: IncomingLocationOutcome = parameter_location(decls, p, param_locs);
+                            let loc: IncomingLocationOutcome = parameter_location(decls, parameter, param_locs);
                             match loc.status == ICP_OK {
                                 false -> ParameterHomesOutcome { status: loc.status, home_count: home_count },
                                 true ->
@@ -836,8 +846,8 @@ machine collect_parameter_homes_step(
                                         false -> ParameterHomesOutcome { status: ICP_ERR_OUTPUT_CAPACITY, home_count: home_count },
                                         true -> {
                                             out_homes[home_count] = ParameterHomeRecord {
-                                                slot_id: p.slot_id,
-                                                structural_type: p.structural_type,
+                                                slot_id: parameter.slot_id,
+                                                structural_type: parameter.structural_type,
                                                 location_kind: loc.location_kind,
                                                 ptr_kind: loc.ptr_kind,
                                                 register_id: loc.register_id,
@@ -845,7 +855,7 @@ machine collect_parameter_homes_step(
                                                 alignment: loc.alignment,
                                                 indirect: true
                                             };
-                                            collect_parameter_homes_step(params, idx + 1u64, param_locs, decls, out_homes, home_count + 1u64)
+                                            collect_parameter_homes_step(params, index + 1u64, param_locs, decls, out_homes, home_count + 1u64)
                                         }
                                     }
                             }

@@ -186,17 +186,17 @@ machine find_row_home_slice_loop(
     homes: @[RowHomeEntry],
     limit: u64,
     place: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires limit <= homes.length && idx <= limit
+    requires limit <= homes.length && index <= limit
     ensures result <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    terminates by limit - index {
+    transition index < limit {
         false -> limit,
         true ->
-            match homes[idx].active && homes[idx].place == place {
-                true -> idx,
-                false -> find_row_home_slice_loop(homes, limit, place, idx + 1u64)
+            match homes[index].active && homes[index].place == place {
+                true -> index,
+                false -> find_row_home_slice_loop(homes, limit, place, index + 1u64)
             }
     }
 }
@@ -205,17 +205,17 @@ machine find_row_view_slice_loop(
     views: @[RowViewEntry],
     limit: u64,
     place: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires limit <= views.length && idx <= limit
+    requires limit <= views.length && index <= limit
     ensures result <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    terminates by limit - index {
+    transition index < limit {
         false -> limit,
         true ->
-            match views[idx].active && views[idx].place == place {
-                true -> idx,
-                false -> find_row_view_slice_loop(views, limit, place, idx + 1u64)
+            match views[index].active && views[index].place == place {
+                true -> index,
+                false -> find_row_view_slice_loop(views, limit, place, index + 1u64)
             }
     }
 }
@@ -224,17 +224,17 @@ machine find_row_scalar_slice_loop(
     scalars: @[RowScalarEntry],
     limit: u64,
     value_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires limit <= scalars.length && idx <= limit
+    requires limit <= scalars.length && index <= limit
     ensures result <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    terminates by limit - index {
+    transition index < limit {
         false -> limit,
         true ->
-            match scalars[idx].active && scalars[idx].value_id == value_id {
-                true -> idx,
-                false -> find_row_scalar_slice_loop(scalars, limit, value_id, idx + 1u64)
+            match scalars[index].active && scalars[index].value_id == value_id {
+                true -> index,
+                false -> find_row_scalar_slice_loop(scalars, limit, value_id, index + 1u64)
             }
     }
 }
@@ -374,16 +374,16 @@ machine retain_origin_range_slice_loop(
     ops: @mutable [EmittedTargetOp],
     limit: u64,
     origin_id: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires limit <= ops.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= ops.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> ODL_OK,
         true -> {
-            ops[idx].has_retained_origin = true;
-            ops[idx].retained_origin_id = origin_id;
-            retain_origin_range_slice_loop(ops, limit, origin_id, idx + 1u64)
+            ops[index].has_retained_origin = true;
+            ops[index].retained_origin_id = origin_id;
+            retain_origin_range_slice_loop(ops, limit, origin_id, index + 1u64)
         }
     }
 }
@@ -405,16 +405,16 @@ machine check_scalar_array_elems_slices_loop(
     elem_resolved: @[bool8],
     elem_scalars: @[u8],
     expected_elem_scalar: u8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires elem_resolved.length == elem_scalars.length && idx <= elem_resolved.length
-    terminates by elem_resolved.length - idx {
-    transition idx < elem_resolved.length {
+    requires elem_resolved.length == elem_scalars.length && index <= elem_resolved.length
+    terminates by elem_resolved.length - index {
+    transition index < elem_resolved.length {
         false -> true,
         true ->
-            match !elem_resolved[idx] || elem_scalars[idx] != expected_elem_scalar {
+            match !elem_resolved[index] || elem_scalars[index] != expected_elem_scalar {
                 true -> false,
-                false -> check_scalar_array_elems_slices_loop(elem_resolved, elem_scalars, expected_elem_scalar, idx + 1u64)
+                false -> check_scalar_array_elems_slices_loop(elem_resolved, elem_scalars, expected_elem_scalar, index + 1u64)
             }
     }
 }
@@ -466,19 +466,19 @@ public data PackedOpSpec [copy] {
 
 machine check_packed_inputs_loop(
     spec: @PackedOpSpec,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 3u64
-    terminates by 3u64 - idx {
-    match idx >= spec.arity || idx >= 3u64 {
+    requires index <= 3u64
+    terminates by 3u64 - index {
+    match index >= spec.arity || index >= 3u64 {
         true -> true,
         false -> {
-            let inp: PackedInputSpec = spec.inputs[idx];
+            let inp: PackedInputSpec = spec.inputs[index];
             let ok: bool8 = inp.observation_found && inp.static_projection_ok && inp.access == |bcw|::ACCESS_SHARED_BORROW && inp.place != spec.result_place
                 && inp.role_type_ok;
             match !ok {
                 true -> false,
-                false -> check_packed_inputs_loop(spec, idx + 1u64)
+                false -> check_packed_inputs_loop(spec, index + 1u64)
             }
         }
     }
@@ -522,14 +522,14 @@ public data StaticInterruptInstallSpec [copy] {
 }
 
 machine check_install_helper(
-    h: @InstallHelperSpec,
+    handle: @InstallHelperSpec,
     expected_count: u64,
     first_access: u8,
     second_access: u8
 ) -> bool8 {
-    let second_ok: bool8 = expected_count < 2u64 || h.second_formal_access == second_access;
-    h.callee_found && h.scalar_param_count == 0u64 && h.struct_param_count == expected_count && h.first_formal_access == first_access && second_ok
-        && h.sig_prepare_ok && h.sig_param_count == expected_count && h.args_lower_ok
+    let second_ok: bool8 = expected_count < 2u64 || handle.second_formal_access == second_access;
+    handle.callee_found && handle.scalar_param_count == 0u64 && handle.struct_param_count == expected_count && handle.first_formal_access == first_access
+        && second_ok && handle.sig_prepare_ok && handle.sig_param_count == expected_count && handle.args_lower_ok
 }
 
 public machine validate_static_interrupt_install(
@@ -644,71 +644,71 @@ machine dispatch_core_operation_into(
     array_elem_scalars: @[u8]
 ) -> u8
     requires array_elem_resolved.length == array_elem_scalars.length {
-    let k: u8 = spec.op_kind;
-    let is_packed_simd: bool8 = k == OP_PACKED_INTEGER_UNARY || k == OP_PACKED_INTEGER_BINARY || k == OP_PACKED_INTEGER_TERNARY || k == OP_PACKED_FLOAT_UNARY
-        || k == OP_PACKED_FLOAT_BINARY || k == OP_PACKED_FLOAT_TERNARY;
+    let key: u8 = spec.op_kind;
+    let is_packed_simd: bool8 = key == OP_PACKED_INTEGER_UNARY || key == OP_PACKED_INTEGER_BINARY || key == OP_PACKED_INTEGER_TERNARY || key == OP_PACKED_FLOAT_UNARY
+        || key == OP_PACKED_FLOAT_BINARY || key == OP_PACKED_FLOAT_TERNARY;
     match {
-        k == OP_ESTABLISH_ACTIVATION_CLAIM ->
+        key == OP_ESTABLISH_ACTIVATION_CLAIM ->
             match !spec.operand_a_resolved || spec.operand_a_scalar != STYPE_U64 {
                 true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
                 false -> row_site_establish_home_and_push_op_into(counts, homes, ops, spec)
             },
-        k == OP_RELEASE_ACTIVATION_CLAIM || k == OP_PORT_WRITE || k == OP_DECOMPOSE_STRUCTURAL_VALUE ->
-            row_site_push_op_into(counts, ops, spec.op_id, k, spec.result_place, BREAL_UNSUPPORTED),
-        k == OP_SPLIT_ACTIVATION_CLAIM ->
+        key == OP_RELEASE_ACTIVATION_CLAIM || key == OP_PORT_WRITE || key == OP_DECOMPOSE_STRUCTURAL_VALUE ->
+            row_site_push_op_into(counts, ops, spec.op_id, key, spec.result_place, BREAL_UNSUPPORTED),
+        key == OP_SPLIT_ACTIVATION_CLAIM ->
             match !spec.operand_a_resolved {
                 true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
                 false -> row_site_establish_home_and_push_op_into(counts, homes, ops, spec)
             },
-        k == OP_MERGE_ACTIVATION_CLAIM || k == OP_ESTABLISH_NATIVE_CODE_LAYOUT -> row_site_establish_home_and_push_op_into(counts, homes, ops, spec),
-        k == OP_ACTIVATE_TASK_REGISTER || k == OP_RELOAD_SEGMENT_DESCRIPTORS ->
+        key == OP_MERGE_ACTIVATION_CLAIM || key == OP_ESTABLISH_NATIVE_CODE_LAYOUT -> row_site_establish_home_and_push_op_into(counts, homes, ops, spec),
+        key == OP_ACTIVATE_TASK_REGISTER || key == OP_RELOAD_SEGMENT_DESCRIPTORS ->
             match !spec.operand_a_resolved || !spec.indices_ok {
                 true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, k, spec.result_value, spec.result_scalar_type, true)
+                false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, key, spec.result_value, spec.result_scalar_type, true)
             },
-        k == OP_READ_TASK_REGISTER || k == OP_READ_SEGMENT_SELECTOR ->
-            row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, k, spec.result_value, spec.result_scalar_type, true),
-        k == OP_GLOBAL_DESCRIPTOR_TABLE || k == OP_FX_STATE ->
+        key == OP_READ_TASK_REGISTER || key == OP_READ_SEGMENT_SELECTOR ->
+            row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, key, spec.result_value, spec.result_scalar_type, true),
+        key == OP_GLOBAL_DESCRIPTOR_TABLE || key == OP_FX_STATE ->
             match !spec.indices_ok {
                 true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                false -> row_site_push_op_into(counts, ops, spec.op_id, k, spec.result_place, BREAL_UNSUPPORTED)
+                false -> row_site_push_op_into(counts, ops, spec.op_id, key, spec.result_place, BREAL_UNSUPPORTED)
             },
-        k == OP_REGISTER_ACCESS ->
+        key == OP_REGISTER_ACCESS ->
             match {
                 !spec.operand_a_resolved -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
                 spec.has_optional_result ->
-                    row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, k, spec.result_value, spec.result_scalar_type, true),
-                _ -> row_site_push_op_into(counts, ops, spec.op_id, k, 0u64, BREAL_UNSUPPORTED)
+                    row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, key, spec.result_value, spec.result_scalar_type, true),
+                _ -> row_site_push_op_into(counts, ops, spec.op_id, key, 0u64, BREAL_UNSUPPORTED)
             },
-        k == OP_FLOAT_RESULT_POLICY ->
+        key == OP_FLOAT_RESULT_POLICY ->
             match !spec.operand_a_resolved || !spec.policy_accepts_operands || !spec.fixed_scalar_shape_ok {
                 true -> ODL_ERR_VALUE_TYPE_MISMATCH,
-                false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, k, spec.result_value, spec.float_format_scalar, true)
+                false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, key, spec.result_value, spec.float_format_scalar, true)
             },
-        k == OP_IEEE_FLOAT_COMPARE ->
+        key == OP_IEEE_FLOAT_COMPARE ->
             match !spec.operand_a_resolved || !spec.operand_b_resolved || spec.operand_a_scalar != spec.float_format_scalar || spec.operand_b_scalar != spec.float_format_scalar {
                 true -> ODL_ERR_VALUE_TYPE_MISMATCH,
-                false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, k, spec.result_value, STYPE_BOOL, false)
+                false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, key, spec.result_value, STYPE_BOOL, false)
             },
-        k == OP_SCALAR_REPRESENTATION_VIEW ->
+        key == OP_SCALAR_REPRESENTATION_VIEW ->
             match !spec.operand_a_resolved || !spec.rep_view_pair_valid || !spec.fixed_scalar_shape_ok {
                 true -> ODL_ERR_VALUE_TYPE_MISMATCH,
-                false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, k, spec.result_value, spec.result_scalar_type, true)
+                false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, key, spec.result_value, spec.result_scalar_type, true)
             },
         is_packed_simd -> lower_packed_simd_operation_into(counts, homes, ops, @spec.packed_spec),
-        k == OP_ESTABLISH_SCALAR_ARRAY ->
+        key == OP_ESTABLISH_SCALAR_ARRAY ->
             lower_establish_scalar_array_into(counts, homes, ops, @spec.scalar_array_header, array_elem_resolved, array_elem_scalars),
-        k == OP_MACHINE_ADDRESS ->
+        key == OP_MACHINE_ADDRESS ->
             match spec.result_scalar_type != STYPE_ADDR {
                 true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, k, spec.result_value, STYPE_ADDR, true)
+                false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, key, spec.result_value, STYPE_ADDR, true)
             },
-        k == OP_SELECT_MACHINE ->
+        key == OP_SELECT_MACHINE ->
             match !spec.callable_desc_found || !spec.callable_contract_matches || spec.result_scalar_type != STYPE_CALLABLE {
                 true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, k, spec.result_value, STYPE_CALLABLE, true)
+                false -> row_site_insert_scalar_and_push_op_into(counts, scalars, ops, spec.op_id, key, spec.result_value, STYPE_CALLABLE, true)
             },
-        k == OP_ESTABLISH_BYTE_SEQUENCE_LITERAL ->
+        key == OP_ESTABLISH_BYTE_SEQUENCE_LITERAL ->
             match !spec.literal_place_kind_matches || !spec.literal_is_borrowed_view || !spec.literal_type_lookup_matches || !row_site_insert_view_into(
                     counts,
                     views,
@@ -717,15 +717,15 @@ machine dispatch_core_operation_into(
                     spec.result_type
                 ) {
                 true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
-                false -> row_site_push_op_into(counts, ops, spec.op_id, k, spec.result_place, BREAL_UNSUPPORTED)
+                false -> row_site_push_op_into(counts, ops, spec.op_id, key, spec.result_place, BREAL_UNSUPPORTED)
             },
-        k == OP_ESTABLISH_ELEMENT_VIEW ->
+        key == OP_ESTABLISH_ELEMENT_VIEW ->
             match !spec.element_view_resolved_ok || !row_site_insert_view_into(counts, views, spec.op_id, spec.result_place, spec.result_type) {
                 true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
                 false -> row_site_establish_home_and_push_op_into(counts, homes, ops, spec)
             },
-        k == OP_BOUNDARY_CALL -> dispatch_boundary_call_into(counts, homes, ops, spec),
-        k == OP_DELEGATED_SUBSYSTEM && spec.delegated_ok -> row_site_push_op_into(counts, ops, spec.op_id, k, spec.result_place, BREAL_UNSUPPORTED),
+        key == OP_BOUNDARY_CALL -> dispatch_boundary_call_into(counts, homes, ops, spec),
+        key == OP_DELEGATED_SUBSYSTEM && spec.delegated_ok -> row_site_push_op_into(counts, ops, spec.op_id, key, spec.result_place, BREAL_UNSUPPORTED),
         _ -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW
     }
 }
@@ -808,9 +808,9 @@ public machine lower_abstract_operation_into(
         true -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
         false -> {
             let first_output: u64 = counts.op_count;
-            let err: u8 = dispatch_core_operation_into(counts, homes, views, scalars, ops, spec, array_elem_resolved, array_elem_scalars);
-            match err != ODL_OK {
-                true -> err,
+            let error: u8 = dispatch_core_operation_into(counts, homes, views, scalars, ops, spec, array_elem_resolved, array_elem_scalars);
+            match error != ODL_OK {
+                true -> error,
                 false ->
                     match spec.has_selected_boundary {
                         true -> {

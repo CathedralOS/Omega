@@ -40,10 +40,10 @@ public data PathSeg [copy] {
 }
 
 public machine bit_u64(
-    idx: u64
+    index: u64
 ) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
+    match index < 64u64 {
+        true -> 1u64 << index,
         false -> 0u64
     }
 }
@@ -55,22 +55,22 @@ public machine popcount_u64(
     count(mask, 0u64, 0u64) as u32
 
     machine count(
-        m: u64,
+        mask: u64,
         bit: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
-        requires bit <= 64u64 && acc <= bit
+        requires bit <= 64u64 && accumulator <= bit
         ensures result <= 64u64
         terminates by 64u64 - bit {
         transition bit < 64u64 {
             true -> {
-                let inc: u64 = match (m & bit_u64(bit)) != 0u64 {
+                let inc: u64 = match (mask & bit_u64(bit)) != 0u64 {
                     true -> 1u64,
                     false -> 0u64
                 };
-                count(m, bit + 1u64, acc + inc)
+                count(mask, bit + 1u64, accumulator + inc)
             },
-            false -> acc
+            false -> accumulator
         }
     }
 }
@@ -94,15 +94,15 @@ public machine range_mask(
     }
 
     machine fill(
-        i: u64,
+        index: u64,
         hi: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
-        requires i <= hi && hi <= 64u64
-        terminates by hi - i {
-        transition i < hi {
-            true -> fill(i + 1u64, hi, acc | bit_u64(i)),
-            false -> acc
+        requires index <= hi && hi <= 64u64
+        terminates by hi - index {
+        transition index < hi {
+            true -> fill(index + 1u64, hi, accumulator | bit_u64(index)),
+            false -> accumulator
         }
     }
 }
@@ -163,22 +163,22 @@ public machine refine_mask(
         existing: u64,
         count: u64,
         mask: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires classes.length == MAX_CLASSES && existing <= MAX_CLASSES && count <= MAX_CLASSES && idx <= existing
+        requires classes.length == MAX_CLASSES && existing <= MAX_CLASSES && count <= MAX_CLASSES && index <= existing
         ensures result <= MAX_CLASSES
-        terminates by existing - idx {
-        transition idx < existing {
+        terminates by existing - index {
+        transition index < existing {
             true -> {
-                let c: u64 = classes[idx];
-                let inside: u64 = c & mask;
-                match inside != 0u64 && inside != c && count < MAX_CLASSES {
+                let third: u64 = classes[index];
+                let inside: u64 = third & mask;
+                match inside != 0u64 && inside != third && count < MAX_CLASSES {
                     true -> {
-                        classes[idx] = inside;
-                        classes[count] = c & ~mask;
-                        sweep(classes, existing, count + 1u64, mask, idx + 1u64)
+                        classes[index] = inside;
+                        classes[count] = third & ~mask;
+                        sweep(classes, existing, count + 1u64, mask, index + 1u64)
                     },
-                    false -> sweep(classes, existing, count, mask, idx + 1u64)
+                    false -> sweep(classes, existing, count, mask, index + 1u64)
                 }
             },
             false -> count
@@ -332,42 +332,42 @@ public machine build_class_of(
 
 /// 1:1 port of `swap_fixed_index` over a path slice.
 public machine swap_fixed_index_path(
-    src: @[PathSeg],
-    dst: @mutable [PathSeg],
-    a: u64,
-    b: u64
+    source: @[PathSeg],
+    destination: @mutable [PathSeg],
+    left: u64,
+    right: u64
 )
-    requires src.length <= dst.length {
-    let _done: u64 = copy(src, dst, a, b, 0u64);
+    requires source.length <= destination.length {
+    let _done: u64 = copy(source, destination, left, right, 0u64);
 
     machine copy(
-        src: @[PathSeg],
-        dst: @mutable [PathSeg],
-        a: u64,
-        b: u64,
-        i: u64
+        source: @[PathSeg],
+        destination: @mutable [PathSeg],
+        left: u64,
+        right: u64,
+        index: u64
     ) -> u64
-        requires src.length <= dst.length && i <= src.length
-        terminates by src.length - i {
-        transition i < src.length {
+        requires source.length <= destination.length && index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                let seg: PathSeg = src[i];
+                let seg: PathSeg = source[index];
                 let out_seg: PathSeg = match seg.kind == SEG_FIXED_INDEX {
                     true ->
-                        match seg.value == a {
-                            true -> PathSeg { kind: SEG_FIXED_INDEX, value: b },
+                        match seg.value == left {
+                            true -> PathSeg { kind: SEG_FIXED_INDEX, value: right },
                             false ->
-                                match seg.value == b {
-                                    true -> PathSeg { kind: SEG_FIXED_INDEX, value: a },
+                                match seg.value == right {
+                                    true -> PathSeg { kind: SEG_FIXED_INDEX, value: left },
                                     false -> seg
                                 }
                         },
                     false -> seg
                 };
-                dst[i] = out_seg;
-                copy(src, dst, a, b, i + 1u64)
+                destination[index] = out_seg;
+                copy(source, destination, left, right, index + 1u64)
             },
-            false -> i
+            false -> index
         }
     }
 }

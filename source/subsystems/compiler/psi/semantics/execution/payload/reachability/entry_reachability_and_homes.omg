@@ -63,16 +63,16 @@ machine home_lower_bound(
 
 machine home_is_strictly_ascending(
     xs: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= xs.length
+    requires index <= xs.length
     reaches none
-    terminates by xs.length - idx {
-    match xs.length > 1u64 && idx < xs.length - 1u64 {
+    terminates by xs.length - index {
+    match xs.length > 1u64 && index < xs.length - 1u64 {
         false -> true,
         true ->
-            match xs[idx] < xs[idx + 1u64] {
-                true -> home_is_strictly_ascending(xs, idx + 1u64),
+            match xs[index] < xs[index + 1u64] {
+                true -> home_is_strictly_ascending(xs, index + 1u64),
                 false -> false
             }
     }
@@ -80,16 +80,16 @@ machine home_is_strictly_ascending(
 
 machine home_shift_left_slice(
     ids: @mutable [u64],
-    cur: u64,
+    current: u64,
     last: u64
 )
-    requires cur <= last && last < ids.length
+    requires current <= last && last < ids.length
     reaches none
-    terminates by last - cur {
-    transition cur < last {
+    terminates by last - current {
+    transition current < last {
         true -> {
-            ids[cur] = ids[cur + 1u64];
-            home_shift_left_slice(ids, cur + 1u64, last)
+            ids[current] = ids[current + 1u64];
+            home_shift_left_slice(ids, current + 1u64, last)
         },
         false -> {}
     }
@@ -99,26 +99,36 @@ machine home_shift_left_slice(
 // if `len > ids.length` or `ids[0..len]` is not strictly ascending.
 public machine pending_homes_remove(
     ids: @mutable [u64],
-    len: u64,
+    byte_length: u64,
     capture_id: u64
 ) -> PendingHomesRemoveResult
     reaches none {
-    match len > ids.length {
-        true -> PendingHomesRemoveResult { valid: false, removed: false, empty: false, new_len: len },
+    match byte_length > ids.length {
+        true -> PendingHomesRemoveResult {
+                valid: false,
+                removed: false,
+                empty: false,
+                new_len: byte_length
+            },
         false ->
-            match len == 0u64 {
+            match byte_length == 0u64 {
                 true -> PendingHomesRemoveResult { valid: true, removed: false, empty: true, new_len: 0u64 },
                 false ->
-                    match home_is_strictly_ascending(@ids[0u64..len], 0u64) {
-                        false -> PendingHomesRemoveResult { valid: false, removed: false, empty: false, new_len: len },
+                    match home_is_strictly_ascending(@ids[0u64..byte_length], 0u64) {
+                        false -> PendingHomesRemoveResult {
+                                valid: false,
+                                removed: false,
+                                empty: false,
+                                new_len: byte_length
+                            },
                         true -> {
-                            let pos: u64 = home_lower_bound(@ids[0u64..len], 0u64, len, capture_id);
-                            match pos < len {
+                            let position: u64 = home_lower_bound(@ids[0u64..byte_length], 0u64, byte_length, capture_id);
+                            match position < byte_length {
                                 true ->
-                                    match ids[pos] == capture_id {
+                                    match ids[position] == capture_id {
                                         true -> {
-                                            home_shift_left_slice(ids, pos, len - 1u64);
-                                            let next_len: u64 = len - 1u64;
+                                            home_shift_left_slice(ids, position, byte_length - 1u64);
+                                            let next_len: u64 = byte_length - 1u64;
                                             PendingHomesRemoveResult {
                                                 valid: true,
                                                 removed: true,
@@ -126,9 +136,19 @@ public machine pending_homes_remove(
                                                 new_len: next_len
                                             }
                                         },
-                                        false -> PendingHomesRemoveResult { valid: true, removed: false, empty: false, new_len: len }
+                                        false -> PendingHomesRemoveResult {
+                                                valid: true,
+                                                removed: false,
+                                                empty: false,
+                                                new_len: byte_length
+                                            }
                                     },
-                                false -> PendingHomesRemoveResult { valid: true, removed: false, empty: false, new_len: len }
+                                false -> PendingHomesRemoveResult {
+                                        valid: true,
+                                        removed: false,
+                                        empty: false,
+                                        new_len: byte_length
+                                    }
                             }
                         }
                     }

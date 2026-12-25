@@ -43,9 +43,13 @@ public data RvPathStep [copy] {
 }
 
 machine fixed_int_reg(
-    reg: u8
+    register: u8
 ) -> |bnd|::RvRegSpec {
-    |bnd|::RvRegSpec { value_id: 0u64, kind: |bnd|::REG_FIXED_INT, reg_num: reg }
+    |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: register
+    }
 }
 
 machine push_selected(
@@ -65,7 +69,7 @@ machine push_selected(
 }
 
 machine make_selected(
-    op: u8,
+    operation: u8,
     dest: |bnd|::RvRegSpec,
     left: |bnd|::RvRegSpec,
     right: |bnd|::RvRegSpec,
@@ -81,7 +85,7 @@ machine make_selected(
         left: left,
         right: right,
         third: fixed_int_reg(|enc|::RV_ZERO),
-        op: op,
+        op: operation,
         aux0: aux0,
         aux1: aux1,
         aux2: 0u8
@@ -157,8 +161,8 @@ public machine rv_tag_access_for_bytes(
 machine copy_tail_bytes_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
-    dst: |bnd|::RvRegSpec,
-    src: |bnd|::RvRegSpec,
+    destination: |bnd|::RvRegSpec,
+    source: |bnd|::RvRegSpec,
     offset: i64,
     total: i64
 ) -> u64
@@ -168,8 +172,8 @@ machine copy_tail_bytes_into(
     let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
     let c1: u64 = match offset + 4i64 <= total {
         true -> {
-            let s1: u64 = push_selected(out, count, make_selected(|bnd|::OP_LOAD, third, src, zero, offset, 0u64, |enc|::ACCESS_WORD, 0u8));
-            push_selected(out, s1, make_selected(|bnd|::OP_STORE, zero, dst, third, offset, 0u64, |enc|::ACCESS_WORD, 0u8))
+            let s1: u64 = push_selected(out, count, make_selected(|bnd|::OP_LOAD, third, source, zero, offset, 0u64, |enc|::ACCESS_WORD, 0u8));
+            push_selected(out, s1, make_selected(|bnd|::OP_STORE, zero, destination, third, offset, 0u64, |enc|::ACCESS_WORD, 0u8))
         },
         _ -> count
     };
@@ -179,8 +183,8 @@ machine copy_tail_bytes_into(
     };
     let c2: u64 = match off1 + 2i64 <= total {
         true -> {
-            let s1: u64 = push_selected(out, c1, make_selected(|bnd|::OP_LOAD, third, src, zero, off1, 0u64, |enc|::ACCESS_HALF, 0u8));
-            push_selected(out, s1, make_selected(|bnd|::OP_STORE, zero, dst, third, off1, 0u64, |enc|::ACCESS_HALF, 0u8))
+            let s1: u64 = push_selected(out, c1, make_selected(|bnd|::OP_LOAD, third, source, zero, off1, 0u64, |enc|::ACCESS_HALF, 0u8));
+            push_selected(out, s1, make_selected(|bnd|::OP_STORE, zero, destination, third, off1, 0u64, |enc|::ACCESS_HALF, 0u8))
         },
         _ -> c1
     };
@@ -190,8 +194,8 @@ machine copy_tail_bytes_into(
     };
     match off2 < total {
         true -> {
-            let s1: u64 = push_selected(out, c2, make_selected(|bnd|::OP_LOAD, third, src, zero, off2, 0u64, |enc|::ACCESS_BYTE, 0u8));
-            push_selected(out, s1, make_selected(|bnd|::OP_STORE, zero, dst, third, off2, 0u64, |enc|::ACCESS_BYTE, 0u8))
+            let s1: u64 = push_selected(out, c2, make_selected(|bnd|::OP_LOAD, third, source, zero, off2, 0u64, |enc|::ACCESS_BYTE, 0u8));
+            push_selected(out, s1, make_selected(|bnd|::OP_STORE, zero, destination, third, off2, 0u64, |enc|::ACCESS_BYTE, 0u8))
         },
         _ -> c2
     }
@@ -200,8 +204,8 @@ machine copy_tail_bytes_into(
 machine copy_words_inline_loop(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
-    dst: |bnd|::RvRegSpec,
-    src: |bnd|::RvRegSpec,
+    destination: |bnd|::RvRegSpec,
+    source: |bnd|::RvRegSpec,
     offset: i64,
     total: i64
 ) -> u64
@@ -212,11 +216,11 @@ machine copy_words_inline_loop(
         true -> {
             let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
             let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
-            let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_LOAD, third, src, zero, offset, 0u64, |enc|::ACCESS_DOUBLE, 0u8));
-            let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_STORE, zero, dst, third, offset, 0u64, |enc|::ACCESS_DOUBLE, 0u8));
-            copy_words_inline_loop(out, c2, dst, src, offset + 8i64, total)
+            let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_LOAD, third, source, zero, offset, 0u64, |enc|::ACCESS_DOUBLE, 0u8));
+            let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_STORE, zero, destination, third, offset, 0u64, |enc|::ACCESS_DOUBLE, 0u8));
+            copy_words_inline_loop(out, c2, destination, source, offset + 8i64, total)
         },
-        _ -> copy_tail_bytes_into(out, count, dst, src, offset, total)
+        _ -> copy_tail_bytes_into(out, count, destination, source, offset, total)
     }
 }
 
@@ -225,8 +229,8 @@ machine copy_words_inline_loop(
 public machine rv_select_copy_bytes_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
-    dst: |bnd|::RvRegSpec,
-    src: |bnd|::RvRegSpec,
+    destination: |bnd|::RvRegSpec,
+    source: |bnd|::RvRegSpec,
     byte_size: u32,
     label_base: u64
 ) -> u64
@@ -236,7 +240,7 @@ public machine rv_select_copy_bytes_into(
         true -> count,
         _ -> {
             transition byte_size <= 64u32 {
-                true -> copy_words_inline_loop(out, count, dst, src, 0i64, byte_size as i64),
+                true -> copy_words_inline_loop(out, count, destination, source, 0i64, byte_size as i64),
                 _ -> {
                     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
                     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
@@ -245,8 +249,8 @@ public machine rv_select_copy_bytes_into(
                     let aux2: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_AUX2);
                     let tail: u32 = byte_size % 8u32;
                     let word_bytes: i64 = (byte_size - tail) as i64;
-                    let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, aux, src, zero, 0i64, 0u64, 0u8, 0u8));
-                    let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_ADD_IMM, aux2, dst, zero, 0i64, 0u64, 0u8, 0u8));
+                    let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, aux, source, zero, 0i64, 0u64, 0u8, 0u8));
+                    let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_ADD_IMM, aux2, destination, zero, 0i64, 0u64, 0u8, 0u8));
                     let c3: u64 = push_selected(out, c2, make_selected(|bnd|::OP_CONSTANT, third, zero, zero, word_bytes, 0u64, 0u8, 0u8));
                     let c4: u64 = push_selected(out, c3, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base, 0u8, 0u8));
                     let c5: u64 = push_selected(out, c4, make_selected(|bnd|::OP_LOAD, temp, aux, zero, 0i64, 0u64, |enc|::ACCESS_DOUBLE, 0u8));
@@ -268,7 +272,7 @@ public machine rv_select_copy_bytes_into(
 machine zero_tail_bytes_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
-    dst: |bnd|::RvRegSpec,
+    destination: |bnd|::RvRegSpec,
     offset: i64,
     total: i64
 ) -> u64
@@ -276,7 +280,7 @@ machine zero_tail_bytes_into(
     ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let c1: u64 = match offset + 4i64 <= total {
-        true -> push_selected(out, count, make_selected(|bnd|::OP_STORE, zero, dst, zero, offset, 0u64, |enc|::ACCESS_WORD, 0u8)),
+        true -> push_selected(out, count, make_selected(|bnd|::OP_STORE, zero, destination, zero, offset, 0u64, |enc|::ACCESS_WORD, 0u8)),
         _ -> count
     };
     let off1: i64 = match offset + 4i64 <= total {
@@ -284,7 +288,7 @@ machine zero_tail_bytes_into(
         _ -> offset
     };
     let c2: u64 = match off1 + 2i64 <= total {
-        true -> push_selected(out, c1, make_selected(|bnd|::OP_STORE, zero, dst, zero, off1, 0u64, |enc|::ACCESS_HALF, 0u8)),
+        true -> push_selected(out, c1, make_selected(|bnd|::OP_STORE, zero, destination, zero, off1, 0u64, |enc|::ACCESS_HALF, 0u8)),
         _ -> c1
     };
     let off2: i64 = match off1 + 2i64 <= total {
@@ -292,7 +296,7 @@ machine zero_tail_bytes_into(
         _ -> off1
     };
     match off2 < total {
-        true -> push_selected(out, c2, make_selected(|bnd|::OP_STORE, zero, dst, zero, off2, 0u64, |enc|::ACCESS_BYTE, 0u8)),
+        true -> push_selected(out, c2, make_selected(|bnd|::OP_STORE, zero, destination, zero, off2, 0u64, |enc|::ACCESS_BYTE, 0u8)),
         _ -> c2
     }
 }
@@ -300,7 +304,7 @@ machine zero_tail_bytes_into(
 machine zero_words_inline_loop(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
-    dst: |bnd|::RvRegSpec,
+    destination: |bnd|::RvRegSpec,
     offset: i64,
     total: i64
 ) -> u64
@@ -310,10 +314,10 @@ machine zero_words_inline_loop(
     transition offset + 8i64 <= total {
         true -> {
             let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
-            let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_STORE, zero, dst, zero, offset, 0u64, |enc|::ACCESS_DOUBLE, 0u8));
-            zero_words_inline_loop(out, c1, dst, offset + 8i64, total)
+            let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_STORE, zero, destination, zero, offset, 0u64, |enc|::ACCESS_DOUBLE, 0u8));
+            zero_words_inline_loop(out, c1, destination, offset + 8i64, total)
         },
-        _ -> zero_tail_bytes_into(out, count, dst, offset, total)
+        _ -> zero_tail_bytes_into(out, count, destination, offset, total)
     }
 }
 
@@ -321,7 +325,7 @@ machine zero_words_inline_loop(
 public machine rv_select_zero_bytes_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
-    dst: |bnd|::RvRegSpec,
+    destination: |bnd|::RvRegSpec,
     byte_size: u32,
     label_base: u64
 ) -> u64
@@ -331,14 +335,14 @@ public machine rv_select_zero_bytes_into(
         true -> count,
         _ -> {
             transition byte_size <= 64u32 {
-                true -> zero_words_inline_loop(out, count, dst, 0i64, byte_size as i64),
+                true -> zero_words_inline_loop(out, count, destination, 0i64, byte_size as i64),
                 _ -> {
                     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
                     let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
                     let aux2: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_AUX2);
                     let tail: u32 = byte_size % 8u32;
                     let word_bytes: i64 = (byte_size - tail) as i64;
-                    let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, aux2, dst, zero, 0i64, 0u64, 0u8, 0u8));
+                    let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, aux2, destination, zero, 0i64, 0u64, 0u8, 0u8));
                     let c2: u64 = push_selected(out, c1, make_selected(|bnd|::OP_CONSTANT, third, zero, zero, word_bytes, 0u64, 0u8, 0u8));
                     let c3: u64 = push_selected(out, c2, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base, 0u8, 0u8));
                     let c4: u64 = push_selected(out, c3, make_selected(|bnd|::OP_STORE, zero, aux2, zero, 0i64, 0u64, |enc|::ACCESS_DOUBLE, 0u8));
@@ -407,8 +411,8 @@ machine emit_byte_sequence_scan_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
     dest: |bnd|::RvRegSpec,
-    ptr: |bnd|::RvRegSpec,
-    len: |bnd|::RvRegSpec,
+    pointer: |bnd|::RvRegSpec,
+    byte_length: |bnd|::RvRegSpec,
     is_ascii_only: bool8,
     label_base: u64
 ) -> u64
@@ -422,19 +426,19 @@ machine emit_byte_sequence_scan_into(
     let fail: u64 = label_base + 1u64;
     let ok: u64 = label_base + 2u64;
     let done: u64 = label_base + 3u64;
-    let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, third, len, zero, 0i64, 0u64, 0u8, 0u8));
+    let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, third, byte_length, zero, 0i64, 0u64, 0u8, 0u8));
     let c2: u64 = match is_ascii_only {
         true -> push_selected(out, c1, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, 128i64, 0u64, 0u8, 0u8)),
         _ -> c1
     };
     let c3: u64 = push_selected(out, c2, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, loop_head, 0u8, 0u8));
     let c4: u64 = push_selected(out, c3, make_selected(|fsel|::OP_BRANCH, zero, third, zero, 0i64, ok, |enc|::COND_EQ, 0u8));
-    let c5: u64 = push_selected(out, c4, make_selected(|bnd|::OP_LOAD, temp, ptr, zero, 0i64, 0u64, |enc|::ACCESS_BYTE, 0u8));
+    let c5: u64 = push_selected(out, c4, make_selected(|bnd|::OP_LOAD, temp, pointer, zero, 0i64, 0u64, |enc|::ACCESS_BYTE, 0u8));
     let c6: u64 = match is_ascii_only {
         true -> push_selected(out, c5, make_selected(|fsel|::OP_BRANCH, zero, temp, second, 0i64, fail, |enc|::COND_GEU, 0u8)),
         _ -> push_selected(out, c5, make_selected(|fsel|::OP_BRANCH, zero, temp, zero, 0i64, fail, |enc|::COND_EQ, 0u8))
     };
-    let c7: u64 = push_selected(out, c6, make_selected(|bnd|::OP_ADD_IMM, ptr, ptr, zero, 1i64, 0u64, 0u8, 0u8));
+    let c7: u64 = push_selected(out, c6, make_selected(|bnd|::OP_ADD_IMM, pointer, pointer, zero, 1i64, 0u64, 0u8, 0u8));
     let c8: u64 = push_selected(out, c7, make_selected(|bnd|::OP_ADD_IMM, third, third, zero, -1i64, 0u64, 0u8, 0u8));
     let c9: u64 = push_selected(out, c8, make_selected(|prog|::OP_JUMP, zero, zero, zero, 0i64, loop_head, |prog|::LABEL_LOCAL, 0u8));
     let c10: u64 = push_selected(out, c9, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, ok, 0u8, 0u8));
@@ -452,8 +456,8 @@ public machine rv_select_byte_sequence_predicate_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
     dest: |bnd|::RvRegSpec,
-    ptr: |bnd|::RvRegSpec,
-    len: |bnd|::RvRegSpec,
+    pointer: |bnd|::RvRegSpec,
+    byte_length: |bnd|::RvRegSpec,
     predicate: u8,
     label_base: u64
 ) -> u64
@@ -464,26 +468,26 @@ public machine rv_select_byte_sequence_predicate_into(
     match predicate {
         0u8 -> {
             let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_CONSTANT, temp, zero, zero, 0i64, 0u64, 0u8, 0u8));
-            let c2: u64 = push_selected(out, c1, make_selected(|fsel|::OP_BRANCH, zero, len, zero, 0i64, label_base, |enc|::COND_EQ, 0u8));
+            let c2: u64 = push_selected(out, c1, make_selected(|fsel|::OP_BRANCH, zero, byte_length, zero, 0i64, label_base, |enc|::COND_EQ, 0u8));
             let c3: u64 = push_selected(out, c2, make_selected(|bnd|::OP_CONSTANT, temp, zero, zero, 1i64, 0u64, 0u8, 0u8));
             let c4: u64 = push_selected(out, c3, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, label_base, 0u8, 0u8));
             push_selected(out, c4, make_selected(|bnd|::OP_ADD_IMM, dest, temp, zero, 0i64, 0u64, 0u8, 0u8))
         },
-        1u8 -> emit_byte_sequence_scan_into(out, count, dest, ptr, len, false, label_base),
-        2u8 -> emit_byte_sequence_scan_into(out, count, dest, ptr, len, true, label_base),
+        1u8 -> emit_byte_sequence_scan_into(out, count, dest, pointer, byte_length, false, label_base),
+        2u8 -> emit_byte_sequence_scan_into(out, count, dest, pointer, byte_length, true, label_base),
         _ -> count
     }
 }
 
 machine ctz_power_of_two_loop(
-    val: u32,
+    value: u32,
     shift: u8
 ) -> u8
     requires shift <= 31u8
     terminates by 31u8 - shift {
-    transition shift >= 31u8 || (val & 1u32) != 0u32 {
+    transition shift >= 31u8 || (value & 1u32) != 0u32 {
         true -> shift,
-        _ -> ctz_power_of_two_loop(val >> 1u32, shift + 1u8)
+        _ -> ctz_power_of_two_loop(value >> 1u32, shift + 1u8)
     }
 }
 
@@ -538,7 +542,7 @@ public machine rv_select_add_scaled_index_into(
 public machine rv_select_div_unsigned_stride_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
-    reg: |bnd|::RvRegSpec,
+    register: |bnd|::RvRegSpec,
     stride: u32
 ) -> u64
     requires count <= out.length
@@ -550,10 +554,10 @@ public machine rv_select_div_unsigned_stride_into(
             let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
             let shift: u8 = rv_power_of_two_shift_u32(stride);
             transition shift != 255u8 {
-                true -> push_selected(out, count, make_selected(|prog|::OP_SHIFT_RIGHT, reg, reg, zero, 0i64, 0u64, shift, 0u8)),
+                true -> push_selected(out, count, make_selected(|prog|::OP_SHIFT_RIGHT, register, register, zero, 0i64, 0u64, shift, 0u8)),
                 _ -> {
                     let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_CONSTANT, temp, zero, zero, stride as i64, 0u64, 0u8, 0u8));
-                    push_selected(out, c1, make_selected(|isel|::OP_BINARY, reg, reg, temp, 0i64, 0u64, |enc|::ALU_DIVU, 0u8))
+                    push_selected(out, c1, make_selected(|isel|::OP_BINARY, register, register, temp, 0i64, 0u64, |enc|::ALU_DIVU, 0u8))
                 }
             }
         }
@@ -571,11 +575,11 @@ public machine rv_select_address_of_place_into(
     requires count <= out.length
     ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
-    let op: u8 = match is_indirect_pointer {
+    let operation: u8 = match is_indirect_pointer {
         true -> |bnd|::OP_LOAD_LOCAL,
         false -> |bnd|::OP_ADDRESS_LOCAL
     };
-    push_selected(out, count, make_selected(op, dest, zero, zero, 0i64, slot_index, 0u8, 0u8))
+    push_selected(out, count, make_selected(operation, dest, zero, zero, 0i64, slot_index, 0u8, 0u8))
 }
 
 machine flush_pending_offset(
@@ -657,17 +661,17 @@ machine path_steps_loop(
     dest: |bnd|::RvRegSpec,
     steps: @[RvPathStep],
     step_count: u64,
-    idx: u64,
+    index: u64,
     pending_offset: i64
 ) -> u64
-    requires count <= out.length && step_count <= steps.length && idx <= step_count
+    requires count <= out.length && step_count <= steps.length && index <= step_count
     ensures result <= out.length
-    terminates by step_count - idx {
-    transition idx >= step_count {
+    terminates by step_count - index {
+    transition index >= step_count {
         true -> flush_pending_offset(out, count, dest, pending_offset),
         _ -> {
-            let st: PathStepState = emit_single_path_step(out, count, dest, pending_offset, steps[idx]);
-            path_steps_loop(out, st.count, dest, steps, step_count, idx + 1u64, st.pending_offset)
+            let st: PathStepState = emit_single_path_step(out, count, dest, pending_offset, steps[index]);
+            path_steps_loop(out, st.count, dest, steps, step_count, index + 1u64, st.pending_offset)
         }
     }
 }

@@ -29,19 +29,19 @@ public data VregOriginInfo [copy] {
 
 machine check_operands_in_range(
     operand_vregs: @[u32],
-    idx: u64,
+    index: u64,
     end: u64,
     reg_count: u64
 ) -> bool8
-    requires idx <= end
+    requires index <= end
     requires end <= operand_vregs.length
-    terminates by end - idx {
-    transition idx >= end {
+    terminates by end - index {
+    transition index >= end {
         true -> true,
         _ -> {
-            transition (operand_vregs[idx] as u64) >= reg_count {
+            transition (operand_vregs[index] as u64) >= reg_count {
                 true -> false,
-                _ -> check_operands_in_range(operand_vregs, idx + 1u64, end, reg_count)
+                _ -> check_operands_in_range(operand_vregs, index + 1u64, end, reg_count)
             }
         }
     }
@@ -51,15 +51,15 @@ machine mark_instructions_loop(
     insts: @[InstRefInfo],
     operand_vregs: @[u32],
     reg_count: u64,
-    idx: u64,
+    index: u64,
     defined: @mutable [bool8]
 ) -> u8
-    requires idx <= insts.length
-    terminates by insts.length - idx {
-    transition idx >= insts.length {
+    requires index <= insts.length
+    terminates by insts.length - index {
+    transition index >= insts.length {
         true -> REF_OK,
         _ -> {
-            let inst: InstRefInfo = insts[idx];
+            let inst: InstRefInfo = insts[index];
             let id_idx: u64 = inst.id as u64;
             transition id_idx >= defined.length {
                 true -> REF_ERR_DUPLICATE_INST_ID,
@@ -75,7 +75,7 @@ machine mark_instructions_loop(
                                 _ -> {
                                     transition !check_operands_in_range(operand_vregs, start, end, reg_count) {
                                         true -> REF_ERR_MISSING_REG,
-                                        _ -> mark_instructions_loop(insts, operand_vregs, reg_count, idx + 1u64, defined)
+                                        _ -> mark_instructions_loop(insts, operand_vregs, reg_count, index + 1u64, defined)
                                     }
                                 }
                             }
@@ -89,17 +89,17 @@ machine mark_instructions_loop(
 
 machine all_u32_lt(
     values: @[u32],
-    idx: u64,
+    index: u64,
     limit: u64
 ) -> bool8
-    requires idx <= values.length
-    terminates by values.length - idx {
-    transition idx >= values.length {
+    requires index <= values.length
+    terminates by values.length - index {
+    transition index >= values.length {
         true -> true,
         _ -> {
-            transition (values[idx] as u64) >= limit {
+            transition (values[index] as u64) >= limit {
                 true -> false,
-                _ -> all_u32_lt(values, idx + 1u64, limit)
+                _ -> all_u32_lt(values, index + 1u64, limit)
             }
         }
     }
@@ -109,26 +109,26 @@ machine id_defined(
     defined: @[bool8],
     inst_id: u32
 ) -> bool8 {
-    let idx: u64 = inst_id as u64;
-    transition idx >= defined.length {
+    let index: u64 = inst_id as u64;
+    transition index >= defined.length {
         true -> false,
-        _ -> defined[idx]
+        _ -> defined[index]
     }
 }
 
 machine all_inst_ids_defined(
     ids: @[u32],
-    idx: u64,
+    index: u64,
     defined: @[bool8]
 ) -> bool8
-    requires idx <= ids.length
-    terminates by ids.length - idx {
-    transition idx >= ids.length {
+    requires index <= ids.length
+    terminates by ids.length - index {
+    transition index >= ids.length {
         true -> true,
         _ -> {
-            transition !id_defined(defined, ids[idx]) {
+            transition !id_defined(defined, ids[index]) {
                 true -> false,
-                _ -> all_inst_ids_defined(ids, idx + 1u64, defined)
+                _ -> all_inst_ids_defined(ids, index + 1u64, defined)
             }
         }
     }
@@ -136,57 +136,57 @@ machine all_inst_ids_defined(
 
 machine check_origins_loop(
     origins: @[VregOriginInfo],
-    idx: u64,
+    index: u64,
     block_count: u64,
     reg_count: u64,
     defined: @[bool8]
 ) -> bool8
-    requires idx <= origins.length
-    terminates by origins.length - idx {
-    transition idx >= origins.length {
+    requires index <= origins.length
+    terminates by origins.length - index {
+    transition index >= origins.length {
         true -> true,
         _ -> {
-            let o: VregOriginInfo = origins[idx];
-            let ok: bool8 = origin_resolves(o, block_count, reg_count, defined);
+            let offset: VregOriginInfo = origins[index];
+            let ok: bool8 = origin_resolves(offset, block_count, reg_count, defined);
             transition !ok {
                 true -> false,
-                _ -> check_origins_loop(origins, idx + 1u64, block_count, reg_count, defined)
+                _ -> check_origins_loop(origins, index + 1u64, block_count, reg_count, defined)
             }
         }
     }
 }
 
 machine origin_resolves(
-    o: VregOriginInfo,
+    offset: VregOriginInfo,
     block_count: u64,
     reg_count: u64,
     defined: @[bool8]
 ) -> bool8 {
-    transition o.kind {
+    transition offset.kind {
         0u8 -> true,
-        1u8 -> id_defined(defined, o.instruction_id),
+        1u8 -> id_defined(defined, offset.instruction_id),
         2u8 -> {
-            id_defined(defined, o.instruction_id) && (o.spilled_vreg as u64) < reg_count
+            id_defined(defined, offset.instruction_id) && (offset.spilled_vreg as u64) < reg_count
         },
         3u8 -> {
-            (o.block_id as u64) < block_count
+            (offset.block_id as u64) < block_count
         },
         _ -> false
     }
 }
 
 machine clear_bool_prefix(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> {},
         _ -> {
-            buf[idx] = false;
-            clear_bool_prefix(buf, count, idx + 1u64)
+            buffer[index] = false;
+            clear_bool_prefix(buffer, count, index + 1u64)
         }
     }
 }
@@ -304,12 +304,12 @@ machine call_graph_dfs(
             transition caller >= target_starts.length || caller >= target_lens.length {
                 true -> false,
                 _ -> {
-                    let s: u64 = target_starts[caller] as u64;
-                    let e: u64 = s + (target_lens[caller] as u64);
-                    transition s > targets.length || e > targets.length {
+                    let state: u64 = target_starts[caller] as u64;
+                    let entry: u64 = state + (target_lens[caller] as u64);
+                    transition state > targets.length || entry > targets.length {
                         true -> false,
                         _ -> {
-                            let exp: ExpandResult = expand_callees_loop(targets, s, e, reached, expanded, pending, next_len);
+                            let exp: ExpandResult = expand_callees_loop(targets, state, entry, reached, expanded, pending, next_len);
                             transition !exp.ok {
                                 true -> false,
                                 _ -> {
@@ -337,18 +337,18 @@ machine call_graph_dfs(
 
 machine all_after_calls_reached(
     after_calls: @[u32],
-    idx: u64,
+    index: u64,
     reached: @[bool8]
 ) -> bool8
-    requires idx <= after_calls.length
-    terminates by after_calls.length - idx {
-    transition idx >= after_calls.length {
+    requires index <= after_calls.length
+    terminates by after_calls.length - index {
+    transition index >= after_calls.length {
         true -> true,
         _ -> {
-            let c: u64 = after_calls[idx] as u64;
-            transition c >= reached.length || !reached[c] {
+            let count: u64 = after_calls[index] as u64;
+            transition count >= reached.length || !reached[count] {
                 true -> false,
-                _ -> all_after_calls_reached(after_calls, idx + 1u64, reached)
+                _ -> all_after_calls_reached(after_calls, index + 1u64, reached)
             }
         }
     }
@@ -442,19 +442,19 @@ public machine calls_stay_within_reach(
 
 // Fast-path lockstep + multiset fallback check for PackedVectorPromotion postcondition.
 machine slices_equal_u32(
-    a: @[u32],
-    b: @[u32],
-    idx: u64
+    left_slice: @[u32],
+    bytes: @[u32],
+    index: u64
 ) -> bool8
-    requires a.length == b.length
-    requires idx <= a.length
-    terminates by a.length - idx {
-    transition idx >= a.length {
+    requires left_slice.length == bytes.length
+    requires index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition index >= left_slice.length {
         true -> true,
         _ -> {
-            transition a[idx] != b[idx] {
+            transition left_slice[index] != bytes[index] {
                 true -> false,
-                _ -> slices_equal_u32(a, b, idx + 1u64)
+                _ -> slices_equal_u32(left_slice, bytes, index + 1u64)
             }
         }
     }
@@ -463,21 +463,21 @@ machine slices_equal_u32(
 machine mark_first_unmatched(
     after_calls: @[u32],
     needle: u32,
-    idx: u64,
+    index: u64,
     used: @mutable [bool8]
 ) -> bool8
     requires after_calls.length <= used.length
-    requires idx <= after_calls.length
-    terminates by after_calls.length - idx {
-    transition idx >= after_calls.length {
+    requires index <= after_calls.length
+    terminates by after_calls.length - index {
+    transition index >= after_calls.length {
         true -> false,
         _ -> {
-            transition !used[idx] && after_calls[idx] == needle {
+            transition !used[index] && after_calls[index] == needle {
                 true -> {
-                    used[idx] = true;
+                    used[index] = true;
                     true
                 },
-                _ -> mark_first_unmatched(after_calls, needle, idx + 1u64, used)
+                _ -> mark_first_unmatched(after_calls, needle, index + 1u64, used)
             }
         }
     }
@@ -486,18 +486,18 @@ machine mark_first_unmatched(
 machine multiset_match_loop(
     before_calls: @[u32],
     after_calls: @[u32],
-    idx: u64,
+    index: u64,
     used: @mutable [bool8]
 ) -> bool8
     requires after_calls.length <= used.length
-    requires idx <= before_calls.length
-    terminates by before_calls.length - idx {
-    transition idx >= before_calls.length {
+    requires index <= before_calls.length
+    terminates by before_calls.length - index {
+    transition index >= before_calls.length {
         true -> true,
         _ -> {
-            transition !mark_first_unmatched(after_calls, before_calls[idx], 0u64, used) {
+            transition !mark_first_unmatched(after_calls, before_calls[index], 0u64, used) {
                 true -> false,
-                _ -> multiset_match_loop(before_calls, after_calls, idx + 1u64, used)
+                _ -> multiset_match_loop(before_calls, after_calls, index + 1u64, used)
             }
         }
     }
@@ -1097,12 +1097,12 @@ machine dedup_sorted_inlined_records(
         transition read_idx < count {
             false -> write_idx,
             true -> {
-                let cur: InlinedCalleeRecord = records[read_idx];
+                let current: InlinedCalleeRecord = records[read_idx];
                 let prev: InlinedCalleeRecord = records[write_idx - 1u64];
-                match inlined_record_eq(cur, prev) {
+                match inlined_record_eq(current, prev) {
                     true -> dedup_loop(records, count, read_idx + 1u64, write_idx),
                     false -> {
-                        records[write_idx] = cur;
+                        records[write_idx] = current;
                         dedup_loop(records, count, read_idx + 1u64, write_idx + 1u64)
                     }
                 }
@@ -1115,33 +1115,33 @@ machine inlined_records_prefix_equal(
     left: @[InlinedCalleeRecord],
     right: @[InlinedCalleeRecord],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= left.length && count <= right.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= left.length && count <= right.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match inlined_record_eq(left[idx], right[idx]) {
+            match inlined_record_eq(left[index], right[index]) {
                 false -> false,
-                true -> inlined_records_prefix_equal(left, right, count, idx + 1u64)
+                true -> inlined_records_prefix_equal(left, right, count, index + 1u64)
             }
     }
 }
 
 machine copy_inlined_records_at(
-    src: @[InlinedCalleeRecord],
-    dst: @mutable [InlinedCalleeRecord],
+    source: @[InlinedCalleeRecord],
+    destination: @mutable [InlinedCalleeRecord],
     dst_offset: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= src.length && dst_offset <= dst.length && src.length <= dst.length - dst_offset
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires index <= source.length && dst_offset <= destination.length && source.length <= destination.length - dst_offset
+    terminates by source.length - index {
+    transition index < source.length {
         false -> {},
         true -> {
-            dst[dst_offset + idx] = src[idx];
-            copy_inlined_records_at(src, dst, dst_offset, idx + 1u64)
+            destination[dst_offset + index] = source[index];
+            copy_inlined_records_at(source, destination, dst_offset, index + 1u64)
         }
     }
 }
@@ -1149,21 +1149,21 @@ machine copy_inlined_records_at(
 machine collect_authored_call_sites_loop(
     input_machines: @[u32],
     call_sites: @[AuthoredCallSiteInput],
-    idx: u64,
+    index: u64,
     out_sites: @mutable [InlinedCalleeRecord],
     written: u64
 ) -> CollectAuthoredCallSitesResult
-    requires idx <= call_sites.length && written <= out_sites.length
+    requires index <= call_sites.length && written <= out_sites.length
     ensures result.site_count <= out_sites.length
-    terminates by call_sites.length - idx {
-    transition idx < call_sites.length {
+    terminates by call_sites.length - index {
+    transition index < call_sites.length {
         false -> CollectAuthoredCallSitesResult { ok: true, site_count: written },
         true -> {
-            let site: AuthoredCallSiteInput = call_sites[idx];
+            let site: AuthoredCallSiteInput = call_sites[index];
             let eligible: bool8 = site.has_operation_owner && site.is_machine_target && site.is_authored_origin && !site.has_suspension_crossing
                 && bsearch_u32(input_machines, site.callee_machine, 0u64, input_machines.length);
             match eligible {
-                false -> collect_authored_call_sites_loop(input_machines, call_sites, idx + 1u64, out_sites, written),
+                false -> collect_authored_call_sites_loop(input_machines, call_sites, index + 1u64, out_sites, written),
                 true -> {
                     transition written < out_sites.length {
                         false -> CollectAuthoredCallSitesResult { ok: false, site_count: written },
@@ -1181,7 +1181,7 @@ machine collect_authored_call_sites_loop(
                                 callee: site.callee_machine,
                                 call_operation: call_op
                             };
-                            collect_authored_call_sites_loop(input_machines, call_sites, idx + 1u64, out_sites, written + 1u64)
+                            collect_authored_call_sites_loop(input_machines, call_sites, index + 1u64, out_sites, written + 1u64)
                         }
                     }
                 }
@@ -1215,16 +1215,16 @@ machine all_step_inlines_authored(
     sites: @[InlinedCalleeRecord],
     site_count: u64,
     step_inlines: @[InlinedCalleeRecord],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires site_count <= sites.length && idx <= step_inlines.length
-    terminates by step_inlines.length - idx {
-    transition idx < step_inlines.length {
+    requires site_count <= sites.length && index <= step_inlines.length
+    terminates by step_inlines.length - index {
+    transition index < step_inlines.length {
         false -> true,
         true ->
-            match bsearch_inlined_record(sites, step_inlines[idx], 0u64, site_count) {
+            match bsearch_inlined_record(sites, step_inlines[index], 0u64, site_count) {
                 false -> false,
-                true -> all_step_inlines_authored(sites, site_count, step_inlines, idx + 1u64)
+                true -> all_step_inlines_authored(sites, site_count, step_inlines, index + 1u64)
             }
     }
 }

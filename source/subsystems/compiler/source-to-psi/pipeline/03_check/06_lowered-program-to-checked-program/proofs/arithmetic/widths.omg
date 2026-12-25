@@ -79,17 +79,17 @@ public machine has_width_power_endpoint(
 
 machine is_width_binder_id_step(
     binders: @[u64],
-    pos: u64,
+    position: u64,
     id: u64
 ) -> bool8
-    requires pos <= binders.length
-    terminates by binders.length - pos {
-    match pos < binders.length {
+    requires position <= binders.length
+    terminates by binders.length - position {
+    match position < binders.length {
         false -> false,
         true ->
-            match binders[pos] == id {
+            match binders[position] == id {
                 true -> true,
-                false -> is_width_binder_id_step(binders, pos + 1u64, id)
+                false -> is_width_binder_id_step(binders, position + 1u64, id)
             }
     }
 }
@@ -97,24 +97,24 @@ machine is_width_binder_id_step(
 // Extracts width parameter `N` from exponent `N` or `N - 1` (`widths.rs::width_exponent`).
 public machine width_exponent(
     nodes: @[WidthTermNode],
-    len: u64,
+    byte_length: u64,
     count: u64
 ) -> u64
-    requires len <= nodes.length {
-    match count < len {
+    requires byte_length <= nodes.length {
+    match count < byte_length {
         false -> NO_WIDTH_PARAM,
         true -> {
-            let n: WidthTermNode = nodes[count];
-            match n.kind == WT_VALUE && n.is_width_binder {
-                true -> n.value_id,
+            let total_count: WidthTermNode = nodes[count];
+            match total_count.kind == WT_VALUE && total_count.is_width_binder {
+                true -> total_count.value_id,
                 false ->
-                    match n.kind == WT_SUB && n.left < len && n.right < len {
+                    match total_count.kind == WT_SUB && total_count.left < byte_length && total_count.right < byte_length {
                         false -> NO_WIDTH_PARAM,
                         true -> {
-                            let w: WidthTermNode = nodes[n.left];
-                            let one: WidthTermNode = nodes[n.right];
-                            match w.kind == WT_VALUE && w.is_width_binder && one.kind == WT_LITERAL && one.lit_val == 1i64 {
-                                true -> w.value_id,
+                            let width: WidthTermNode = nodes[total_count.left];
+                            let one: WidthTermNode = nodes[total_count.right];
+                            match width.kind == WT_VALUE && width.is_width_binder && one.kind == WT_LITERAL && one.lit_val == 1i64 {
+                                true -> width.value_id,
                                 false -> NO_WIDTH_PARAM
                             }
                         }
@@ -125,31 +125,31 @@ public machine width_exponent(
 }
 
 machine clear_bool_slice_loop(
-    buf: @mutable [bool8],
-    idx: u64,
+    buffer: @mutable [bool8],
+    index: u64,
     count: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            buf[idx] = false;
-            clear_bool_slice_loop(buf, idx + 1u64, count)
+            buffer[index] = false;
+            clear_bool_slice_loop(buffer, index + 1u64, count)
         }
     }
 }
 
 machine push_unvisited_width_node(
-    len: u64,
+    byte_length: u64,
     child: u64,
     stack: @mutable [u64],
     sp: u64,
     visited: @mutable [bool8]
 ) -> u64
-    requires len <= visited.length && sp <= stack.length
+    requires byte_length <= visited.length && sp <= stack.length
     ensures result <= stack.length {
-    match child < len && !visited[child] && sp < stack.length {
+    match child < byte_length && !visited[child] && sp < stack.length {
         false -> sp,
         true -> {
             visited[child] = true;
@@ -164,40 +164,40 @@ machine push_unvisited_width_node(
 // (O(V) traversal, zero fixed stack/visited caps).
 machine mentions_parameter_width_step(
     nodes: @[WidthTermNode],
-    len: u64,
+    byte_length: u64,
     binders: @[u64],
     stack: @mutable [u64],
     sp: u64,
     visited: @mutable [bool8],
     steps_remaining: u64
 ) -> bool8
-    requires len <= nodes.length
-    requires len <= visited.length
+    requires byte_length <= nodes.length
+    requires byte_length <= visited.length
     requires sp <= stack.length
     terminates by steps_remaining {
     match sp == 0u64 || steps_remaining == 0u64 {
         true -> false,
         false -> {
             let top_idx: u64 = sp - 1u64;
-            let cur: u64 = stack[top_idx];
-            match cur < len {
-                false -> mentions_parameter_width_step(nodes, len, binders, stack, top_idx, visited, steps_remaining - 1u64),
+            let current: u64 = stack[top_idx];
+            match current < byte_length {
+                false -> mentions_parameter_width_step(nodes, byte_length, binders, stack, top_idx, visited, steps_remaining - 1u64),
                 true -> {
-                    let n: WidthTermNode = nodes[cur];
-                    match n.kind == WT_VALUE {
+                    let count: WidthTermNode = nodes[current];
+                    match count.kind == WT_VALUE {
                         true ->
-                            match has_width_power_endpoint(n.carrier_kind, n.is_param_width, n.bit_width) {
+                            match has_width_power_endpoint(count.carrier_kind, count.is_param_width, count.bit_width) {
                                 true -> true,
-                                false -> mentions_parameter_width_step(nodes, len, binders, stack, top_idx, visited, steps_remaining - 1u64)
+                                false -> mentions_parameter_width_step(nodes, byte_length, binders, stack, top_idx, visited, steps_remaining - 1u64)
                             },
                         false ->
-                            match n.kind == WT_LITERAL {
-                                true -> mentions_parameter_width_step(nodes, len, binders, stack, top_idx, visited, steps_remaining - 1u64),
+                            match count.kind == WT_LITERAL {
+                                true -> mentions_parameter_width_step(nodes, byte_length, binders, stack, top_idx, visited, steps_remaining - 1u64),
                                 false ->
-                                    match n.kind == WT_SHIFT_LEFT && n.left < len && n.right < len {
+                                    match count.kind == WT_SHIFT_LEFT && count.left < byte_length && count.right < byte_length {
                                         true -> {
-                                            let base: WidthTermNode = nodes[n.left];
-                                            let exp_id: u64 = width_exponent(nodes, len, n.right);
+                                            let base: WidthTermNode = nodes[count.left];
+                                            let exp_id: u64 = width_exponent(nodes, byte_length, count.right);
                                             match base.kind == WT_LITERAL && base.lit_val == 1i64 && exp_id != NO_WIDTH_PARAM && is_width_binder_id_step(
                                                     binders,
                                                     0u64,
@@ -205,19 +205,20 @@ machine mentions_parameter_width_step(
                                                 ) {
                                                 true -> true,
                                                 false -> {
-                                                    let sp1: u64 = push_unvisited_width_node(len, n.left, stack, top_idx, visited);
-                                                    let sp2: u64 = push_unvisited_width_node(len, n.right, stack, sp1, visited);
-                                                    mentions_parameter_width_step(nodes, len, binders, stack, sp2, visited, steps_remaining - 1u64)
+                                                    let sp1: u64 = push_unvisited_width_node(byte_length, count.left, stack, top_idx, visited);
+                                                    let sp2: u64 = push_unvisited_width_node(byte_length, count.right, stack, sp1, visited);
+                                                    mentions_parameter_width_step(nodes, byte_length, binders, stack, sp2, visited, steps_remaining - 1u64)
                                                 }
                                             }
                                         },
                                         false ->
-                                            match n.kind == WT_ADD || n.kind == WT_SUB {
-                                                false -> mentions_parameter_width_step(nodes, len, binders, stack, top_idx, visited, steps_remaining - 1u64),
+                                            match count.kind == WT_ADD || count.kind == WT_SUB {
+                                                false ->
+                                                    mentions_parameter_width_step(nodes, byte_length, binders, stack, top_idx, visited, steps_remaining - 1u64),
                                                 true -> {
-                                                    let sp1: u64 = push_unvisited_width_node(len, n.left, stack, top_idx, visited);
-                                                    let sp2: u64 = push_unvisited_width_node(len, n.right, stack, sp1, visited);
-                                                    mentions_parameter_width_step(nodes, len, binders, stack, sp2, visited, steps_remaining - 1u64)
+                                                    let sp1: u64 = push_unvisited_width_node(byte_length, count.left, stack, top_idx, visited);
+                                                    let sp2: u64 = push_unvisited_width_node(byte_length, count.right, stack, sp1, visited);
+                                                    mentions_parameter_width_step(nodes, byte_length, binders, stack, sp2, visited, steps_remaining - 1u64)
                                                 }
                                             }
                                     }
@@ -233,56 +234,56 @@ machine mentions_parameter_width_step(
 // `visited[0..len]` on entry so caller scratch stays hot across calls.
 public machine mentions_parameter_width_with_scratch(
     nodes: @[WidthTermNode],
-    len: u64,
+    byte_length: u64,
     root: u64,
     binders: @[u64],
     stack: @mutable [u64],
     visited: @mutable [bool8]
 ) -> bool8
-    requires len <= nodes.length {
-    match root < len && stack.length >= 1u64 && len <= visited.length {
+    requires byte_length <= nodes.length {
+    match root < byte_length && stack.length >= 1u64 && byte_length <= visited.length {
         false -> false,
         true -> {
-            clear_bool_slice_loop(visited, 0u64, len);
+            clear_bool_slice_loop(visited, 0u64, byte_length);
             visited[root] = true;
             stack[0u64] = root;
-            mentions_parameter_width_step(nodes, len, binders, stack, 1u64, visited, len)
+            mentions_parameter_width_step(nodes, byte_length, binders, stack, 1u64, visited, byte_length)
         }
     }
 }
 
 machine is_leaf_node(
     nodes: @[WidthTermNode],
-    len: u64,
+    byte_length: u64,
     handle: u64
 ) -> bool8
-    requires len <= nodes.length {
-    match handle < len {
+    requires byte_length <= nodes.length {
+    match handle < byte_length {
         false -> false,
         true -> {
-            let k: u8 = nodes[handle].kind;
-            k == WT_VALUE || k == WT_LITERAL
+            let key: u8 = nodes[handle].kind;
+            key == WT_VALUE || key == WT_LITERAL
         }
     }
 }
 
 public machine classify_width_expr(
     nodes: @[WidthTermNode],
-    len: u64,
+    byte_length: u64,
     term: u64
 ) -> WidthExprView
-    requires len <= nodes.length {
-    match term < len {
+    requires byte_length <= nodes.length {
+    match term < byte_length {
         false -> WidthExprView { kind: EXPR_NONE, first: NO_NODE, second: NO_NODE },
         true -> {
-            let n: WidthTermNode = nodes[term];
-            match n.kind == WT_ADD && is_leaf_node(nodes, len, n.left) && is_leaf_node(nodes, len, n.right) {
-                true -> WidthExprView { kind: EXPR_ADD, first: n.left, second: n.right },
+            let count: WidthTermNode = nodes[term];
+            match count.kind == WT_ADD && is_leaf_node(nodes, byte_length, count.left) && is_leaf_node(nodes, byte_length, count.right) {
+                true -> WidthExprView { kind: EXPR_ADD, first: count.left, second: count.right },
                 false ->
-                    match n.kind == WT_SUB && is_leaf_node(nodes, len, n.left) && is_leaf_node(nodes, len, n.right) {
-                        true -> WidthExprView { kind: EXPR_SUB, first: n.left, second: n.right },
+                    match count.kind == WT_SUB && is_leaf_node(nodes, byte_length, count.left) && is_leaf_node(nodes, byte_length, count.right) {
+                        true -> WidthExprView { kind: EXPR_SUB, first: count.left, second: count.right },
                         false ->
-                            match n.kind == WT_VALUE || n.kind == WT_LITERAL {
+                            match count.kind == WT_VALUE || count.kind == WT_LITERAL {
                                 true -> WidthExprView { kind: EXPR_LEAF, first: term, second: NO_NODE },
                                 false -> WidthExprView { kind: EXPR_NONE, first: NO_NODE, second: NO_NODE }
                             }
@@ -296,21 +297,21 @@ public machine classify_width_expr(
 // and `visited` across both sides of the goal.
 public machine width_goal_covered_with_scratch(
     nodes: @[WidthTermNode],
-    len: u64,
+    byte_length: u64,
     left: u64,
     right: u64,
     binders: @[u64],
     stack: @mutable [u64],
     visited: @mutable [bool8]
 ) -> bool8
-    requires len <= nodes.length {
-    let mentions_left: bool8 = mentions_parameter_width_with_scratch(nodes, len, left, binders, stack, visited);
+    requires byte_length <= nodes.length {
+    let mentions_left: bool8 = mentions_parameter_width_with_scratch(nodes, byte_length, left, binders, stack, visited);
     let mentions: bool8 = match mentions_left {
         true -> true,
-        false -> mentions_parameter_width_with_scratch(nodes, len, right, binders, stack, visited)
+        false -> mentions_parameter_width_with_scratch(nodes, byte_length, right, binders, stack, visited)
     };
-    let left_expr: WidthExprView = classify_width_expr(nodes, len, left);
-    let right_expr: WidthExprView = classify_width_expr(nodes, len, right);
+    let left_expr: WidthExprView = classify_width_expr(nodes, byte_length, left);
+    let right_expr: WidthExprView = classify_width_expr(nodes, byte_length, right);
     mentions && (left_expr.kind != EXPR_NONE || right_expr.kind != EXPR_NONE)
 }
 
@@ -371,26 +372,26 @@ public machine carrier_endpoint_bound(
 }
 
 public machine literal_width_bound(
-    val: i64
+    value: i64
 ) -> WidthLinearBound {
     WidthLinearBound {
         ok: true,
         power_coeff: 0i64,
         power_is_half: false,
         width_param: NO_WIDTH_PARAM,
-        const_offset: val
+        const_offset: value
     }
 }
 
 public machine combine_add_bounds(
-    a: WidthLinearBound,
-    b: WidthLinearBound
+    left: WidthLinearBound,
+    right: WidthLinearBound
 ) -> WidthLinearBound {
-    let ap: i64 = a.power_coeff;
-    let bp: i64 = b.power_coeff;
-    let ac: i64 = a.const_offset;
-    let bc: i64 = b.const_offset;
-    match a.ok && b.ok && ap >= -1000000000000i64 && ap <= 1000000000000i64 && bp >= -1000000000000i64 && bp <= 1000000000000i64 && ac >= -1000000000000i64
+    let ap: i64 = left.power_coeff;
+    let bp: i64 = right.power_coeff;
+    let ac: i64 = left.const_offset;
+    let bc: i64 = right.const_offset;
+    match left.ok && right.ok && ap >= -1000000000000i64 && ap <= 1000000000000i64 && bp >= -1000000000000i64 && bp <= 1000000000000i64 && ac >= -1000000000000i64
             && ac <= 1000000000000i64 && bc >= -1000000000000i64 && bc <= 1000000000000i64 {
         false -> WidthLinearBound {
                 ok: false,
@@ -401,11 +402,12 @@ public machine combine_add_bounds(
             },
         true ->
             match ap == 0i64 {
-                true -> WidthLinearBound {
+                true ->
+                    WidthLinearBound {
                         ok: true,
                         power_coeff: bp,
-                        power_is_half: b.power_is_half,
-                        width_param: b.width_param,
+                        power_is_half: right.power_is_half,
+                        width_param: right.width_param,
                         const_offset: ac + bc
                     },
                 false ->
@@ -414,18 +416,18 @@ public machine combine_add_bounds(
                             WidthLinearBound {
                                 ok: true,
                                 power_coeff: ap,
-                                power_is_half: a.power_is_half,
-                                width_param: a.width_param,
+                                power_is_half: left.power_is_half,
+                                width_param: left.width_param,
                                 const_offset: ac + bc
                             },
                         false ->
-                            match a.width_param == b.width_param && a.power_is_half == b.power_is_half {
+                            match left.width_param == right.width_param && left.power_is_half == right.power_is_half {
                                 true ->
                                     WidthLinearBound {
                                         ok: true,
                                         power_coeff: ap + bp,
-                                        power_is_half: a.power_is_half,
-                                        width_param: a.width_param,
+                                        power_is_half: left.power_is_half,
+                                        width_param: left.width_param,
                                         const_offset: ac + bc
                                     },
                                 false ->
@@ -443,11 +445,11 @@ public machine combine_add_bounds(
 }
 
 public machine combine_sub_bounds(
-    a: WidthLinearBound,
-    b: WidthLinearBound
+    left: WidthLinearBound,
+    right: WidthLinearBound
 ) -> WidthLinearBound {
-    let bp: i64 = b.power_coeff;
-    let bc: i64 = b.const_offset;
+    let bp: i64 = right.power_coeff;
+    let bc: i64 = right.const_offset;
     match bp >= -1000000000000i64 && bp <= 1000000000000i64 && bc >= -1000000000000i64 && bc <= 1000000000000i64 {
         false -> WidthLinearBound {
                 ok: false,
@@ -458,12 +460,12 @@ public machine combine_sub_bounds(
             },
         true ->
             combine_add_bounds(
-                a,
+                left,
                 WidthLinearBound {
-                    ok: b.ok,
+                    ok: right.ok,
                     power_coeff: 0i64 - bp,
-                    power_is_half: b.power_is_half,
-                    width_param: b.width_param,
+                    power_is_half: right.power_is_half,
+                    width_param: right.width_param,
                     const_offset: 0i64 - bc
                 }
             )
@@ -471,17 +473,17 @@ public machine combine_sub_bounds(
 }
 
 machine pow2_i64_loop(
-    rem: u64,
-    acc: i64
+    remaining: u64,
+    accumulator: i64
 ) -> i64
-    requires rem <= 30u64 && acc >= 1i64 && acc <= 1073741824i64
+    requires remaining <= 30u64 && accumulator >= 1i64 && accumulator <= 1073741824i64
     ensures result >= 1i64 && result <= 1073741824i64
-    terminates by rem {
-    transition rem > 0u64 {
-        false -> acc,
+    terminates by remaining {
+    transition remaining > 0u64 {
+        false -> accumulator,
         true ->
-            match acc <= 536870912i64 {
-                true -> pow2_i64_loop(rem - 1u64, acc + acc),
+            match accumulator <= 536870912i64 {
+                true -> pow2_i64_loop(remaining - 1u64, accumulator + accumulator),
                 false -> 1073741824i64
             }
     }
@@ -555,48 +557,48 @@ public data FindOffsetFrame [copy] {
 // Rebuilds the collected offset steps from bottom to top into `nodes`.
 machine build_offset_chain_step(
     nodes: @mutable [WidthTermNode],
-    len: u64,
+    byte_length: u64,
     steps: @[OffsetStep],
     step_count: u64,
-    pos: u64,
-    acc: u64
+    position: u64,
+    accumulator: u64
 ) -> OffsetIsolationResult
-    requires len <= nodes.length
+    requires byte_length <= nodes.length
     requires step_count <= steps.length
-    requires pos <= step_count
-    terminates by step_count - pos {
-    match pos < step_count {
+    requires position <= step_count
+    terminates by step_count - position {
+    match position < step_count {
         false -> OffsetIsolationResult {
                 found: true,
                 has_zero_offset: false,
-                offset_root: acc,
-                next_len: len
+                offset_root: accumulator,
+                next_len: byte_length
             },
         true -> {
-            let st: OffsetStep = steps[pos];
-            match acc == NO_NODE {
+            let st: OffsetStep = steps[position];
+            match accumulator == NO_NODE {
                 true ->
                     match st.kind == STEP_ADD {
-                        true -> build_offset_chain_step(nodes, len, steps, step_count, pos + 1u64, st.sibling),
+                        true -> build_offset_chain_step(nodes, byte_length, steps, step_count, position + 1u64, st.sibling),
                         false ->
-                            match len < nodes.length {
+                            match byte_length < nodes.length {
                                 false -> OffsetIsolationResult {
                                         found: false,
                                         has_zero_offset: false,
                                         offset_root: NO_NODE,
-                                        next_len: len
+                                        next_len: byte_length
                                     },
                                 true -> {
-                                    let next_len: u64 = len + 1u64;
+                                    let next_len: u64 = byte_length + 1u64;
                                     match next_len < nodes.length {
                                         false -> OffsetIsolationResult {
                                                 found: false,
                                                 has_zero_offset: false,
                                                 offset_root: NO_NODE,
-                                                next_len: len
+                                                next_len: byte_length
                                             },
                                         true -> {
-                                            nodes[len] = WidthTermNode {
+                                            nodes[byte_length] = WidthTermNode {
                                                 kind: WT_LITERAL,
                                                 value_id: 0u64,
                                                 lit_val: 0i64,
@@ -615,29 +617,29 @@ machine build_offset_chain_step(
                                                 is_param_width: false,
                                                 is_width_binder: false,
                                                 bit_width: 0u64,
-                                                left: len,
+                                                left: byte_length,
                                                 right: st.sibling
                                             };
-                                            build_offset_chain_step(nodes, next_len + 1u64, steps, step_count, pos + 1u64, next_len)
+                                            build_offset_chain_step(nodes, next_len + 1u64, steps, step_count, position + 1u64, next_len)
                                         }
                                     }
                                 }
                             }
                     },
                 false ->
-                    match len < nodes.length {
+                    match byte_length < nodes.length {
                         false -> OffsetIsolationResult {
                                 found: false,
                                 has_zero_offset: false,
                                 offset_root: NO_NODE,
-                                next_len: len
+                                next_len: byte_length
                             },
                         true -> {
                             let op_kind: u8 = match st.kind == STEP_ADD {
                                 true -> WT_ADD,
                                 false -> WT_SUB
                             };
-                            nodes[len] = WidthTermNode {
+                            nodes[byte_length] = WidthTermNode {
                                 kind: op_kind,
                                 value_id: 0u64,
                                 lit_val: 0i64,
@@ -645,10 +647,10 @@ machine build_offset_chain_step(
                                 is_param_width: false,
                                 is_width_binder: false,
                                 bit_width: 0u64,
-                                left: acc,
+                                left: accumulator,
                                 right: st.sibling
                             };
-                            build_offset_chain_step(nodes, len + 1u64, steps, step_count, pos + 1u64, len)
+                            build_offset_chain_step(nodes, byte_length + 1u64, steps, step_count, position + 1u64, byte_length)
                         }
                     }
             }
@@ -662,7 +664,7 @@ machine build_offset_chain_step(
 // lifts the legacy 32-depth limit to caller-provided `stack` and `steps`.
 machine find_offset_step(
     nodes: @mutable [WidthTermNode],
-    len: u64,
+    byte_length: u64,
     subject: u64,
     stack: @mutable [FindOffsetFrame],
     sp: u64,
@@ -670,8 +672,8 @@ machine find_offset_step(
     visited: @mutable [bool8],
     steps_remaining: u64
 ) -> OffsetIsolationResult
-    requires len <= nodes.length
-    requires len <= visited.length
+    requires byte_length <= nodes.length
+    requires byte_length <= visited.length
     requires sp <= stack.length
     terminates by steps_remaining {
     match sp == 0u64 || steps_remaining == 0u64 {
@@ -679,7 +681,7 @@ machine find_offset_step(
                 found: false,
                 has_zero_offset: false,
                 offset_root: NO_NODE,
-                next_len: len
+                next_len: byte_length
             },
         false -> {
             let top_idx: u64 = sp - 1u64;
@@ -691,73 +693,102 @@ machine find_offset_step(
                                 found: true,
                                 has_zero_offset: true,
                                 offset_root: NO_NODE,
-                                next_len: len
+                                next_len: byte_length
                             },
                         false ->
                             match frame.depth <= steps.length {
-                                true -> build_offset_chain_step(nodes, len, @steps[..], frame.depth, 0u64, NO_NODE),
+                                true -> build_offset_chain_step(nodes, byte_length, @steps[..], frame.depth, 0u64, NO_NODE),
                                 false -> OffsetIsolationResult {
                                         found: false,
                                         has_zero_offset: false,
                                         offset_root: NO_NODE,
-                                        next_len: len
+                                        next_len: byte_length
                                     }
                             }
                     },
                 false ->
-                    match frame.node < len {
-                        false -> find_offset_step(nodes, len, subject, stack, top_idx, steps, visited, steps_remaining - 1u64),
+                    match frame.node < byte_length {
+                        false -> find_offset_step(nodes, byte_length, subject, stack, top_idx, steps, visited, steps_remaining - 1u64),
                         true -> {
-                            let cur: WidthTermNode = nodes[frame.node];
+                            let current: WidthTermNode = nodes[frame.node];
                             match frame.tried_right {
                                 true ->
                                     // Returning to a WT_ADD frame whose left branch did not contain `subject`.
-                                    match cur.kind == WT_ADD && frame.depth < steps.length {
-                                        false -> find_offset_step(nodes, len, subject, stack, top_idx, steps, visited, steps_remaining - 1u64),
+                                    match current.kind == WT_ADD && frame.depth < steps.length {
+                                        false -> find_offset_step(nodes, byte_length, subject, stack, top_idx, steps, visited, steps_remaining - 1u64),
                                         true -> {
-                                            steps[frame.depth] = OffsetStep { kind: STEP_ADD, sibling: cur.left };
+                                            steps[frame.depth] = OffsetStep { kind: STEP_ADD, sibling: current.left };
                                             stack[top_idx] = FindOffsetFrame {
-                                                node: cur.right,
+                                                node: current.right,
                                                 depth: frame.depth + 1u64,
                                                 tried_right: false
                                             };
-                                            find_offset_step(nodes, len, subject, stack, sp, steps, visited, steps_remaining - 1u64)
+                                            find_offset_step(nodes, byte_length, subject, stack, sp, steps, visited, steps_remaining - 1u64)
                                         }
                                     },
                                 false ->
                                     match visited[frame.node] {
-                                        true -> find_offset_step(nodes, len, subject, stack, top_idx, steps, visited, steps_remaining - 1u64),
+                                        true -> find_offset_step(nodes, byte_length, subject, stack, top_idx, steps, visited, steps_remaining - 1u64),
                                         false -> {
                                             visited[frame.node] = true;
-                                            match cur.kind == WT_ADD {
+                                            match current.kind == WT_ADD {
                                                 true ->
                                                     match top_idx + 1u64 < stack.length && frame.depth < steps.length {
-                                                        false -> find_offset_step(nodes, len, subject, stack, top_idx, steps, visited, steps_remaining - 1u64),
+                                                        false ->
+                                                            find_offset_step(
+                                                                nodes,
+                                                                byte_length,
+                                                                subject,
+                                                                stack,
+                                                                top_idx,
+                                                                steps,
+                                                                visited,
+                                                                steps_remaining - 1u64
+                                                            ),
                                                         true -> {
                                                             // Try left branch first, recording right sibling as +offset.
-                                                            steps[frame.depth] = OffsetStep { kind: STEP_ADD, sibling: cur.right };
+                                                            steps[frame.depth] = OffsetStep { kind: STEP_ADD, sibling: current.right };
                                                             stack[top_idx] = FindOffsetFrame { node: frame.node, depth: frame.depth, tried_right: true };
                                                             stack[top_idx + 1u64] = FindOffsetFrame {
-                                                                node: cur.left,
+                                                                node: current.left,
                                                                 depth: frame.depth + 1u64,
                                                                 tried_right: false
                                                             };
-                                                            find_offset_step(nodes, len, subject, stack, top_idx + 2u64, steps, visited, steps_remaining - 1u64)
+                                                            find_offset_step(
+                                                                nodes,
+                                                                byte_length,
+                                                                subject,
+                                                                stack,
+                                                                top_idx + 2u64,
+                                                                steps,
+                                                                visited,
+                                                                steps_remaining - 1u64
+                                                            )
                                                         }
                                                     },
                                                 false ->
-                                                    match cur.kind == WT_SUB && frame.depth < steps.length {
+                                                    match current.kind == WT_SUB && frame.depth < steps.length {
                                                         true -> {
                                                             // Only left operand of Subtract keeps positive sign of subject.
-                                                            steps[frame.depth] = OffsetStep { kind: STEP_SUB, sibling: cur.right };
+                                                            steps[frame.depth] = OffsetStep { kind: STEP_SUB, sibling: current.right };
                                                             stack[top_idx] = FindOffsetFrame {
-                                                                node: cur.left,
+                                                                node: current.left,
                                                                 depth: frame.depth + 1u64,
                                                                 tried_right: false
                                                             };
-                                                            find_offset_step(nodes, len, subject, stack, sp, steps, visited, steps_remaining - 1u64)
+                                                            find_offset_step(nodes, byte_length, subject, stack, sp, steps, visited, steps_remaining - 1u64)
                                                         },
-                                                        false -> find_offset_step(nodes, len, subject, stack, top_idx, steps, visited, steps_remaining - 1u64)
+                                                        false ->
+                                                            find_offset_step(
+                                                                nodes,
+                                                                byte_length,
+                                                                subject,
+                                                                stack,
+                                                                top_idx,
+                                                                steps,
+                                                                visited,
+                                                                steps_remaining - 1u64
+                                                            )
                                                     }
                                             }
                                         }
@@ -775,26 +806,26 @@ machine find_offset_step(
 // memoizes failed subtrees so Add-DAG search stays strictly O(len).
 public machine isolate_offset_from_with_scratch(
     nodes: @mutable [WidthTermNode],
-    len: u64,
+    byte_length: u64,
     term: u64,
     subject: u64,
     stack: @mutable [FindOffsetFrame],
     steps: @mutable [OffsetStep],
     visited: @mutable [bool8]
 ) -> OffsetIsolationResult
-    requires len <= nodes.length {
-    match stack.length >= 1u64 && len <= visited.length {
+    requires byte_length <= nodes.length {
+    match stack.length >= 1u64 && byte_length <= visited.length {
         false -> OffsetIsolationResult {
                 found: false,
                 has_zero_offset: false,
                 offset_root: NO_NODE,
-                next_len: len
+                next_len: byte_length
             },
         true -> {
-            clear_bool_slice_loop(visited, 0u64, len);
+            clear_bool_slice_loop(visited, 0u64, byte_length);
             stack[0u64] = FindOffsetFrame { node: term, depth: 0u64, tried_right: false };
-            let budget: u64 = 1u64 +| (len *| 3u64);
-            find_offset_step(nodes, len, subject, stack, 1u64, steps, visited, budget)
+            let budget: u64 = 1u64 +| (byte_length *| 3u64);
+            find_offset_step(nodes, byte_length, subject, stack, 1u64, steps, visited, budget)
         }
     }
 }

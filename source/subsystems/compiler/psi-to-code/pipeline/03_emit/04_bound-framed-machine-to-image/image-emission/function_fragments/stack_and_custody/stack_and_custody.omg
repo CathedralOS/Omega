@@ -234,17 +234,19 @@ public machine validate_shared_function_stack(
 }
 
 public machine linux_write_line_envelope_is_exact(
-    env: WriteLineEnvelope
+    environment: WriteLineEnvelope
 ) -> bool8 {
-    match !env.is_linux_write_line || env.byte_seq_arg_count != 1u64 || !env.is_elf || !env.is_x86_or_arm64 || env.scalar_arg_count != 0u64 || env.runtime_scalar_arg_count != 0u64
-            || !env.args_match_single_custody || !env.custody_has_empty_selector || !env.is_borrowed_view_bytes || !env.native_result_is_unit {
+    match !environment.is_linux_write_line || environment.byte_seq_arg_count != 1u64 || !environment.is_elf || !environment.is_x86_or_arm64 || environment.scalar_arg_count != 0u64
+            || environment.runtime_scalar_arg_count != 0u64 || !environment.args_match_single_custody || !environment.custody_has_empty_selector
+            || !environment.is_borrowed_view_bytes || !environment.native_result_is_unit {
         true -> false,
         false ->
-            match env.layout_data_start > MAX_U64 - env.settlement_code_offset {
+            match environment.layout_data_start > MAX_U64 - environment.settlement_code_offset {
                 true -> false,
                 false ->
-                    env.settlement_byte_count == env.layout_total && env.custody_code_offset == env.settlement_code_offset && env.custody_code_byte_count == env.layout_data_start
-                        && (env.settlement_code_offset + env.layout_data_start) == env.custody_data_offset && env.custody_data_byte_count == env.layout_data_len
+                    environment.settlement_byte_count == environment.layout_total && environment.custody_code_offset == environment.settlement_code_offset
+                        && environment.custody_code_byte_count == environment.layout_data_start && (environment.settlement_code_offset + environment.layout_data_start) == environment.custody_data_offset
+                        && environment.custody_data_byte_count == environment.layout_data_len
             }
     }
 }
@@ -266,16 +268,16 @@ public machine call_edges_sorted(
 
     machine scan_sorted(
         caller_ids: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= caller_ids.length
-        terminates by caller_ids.length - idx {
-        transition idx < caller_ids.length {
+        requires index >= 1u64 && index <= caller_ids.length
+        terminates by caller_ids.length - index {
+        transition index < caller_ids.length {
             false -> true,
             true ->
-                match caller_ids[idx - 1u64] <= caller_ids[idx] {
+                match caller_ids[index - 1u64] <= caller_ids[index] {
                     false -> false,
-                    true -> scan_sorted(caller_ids, idx + 1u64)
+                    true -> scan_sorted(caller_ids, index + 1u64)
                 }
         }
     }
@@ -295,22 +297,22 @@ public machine find_caller_edge_range_soa(
     machine lower_bound(
         caller_ids: @[u64],
         lo: u64,
-        len: u64,
+        byte_length: u64,
         target: u64
     ) -> u64
-        requires lo <= caller_ids.length && len <= caller_ids.length - lo
+        requires lo <= caller_ids.length && byte_length <= caller_ids.length - lo
         ensures result <= caller_ids.length
-        terminates by len {
-        transition len == 0u64 {
+        terminates by byte_length {
+        transition byte_length == 0u64 {
             true -> lo,
             false -> {
-                let half: u64 = len / 2u64;
-                match half < len && half < caller_ids.length - lo {
+                let half: u64 = byte_length / 2u64;
+                match half < byte_length && half < caller_ids.length - lo {
                     false -> lo,
                     true -> {
                         let mid: u64 = lo + half;
                         match caller_ids[mid] < target {
-                            true -> lower_bound(caller_ids, mid + 1u64, len - half - 1u64, target),
+                            true -> lower_bound(caller_ids, mid + 1u64, byte_length - half - 1u64, target),
                             false -> lower_bound(caller_ids, lo, half, target)
                         }
                     }
@@ -322,22 +324,22 @@ public machine find_caller_edge_range_soa(
     machine upper_bound(
         caller_ids: @[u64],
         lo: u64,
-        len: u64,
+        byte_length: u64,
         target: u64
     ) -> u64
-        requires lo <= caller_ids.length && len <= caller_ids.length - lo
+        requires lo <= caller_ids.length && byte_length <= caller_ids.length - lo
         ensures result >= lo && result <= caller_ids.length
-        terminates by len {
-        transition len == 0u64 {
+        terminates by byte_length {
+        transition byte_length == 0u64 {
             true -> lo,
             false -> {
-                let half: u64 = len / 2u64;
-                match half < len && half < caller_ids.length - lo {
+                let half: u64 = byte_length / 2u64;
+                match half < byte_length && half < caller_ids.length - lo {
                     false -> lo,
                     true -> {
                         let mid: u64 = lo + half;
                         match caller_ids[mid] <= target {
-                            true -> upper_bound(caller_ids, mid + 1u64, len - half - 1u64, target),
+                            true -> upper_bound(caller_ids, mid + 1u64, byte_length - half - 1u64, target),
                             false -> upper_bound(caller_ids, lo, half, target)
                         }
                     }

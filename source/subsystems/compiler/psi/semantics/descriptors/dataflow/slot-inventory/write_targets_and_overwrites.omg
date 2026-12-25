@@ -19,9 +19,9 @@ public machine sseg_field(
 }
 
 public machine sseg_fixed(
-    idx: u64
+    index: u64
 ) -> StructSeg {
-    StructSeg { kind: 1u64, val: idx }
+    StructSeg { kind: 1u64, val: index }
 }
 
 public machine sseg_runtime(
@@ -38,35 +38,35 @@ public machine sseg_repr_view(
 
 machine seg_overwrite_matches(
     dest: StructSeg,
-    res: StructSeg
+    outcome: StructSeg
 ) -> bool8 {
-    (dest.kind == res.kind && dest.val == res.val) || (dest.kind == 2u64 && res.kind == 1u64)
+    (dest.kind == outcome.kind && dest.val == outcome.val) || (dest.kind == 2u64 && outcome.kind == 1u64)
 }
 
 machine overwrite_overlap_slice_loop(
     dest: @[StructSeg],
-    res: @[StructSeg],
-    idx: u64
+    outcome: @[StructSeg],
+    index: u64
 ) -> bool8
-    requires idx <= dest.length
-    terminates by dest.length - idx {
-    transition (idx < dest.length) {
+    requires index <= dest.length
+    terminates by dest.length - index {
+    transition (index < dest.length) {
         false -> true,
         true -> {
-            let d: StructSeg = dest[idx];
-            transition (d.kind == 3u64 || d.kind > 4u64) {
+            let depth: StructSeg = dest[index];
+            transition (depth.kind == 3u64 || depth.kind > 4u64) {
                 true -> true,
                 false -> {
-                    transition (idx < res.length) {
+                    transition (index < outcome.length) {
                         false -> false,
                         true -> {
-                            let r: StructSeg = res[idx];
-                            transition (r.kind > 4u64) {
+                            let range_value: StructSeg = outcome[index];
+                            transition (range_value.kind > 4u64) {
                                 true -> true,
                                 false -> {
-                                    transition (seg_overwrite_matches(d, r)) {
+                                    transition (seg_overwrite_matches(depth, range_value)) {
                                         false -> false,
-                                        true -> overwrite_overlap_slice_loop(dest, res, idx + 1u64)
+                                        true -> overwrite_overlap_slice_loop(dest, outcome, index + 1u64)
                                     }
                                 }
                             }
@@ -80,9 +80,9 @@ machine overwrite_overlap_slice_loop(
 
 public machine destination_overwrites_resident_slices(
     dest: @[StructSeg],
-    res: @[StructSeg]
+    outcome: @[StructSeg]
 ) -> bool8 {
-    overwrite_overlap_slice_loop(dest, res, 0u64)
+    overwrite_overlap_slice_loop(dest, outcome, 0u64)
 }
 
 // StorageWriteTarget tags: 0 = Storage(root, segs), 1 = NativeAddress(id), 2 = Unlocated
@@ -92,19 +92,19 @@ public data WriteTargetHeader [copy] {
 }
 
 machine prefix_u64_slice_loop(
-    a: @[u64],
-    b: @[u64],
-    idx: u64
+    left_slice: @[u64],
+    bytes: @[u64],
+    index: u64
 ) -> bool8
-    requires a.length <= b.length
-    requires idx <= a.length
-    terminates by a.length - idx {
-    transition (idx < a.length) {
+    requires left_slice.length <= bytes.length
+    requires index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition (index < left_slice.length) {
         false -> true,
         true -> {
-            transition (a[idx] == b[idx]) {
+            transition (left_slice[index] == bytes[index]) {
                 false -> false,
-                true -> prefix_u64_slice_loop(a, b, idx + 1u64)
+                true -> prefix_u64_slice_loop(left_slice, bytes, index + 1u64)
             }
         }
     }
@@ -162,25 +162,25 @@ machine is_exclusive_borrow(
 
 machine writable_path_slice_loop(
     steps: @[PathAccessStep],
-    idx: u64,
+    index: u64,
     external: bool8,
     permission: u64
 ) -> bool8
-    requires idx <= steps.length
-    terminates by steps.length - idx {
-    transition (idx < steps.length) {
+    requires index <= steps.length
+    terminates by steps.length - index {
+    transition (index < steps.length) {
         false -> {
             external && is_exclusive_borrow(permission)
         },
         true -> {
-            let st: PathAccessStep = steps[idx];
+            let st: PathAccessStep = steps[index];
             transition (st.is_referent) {
-                false -> writable_path_slice_loop(steps, idx + 1u64, external, permission),
+                false -> writable_path_slice_loop(steps, index + 1u64, external, permission),
                 true -> {
                     let can_cross: bool8 = (permission == 0u64 || permission == 2u64 || permission == 4u64) && st.ref_access <= 4u64;
                     transition (can_cross) {
                         false -> false,
-                        true -> writable_path_slice_loop(steps, idx + 1u64, true, st.ref_access)
+                        true -> writable_path_slice_loop(steps, index + 1u64, true, st.ref_access)
                     }
                 }
             }

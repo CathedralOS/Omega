@@ -24,58 +24,58 @@ public const FRAME_STORE_Q128: u8 = 11u8;
 public const FRAME_ADDRESS: u8 = 12u8;
 
 machine fail_at(
-    pos: u64
+    position: u64
 ) -> |io|::AppendBytesResult
-    ensures result.next_len == pos {
-    |io|::AppendBytesResult { ok: false, next_len: pos }
+    ensures result.next_len == position {
+    |io|::AppendBytesResult { ok: false, next_len: position }
 }
 
 machine push_w(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     word: u32
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length
+    requires position <= out.length
     ensures result.next_len <= out.length {
-    match out.length >= 4u64 && pos <= out.length - 4u64 {
+    match out.length >= 4u64 && position <= out.length - 4u64 {
         true -> {
-            let b: [u8; 4] = |cb|::u32_to_le_bytes(word);
-            out[pos] = b[0u64];
-            out[pos + 1u64] = b[1u64];
-            out[pos + 2u64] = b[2u64];
-            out[pos + 3u64] = b[3u64];
-            |io|::AppendBytesResult { ok: true, next_len: pos + 4u64 }
+            let bytes: [u8; 4] = |cb|::u32_to_le_bytes(word);
+            out[position] = bytes[0u64];
+            out[position + 1u64] = bytes[1u64];
+            out[position + 2u64] = bytes[2u64];
+            out[position + 3u64] = bytes[3u64];
+            |io|::AppendBytesResult { ok: true, next_len: position + 4u64 }
         },
-        _ -> fail_at(pos)
+        _ -> fail_at(position)
     }
 }
 
 machine push_w4(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     w0: u32,
     w1: u32,
     w2: u32,
     w3: u32
 ) -> |io|::AppendBytesResult
-    requires pos <= out.length
+    requires position <= out.length
     ensures result.next_len <= out.length {
-    let r0: |io|::AppendBytesResult = push_w(out, pos, w0);
-    transition r0.ok && r0.next_len <= out.length {
+    let first_value: |io|::AppendBytesResult = push_w(out, position, w0);
+    transition first_value.ok && first_value.next_len <= out.length {
         true -> {
-            let r1: |io|::AppendBytesResult = push_w(out, r0.next_len, w1);
-            transition r1.ok && r1.next_len <= out.length {
+            let second_value: |io|::AppendBytesResult = push_w(out, first_value.next_len, w1);
+            transition second_value.ok && second_value.next_len <= out.length {
                 true -> {
-                    let r2: |io|::AppendBytesResult = push_w(out, r1.next_len, w2);
+                    let r2: |io|::AppendBytesResult = push_w(out, second_value.next_len, w2);
                     transition r2.ok && r2.next_len <= out.length {
                         true -> push_w(out, r2.next_len, w3),
-                        _ -> fail_at(pos)
+                        _ -> fail_at(position)
                     }
                 },
-                _ -> fail_at(pos)
+                _ -> fail_at(position)
             }
         },
-        _ -> fail_at(pos)
+        _ -> fail_at(position)
     }
 }
 
@@ -121,7 +121,7 @@ public machine encode_dynamic_call_template(
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    let r0: |io|::AppendBytesResult = push_w4(
+    let first_value: |io|::AppendBytesResult = push_w4(
         out,
         0u64,
         |sfe|::word_movz(17u8, (indirect_code_offset & 65535u64) as u16, 0u8),
@@ -129,18 +129,18 @@ public machine encode_dynamic_call_template(
         |sfs|::word_movk(17u8, ((indirect_code_offset >> 32u64) & 65535u64) as u16, 2u8),
         |sfs|::word_movk(17u8, ((indirect_code_offset >> 48u64) & 65535u64) as u16, 3u8)
     );
-    transition r0.ok && r0.next_len <= out.length {
+    transition first_value.ok && first_value.next_len <= out.length {
         true -> {
-            let r1: |io|::AppendBytesResult = push_w4(
+            let second_value: |io|::AppendBytesResult = push_w4(
                 out,
-                r0.next_len,
+                first_value.next_len,
                 2333147665u32, // 0x8b11_0211 add x17, x16, x17
                 4181721649u32, // 0xf940_0231 ldr x17, [x17]
                 3036676177u32, // 0xb500_0051 cbnz x17, #+8
                 |sfe|::BRK_0
             );
-            transition r1.ok && r1.next_len <= out.length {
-                true -> push_w(out, r1.next_len, 3594453536u32), // 0xd63f_0220 blr x17
+            transition second_value.ok && second_value.next_len <= out.length {
+                true -> push_w(out, second_value.next_len, 3594453536u32), // 0xd63f_0220 blr x17
                 _ -> fail_at(0u64)
             }
         },
@@ -267,15 +267,15 @@ public machine encode_frame_memory_form(
                                 alignment_bytes != 1u16 -> {
                                     transition (byte_offset % 8u32) == 0u32 {
                                         true -> {
-                                            let r0: |io|::AppendBytesResult = |io|::encode_aligned_frame_address(
+                                            let first_value: |io|::AppendBytesResult = |io|::encode_aligned_frame_address(
                                                 scratch,
                                                 displacement,
                                                 alignment_bytes,
                                                 byte_offset,
                                                 out
                                             );
-                                            transition r0.ok && r0.next_len <= out.length {
-                                                true -> push_w(out, r0.next_len, |sfe|::word_ldst_imm(4177526784u32, rt, scratch, 0u32)),
+                                            transition first_value.ok && first_value.next_len <= out.length {
+                                                true -> push_w(out, first_value.next_len, |sfe|::word_ldst_imm(4177526784u32, rt, scratch, 0u32)),
                                                 _ -> fail_at(0u64)
                                             }
                                         },
@@ -285,9 +285,10 @@ public machine encode_frame_memory_form(
                                 displacement <= 32760u32 -> push_w(out, 0u64, |sfe|::word_ldst_imm(4177526784u32, rt, 31u8, displacement / 8u32)),
                                 _ -> {
                                     let pages: u64 = (displacement >> 12u32) as u64;
-                                    let r0: |io|::AppendBytesResult = |io|::append_page_step_bytes(out, 0u64, |io|::ADD_IMMEDIATE, scratch, 31u8, pages);
-                                    transition r0.ok && r0.next_len <= out.length {
-                                        true -> push_w(out, r0.next_len, |sfe|::word_ldst_imm(4177526784u32, rt, scratch, (displacement & 4095u32) / 8u32)),
+                                    let low_word: |io|::AppendBytesResult = |io|::append_page_step_bytes(out, 0u64, |io|::ADD_IMMEDIATE, scratch, 31u8, pages);
+                                    transition low_word.ok && low_word.next_len <= out.length {
+                                        true ->
+                                            push_w(out, low_word.next_len, |sfe|::word_ldst_imm(4177526784u32, rt, scratch, (displacement & 4095u32) / 8u32)),
                                         _ -> fail_at(0u64)
                                     }
                                 }
@@ -345,17 +346,17 @@ public machine encode_packed_q128_frame_pair(
         true -> {
             transition {
                 alignment_bytes != 1u16 -> {
-                    let r0: |io|::AppendBytesResult = |io|::encode_aligned_frame_address(scratch, displacement, alignment_bytes, byte_offset, out);
-                    transition r0.ok && r0.next_len <= out.length {
-                        true -> push_w(out, r0.next_len, word_q128_pair(is_load, vec0, vec1, scratch, 0u32)),
+                    let first_value: |io|::AppendBytesResult = |io|::encode_aligned_frame_address(scratch, displacement, alignment_bytes, byte_offset, out);
+                    transition first_value.ok && first_value.next_len <= out.length {
+                        true -> push_w(out, first_value.next_len, word_q128_pair(is_load, vec0, vec1, scratch, 0u32)),
                         _ -> fail_at(0u64)
                     }
                 },
                 (displacement % 16u32) == 0u32 && displacement <= 1008u32 -> push_w(out, 0u64, word_q128_pair(is_load, vec0, vec1, 31u8, displacement)),
                 _ -> {
-                    let r0: |io|::AppendBytesResult = |io|::append_address_bytes(out, 0u64, scratch, 31u8, displacement as u64);
-                    transition r0.ok && r0.next_len <= out.length {
-                        true -> push_w(out, r0.next_len, word_q128_pair(is_load, vec0, vec1, scratch, 0u32)),
+                    let low_word: |io|::AppendBytesResult = |io|::append_address_bytes(out, 0u64, scratch, 31u8, displacement as u64);
+                    transition low_word.ok && low_word.next_len <= out.length {
+                        true -> push_w(out, low_word.next_len, word_q128_pair(is_load, vec0, vec1, scratch, 0u32)),
                         _ -> fail_at(0u64)
                     }
                 }
@@ -386,7 +387,7 @@ public machine encode_indexed_memory_form(
     byte_size: u8,
     scale: u8,
     base: u8,
-    idx: u8,
+    index: u8,
     val_or_dst: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
@@ -394,7 +395,7 @@ public machine encode_indexed_memory_form(
     let size_ok: bool8 = byte_size == 1u8 || byte_size == 2u8 || byte_size == 4u8 || byte_size == 8u8;
     let scale_ok: bool8 = scale == 1u8 || scale == byte_size;
     let extension_ok: bool8 = !sign_extend || (!is_store && byte_size < 8u8);
-    transition extension_ok && size_ok && scale_ok && base <= 30u8 && idx <= 30u8 && val_or_dst <= 30u8 {
+    transition extension_ok && size_ok && scale_ok && base <= 30u8 && index <= 30u8 && val_or_dst <= 30u8 {
         true -> {
             let operation_bits: u32 = match sign_extend {
                 true -> 8388608u32,
@@ -408,8 +409,8 @@ public machine encode_indexed_memory_form(
                 true -> 4096u32, // 0x0000_1000
                 _ -> 0u32
             };
-            let op: u32 = 941647872u32 | indexed_size_bits(byte_size) | operation_bits | scale_bit; // 0x3820_6800
-            push_w(out, 0u64, |sfe|::word_rrr(op, val_or_dst, base, idx))
+            let operation: u32 = 941647872u32 | indexed_size_bits(byte_size) | operation_bits | scale_bit; // 0x3820_6800
+            push_w(out, 0u64, |sfe|::word_rrr(operation, val_or_dst, base, index))
         },
         _ -> fail_at(0u64)
     }
@@ -417,80 +418,106 @@ public machine encode_indexed_memory_form(
 
 machine append_packed_scalar_loop(
     is_load: bool8,
-    w: u32,
+    width: u32,
     byte_idx: u32,
     base: u8,
-    val: u8,
+    value: u8,
     scratch: u8,
     disp: u32,
-    pos: u64,
+    position: u64,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    requires w >= 3u32
-        && w <= 7u32
-        && byte_idx <= w
+    requires width >= 3u32
+        && width <= 7u32
+        && byte_idx <= width
         && base <= 30u8
-        && val <= 30u8
+        && value <= 30u8
         && scratch <= 30u8
         && disp <= 4095u32
-        && disp <= 4096u32 - w
-        && pos <= out.length
+        && disp <= 4096u32 - width
+        && position <= out.length
     ensures result.next_len <= out.length
-    terminates by w - byte_idx {
-    transition byte_idx < w {
+    terminates by width - byte_idx {
+    transition byte_idx < width {
         true -> {
             transition disp <= 4095u32 - byte_idx {
                 true -> {
-                    let off: u32 = disp + byte_idx;
+                    let offset: u32 = disp + byte_idx;
                     transition is_load {
                         true -> {
-                            let dst: u8 = match byte_idx == 0u32 {
-                                true -> val,
+                            let destination: u8 = match byte_idx == 0u32 {
+                                true -> value,
                                 _ -> scratch
                             };
-                            let r0: |io|::AppendBytesResult = push_w(out, pos, |sfe|::word_ldst_imm(960495616u32, dst, base, off));
-                            transition r0.ok && r0.next_len <= out.length {
+                            let first_value: |io|::AppendBytesResult = push_w(out, position, |sfe|::word_ldst_imm(960495616u32, destination, base, offset));
+                            transition first_value.ok && first_value.next_len <= out.length {
                                 true -> {
                                     transition byte_idx != 0u32 {
                                         true -> {
                                             let sh: u32 = byte_idx * 8u32;
-                                            let orr: u32 = 2852126720u32 | ((scratch as u32) << 16u32) | (sh << 10u32) | ((val as u32) << 5u32) | (val as u32);
-                                            let r1: |io|::AppendBytesResult = push_w(out, r0.next_len, orr);
-                                            transition r1.ok && r1.next_len <= out.length {
-                                                true -> append_packed_scalar_loop(is_load, w, byte_idx + 1u32, base, val, scratch, disp, r1.next_len, out),
-                                                _ -> fail_at(pos)
+                                            let orr: u32 = 2852126720u32 | ((scratch as u32) << 16u32) | (sh << 10u32) | ((value as u32) << 5u32) | (value as u32);
+                                            let second_value: |io|::AppendBytesResult = push_w(out, first_value.next_len, orr);
+                                            transition second_value.ok && second_value.next_len <= out.length {
+                                                true ->
+                                                    append_packed_scalar_loop(
+                                                        is_load,
+                                                        width,
+                                                        byte_idx + 1u32,
+                                                        base,
+                                                        value,
+                                                        scratch,
+                                                        disp,
+                                                        second_value.next_len,
+                                                        out
+                                                    ),
+                                                _ -> fail_at(position)
                                             }
                                         },
-                                        _ -> append_packed_scalar_loop(is_load, w, byte_idx + 1u32, base, val, scratch, disp, r0.next_len, out)
+                                        _ -> append_packed_scalar_loop(is_load, width, byte_idx + 1u32, base, value, scratch, disp, first_value.next_len, out)
                                     }
                                 },
-                                _ -> fail_at(pos)
+                                _ -> fail_at(position)
                             }
                         },
                         _ -> {
-                            let r0: |io|::AppendBytesResult = push_w(out, pos, |sfe|::word_ldst_imm(956301312u32, scratch, base, off));
-                            transition r0.ok && r0.next_len <= out.length {
+                            let low_word: |io|::AppendBytesResult = push_w(out, position, |sfe|::word_ldst_imm(956301312u32, scratch, base, offset));
+                            transition low_word.ok && low_word.next_len <= out.length {
                                 true -> {
-                                    transition byte_idx + 1u32 != w {
+                                    transition byte_idx + 1u32 != width {
                                         true -> {
-                                            let r1: |io|::AppendBytesResult = push_w(out, r0.next_len, |sfs|::word_ubfm(true, scratch, scratch, 8u8, 63u8));
-                                            transition r1.ok && r1.next_len <= out.length {
-                                                true -> append_packed_scalar_loop(is_load, w, byte_idx + 1u32, base, val, scratch, disp, r1.next_len, out),
-                                                _ -> fail_at(pos)
+                                            let high_word: |io|::AppendBytesResult = push_w(
+                                                out,
+                                                low_word.next_len,
+                                                |sfs|::word_ubfm(true, scratch, scratch, 8u8, 63u8)
+                                            );
+                                            transition high_word.ok && high_word.next_len <= out.length {
+                                                true ->
+                                                    append_packed_scalar_loop(
+                                                        is_load,
+                                                        width,
+                                                        byte_idx + 1u32,
+                                                        base,
+                                                        value,
+                                                        scratch,
+                                                        disp,
+                                                        high_word.next_len,
+                                                        out
+                                                    ),
+                                                _ -> fail_at(position)
                                             }
                                         },
-                                        _ -> append_packed_scalar_loop(is_load, w, byte_idx + 1u32, base, val, scratch, disp, r0.next_len, out)
+                                        _ -> append_packed_scalar_loop(is_load, width, byte_idx + 1u32, base, value, scratch, disp, low_word.next_len, out)
                                     }
                                 },
-                                _ -> fail_at(pos)
+                                _ -> fail_at(position)
                             }
                         }
                     }
                 },
-                _ -> fail_at(pos)
+                _ -> fail_at(position)
             }
         },
-        _ -> |io|::AppendBytesResult { ok: true, next_len: pos }
+        _ -> |io|::AppendBytesResult { ok: true, next_len: position }
     }
 }
 
@@ -498,24 +525,24 @@ public machine encode_packed_scalar_memory_form(
     is_load: bool8,
     byte_width: u8,
     base: u8,
-    val: u8,
+    value: u8,
     scratch: u8,
     disp: u32,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
     let w_ok: bool8 = byte_width == 3u8 || byte_width == 5u8 || byte_width == 6u8 || byte_width == 7u8;
-    transition w_ok && base <= 30u8 && val <= 30u8 && scratch <= 30u8 && scratch != base && scratch != val && (!is_load || base != val) {
+    transition w_ok && base <= 30u8 && value <= 30u8 && scratch <= 30u8 && scratch != base && scratch != value && (!is_load || base != value) {
         true -> {
             let w32: u32 = byte_width as u32;
             transition disp <= 4095u32 && disp <= 4096u32 - w32 {
                 true -> {
                     transition is_load {
-                        true -> append_packed_scalar_loop(true, w32, 0u32, base, val, scratch, disp, 0u64, out),
+                        true -> append_packed_scalar_loop(true, w32, 0u32, base, value, scratch, disp, 0u64, out),
                         _ -> {
-                            let r0: |io|::AppendBytesResult = push_w(out, 0u64, |sfe|::word_mov(scratch, val));
-                            transition r0.ok && r0.next_len <= out.length {
-                                true -> append_packed_scalar_loop(false, w32, 0u32, base, val, scratch, disp, r0.next_len, out),
+                            let first_value: |io|::AppendBytesResult = push_w(out, 0u64, |sfe|::word_mov(scratch, value));
+                            transition first_value.ok && first_value.next_len <= out.length {
+                                true -> append_packed_scalar_loop(false, w32, 0u32, base, value, scratch, disp, first_value.next_len, out),
                                 _ -> fail_at(0u64)
                             }
                         }
@@ -568,13 +595,13 @@ public machine encode_pointer_scalar_memory_form(
 
 public machine encode_address_offset_form(
     base: u8,
-    dst: u8,
+    destination: u8,
     disp: u32,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    transition base <= 30u8 && dst <= 30u8 {
-        true -> |io|::append_address_bytes(out, 0u64, dst, base, disp as u64),
+    transition base <= 30u8 && destination <= 30u8 {
+        true -> |io|::append_address_bytes(out, 0u64, destination, base, disp as u64),
         _ -> fail_at(0u64)
     }
 }

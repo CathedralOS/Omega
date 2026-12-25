@@ -189,16 +189,16 @@ public machine open_visited_finish(
 
 machine pc_clear_occupied_slice(
     slot_occupied: @mutable [bool8],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires n <= slot_occupied.length && i <= n
+    requires count <= slot_occupied.length && index <= count
     reaches none
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            slot_occupied[i] = false;
-            pc_clear_occupied_slice(slot_occupied, i + 1u64, n)
+            slot_occupied[index] = false;
+            pc_clear_occupied_slice(slot_occupied, index + 1u64, count)
         },
         false -> {}
     }
@@ -210,12 +210,12 @@ machine pc_is_leaf_source_slice(
 ) -> bool8
     requires src_idx < nodes.length
     reaches none {
-    let s: PatternExprNode = nodes[src_idx];
-    transition s.kind == EXPR_BORROW || s.kind == EXPR_CAST || s.kind == EXPR_MATCH {
+    let state: PatternExprNode = nodes[src_idx];
+    transition state.kind == EXPR_BORROW || state.kind == EXPR_CAST || state.kind == EXPR_MATCH {
         true -> false,
         _ -> {
-            transition s.kind == EXPR_NAME_LOCAL {
-                true -> s.direct_component == PC_CASE,
+            transition state.kind == EXPR_NAME_LOCAL {
+                true -> state.direct_component == PC_CASE,
                 false -> true
             }
         }
@@ -234,14 +234,14 @@ data PcStepState [copy] {
 }
 
 machine pc_step_done(
-    val: u8
+    value: u8
 ) -> PcStepState
     reaches none {
     PcStepState {
         done: true,
         visited_count: 0u64,
         expr_idx: 0u32,
-        val: val,
+        val: value,
         rem_unvisited: 0u64,
         rem_slots: 0u64,
         depth: 0u64,
@@ -251,7 +251,7 @@ machine pc_step_done(
 
 machine pc_step_deliver(
     visited_count: u64,
-    val: u8,
+    value: u8,
     rem_unvisited: u64,
     rem_slots: u64,
     depth: u64
@@ -261,7 +261,7 @@ machine pc_step_deliver(
         done: false,
         visited_count: visited_count,
         expr_idx: 0u32,
-        val: val,
+        val: value,
         rem_unvisited: rem_unvisited,
         rem_slots: rem_slots,
         depth: depth,
@@ -294,7 +294,7 @@ machine pc_deliver_step(
     visited_entries: @mutable [PatternVisitedEntry],
     visited_count: u64,
     frames: @mutable [PatternFrame],
-    val: u8,
+    value: u8,
     rem_unvisited: u64,
     rem_slots: u64,
     depth: u64
@@ -303,7 +303,7 @@ machine pc_deliver_step(
     requires depth <= frames.length
     reaches none {
     match depth == 0u64 {
-        true -> pc_step_done(val),
+        true -> pc_step_done(value),
         false ->
             match rem_slots == 0u64 {
                 true -> pc_step_done(PC_NONE),
@@ -312,10 +312,10 @@ machine pc_deliver_step(
                     let frame: PatternFrame = frames[top_idx];
                     match frame.kind == FRAME_FINISH_SINGLE {
                         true ->
-                            pc_finish_visited_frame(visited_entries, visited_count, frame.visited_entry_index, val, rem_unvisited, rem_slots - 1u64, top_idx),
+                            pc_finish_visited_frame(visited_entries, visited_count, frame.visited_entry_index, value, rem_unvisited, rem_slots - 1u64, top_idx),
                         false -> {
                             // FRAME_MATCH_ARMS: merge arm result `val` with `frame.selected`.
-                            let conflict: bool8 = val == PC_NONE || (frame.selected != PC_NONE && frame.selected != val);
+                            let conflict: bool8 = value == PC_NONE || (frame.selected != PC_NONE && frame.selected != value);
                             match conflict {
                                 true ->
                                     pc_finish_visited_frame(
@@ -332,7 +332,7 @@ machine pc_deliver_step(
                                         true -> {
                                             let arm_expr: u32 = arms[frame.next_arm];
                                             frames[top_idx].next_arm = frame.next_arm + 1u64;
-                                            frames[top_idx].selected = val;
+                                            frames[top_idx].selected = value;
                                             PcStepState {
                                                 done: false,
                                                 visited_count: visited_count,
@@ -349,7 +349,7 @@ machine pc_deliver_step(
                                                 visited_entries,
                                                 visited_count,
                                                 frame.visited_entry_index,
-                                                val,
+                                                value,
                                                 rem_unvisited,
                                                 rem_slots - 1u64,
                                                 top_idx
@@ -521,7 +521,7 @@ machine pc_try_direct_component(
     reaches none {
     match node.kind == EXPR_SAVED_SUBJECT {
         true -> {
-            let res: u8 = match node.saved_valid {
+            let outcome: u8 = match node.saved_valid {
                 false -> PC_NONE,
                 true ->
                     match node.direct_component == PC_CASE {
@@ -529,7 +529,7 @@ machine pc_try_direct_component(
                         false -> node.saved_component
                     }
             };
-            PcDirectResult { resolved: true, component: res }
+            PcDirectResult { resolved: true, component: outcome }
         },
         false ->
             match node.direct_component == PC_CASE {
@@ -574,11 +574,11 @@ machine pc_eval_step(
     requires depth <= frames.length
     requires substep <= 2u64
     reaches none {
-    let idx: u64 = expr_idx as u64;
-    match idx < nodes_len {
+    let index: u64 = expr_idx as u64;
+    match index < nodes_len {
         false -> pc_step_deliver(visited_count, PC_NONE, rem_unvisited, rem_slots, depth),
         true -> {
-            let node: PatternExprNode = nodes[idx];
+            let node: PatternExprNode = nodes[index];
             match node.valid && node.direct_component != PC_NONE {
                 false -> pc_step_deliver(visited_count, PC_NONE, rem_unvisited, rem_slots, depth),
                 true -> {
@@ -644,7 +644,7 @@ machine pc_step_slices(
     table_len: u64,
     frames: @mutable [PatternFrame],
     expr_idx: u32,
-    val: u8,
+    value: u8,
     rem_unvisited: u64,
     rem_slots: u64,
     depth: u64,
@@ -661,7 +661,7 @@ machine pc_step_slices(
     reaches none
     terminates by 4294967296u64 * rem_unvisited + 3u64 * rem_slots + substep {
     let next: PcStepState = match substep > 0u64 {
-        false -> pc_deliver_step(arms, arms_len, visited_entries, visited_count, frames, val, rem_unvisited, rem_slots, depth),
+        false -> pc_deliver_step(arms, arms_len, visited_entries, visited_count, frames, value, rem_unvisited, rem_slots, depth),
         true ->
             pc_eval_step(
                 nodes,

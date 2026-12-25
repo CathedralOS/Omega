@@ -170,35 +170,35 @@ public machine leaf_classifier_new(
 }
 
 public machine leaf_classifier_push(
-    acc: @mutable LeafClassifier,
+    accumulator: @mutable LeafClassifier,
     offset: u32,
     byte_size: u32,
     is_float: bool8
 ) {
     // 1. Update HFA candidate tracking.
-    match acc.hfa_possible {
+    match accumulator.hfa_possible {
         true -> {
-            match acc.hfa_count == 0u8 {
+            match accumulator.hfa_count == 0u8 {
                 true -> {
                     match is_float && offset == 0u32 && (byte_size == 4u32 || byte_size == 8u32) {
                         true -> {
-                            acc.hfa_member_size = byte_size;
-                            acc.hfa_count = 1u8;
+                            accumulator.hfa_member_size = byte_size;
+                            accumulator.hfa_count = 1u8;
                         },
                         false -> {
-                            acc.hfa_possible = false;
+                            accumulator.hfa_possible = false;
                         }
                     };
                 },
                 false -> {
-                    let count: u8 = acc.hfa_count;
-                    let msize: u32 = acc.hfa_member_size;
+                    let count: u8 = accumulator.hfa_count;
+                    let msize: u32 = accumulator.hfa_member_size;
                     match count < 4u8 && is_float && byte_size == msize && (msize == 4u32 || msize == 8u32) && offset == (count as u32) * msize {
                         true -> {
-                            acc.hfa_count = count + 1u8;
+                            accumulator.hfa_count = count + 1u8;
                         },
                         false -> {
-                            acc.hfa_possible = false;
+                            accumulator.hfa_possible = false;
                         }
                     };
                 }
@@ -208,34 +208,34 @@ public machine leaf_classifier_push(
     };
 
     // 2. Update System V AMD64 two-eightbyte state (only needed for <= 16-byte aggregates).
-    transition acc.policy == |voc|::POLICY_SYSTEM_V_AMD64 && acc.referent.byte_size <= 16u32 && acc.sysv_error == BV_OK {
+    transition accumulator.policy == |voc|::POLICY_SYSTEM_V_AMD64 && accumulator.referent.byte_size <= 16u32 && accumulator.sysv_error == BV_OK {
         true -> {
             transition {
                 byte_size == 0u32 || offset > 4294967295u32 - byte_size -> {
-                    acc.sysv_error = BV_ERR_ZERO_WIDTH_LEAF;
+                    accumulator.sysv_error = BV_ERR_ZERO_WIDTH_LEAF;
                 },
                 _ -> {
                     let eightbyte: u32 = offset / 8u32;
                     let last: u32 = (offset + byte_size) - 1u32;
                     match eightbyte > 1u32 || (last / 8u32) != eightbyte {
                         true -> {
-                            acc.sysv_error = BV_ERR_CROSS_EIGHTBYTE_LEAF;
+                            accumulator.sysv_error = BV_ERR_CROSS_EIGHTBYTE_LEAF;
                         },
                         false -> {
                             match eightbyte == 0u32 {
                                 true -> {
-                                    acc.eb0_sse = match acc.eb0_seen {
-                                        true -> acc.eb0_sse && is_float,
+                                    accumulator.eb0_sse = match accumulator.eb0_seen {
+                                        true -> accumulator.eb0_sse && is_float,
                                         false -> is_float
                                     };
-                                    acc.eb0_seen = true;
+                                    accumulator.eb0_seen = true;
                                 },
                                 false -> {
-                                    acc.eb1_sse = match acc.eb1_seen {
-                                        true -> acc.eb1_sse && is_float,
+                                    accumulator.eb1_sse = match accumulator.eb1_seen {
+                                        true -> accumulator.eb1_sse && is_float,
                                         false -> is_float
                                     };
-                                    acc.eb1_seen = true;
+                                    accumulator.eb1_seen = true;
                                 }
                             };
                         }
@@ -248,19 +248,19 @@ public machine leaf_classifier_push(
 }
 
 public machine leaf_classifier_finish(
-    acc: @LeafClassifier
+    accumulator: @LeafClassifier
 ) -> BoundaryClassifyResult {
-    let ref_s: |voc|::ValueShape = acc.referent;
-    let policy: u8 = acc.policy;
+    let ref_s: |voc|::ValueShape = accumulator.referent;
+    let policy: u8 = accumulator.policy;
     transition {
         policy == |voc|::POLICY_MICROSOFT_X64 -> BoundaryClassifyResult {
                 error: BV_OK,
                 shape: |voc|::shape_integer(ref_s.byte_size, ref_s.alignment)
             },
         _ -> {
-            let msize: u32 = acc.hfa_member_size;
-            let count: u8 = acc.hfa_count;
-            let is_hfa: bool8 = acc.hfa_possible && count >= 1u8 && count <= 4u8 && (msize == 4u32 || msize == 8u32) && ref_s.byte_size == msize * (count as u32)
+            let msize: u32 = accumulator.hfa_member_size;
+            let count: u8 = accumulator.hfa_count;
+            let is_hfa: bool8 = accumulator.hfa_possible && count >= 1u8 && count <= 4u8 && (msize == 4u32 || msize == 8u32) && ref_s.byte_size == msize * (count as u32)
                 && ref_s.alignment == (msize as u16);
             transition {
                 is_hfa && (|voc|::policy_is_aapcs64(policy) || (policy == |voc|::POLICY_SYSTEM_V_AMD64 && count > 1u8 && ref_s.byte_size <= 16u32)) ->
@@ -277,13 +277,13 @@ public machine leaf_classifier_finish(
                         error: BV_OK,
                         shape: |voc|::shape_integer(ref_s.byte_size, ref_s.alignment)
                     },
-                acc.sysv_error != BV_OK -> BoundaryClassifyResult { error: acc.sysv_error, shape: ref_s },
-                !acc.eb0_seen -> BoundaryClassifyResult { error: BV_ERR_NO_SCALAR_LEAVES, shape: ref_s },
-                ref_s.byte_size > 8u32 && !acc.eb1_seen -> BoundaryClassifyResult { error: BV_ERR_UNCOVERED_SECOND_EIGHTBYTE, shape: ref_s },
+                accumulator.sysv_error != BV_OK -> BoundaryClassifyResult { error: accumulator.sysv_error, shape: ref_s },
+                !accumulator.eb0_seen -> BoundaryClassifyResult { error: BV_ERR_NO_SCALAR_LEAVES, shape: ref_s },
+                ref_s.byte_size > 8u32 && !accumulator.eb1_seen -> BoundaryClassifyResult { error: BV_ERR_UNCOVERED_SECOND_EIGHTBYTE, shape: ref_s },
                 _ -> {
-                    let first: bool8 = acc.eb0_sse;
+                    let first: bool8 = accumulator.eb0_sse;
                     let second: bool8 = match ref_s.byte_size > 8u32 {
-                        true -> acc.eb1_sse,
+                        true -> accumulator.eb1_sse,
                         false -> false
                     };
                     transition {

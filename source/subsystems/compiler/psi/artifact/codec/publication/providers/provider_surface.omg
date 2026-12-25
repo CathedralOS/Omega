@@ -236,20 +236,20 @@ machine retain_sources(
         first: u64,
         text: @[u8],
         types: @[|commitment|::TextSpan],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= types.length
-        terminates by types.length - i {
-        transition i == types.length {
+        requires index <= types.length
+        terminates by types.length - index {
+        transition index == types.length {
             true -> true,
             false -> {
-                let coordinate: |wire|::ByteSpan = save(input, view(text, types[i]));
-                let slot: u64 = first +| i;
+                let coordinate: |wire|::ByteSpan = save(input, view(text, types[index]));
+                let slot: u64 = first +| index;
                 transition {
                     coordinate.len == 0 || slot >= input.boundary_param_order_count || slot >= input.boundary_parameter_types.length -> false,
                     _ -> {
                         input.boundary_parameter_types[slot] = coordinate;
-                        retain_parameters(input, first, text, types, i + 1)
+                        retain_parameters(input, first, text, types, index + 1)
                     }
                 }
             }
@@ -479,9 +479,9 @@ public machine encode(
     let name: |ids|::ProviderIdentityId = |ids|::provider_table_intern(@mutable table, owner);
     mutable order: [u32; |ids|::MAX_PROVIDER_IDENTITIES];
     mutable spans: [|wire|::ByteSpan; |ids|::MAX_PROVIDER_IDENTITIES];
-    let n: u64 = methods.length;
+    let total_count: u64 = methods.length;
     transition {
-        owner.length == 0 || name.raw == 0 || n == 0 || n > order.length -> 0,
+        owner.length == 0 || name.raw == 0 || total_count == 0 || total_count > order.length -> 0,
         !intern(text, parameters, parameter_ids, methods, @mutable table, @mutable order[..], 0) -> 0,
         table.count > spans.length || table.pool_len > table.pool.length || !fill(@table, @mutable spans[..table.count], 0) -> 0,
         _ -> {
@@ -504,8 +504,8 @@ public machine encode(
                 first.code != |wire|::OK -> 0,
                 _ -> {
                     let empty: @[u32] = @order[..0];
-                    let receiver_end: |wire|::WireCursor = |receiver|::encode(output, first.offset, @root, empty, empty, @order[..n]);
-                    let entries: |wire|::WireCursor = |wire|::write_u32_le(output, receiver_end.offset, n as u32);
+                    let receiver_end: |wire|::WireCursor = |receiver|::encode(output, first.offset, @root, empty, empty, @order[..total_count]);
+                    let entries: |wire|::WireCursor = |wire|::write_u32_le(output, receiver_end.offset, total_count as u32);
                     transition receiver_end.code == |wire|::OK && entries.code == |wire|::OK {
                         true -> write_methods(output, entries.offset, @root, @table, text, parameters, parameter_ids, methods, 0),
                         false -> 0

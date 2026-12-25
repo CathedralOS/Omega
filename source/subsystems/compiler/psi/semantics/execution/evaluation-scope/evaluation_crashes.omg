@@ -41,17 +41,17 @@ public data UniqueBodyLookup [copy] {
 
 machine scan_emitted_body_step(
     rows: @[CallableBodyRow],
-    idx: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     root_decl: u32,
     found_count: u64,
     first_is_machine: bool8,
     first_machine_id: u64
 ) -> UniqueBodyLookup
-    requires idx <= len
-    requires len <= rows.length
-    terminates by len - idx {
-    transition idx == len {
+    requires index <= byte_length
+    requires byte_length <= rows.length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> {
             transition found_count == 1u64 && first_is_machine {
                 true -> UniqueBodyLookup { status: BODY_OK, machine_id: first_machine_id },
@@ -64,12 +64,12 @@ machine scan_emitted_body_step(
             }
         },
         false -> {
-            let row: CallableBodyRow = rows[idx];
+            let row: CallableBodyRow = rows[index];
             transition row.declaration_id != root_decl {
-                true -> scan_emitted_body_step(rows, idx + 1u64, len, root_decl, found_count, first_is_machine, first_machine_id),
+                true -> scan_emitted_body_step(rows, index + 1u64, byte_length, root_decl, found_count, first_is_machine, first_machine_id),
                 false -> {
                     transition found_count == 0u64 {
-                        true -> scan_emitted_body_step(rows, idx + 1u64, len, root_decl, 1u64, row.is_machine, row.machine_id),
+                        true -> scan_emitted_body_step(rows, index + 1u64, byte_length, root_decl, 1u64, row.is_machine, row.machine_id),
                         false -> UniqueBodyLookup { status: BODY_ERR_COMPETING, machine_id: 0u64 }
                     }
                 }
@@ -81,33 +81,33 @@ machine scan_emitted_body_step(
 // Mirrors the unique emitted machine body lookup in `require_crash_free_evaluation`.
 public machine require_unique_emitted_body(
     rows: @[CallableBodyRow],
-    len: u64,
+    byte_length: u64,
     root_decl: u32
 ) -> UniqueBodyLookup
-    requires len <= rows.length {
-    scan_emitted_body_step(rows, 0u64, len, root_decl, 0u64, false, 0u64)
+    requires byte_length <= rows.length {
+    scan_emitted_body_step(rows, 0u64, byte_length, root_decl, 0u64, false, 0u64)
 }
 
 machine check_alts_order_step(
     alts: @[CrashRouteGuardRow],
-    idx: u64,
+    index: u64,
     end: u64,
-    len: u64,
+    byte_length: u64,
     has_prev: bool8,
     prev_key: u64
 ) -> bool8
-    requires idx <= end
+    requires index <= end
     requires end <= alts.length
-    terminates by end - idx {
-    transition idx == end {
+    terminates by end - index {
+    transition index == end {
         true -> true,
         false -> {
-            let g: CrashRouteGuardRow = alts[idx];
-            let order_ok: bool8 = !has_prev || prev_key < g.order_key;
-            let truth_ok: bool8 = g.kind != GUARD_TRUTH || len == 1u64;
-            transition order_ok && truth_ok && g.kind <= GUARD_PRED_BAD_SHIFT {
+            let group: CrashRouteGuardRow = alts[index];
+            let order_ok: bool8 = !has_prev || prev_key < group.order_key;
+            let truth_ok: bool8 = group.kind != GUARD_TRUTH || byte_length == 1u64;
+            transition order_ok && truth_ok && group.kind <= GUARD_PRED_BAD_SHIFT {
                 false -> false,
-                true -> check_alts_order_step(alts, idx + 1u64, end, len, true, g.order_key)
+                true -> check_alts_order_step(alts, index + 1u64, end, byte_length, true, group.order_key)
             }
         }
     }
@@ -115,30 +115,30 @@ machine check_alts_order_step(
 
 machine check_buckets_well_formed_step(
     buckets: @[CrashRouteBucketRow],
-    idx: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     alts: @[CrashRouteGuardRow],
     has_prev: bool8,
     prev_cause: u8
 ) -> bool8
-    requires idx <= len
-    requires len <= buckets.length
-    terminates by len - idx {
-    transition idx == len {
+    requires index <= byte_length
+    requires byte_length <= buckets.length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> true,
         false -> {
-            let b: CrashRouteBucketRow = buckets[idx];
-            let cause_ok: bool8 = !has_prev || prev_cause < b.cause;
-            transition cause_ok && b.alts_len > 0u64 && b.alts_start <= alts.length {
+            let right: CrashRouteBucketRow = buckets[index];
+            let cause_ok: bool8 = !has_prev || prev_cause < right.cause;
+            transition cause_ok && right.alts_len > 0u64 && right.alts_start <= alts.length {
                 false -> false,
                 true -> {
-                    transition b.alts_len <= alts.length - b.alts_start {
+                    transition right.alts_len <= alts.length - right.alts_start {
                         false -> false,
                         true -> {
-                            let alts_ok: bool8 = check_alts_order_step(alts, b.alts_start, b.alts_start + b.alts_len, b.alts_len, false, 0u64);
+                            let alts_ok: bool8 = check_alts_order_step(alts, right.alts_start, right.alts_start + right.alts_len, right.alts_len, false, 0u64);
                             transition alts_ok {
                                 false -> false,
-                                true -> check_buckets_well_formed_step(buckets, idx + 1u64, len, alts, true, b.cause)
+                                true -> check_buckets_well_formed_step(buckets, index + 1u64, byte_length, alts, true, right.cause)
                             }
                         }
                     }
@@ -150,19 +150,19 @@ machine check_buckets_well_formed_step(
 
 machine check_operands_formed_alts_step(
     alts: @[CrashRouteGuardRow],
-    idx: u64,
+    index: u64,
     end: u64
 ) -> bool8
-    requires idx <= end
+    requires index <= end
     requires end <= alts.length
-    terminates by end - idx {
-    transition idx == end {
+    terminates by end - index {
+    transition index == end {
         true -> true,
         false -> {
-            let k: u8 = alts[idx].kind;
-            transition k == GUARD_PRED_ZERO_DIVISOR || k == GUARD_PRED_BAD_SHIFT {
+            let key: u8 = alts[index].kind;
+            transition key == GUARD_PRED_ZERO_DIVISOR || key == GUARD_PRED_BAD_SHIFT {
                 true -> false,
-                false -> check_operands_formed_alts_step(alts, idx + 1u64, end)
+                false -> check_operands_formed_alts_step(alts, index + 1u64, end)
             }
         }
     }
@@ -170,26 +170,26 @@ machine check_operands_formed_alts_step(
 
 machine check_operands_formed_step(
     buckets: @[CrashRouteBucketRow],
-    idx: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     alts: @[CrashRouteGuardRow]
 ) -> bool8
-    requires idx <= len
-    requires len <= buckets.length
-    terminates by len - idx {
-    transition idx == len {
+    requires index <= byte_length
+    requires byte_length <= buckets.length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> true,
         false -> {
-            let b: CrashRouteBucketRow = buckets[idx];
-            transition b.alts_start <= alts.length {
+            let right: CrashRouteBucketRow = buckets[index];
+            transition right.alts_start <= alts.length {
                 false -> false,
                 true -> {
-                    transition b.alts_len <= alts.length - b.alts_start {
+                    transition right.alts_len <= alts.length - right.alts_start {
                         false -> false,
                         true -> {
-                            transition check_operands_formed_alts_step(alts, b.alts_start, b.alts_start + b.alts_len) {
+                            transition check_operands_formed_alts_step(alts, right.alts_start, right.alts_start + right.alts_len) {
                                 false -> false,
-                                true -> check_operands_formed_step(buckets, idx + 1u64, len, alts)
+                                true -> check_operands_formed_step(buckets, index + 1u64, byte_length, alts)
                             }
                         }
                     }
@@ -201,20 +201,20 @@ machine check_operands_formed_step(
 
 machine eval_alts_step(
     alts: @[CrashRouteGuardRow],
-    idx: u64,
+    index: u64,
     end: u64
 ) -> u8
-    requires idx <= end
+    requires index <= end
     requires end <= alts.length
-    terminates by end - idx {
-    transition idx == end {
+    terminates by end - index {
+    transition index == end {
         true -> CRASH_OK,
         false -> {
-            let k: u8 = alts[idx].kind;
-            transition k == GUARD_PRED_FALSE {
-                true -> eval_alts_step(alts, idx + 1u64, end),
+            let key: u8 = alts[index].kind;
+            transition key == GUARD_PRED_FALSE {
+                true -> eval_alts_step(alts, index + 1u64, end),
                 false -> {
-                    transition k == GUARD_TRUTH || k == GUARD_PRED_TRUE {
+                    transition key == GUARD_TRUTH || key == GUARD_PRED_TRUE {
                         true -> CRASH_ERR_ROUTE_CAN_OCCUR,
                         false -> CRASH_ERR_ROUTE_UNRESOLVED
                     }
@@ -226,27 +226,27 @@ machine eval_alts_step(
 
 machine eval_buckets_step(
     buckets: @[CrashRouteBucketRow],
-    idx: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     alts: @[CrashRouteGuardRow]
 ) -> u8
-    requires idx <= len
-    requires len <= buckets.length
-    terminates by len - idx {
-    transition idx == len {
+    requires index <= byte_length
+    requires byte_length <= buckets.length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> CRASH_OK,
         false -> {
-            let b: CrashRouteBucketRow = buckets[idx];
-            transition b.alts_start <= alts.length {
+            let right: CrashRouteBucketRow = buckets[index];
+            transition right.alts_start <= alts.length {
                 false -> CRASH_ERR_MALFORMED_SUMMARY,
                 true -> {
-                    transition b.alts_len <= alts.length - b.alts_start {
+                    transition right.alts_len <= alts.length - right.alts_start {
                         false -> CRASH_ERR_MALFORMED_SUMMARY,
                         true -> {
-                            let st: u8 = eval_alts_step(alts, b.alts_start, b.alts_start + b.alts_len);
+                            let st: u8 = eval_alts_step(alts, right.alts_start, right.alts_start + right.alts_len);
                             transition st != CRASH_OK {
                                 true -> st,
-                                false -> eval_buckets_step(buckets, idx + 1u64, len, alts)
+                                false -> eval_buckets_step(buckets, index + 1u64, byte_length, alts)
                             }
                         }
                     }

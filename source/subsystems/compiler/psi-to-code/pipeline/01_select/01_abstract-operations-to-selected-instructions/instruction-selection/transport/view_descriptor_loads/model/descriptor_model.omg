@@ -174,26 +174,26 @@ public machine block_dominates(
 machine intersect_idom(
     idom: @[u64],
     rpo_num: @[u64],
-    a: u64,
-    b: u64,
+    left: u64,
+    right: u64,
     budget: u64
 ) -> u64
     requires idom.length == rpo_num.length
     terminates by budget {
-    match a == b {
-        true -> a,
+    match left == right {
+        true -> left,
         false -> {
-            transition budget > 0u64 && a < idom.length && b < idom.length {
-                false -> a,
+            transition budget > 0u64 && left < idom.length && right < idom.length {
+                false -> left,
                 true -> {
-                    let ra: u64 = rpo_num[a];
-                    let rb: u64 = rpo_num[b];
+                    let ra: u64 = rpo_num[left];
+                    let rb: u64 = rpo_num[right];
                     match ra > rb {
-                        true -> intersect_idom(idom, rpo_num, idom[a], b, budget - 1u64),
+                        true -> intersect_idom(idom, rpo_num, idom[left], right, budget - 1u64),
                         false ->
                             match rb > ra {
-                                true -> intersect_idom(idom, rpo_num, a, idom[b], budget - 1u64),
-                                false -> a
+                                true -> intersect_idom(idom, rpo_num, left, idom[right], budget - 1u64),
+                                false -> left
                             }
                     }
                 }
@@ -260,22 +260,22 @@ public machine compute_dominators_and_loops(
         edge_index: u64,
         rpo_num: @[u64],
         idom: @[u64],
-        acc: u64
+        accumulator: u64
     ) -> u64
         requires idom.length == rpo_num.length && idom.length <= 1048576u64
         requires pred_start <= pred_pool.length && pred_count <= pred_pool.length - pred_start
         requires edge_index <= pred_count
         terminates by pred_count - edge_index {
         transition edge_index < pred_count {
-            false -> acc,
+            false -> accumulator,
             true -> {
                 let pred_block: u64 = pred_pool[pred_start + edge_index];
                 let next_acc: u64 = match pred_block < idom.length && idom[pred_block] != UNREACHABLE_BLOCK {
-                    false -> acc,
+                    false -> accumulator,
                     true ->
-                        match acc == UNREACHABLE_BLOCK {
+                        match accumulator == UNREACHABLE_BLOCK {
                             true -> pred_block,
-                            false -> intersect_idom(idom, rpo_num, pred_block, acc, idom.length * 2u64)
+                            false -> intersect_idom(idom, rpo_num, pred_block, accumulator, idom.length * 2u64)
                         }
                 };
                 compute_new_idom(pred_pool, pred_start, pred_count, edge_index + 1u64, rpo_num, idom, next_acc)
@@ -1932,13 +1932,13 @@ public machine vdl_collect_register_usage(
     }
 
     machine bump_u32_slot(
-        buf: @mutable [u32],
+        buffer: @mutable [u32],
         vreg_id: u32
     ) {
         let slot: u64 = vreg_id as u64;
-        match slot < buf.length {
+        match slot < buffer.length {
             true -> {
-                buf[slot] = vdl_sat_inc_u32(buf[slot]);
+                buffer[slot] = vdl_sat_inc_u32(buffer[slot]);
             },
             false -> {}
         };
@@ -1990,20 +1990,20 @@ public machine vdl_collect_register_usage(
         transition index < ops.length {
             false -> {},
             true -> {
-                let op: VdlOperandRecord = ops[index];
-                let slot: u64 = op.vreg_id as u64;
+                let operation: VdlOperandRecord = ops[index];
+                let slot: u64 = operation.vreg_id as u64;
                 match slot < defs.length {
                     true -> {
-                        match op.is_fixed {
+                        match operation.is_fixed {
                             true -> {
                                 fixed_operand[slot] = true;
                             },
                             false -> {}
                         };
-                        match op.access == VDL_ACCESS_USE {
+                        match operation.access == VDL_ACCESS_USE {
                             true -> {
                                 uses[slot] = vdl_sat_inc_u32(uses[slot]);
-                                match op.is_tied {
+                                match operation.is_tied {
                                     true -> {
                                         tied_use[slot] = true;
                                     },
@@ -2011,7 +2011,7 @@ public machine vdl_collect_register_usage(
                                 };
                             },
                             false ->
-                                match op.access == VDL_ACCESS_DEF {
+                                match operation.access == VDL_ACCESS_DEF {
                                     true -> {
                                         defs[slot] = vdl_sat_inc_u32(defs[slot]);
                                         match count_inst_def {

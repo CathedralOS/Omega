@@ -57,6 +57,6 @@ public machine hosted_syscall_target(
 public machine hosted_exit_syscall_number(
     target: |tp|::NativeTarget
 ) -> OptU32 {
-    let k: OptHostedKernel = hosted_kernel(target);
-    OptU32 { some: k.some, value: k.value.exit }
+    let key: OptHostedKernel = hosted_kernel(target);
+    OptU32 { some: key.some, value: key.value.exit }
 }

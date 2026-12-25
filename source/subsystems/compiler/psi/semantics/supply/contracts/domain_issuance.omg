@@ -42,27 +42,27 @@ public data ProviderCandidateRow [copy] {
 
 machine closed_conformance_authorizes_step(
     confs: @[ConformanceRow],
-    idx: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     machine: CheckedMachineDeclRow,
     issuer_id: u32,
     req_identity: u32
 ) -> bool8
-    requires idx <= len
-    requires len <= confs.length
-    terminates by len - idx {
-    transition idx == len {
+    requires index <= byte_length
+    requires byte_length <= confs.length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> false,
         false -> {
-            let c: ConformanceRow = confs[idx];
-            let hit: bool8 = c.public_requirement_identity == req_identity && c.requirement_declaration_id == issuer_id && c.has_realization_callable
-                && c.realization_callable_identity ==
+            let count: ConformanceRow = confs[index];
+            let hit: bool8 = count.public_requirement_identity == req_identity && count.requirement_declaration_id == issuer_id && count.has_realization_callable
+                && count.realization_callable_identity ==
 
-            machine.callable_identity && c.realization_machine_id == machine.machine_id;
+            machine.callable_identity && count.realization_machine_id == machine.machine_id;
 
             transition hit {
                 true -> true,
-                false -> closed_conformance_authorizes_step(confs, idx + 1u64, len, machine, issuer_id, req_identity)
+                false -> closed_conformance_authorizes_step(confs, index + 1u64, byte_length, machine, issuer_id, req_identity)
             }
         }
     }
@@ -70,27 +70,27 @@ machine closed_conformance_authorizes_step(
 
 machine provider_candidate_authorizes_step(
     cands: @[ProviderCandidateRow],
-    idx: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     machine_id: u32,
     issuer_id: u32,
     req_identity: u32
 ) -> bool8
-    requires idx <= len
-    requires len <= cands.length
-    terminates by len - idx {
-    transition idx == len {
+    requires index <= byte_length
+    requires byte_length <= cands.length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> false,
         false -> {
-            let c: ProviderCandidateRow = cands[idx];
-            let same_machine: bool8 = c.candidate_machine_id == machine_id;
-            let same_src: bool8 = c.source_requirement_identity == req_identity;
-            let same_direct: bool8 = c.has_boundary_decl && c.boundary_state_id == issuer_id && (c.source_requirement_identity == req_identity
-                || c.boundary_callable_identity == req_identity);
-            let same_spec: bool8 = c.has_boundary_decl && c.has_boundary_spec && c.boundary_spec_template_callable == req_identity;
+            let count: ProviderCandidateRow = cands[index];
+            let same_machine: bool8 = count.candidate_machine_id == machine_id;
+            let same_src: bool8 = count.source_requirement_identity == req_identity;
+            let same_direct: bool8 = count.has_boundary_decl && count.boundary_state_id == issuer_id && (count.source_requirement_identity == req_identity
+                || count.boundary_callable_identity == req_identity);
+            let same_spec: bool8 = count.has_boundary_decl && count.has_boundary_spec && count.boundary_spec_template_callable == req_identity;
             transition same_machine && (same_src || same_direct || same_spec) {
                 true -> true,
-                false -> provider_candidate_authorizes_step(cands, idx + 1u64, len, machine_id, issuer_id, req_identity)
+                false -> provider_candidate_authorizes_step(cands, index + 1u64, byte_length, machine_id, issuer_id, req_identity)
             }
         }
     }
@@ -145,24 +145,24 @@ public machine issuer_route_authorizes(
 machine any_route_authorizes_step(
     machine: CheckedMachineDeclRow,
     routes: @[IssuanceRouteRow],
-    idx: u64,
+    index: u64,
     routes_len: u64,
     confs: @[ConformanceRow],
     confs_len: u64,
     cands: @[ProviderCandidateRow],
     cands_len: u64
 ) -> bool8
-    requires idx <= routes_len
+    requires index <= routes_len
     requires routes_len <= routes.length
     requires confs_len <= confs.length
     requires cands_len <= cands.length
-    terminates by routes_len - idx {
-    transition idx == routes_len {
+    terminates by routes_len - index {
+    transition index == routes_len {
         true -> false,
         false -> {
-            transition issuer_route_authorizes(machine, routes[idx], confs, confs_len, cands, cands_len) {
+            transition issuer_route_authorizes(machine, routes[index], confs, confs_len, cands, cands_len) {
                 true -> true,
-                false -> any_route_authorizes_step(machine, routes, idx + 1u64, routes_len, confs, confs_len, cands, cands_len)
+                false -> any_route_authorizes_step(machine, routes, index + 1u64, routes_len, confs, confs_len, cands, cands_len)
             }
         }
     }

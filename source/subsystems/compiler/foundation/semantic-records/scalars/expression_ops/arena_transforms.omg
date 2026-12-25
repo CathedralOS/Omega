@@ -249,9 +249,9 @@ public machine clone_or_substitute_scalar_arena_into(
         child_node: u16,
         parent_index: u64
     ) -> u16 {
-        let idx: u64 = child_node as u64;
-        match idx < parent_index && idx < remap_nodes.length && idx < mapped_flags.length && mapped_flags[idx] {
-            true -> remap_nodes[idx],
+        let index: u64 = child_node as u64;
+        match index < parent_index && index < remap_nodes.length && index < mapped_flags.length && mapped_flags[index] {
+            true -> remap_nodes[index],
             false -> child_node
         }
     }
@@ -407,62 +407,62 @@ public machine clone_or_substitute_scalar_arena_into(
     }
 
     machine copy_args_loop(
-        src: @[u16],
-        dst: @mutable [u16],
+        source: @[u16],
+        destination: @mutable [u16],
         remap_nodes: @[u16],
         mapped_flags: @[bool8],
         offset: u64,
         parent_index: u64
     )
-        requires offset <= src.length && src.length <= dst.length
-        terminates by src.length - offset {
-        match offset < src.length {
+        requires offset <= source.length && source.length <= destination.length
+        terminates by source.length - offset {
+        match offset < source.length {
             false -> {},
             true -> {
-                dst[offset] = remap_child(remap_nodes, mapped_flags, src[offset], parent_index);
-                copy_args_loop(src, dst, remap_nodes, mapped_flags, offset + 1u64, parent_index)
+                destination[offset] = remap_child(remap_nodes, mapped_flags, source[offset], parent_index);
+                copy_args_loop(source, destination, remap_nodes, mapped_flags, offset + 1u64, parent_index)
             }
         }
     }
 
     machine copy_projs_loop(
-        src: @[|scalar_terms|::ScalarReadProjectionEntry],
-        dst: @mutable [|scalar_terms|::ScalarReadProjectionEntry],
+        source: @[|scalar_terms|::ScalarReadProjectionEntry],
+        destination: @mutable [|scalar_terms|::ScalarReadProjectionEntry],
         remap_nodes: @[u16],
         mapped_flags: @[bool8],
         offset: u64,
         parent_index: u64
     )
-        requires offset <= src.length && src.length <= dst.length
-        terminates by src.length - offset {
-        match offset < src.length {
+        requires offset <= source.length && source.length <= destination.length
+        terminates by source.length - offset {
+        match offset < source.length {
             false -> {},
             true -> {
-                mutable entry: |scalar_terms|::ScalarReadProjectionEntry = src[offset];
+                mutable entry: |scalar_terms|::ScalarReadProjectionEntry = source[offset];
                 match entry.kind == |scalar_terms|::PROJ_INDEX {
                     true -> {
                         entry.index_node = remap_child(remap_nodes, mapped_flags, entry.index_node, parent_index);
                     },
                     false -> {}
                 };
-                dst[offset] = entry;
-                copy_projs_loop(src, dst, remap_nodes, mapped_flags, offset + 1u64, parent_index)
+                destination[offset] = entry;
+                copy_projs_loop(source, destination, remap_nodes, mapped_flags, offset + 1u64, parent_index)
             }
         }
     }
 
     machine copy_segs_loop(
-        src: @[|scalar_terms|::CanonicalPathSegment],
-        dst: @mutable [|scalar_terms|::CanonicalPathSegment],
+        source: @[|scalar_terms|::CanonicalPathSegment],
+        destination: @mutable [|scalar_terms|::CanonicalPathSegment],
         offset: u64
     )
-        requires offset <= src.length && src.length <= dst.length
-        terminates by src.length - offset {
-        match offset < src.length {
+        requires offset <= source.length && source.length <= destination.length
+        terminates by source.length - offset {
+        match offset < source.length {
             false -> {},
             true -> {
-                dst[offset] = src[offset];
-                copy_segs_loop(src, dst, offset + 1u64)
+                destination[offset] = source[offset];
+                copy_segs_loop(source, destination, offset + 1u64)
             }
         }
     }

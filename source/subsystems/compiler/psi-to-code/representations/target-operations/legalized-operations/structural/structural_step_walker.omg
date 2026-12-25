@@ -148,17 +148,17 @@ public data ClosedTypeInstRow [copy] {
 machine find_type_idx(
     types: @[TypeEntry],
     type_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= types.length
+    requires index <= types.length
     ensures result <= types.length
-    terminates by types.length - idx {
-    transition idx >= types.length {
+    terminates by types.length - index {
+    transition index >= types.length {
         true -> types.length,
         _ -> {
-            transition types[idx].id == type_id {
-                true -> idx,
-                _ -> find_type_idx(types, type_id, idx + 1u64)
+            transition types[index].id == type_id {
+                true -> index,
+                _ -> find_type_idx(types, type_id, index + 1u64)
             }
         }
     }
@@ -194,35 +194,35 @@ data FieldLookupResult [copy] {
 // Mirrors Record sequential/authored field placement loop in `projections.rs:326-352`.
 machine find_record_field_by_identity(
     fields: @[FieldEntry],
-    idx: u64,
+    index: u64,
     end: u64,
     target_identity: u64,
     cur_offset: u32
 ) -> FieldLookupResult
-    requires idx <= end
+    requires index <= end
     requires end <= fields.length
-    terminates by end - idx {
-    transition idx >= end {
+    terminates by end - index {
+    transition index >= end {
         true -> FieldLookupResult { found: false, field_idx: 0u64, byte_offset: 0u32 },
         _ -> {
-            let f: FieldEntry = fields[idx];
-            transition f.is_erased || f.val_kind == FVAL_ERASED {
-                true -> find_record_field_by_identity(fields, idx + 1u64, end, target_identity, cur_offset),
+            let field: FieldEntry = fields[index];
+            transition field.is_erased || field.val_kind == FVAL_ERASED {
+                true -> find_record_field_by_identity(fields, index + 1u64, end, target_identity, cur_offset),
                 _ -> {
-                    transition f.has_authored_offset && f.identity != target_identity {
-                        true -> find_record_field_by_identity(fields, idx + 1u64, end, target_identity, cur_offset),
+                    transition field.has_authored_offset && field.identity != target_identity {
+                        true -> find_record_field_by_identity(fields, index + 1u64, end, target_identity, cur_offset),
                         _ -> {
-                            let placed: |si|::OptU32 = place_field_offset(f, cur_offset);
+                            let placed: |si|::OptU32 = place_field_offset(field, cur_offset);
                             transition !placed.some {
                                 true -> FieldLookupResult { found: false, field_idx: 0u64, byte_offset: 0u32 },
                                 _ -> {
-                                    transition f.identity == target_identity {
-                                        true -> FieldLookupResult { found: true, field_idx: idx, byte_offset: placed.value },
+                                    transition field.identity == target_identity {
+                                        true -> FieldLookupResult { found: true, field_idx: index, byte_offset: placed.value },
                                         _ -> {
-                                            let next_off: |si|::OptU32 = checked_add_u32(placed.value, f.field_byte_size);
+                                            let next_off: |si|::OptU32 = checked_add_u32(placed.value, field.field_byte_size);
                                             transition !next_off.some {
                                                 true -> FieldLookupResult { found: false, field_idx: 0u64, byte_offset: 0u32 },
-                                                _ -> find_record_field_by_identity(fields, idx + 1u64, end, target_identity, next_off.value)
+                                                _ -> find_record_field_by_identity(fields, index + 1u64, end, target_identity, next_off.value)
                                             }
                                         }
                                     }
@@ -238,35 +238,35 @@ machine find_record_field_by_identity(
 
 machine find_record_field_by_id(
     fields: @[FieldEntry],
-    idx: u64,
+    index: u64,
     end: u64,
     target_id: u64,
     cur_offset: u32
 ) -> FieldLookupResult
-    requires idx <= end
+    requires index <= end
     requires end <= fields.length
-    terminates by end - idx {
-    transition idx >= end {
+    terminates by end - index {
+    transition index >= end {
         true -> FieldLookupResult { found: false, field_idx: 0u64, byte_offset: 0u32 },
         _ -> {
-            let f: FieldEntry = fields[idx];
-            transition f.is_erased || f.val_kind == FVAL_ERASED {
-                true -> find_record_field_by_id(fields, idx + 1u64, end, target_id, cur_offset),
+            let field: FieldEntry = fields[index];
+            transition field.is_erased || field.val_kind == FVAL_ERASED {
+                true -> find_record_field_by_id(fields, index + 1u64, end, target_id, cur_offset),
                 _ -> {
-                    transition f.has_authored_offset && f.id != target_id {
-                        true -> find_record_field_by_id(fields, idx + 1u64, end, target_id, cur_offset),
+                    transition field.has_authored_offset && field.id != target_id {
+                        true -> find_record_field_by_id(fields, index + 1u64, end, target_id, cur_offset),
                         _ -> {
-                            let placed: |si|::OptU32 = place_field_offset(f, cur_offset);
+                            let placed: |si|::OptU32 = place_field_offset(field, cur_offset);
                             transition !placed.some {
                                 true -> FieldLookupResult { found: false, field_idx: 0u64, byte_offset: 0u32 },
                                 _ -> {
-                                    transition f.id == target_id {
-                                        true -> FieldLookupResult { found: true, field_idx: idx, byte_offset: placed.value },
+                                    transition field.id == target_id {
+                                        true -> FieldLookupResult { found: true, field_idx: index, byte_offset: placed.value },
                                         _ -> {
-                                            let next_off: |si|::OptU32 = checked_add_u32(placed.value, f.field_byte_size);
+                                            let next_off: |si|::OptU32 = checked_add_u32(placed.value, field.field_byte_size);
                                             transition !next_off.some {
                                                 true -> FieldLookupResult { found: false, field_idx: 0u64, byte_offset: 0u32 },
-                                                _ -> find_record_field_by_id(fields, idx + 1u64, end, target_id, next_off.value)
+                                                _ -> find_record_field_by_id(fields, index + 1u64, end, target_id, next_off.value)
                                             }
                                         }
                                     }
@@ -281,20 +281,20 @@ machine find_record_field_by_id(
 }
 
 machine place_field_offset(
-    f: FieldEntry,
+    field: FieldEntry,
     cur_offset: u32
 ) -> |si|::OptU32 {
-    transition f.has_authored_offset {
-        true -> |si|::OptU32 { some: true, value: f.authored_offset },
-        _ -> |si|::align_u32(cur_offset, f.field_alignment)
+    transition field.has_authored_offset {
+        true -> |si|::OptU32 { some: true, value: field.authored_offset },
+        _ -> |si|::align_u32(cur_offset, field.field_alignment)
     }
 }
 
 machine checked_add_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> |si|::OptU32 {
-    let sum: u64 = (a as u64) + (b as u64);
+    let sum: u64 = (left as u64) + (right as u64);
     transition sum > SSW_U32_MAX {
         true -> |si|::OptU32 { some: false, value: 0u32 },
         _ -> |si|::OptU32 { some: true, value: sum as u32 }
@@ -305,7 +305,7 @@ machine checked_add_u32(
 
 machine walk_storage_loop(
     steps: @[StepSegment],
-    idx: u64,
+    entry_index: u64,
     end: u64,
     types: @[TypeEntry],
     fields: @[FieldEntry],
@@ -319,11 +319,11 @@ machine walk_storage_loop(
     out_elements: @mutable [|si|::RuntimeElement],
     elem_count: u64
 ) -> StorageWalkResult
-    requires idx <= end
+    requires entry_index <= end
     requires end <= steps.length
     requires elem_count <= out_elements.length
-    terminates by end - idx {
-    transition idx >= end {
+    terminates by end - entry_index {
+    transition entry_index >= end {
         true ->
             StorageWalkResult {
                 ok: true,
@@ -358,10 +358,10 @@ machine walk_storage_loop(
                             },
                         _ -> {
                             let decl: TypeEntry = types[t_idx];
-                            let seg: StepSegment = steps[idx];
+                            let seg: StepSegment = steps[entry_index];
                             transition {
                                 seg.kind == STEP_CASE && decl.kind == TKind_MIXED_SUM -> {
-                                    let next_idx: u64 = idx + 1u64;
+                                    let next_idx: u64 = entry_index + 1u64;
                                     transition next_idx >= end {
                                         true ->
                                             StorageWalkResult {
@@ -399,9 +399,9 @@ machine walk_storage_loop(
                                                                 element_count: elem_count
                                                             },
                                                         _ -> {
-                                                            let c: CaseEntry = cases[c_idx];
-                                                            let fs: u64 = c.fields_start as u64;
-                                                            let fl: u64 = c.fields_len as u64;
+                                                            let count: CaseEntry = cases[c_idx];
+                                                            let fs: u64 = count.fields_start as u64;
+                                                            let fl: u64 = count.fields_len as u64;
                                                             transition fs > fields.length || fl > fields.length - fs {
                                                                 true ->
                                                                     StorageWalkResult {
@@ -431,7 +431,7 @@ machine walk_storage_loop(
                                                                                 element_count: elem_count
                                                                             },
                                                                         _ -> {
-                                                                            let f: FieldEntry = fields[flook.field_idx];
+                                                                            let field: FieldEntry = fields[flook.field_idx];
                                                                             let new_off: |si|::OptU32 = checked_add_u32(offset, flook.byte_offset);
                                                                             transition !new_off.some {
                                                                                 true ->
@@ -451,12 +451,12 @@ machine walk_storage_loop(
                                                                                         types,
                                                                                         fields,
                                                                                         cases,
-                                                                                        f.val_kind,
-                                                                                        f.child_type_id,
-                                                                                        f.scalar_tag,
+                                                                                        field.val_kind,
+                                                                                        field.child_type_id,
+                                                                                        field.scalar_tag,
                                                                                         new_off.value,
-                                                                                        f.has_repeated_stride,
-                                                                                        f.repeated_stride,
+                                                                                        field.has_repeated_stride,
+                                                                                        field.repeated_stride,
                                                                                         out_elements,
                                                                                         elem_count
                                                                                     )
@@ -540,7 +540,7 @@ machine walk_storage_loop(
                                                                                 _ ->
                                                                                     walk_storage_loop(
                                                                                         steps,
-                                                                                        idx + 1u64,
+                                                                                        entry_index + 1u64,
                                                                                         end,
                                                                                         types,
                                                                                         fields,
@@ -581,7 +581,7 @@ machine walk_storage_loop(
                                                                     };
                                                                     walk_storage_loop(
                                                                         steps,
-                                                                        idx + 1u64,
+                                                                        entry_index + 1u64,
                                                                         end,
                                                                         types,
                                                                         fields,
@@ -630,7 +630,7 @@ machine walk_storage_loop(
                                                         element_count: elem_count
                                                     },
                                                 _ -> {
-                                                    let f: FieldEntry = fields[flook.field_idx];
+                                                    let field_entry: FieldEntry = fields[flook.field_idx];
                                                     let new_off: |si|::OptU32 = checked_add_u32(offset, flook.byte_offset);
                                                     transition !new_off.some {
                                                         true ->
@@ -645,17 +645,17 @@ machine walk_storage_loop(
                                                         _ ->
                                                             walk_storage_loop(
                                                                 steps,
-                                                                idx + 1u64,
+                                                                entry_index + 1u64,
                                                                 end,
                                                                 types,
                                                                 fields,
                                                                 cases,
-                                                                f.val_kind,
-                                                                f.child_type_id,
-                                                                f.scalar_tag,
+                                                                field_entry.val_kind,
+                                                                field_entry.child_type_id,
+                                                                field_entry.scalar_tag,
                                                                 new_off.value,
-                                                                f.has_repeated_stride,
-                                                                f.repeated_stride,
+                                                                field_entry.has_repeated_stride,
+                                                                field_entry.repeated_stride,
                                                                 out_elements,
                                                                 elem_count
                                                             )
@@ -731,18 +731,18 @@ public machine walk_storage_steps(
 
 machine find_next_referent(
     steps: @[StepSegment],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= steps.length
-    ensures result >= idx
+    requires index <= steps.length
+    ensures result >= index
     ensures result <= steps.length
-    terminates by steps.length - idx {
-    transition idx >= steps.length {
+    terminates by steps.length - index {
+    transition index >= steps.length {
         true -> steps.length,
         _ -> {
-            transition steps[idx].kind == STEP_REFERENT {
-                true -> idx,
-                _ -> find_next_referent(steps, idx + 1u64)
+            transition steps[index].kind == STEP_REFERENT {
+                true -> index,
+                _ -> find_next_referent(steps, index + 1u64)
             }
         }
     }
@@ -896,10 +896,10 @@ public machine resolve_scalar_field_geometry(
                                         element_count: 0u64
                                     },
                                 _ -> {
-                                    let f: FieldEntry = fields[flook.field_idx];
-                                    transition f.is_fragmented {
+                                    let field: FieldEntry = fields[flook.field_idx];
+                                    transition field.is_fragmented {
                                         true -> {
-                                            transition observes_byte_length || f.is_atomic || f.val_kind != FVAL_SCALAR || f.scalar_tag != expected_scalar_tag {
+                                            transition observes_byte_length || field.is_atomic || field.val_kind != FVAL_SCALAR || field.scalar_tag != expected_scalar_tag {
                                                 true -> ScalarFieldGeomResult {
                                                         ok: false,
                                                         byte_offset: 0u32,
@@ -907,10 +907,10 @@ public machine resolve_scalar_field_geometry(
                                                         element_count: 0u64
                                                     },
                                                 _ -> {
-                                                    let env_off: |si|::OptU32 = checked_add_u32(walked.byte_offset, f.frag_byte_start);
+                                                    let env_off: |si|::OptU32 = checked_add_u32(walked.byte_offset, field.frag_byte_start);
                                                     transition !env_off.some || !|si|::runtime_span_within_storage(
                                                             env_off.value as u64,
-                                                            f.frag_byte_len as u64,
+                                                            field.frag_byte_len as u64,
                                                             @out_elements[0u64..walked.element_count],
                                                             root_decl.byte_size as u64
                                                         ) {
@@ -924,7 +924,7 @@ public machine resolve_scalar_field_geometry(
                                                             ScalarFieldGeomResult {
                                                                 ok: true,
                                                                 byte_offset: env_off.value,
-                                                                byte_size: f.frag_byte_len,
+                                                                byte_size: field.frag_byte_len,
                                                                 element_count: walked.element_count
                                                             }
                                                     }
@@ -933,7 +933,7 @@ public machine resolve_scalar_field_geometry(
                                         },
                                         _ -> {
                                             let lw_res: LengthWordCheck = check_field_scalar_match(
-                                                f,
+                                                field,
                                                 types,
                                                 expected_scalar_tag,
                                                 is_u64_scalar,
@@ -957,7 +957,7 @@ public machine resolve_scalar_field_geometry(
                                                             },
                                                         _ -> {
                                                             let o2: |si|::OptU32 = checked_add_u32(o1.value, lw_res.length_word);
-                                                            let bsize: u32 = select_field_bytes(f, observes_byte_length);
+                                                            let bsize: u32 = select_field_bytes(field, observes_byte_length);
                                                             transition !o2.some || !|si|::runtime_span_within_storage(
                                                                     o2.value as u64,
                                                                     bsize as u64,
@@ -1001,17 +1001,17 @@ data LengthWordCheck [copy] {
 }
 
 machine check_field_scalar_match(
-    f: FieldEntry,
+    field: FieldEntry,
     types: @[TypeEntry],
     expected_scalar_tag: u8,
     is_u64_scalar: bool8,
     observes_byte_length: bool8
 ) -> LengthWordCheck {
     transition {
-        f.val_kind == FVAL_BOUNDED_OWNED_BYTES -> LengthWordCheck { ok: observes_byte_length && is_u64_scalar, length_word: 0u32 },
-        f.val_kind == FVAL_BORROWED_BYTES -> LengthWordCheck { ok: observes_byte_length && is_u64_scalar, length_word: 8u32 },
-        f.val_kind == FVAL_STRUCTURAL -> {
-            let child_idx: u64 = find_type_idx(types, f.child_type_id, 0u64);
+        field.val_kind == FVAL_BOUNDED_OWNED_BYTES -> LengthWordCheck { ok: observes_byte_length && is_u64_scalar, length_word: 0u32 },
+        field.val_kind == FVAL_BORROWED_BYTES -> LengthWordCheck { ok: observes_byte_length && is_u64_scalar, length_word: 8u32 },
+        field.val_kind == FVAL_STRUCTURAL -> {
+            let child_idx: u64 = find_type_idx(types, field.child_type_id, 0u64);
             transition child_idx >= types.length {
                 true -> LengthWordCheck { ok: false, length_word: 0u32 },
                 _ -> {
@@ -1029,8 +1029,8 @@ machine check_field_scalar_match(
                 }
             }
         },
-        f.val_kind == FVAL_SCALAR -> LengthWordCheck {
-                ok: !observes_byte_length && f.scalar_tag == expected_scalar_tag,
+        field.val_kind == FVAL_SCALAR -> LengthWordCheck {
+                ok: !observes_byte_length && field.scalar_tag == expected_scalar_tag,
                 length_word: 0u32
             },
         _ -> LengthWordCheck { ok: false, length_word: 0u32 }
@@ -1038,33 +1038,33 @@ machine check_field_scalar_match(
 }
 
 machine select_field_bytes(
-    f: FieldEntry,
+    field: FieldEntry,
     observes_byte_length: bool8
 ) -> u32 {
     transition {
         observes_byte_length -> 8u32,
-        f.has_stored_scalar -> f.stored_scalar_bytes,
-        _ -> f.scalar_byte_size
+        field.has_stored_scalar -> field.stored_scalar_bytes,
+        _ -> field.scalar_byte_size
     }
 }
 
 // Mirrors `projected_byte_field` layout classification in `byte_views.rs:252-298`.
 public machine classify_byte_field_descriptor(
-    f: FieldEntry,
+    field: FieldEntry,
     field_offset: u32,
     types: @[TypeEntry]
 ) -> ByteFieldDescResult {
     transition {
-        f.val_kind == FVAL_BOUNDED_OWNED_BYTES ->
+        field.val_kind == FVAL_BOUNDED_OWNED_BYTES ->
             ByteFieldDescResult {
                 ok: true,
                 length_offset: field_offset,
                 has_descriptor: false,
                 descriptor_offset: 0u32,
                 has_capacity: true,
-                capacity: f.byte_seq_capacity
+                capacity: field.byte_seq_capacity
             },
-        f.val_kind == FVAL_BORROWED_BYTES -> {
+        field.val_kind == FVAL_BORROWED_BYTES -> {
             let loff: |si|::OptU32 = checked_add_u32(field_offset, 8u32);
             transition !loff.some {
                 true ->
@@ -1087,8 +1087,8 @@ public machine classify_byte_field_descriptor(
                     }
             }
         },
-        f.val_kind == FVAL_STRUCTURAL -> {
-            let child_idx: u64 = find_type_idx(types, f.child_type_id, 0u64);
+        field.val_kind == FVAL_STRUCTURAL -> {
+            let child_idx: u64 = find_type_idx(types, field.child_type_id, 0u64);
             transition child_idx >= types.length {
                 true ->
                     ByteFieldDescResult {
@@ -1174,23 +1174,23 @@ public machine classify_byte_field_descriptor(
 
 // Mirrors `scalar_field_codec` & `scalar_field_fragments` eligibility in `scalar_codecs.rs:66-107`.
 public machine resolve_scalar_field_codec(
-    f: FieldEntry
+    field: FieldEntry
 ) -> FieldCodecResult {
-    transition f.is_fragmented {
+    transition field.is_fragmented {
         true -> FieldCodecResult { ok: false, scalar_tag: 0u8, byte_size: 0u32 },
         _ -> {
-            transition f.has_stored_scalar {
+            transition field.has_stored_scalar {
                 true -> FieldCodecResult {
                         ok: true,
-                        scalar_tag: f.stored_scalar_tag,
-                        byte_size: f.stored_scalar_bytes
+                        scalar_tag: field.stored_scalar_tag,
+                        byte_size: field.stored_scalar_bytes
                     },
                 _ -> {
-                    transition f.val_kind == FVAL_SCALAR {
+                    transition field.val_kind == FVAL_SCALAR {
                         true -> FieldCodecResult {
                                 ok: true,
-                                scalar_tag: f.scalar_tag,
-                                byte_size: f.scalar_byte_size
+                                scalar_tag: field.scalar_tag,
+                                byte_size: field.scalar_byte_size
                             },
                         _ -> FieldCodecResult { ok: false, scalar_tag: 0u8, byte_size: 0u32 }
                     }
@@ -1201,26 +1201,26 @@ public machine resolve_scalar_field_codec(
 }
 
 public machine field_fragments_admissible(
-    f: FieldEntry
+    field: FieldEntry
 ) -> bool8 {
-    f.is_fragmented && !f.is_atomic
+    field.is_fragmented && !field.is_atomic
 }
 
 // --- Closed-type visitor validation (`scalar_graph.rs:72-124`) ---
 
 machine accepted_types_contains(
     accepted: @[u32],
-    idx: u64,
+    index: u64,
     target: u32
 ) -> bool8
-    requires idx <= accepted.length
-    terminates by accepted.length - idx {
-    transition idx >= accepted.length {
+    requires index <= accepted.length
+    terminates by accepted.length - index {
+    transition index >= accepted.length {
         true -> false,
         _ -> {
-            transition accepted[idx] == target {
+            transition accepted[index] == target {
                 true -> true,
-                _ -> accepted_types_contains(accepted, idx + 1u64, target)
+                _ -> accepted_types_contains(accepted, index + 1u64, target)
             }
         }
     }
@@ -1228,17 +1228,17 @@ machine accepted_types_contains(
 
 machine all_tags_accepted(
     tags: @[u32],
-    idx: u64,
+    index: u64,
     accepted: @[u32]
 ) -> bool8
-    requires idx <= tags.length
-    terminates by tags.length - idx {
-    transition idx >= tags.length {
+    requires index <= tags.length
+    terminates by tags.length - index {
+    transition index >= tags.length {
         true -> true,
         _ -> {
-            transition !accepted_types_contains(accepted, 0u64, tags[idx]) {
+            transition !accepted_types_contains(accepted, 0u64, tags[index]) {
                 true -> false,
-                _ -> all_tags_accepted(tags, idx + 1u64, accepted)
+                _ -> all_tags_accepted(tags, index + 1u64, accepted)
             }
         }
     }
@@ -1246,20 +1246,20 @@ machine all_tags_accepted(
 
 machine all_inst_types_accepted(
     insts: @[ClosedTypeInstRow],
-    idx: u64,
+    index: u64,
     accepted: @[u32]
 ) -> bool8
-    requires idx <= insts.length
-    terminates by insts.length - idx {
-    transition idx >= insts.length {
+    requires index <= insts.length
+    terminates by insts.length - index {
+    transition index >= insts.length {
         true -> true,
         _ -> {
-            let row: ClosedTypeInstRow = insts[idx];
+            let row: ClosedTypeInstRow = insts[index];
             let res_ok: bool8 = !row.has_result || accepted_types_contains(accepted, 0u64, row.result_type_tag);
             let extra_ok: bool8 = check_inst_extra_types(row, accepted);
             transition !res_ok || !extra_ok {
                 true -> false,
-                _ -> all_inst_types_accepted(insts, idx + 1u64, accepted)
+                _ -> all_inst_types_accepted(insts, index + 1u64, accepted)
             }
         }
     }

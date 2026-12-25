@@ -189,15 +189,15 @@ public machine bitmask_overlaps(
 public machine bitmask_union(
     dest: @mutable InlineBitmaskSet,
     dest_spill: @mutable [u64],
-    src: @InlineBitmaskSet,
+    source: @InlineBitmaskSet,
     src_spill: @[u64]
 ) -> bool8 {
-    dest.inline_bits = dest.inline_bits | src.inline_bits;
-    transition !src.has_spill || src.spill_word_count == 0u64 {
+    dest.inline_bits = dest.inline_bits | source.inline_bits;
+    transition !source.has_spill || source.spill_word_count == 0u64 {
         true -> true,
         false -> {
-            let src_limit: u64 = match src.spill_word_count <= src_spill.length {
-                true -> src.spill_word_count,
+            let src_limit: u64 = match source.spill_word_count <= src_spill.length {
+                true -> source.spill_word_count,
                 false -> src_spill.length
             };
             transition src_limit > dest_spill.length {

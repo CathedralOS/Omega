@@ -168,16 +168,16 @@ machine bytes_eq_lit(
     machine eq_loop(
         left: @[u8],
         right: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires left.length == right.length && idx <= left.length
-        terminates by left.length - idx {
-        transition idx < left.length {
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index {
+        transition index < left.length {
             false -> true,
             true ->
-                match left[idx] == right[idx] {
+                match left[index] == right[index] {
                     false -> false,
-                    true -> eq_loop(left, right, idx + 1u64)
+                    true -> eq_loop(left, right, index + 1u64)
                 }
         }
     }
@@ -193,9 +193,9 @@ machine builtin_type_id_for_name(
         false -> {
             let slot: u64 = (name_id - 1u32) as u64;
             let start: u64 = names.starts[slot] as u64;
-            let len: u64 = names.lengths[slot] as u64;
-            let end: u64 = start +| len;
-            transition len == 0u64 || start >= end || end > names.bytes.length {
+            let byte_length: u64 = names.lengths[slot] as u64;
+            let end: u64 = start +| byte_length;
+            transition byte_length == 0u64 || start >= end || end > names.bytes.length {
                 true -> |tside|::TYPE_NONE,
                 false -> {
                     let spelling: @[u8] = @names.bytes[start..end];
@@ -764,12 +764,12 @@ machine lookup_sibling_value_field(
     ) -> u32 {
         let span: |rel|::SyntaxSpan = ident.source_span.span;
         let start: u64 = ident.owned_start as u64;
-        let len: u64 = ident.owned_len as u64;
+        let byte_length: u64 = ident.owned_len as u64;
         transition {
             ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= tables.spellings.length ->
                 |rside|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(@tables.spellings, span.start as u64, span.end as u64)),
-            ident.kind == |ids|::IDENT_KIND_OWNED && start <= tables.type_references.generated_names.owned_len && tables.type_references.generated_names.owned_len <= tables.type_references.generated_names.owned_bytes.length && len <= tables.type_references.generated_names.owned_len - start && start + len <= tables.type_references.generated_names.owned_bytes.length ->
-                |rside|::lookup_name_id(@resolved.names, @tables.type_references.generated_names.owned_bytes[start..start + len]),
+            ident.kind == |ids|::IDENT_KIND_OWNED && start <= tables.type_references.generated_names.owned_len && tables.type_references.generated_names.owned_len <= tables.type_references.generated_names.owned_bytes.length && byte_length <= tables.type_references.generated_names.owned_len - start && start + byte_length <= tables.type_references.generated_names.owned_bytes.length ->
+                |rside|::lookup_name_id(@resolved.names, @tables.type_references.generated_names.owned_bytes[start..start + byte_length]),
             _ -> 0u32
         }
     }
@@ -3135,20 +3135,20 @@ machine check_overload(
         slot: u64,
         identity: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable,
-        i: u64
+        index: u64
     )
-        requires i <= slot && slot < |rside|::MAX_SYMBOLS {
+        requires index <= slot && slot < |rside|::MAX_SYMBOLS {
         let span: |rel|::SyntaxSpan = resolved.machine_name_spans[slot].span;
         let item: |rside|::MachineOverload = resolved.machine_overloads[slot];
         let group_u64: u64 = item.group as u64;
         transition {
             identity == |tside|::TYPE_NONE -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span.start as u64, span.end as u64, 0, 0),
-            i == 0 && group_u64 > 0 && group_u64 <= |rside|::MAX_SYMBOLS && |rside|::child_list_ready(resolved) && resolved.symbol_name[group_u64 - 1] != 0u32 -> {
+            index == 0 && group_u64 > 0 && group_u64 <= |rside|::MAX_SYMBOLS && |rside|::child_list_ready(resolved) && resolved.symbol_name[group_u64 - 1] != 0u32 -> {
                 let parent: u32 = resolved.symbol_parent[group_u64 - 1];
                 let name: u32 = resolved.symbol_name[group_u64 - 1];
                 scan_chain(resolved, parameters, slot, identity, typed, |rside|::first_parent_name_symbol(resolved, parent, name), slot)
             },
-            _ -> scan_linear(resolved, parameters, slot, identity, typed, i)
+            _ -> scan_linear(resolved, parameters, slot, identity, typed, index)
         }
     }
 
@@ -3158,18 +3158,18 @@ machine check_overload(
         slot: u64,
         identity: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i < slot && slot < |rside|::MAX_SYMBOLS {
+        requires index < slot && slot < |rside|::MAX_SYMBOLS {
         let span: |rel|::SyntaxSpan = resolved.machine_name_spans[slot].span;
         let item: |rside|::MachineOverload = resolved.machine_overloads[slot];
-        let prior: u32 = get_sym_type(typed, (i + 1) as u32);
+        let prior: u32 = get_sym_type(typed, (index + 1) as u32);
         let prior_id: u32 = parameter_identity(prior, typed);
         let count: u64 = |tside|::type_data_b(@typed.pool, identity) as u64;
         let entries: [|call_select|::OverloadGroupEntry; 2] = [
             |call_select|::OverloadGroupEntry {
                 bucket_key: item.group,
-                ordinal: i as u32,
+                ordinal: index as u32,
                 callable_identity: prior_id
             },
             |call_select|::OverloadGroupEntry {
@@ -3185,9 +3185,9 @@ machine check_overload(
                 false
             },
             false -> {
-                transition (collision.found && result_dispatch(typed, (i + 1) as u32) == result_dispatch(typed, (slot + 1) as u32) && same_modifiers(
+                transition (collision.found && result_dispatch(typed, (index + 1) as u32) == result_dispatch(typed, (slot + 1) as u32) && same_modifiers(
                         parameters,
-                        resolved.machine_overloads[i].parameters,
+                        resolved.machine_overloads[index].parameters,
                         item.parameters,
                         count,
                         0
@@ -3224,15 +3224,15 @@ machine check_overload(
         transition symbol == |rside|::SYMBOL_NONE || remaining == 0 {
             true -> {},
             false -> {
-                let i: u64 = (symbol - 1u32) as u64;
+                let index: u64 = (symbol - 1u32) as u64;
                 let next_sym: u32 = |rside|::next_parent_name_symbol(resolved, symbol);
-                transition (i >= slot) {
+                transition (index >= slot) {
                     true -> {},
                     false -> {
-                        transition (!|rside|::resolved_overload_member(resolved, i, item.group)) {
+                        transition (!|rside|::resolved_overload_member(resolved, index, item.group)) {
                             true -> scan_chain(resolved, parameters, slot, identity, typed, next_sym, remaining - 1),
                             false -> {
-                                transition (check_prior(resolved, parameters, slot, identity, typed, i)) {
+                                transition (check_prior(resolved, parameters, slot, identity, typed, index)) {
                                     true -> scan_chain(resolved, parameters, slot, identity, typed, next_sym, remaining - 1),
                                     false -> {}
                                 }
@@ -3250,19 +3250,19 @@ machine check_overload(
         slot: u64,
         identity: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable,
-        i: u64
+        index: u64
     )
-        requires i <= slot && slot < |rside|::MAX_SYMBOLS
-        terminates by slot - i {
+        requires index <= slot && slot < |rside|::MAX_SYMBOLS
+        terminates by slot - index {
         let item: |rside|::MachineOverload = resolved.machine_overloads[slot];
-        transition (i == slot) {
+        transition (index == slot) {
             true -> {},
             false -> {
-                transition (!|rside|::resolved_overload_member(resolved, i, item.group)) {
-                    true -> scan_linear(resolved, parameters, slot, identity, typed, i + 1),
+                transition (!|rside|::resolved_overload_member(resolved, index, item.group)) {
+                    true -> scan_linear(resolved, parameters, slot, identity, typed, index + 1),
                     false -> {
-                        transition (check_prior(resolved, parameters, slot, identity, typed, i)) {
-                            true -> scan_linear(resolved, parameters, slot, identity, typed, i + 1),
+                        transition (check_prior(resolved, parameters, slot, identity, typed, index)) {
+                            true -> scan_linear(resolved, parameters, slot, identity, typed, index + 1),
                             false -> {}
                         }
                     }
@@ -3276,18 +3276,18 @@ machine check_overload(
         left: u32,
         right: u32,
         count: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= count && count <= 4294967295u64
-        terminates by count - i {
-        let a: u64 = (left as u64) + i;
-        let b: u64 = (right as u64) + i;
+        requires index <= count && count <= 4294967295u64
+        terminates by count - index {
+        let first: u64 = (left as u64) + index;
+        let second: u64 = (right as u64) + index;
         transition {
-            i == count -> true,
-            a == 0 || b == 0 || a > parameters.items.length || b > parameters.items.length -> false,
-            parameters.items[a - 1].is_const != parameters.items[b - 1].is_const || parameters.items[a - 1].is_mutable != parameters.items[b - 1].is_mutable ->
+            index == count -> true,
+            first == 0 || second == 0 || first > parameters.items.length || second > parameters.items.length -> false,
+            parameters.items[first - 1].is_const != parameters.items[second - 1].is_const || parameters.items[first - 1].is_mutable != parameters.items[second - 1].is_mutable ->
                 false,
-            _ -> same_modifiers(parameters, left, right, count, i + 1)
+            _ -> same_modifiers(parameters, left, right, count, index + 1)
         }
     }
 }
@@ -3988,11 +3988,11 @@ public machine enqueue_nested_machines(
                 };
                 match found_sym != |rside|::SYMBOL_NONE {
                     true -> {
-                        let idx: u64 = stack.len;
-                        match idx < TYPE_WORKLIST_CAP {
+                        let index: u64 = stack.len;
+                        match index < TYPE_WORKLIST_CAP {
                             true -> {
-                                stack.items[idx] = MachineBodyItem { machine_slot: mslot, machine_sym: found_sym };
-                                stack.len = idx + 1u64;
+                                stack.items[index] = MachineBodyItem { machine_slot: mslot, machine_sym: found_sym };
+                                stack.len = index + 1u64;
                             },
                             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
                         };

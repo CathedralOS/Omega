@@ -58,10 +58,10 @@ public data ExecutionDeclarationsHeader [copy] {
 }
 
 public machine execution_declarations_consistent(
-    h: ExecutionDeclarationsHeader
+    handle: ExecutionDeclarationsHeader
 ) -> bool8
     reaches none {
-    h.suspension_call_plan_count == h.suspension_call_plans_len
+    handle.suspension_call_plan_count == handle.suspension_call_plans_len
 }
 
 // ---- dynamic_dispatch.rs ----
@@ -81,14 +81,14 @@ public data TerminalDynamicReferenceRegion [copy] {
 }
 
 machine cmp_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> i8
     reaches none {
-    match a < b {
+    match left < right {
         true -> -1i8,
         _ ->
-            match a > b {
+            match left > right {
                 true -> 1i8,
                 _ -> 0i8
             }
@@ -96,14 +96,14 @@ machine cmp_u32(
 }
 
 machine cmp_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> i8
     reaches none {
-    match a < b {
+    match left < right {
         true -> -1i8,
         _ ->
-            match a > b {
+            match left > right {
                 true -> 1i8,
                 _ -> 0i8
             }
@@ -111,14 +111,14 @@ machine cmp_u64(
 }
 
 machine cmp_u8(
-    a: u8,
-    b: u8
+    first_byte: u8,
+    byte: u8
 ) -> i8
     reaches none {
-    match a < b {
+    match first_byte < byte {
         true -> -1i8,
         _ ->
-            match a > b {
+            match first_byte > byte {
                 true -> 1i8,
                 _ -> 0i8
             }
@@ -126,17 +126,17 @@ machine cmp_u8(
 }
 
 public machine dynamic_origin_cmp(
-    a: TerminalDynamicReferenceOrigin,
-    b: TerminalDynamicReferenceOrigin
+    left: TerminalDynamicReferenceOrigin,
+    right: TerminalDynamicReferenceOrigin
 ) -> i8
     reaches none {
-    let kc: i8 = cmp_u8(a.kind, b.kind);
+    let kc: i8 = cmp_u8(left.kind, right.kind);
     match kc != 0i8 {
         true -> kc,
         _ ->
-            match a.kind {
-                0u8 -> cmp_u32(a.argument_index, b.argument_index),
-                _ -> cmp_u64(a.carrier_type, b.carrier_type)
+            match left.kind {
+                0u8 -> cmp_u32(left.argument_index, right.argument_index),
+                _ -> cmp_u64(left.carrier_type, right.carrier_type)
             }
     }
 }
@@ -166,18 +166,18 @@ public data StaticReachApplicationRow [copy] {
 }
 
 public machine static_reach_param_cmp(
-    a: StaticReachParameter,
-    b: StaticReachParameter
+    left: StaticReachParameter,
+    right: StaticReachParameter
 ) -> i8
     reaches none {
-    let oc: i8 = cmp_u64(a.owner, b.owner);
+    let oc: i8 = cmp_u64(left.owner, right.owner);
     match oc != 0i8 {
         true -> oc,
         _ -> {
-            let pc: i8 = cmp_u32(a.parameter, b.parameter);
+            let pc: i8 = cmp_u32(left.parameter, right.parameter);
             match pc != 0i8 {
                 true -> pc,
-                _ -> cmp_u64(a.requirement, b.requirement)
+                _ -> cmp_u64(left.requirement, right.requirement)
             }
         }
     }

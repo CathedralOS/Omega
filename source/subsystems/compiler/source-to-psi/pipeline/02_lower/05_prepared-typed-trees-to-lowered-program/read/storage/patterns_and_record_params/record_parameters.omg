@@ -81,17 +81,17 @@ public data ReqLookupResult [copy] {
 
 machine walk_lexical_scope_loop(
     nodes: @[ScopeParentNode],
-    cur: u64,
+    current: u64,
     known_owner: u64,
     steps: u64
 ) -> u64
     requires steps <= 8u64
     terminates by 8u64 - steps {
-    match cur == known_owner {
+    match current == known_owner {
         true -> rp_ok(),
         false ->
-            match steps < 8u64 && cur < nodes.length && nodes[cur].valid {
-                true -> walk_lexical_scope_loop(nodes, nodes[cur].parent, known_owner, steps + 1u64),
+            match steps < 8u64 && current < nodes.length && nodes[current].valid {
+                true -> walk_lexical_scope_loop(nodes, nodes[current].parent, known_owner, steps + 1u64),
                 false -> rp_err_lexical_outside()
             }
     }
@@ -109,15 +109,15 @@ machine find_req_member_loop(
     req_syms: @[u64],
     count: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= req_syms.length
-    terminates by req_syms.length - idx {
-    match idx < count && idx < req_syms.length {
+    requires index <= req_syms.length
+    terminates by req_syms.length - index {
+    match index < count && index < req_syms.length {
         true ->
-            match req_syms[idx] == target {
-                true -> idx,
-                false -> find_req_member_loop(req_syms, count, target, idx + 1u64)
+            match req_syms[index] == target {
+                true -> index,
+                false -> find_req_member_loop(req_syms, count, target, index + 1u64)
             },
         false -> req_syms.length
     }
@@ -125,17 +125,17 @@ machine find_req_member_loop(
 
 machine step_merge_trait_req(
     incoming: @[TraitReqEntry],
-    cur: u64,
+    current: u64,
     req_syms: @mutable [u64],
     decl_traits: @mutable [u64],
     app_ids: @mutable [u64],
     merged_count: @mutable u64,
     status: @mutable u64
 ) -> bool8 {
-    match cur < incoming.length {
+    match current < incoming.length {
         false -> false,
         true -> {
-            let row: TraitReqEntry = incoming[cur];
+            let row: TraitReqEntry = incoming[current];
             match row.has_value_fields {
                 true -> {
                     $status = rp_err_value_field_unserved();
@@ -180,14 +180,14 @@ machine merge_trait_reqs_loop(
     app_ids: @mutable [u64],
     merged_count: @mutable u64,
     status: @mutable u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= incoming.length
-    terminates by incoming.length - idx {
-    match idx < count && idx < incoming.length {
+    requires index <= incoming.length
+    terminates by incoming.length - index {
+    match index < count && index < incoming.length {
         true ->
-            match step_merge_trait_req(incoming, idx, req_syms, decl_traits, app_ids, merged_count, status) {
-                true -> merge_trait_reqs_loop(incoming, count, req_syms, decl_traits, app_ids, merged_count, status, idx + 1u64),
+            match step_merge_trait_req(incoming, index, req_syms, decl_traits, app_ids, merged_count, status) {
+                true -> merge_trait_reqs_loop(incoming, count, req_syms, decl_traits, app_ids, merged_count, status, index + 1u64),
                 false -> false
             },
         false -> true
@@ -228,16 +228,16 @@ machine find_scope_instance_loop(
     sig: u64,
     args_hash: u64,
     scope_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= instances.length
-    terminates by instances.length - idx {
-    match idx < count && idx < instances.length {
+    requires index <= instances.length
+    terminates by instances.length - index {
+    match index < count && index < instances.length {
         true -> {
-            let row: ReqInstanceRow = instances[idx];
+            let row: ReqInstanceRow = instances[index];
             match row.signature_symbol == sig && row.arguments_hash == args_hash && row.scope_id == scope_id {
-                true -> idx,
-                false -> find_scope_instance_loop(instances, count, sig, args_hash, scope_id, idx + 1u64)
+                true -> index,
+                false -> find_scope_instance_loop(instances, count, sig, args_hash, scope_id, index + 1u64)
             }
         },
         false -> instances.length
@@ -250,16 +250,16 @@ machine find_header_instance_loop(
     sig: u64,
     args_hash: u64,
     header_hash: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= instances.length
-    terminates by instances.length - idx {
-    match idx < count && idx < instances.length {
+    requires index <= instances.length
+    terminates by instances.length - index {
+    match index < count && index < instances.length {
         true -> {
-            let row: ReqInstanceRow = instances[idx];
+            let row: ReqInstanceRow = instances[index];
             match row.signature_symbol == sig && row.arguments_hash == args_hash && row.header_hash == header_hash {
-                true -> idx,
-                false -> find_header_instance_loop(instances, count, sig, args_hash, header_hash, idx + 1u64)
+                true -> index,
+                false -> find_header_instance_loop(instances, count, sig, args_hash, header_hash, index + 1u64)
             }
         },
         false -> instances.length

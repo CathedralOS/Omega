@@ -1064,7 +1064,7 @@ machine visit(
                 true -> |applications|::argument_count(resolved, typed, frame.ty),
                 false -> 0u64
             };
-            let i: u64 = row.start +| frame.next;
+            let entry_index: u64 = row.start +| frame.next;
             let in_args: bool8 = !sequence && frame.next >= field_count && frame.next - field_count < arg_count;
             let argument: u32 = match in_args {
                 true -> |applications|::argument_at(typed, frame.ty, frame.next - field_count),
@@ -1165,13 +1165,13 @@ machine visit(
                     Declaration::Unsupported,
                 row.shape_tag == 0 || row.start > row.end || row.end > program.fields.length || row.end > program.field_count || row.case_start > row.case_end || row.case_end > program.cases.length ->
                     Declaration::Unsupported,
-                (i < row.end && i < program.fields.length && program.fields[i].erased) || (in_args && !|applications|::stored_argument(@typed.pool, argument)) -> {
+                (entry_index < row.end && entry_index < program.fields.length && program.fields[entry_index].erased) || (in_args && !|applications|::stored_argument(@typed.pool, argument)) -> {
                     map.pending[depth - 1].next = frame.next +| 1;
                     visit(resolved, typed, program, map, input, depth, fuel - 1)
                 },
-                i < row.end || |applications|::stored_argument(@typed.pool, argument) -> {
-                    let child: u32 = match i < row.end && i < program.fields.length {
-                        true -> |typed_table|::applied_field_type(typed, frame.ty, program.fields[i].symbol),
+                entry_index < row.end || |applications|::stored_argument(@typed.pool, argument) -> {
+                    let child: u32 = match entry_index < row.end && entry_index < program.fields.length {
+                        true -> |typed_table|::applied_field_type(typed, frame.ty, program.fields[entry_index].symbol),
                         false -> argument
                     };
                     let key: u64 = (child as u64) -| 1;
@@ -1803,9 +1803,9 @@ machine push_erased_type_spelling(
         (kind == |typed_table|::TY_KIND_DATA || kind == |typed_table|::TY_KIND_GENERIC_INSTANCE) && sym != 0u32 && sym <= resolved.symbol_count ->
             push_name(resolved, sym, "erased::", input),
         _ -> {
-            let pos: u64 = |canonical_publish|::push_name_bytes(input, "erased");
-            match pos < |canonical_publish|::CANONICAL_MAX_NAMES {
-                true -> Name { start: pos, len: input.name_len -| pos, .. },
+            let position: u64 = |canonical_publish|::push_name_bytes(input, "erased");
+            match position < |canonical_publish|::CANONICAL_MAX_NAMES {
+                true -> Name { start: position, len: input.name_len -| position, .. },
                 false -> Name { full: true, .. }
             }
         }

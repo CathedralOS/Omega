@@ -162,9 +162,9 @@ machine count_preserving_convs_loop(
     unit_mask: u64,
     conv_masks: @[u64],
     ci: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires ci <= conv_masks.length && acc <= ci
+    requires ci <= conv_masks.length && accumulator <= ci
     ensures result <= conv_masks.length
     terminates by conv_masks.length - ci {
     transition ci < conv_masks.length {
@@ -172,13 +172,13 @@ machine count_preserving_convs_loop(
             let overlaps: bool8 = (unit_mask & conv_masks[ci]) != 0u64;
             let next_acc: u64 = match overlaps {
                 true -> {
-                    acc + 1u64
+                    accumulator + 1u64
                 },
-                false -> acc
+                false -> accumulator
             };
             count_preserving_convs_loop(unit_mask, conv_masks, ci + 1u64, next_acc)
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -191,16 +191,16 @@ machine classify_views_loop(
     view_unit_masks: @[u64],
     conv_masks: @[u64],
     view_count: u64,
-    idx: u64,
+    index: u64,
     somewhere: u64,
     everywhere: u64
 ) -> PreservedMasks
-    requires idx <= view_count && view_count <= view_unit_masks.length && view_count <= 64u64
-    terminates by view_count - idx {
-    transition idx < view_count {
+    requires index <= view_count && view_count <= view_unit_masks.length && view_count <= 64u64
+    terminates by view_count - index {
+    transition index < view_count {
         true -> {
-            let preserving: u64 = count_preserving_convs_loop(view_unit_masks[idx], conv_masks, 0u64, 0u64);
-            let bit: u64 = BIT64[idx];
+            let preserving: u64 = count_preserving_convs_loop(view_unit_masks[index], conv_masks, 0u64, 0u64);
+            let bit: u64 = BIT64[index];
             let next_some: u64 = match preserving != 0u64 {
                 true -> {
                     somewhere | bit
@@ -213,7 +213,7 @@ machine classify_views_loop(
                 },
                 false -> everywhere
             };
-            classify_views_loop(view_unit_masks, conv_masks, view_count, idx + 1u64, next_some, next_every)
+            classify_views_loop(view_unit_masks, conv_masks, view_count, index + 1u64, next_some, next_every)
         },
         false -> PreservedMasks { somewhere: somewhere, everywhere: everywhere }
     }
@@ -225,7 +225,7 @@ machine compute_aliases_for_view_loop(
     preserved_somewhere_mask: u64,
     view_count: u64,
     other: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires other <= view_count && view_count <= view_unit_masks.length && view_count <= 64u64
     terminates by view_count - other {
@@ -234,13 +234,13 @@ machine compute_aliases_for_view_loop(
             let obit: u64 = BIT64[other];
             let next_acc: u64 = match (preserved_somewhere_mask & obit) != 0u64 && (my_mask & view_unit_masks[other]) != 0u64 {
                 true -> {
-                    acc | obit
+                    accumulator | obit
                 },
-                false -> acc
+                false -> accumulator
             };
             compute_aliases_for_view_loop(my_mask, view_unit_masks, preserved_somewhere_mask, view_count, other + 1u64, next_acc)
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -248,19 +248,19 @@ machine fill_preserved_aliases_loop(
     view_unit_masks: @[u64],
     preserved_somewhere_mask: u64,
     view_count: u64,
-    idx: u64,
+    index: u64,
     out_aliases: @mutable [u64]
 )
-    requires idx <= view_count && view_count <= view_unit_masks.length && view_count <= out_aliases.length && view_count <= 64u64
-    terminates by view_count - idx {
-    transition idx < view_count {
+    requires index <= view_count && view_count <= view_unit_masks.length && view_count <= out_aliases.length && view_count <= 64u64
+    terminates by view_count - index {
+    transition index < view_count {
         true -> {
             let aliases: u64 = match preserved_somewhere_mask == 0u64 {
                 true -> 0u64,
-                false -> compute_aliases_for_view_loop(view_unit_masks[idx], view_unit_masks, preserved_somewhere_mask, view_count, 0u64, 0u64)
+                false -> compute_aliases_for_view_loop(view_unit_masks[index], view_unit_masks, preserved_somewhere_mask, view_count, 0u64, 0u64)
             };
-            out_aliases[idx] = aliases;
-            fill_preserved_aliases_loop(view_unit_masks, preserved_somewhere_mask, view_count, idx + 1u64, out_aliases)
+            out_aliases[index] = aliases;
+            fill_preserved_aliases_loop(view_unit_masks, preserved_somewhere_mask, view_count, index + 1u64, out_aliases)
         },
         false -> {}
     }
@@ -343,9 +343,9 @@ public machine aliases_of_view(
     view_count: u64,
     view_id: u16
 ) -> u64 {
-    let idx: u64 = view_id as u64;
-    match idx < view_count && idx < aliases.length {
-        true -> aliases[idx],
+    let index: u64 = view_id as u64;
+    match index < view_count && index < aliases.length {
+        true -> aliases[index],
         false -> 0u64
     }
 }
@@ -355,11 +355,11 @@ public machine slice_cost_for_view(
     view_id: u16,
     used: @[bool8]
 ) -> u8 {
-    let idx: u64 = view_id as u64;
-    transition idx < 64u64 {
+    let index: u64 = view_id as u64;
+    transition index < 64u64 {
         false -> 0u8,
         true -> {
-            let bit: u64 = BIT64[idx];
+            let bit: u64 = BIT64[index];
             let base_cost: u8 = match (model.preserved_somewhere_mask & bit) == 0u64 {
                 true ->
                     match (model.avoid_mask & bit) != 0u64 {
@@ -372,7 +372,7 @@ public machine slice_cost_for_view(
                         false -> 3u8
                     }
             };
-            let is_used: bool8 = idx < used.length && used[idx];
+            let is_used: bool8 = index < used.length && used[index];
             match base_cost >= 3u8 && is_used {
                 true -> 2u8,
                 false -> base_cost

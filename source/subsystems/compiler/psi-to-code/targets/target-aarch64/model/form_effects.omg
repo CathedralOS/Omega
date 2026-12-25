@@ -227,86 +227,86 @@ public machine address_word_count(
 
 machine unit_list_empty(
 ) -> UnitList {
-    mutable u: [u16; 8];
-    UnitList { len: 0u8, units: u }
+    mutable unit_value: [u16; 8];
+    UnitList { len: 0u8, units: unit_value }
 }
 
 machine unit_list_1(
-    a: u16
+    left: u16
 ) -> UnitList {
-    mutable u: [u16; 8];
-    u[0u64] = a;
-    UnitList { len: 1u8, units: u }
+    mutable unit_value: [u16; 8];
+    unit_value[0u64] = left;
+    UnitList { len: 1u8, units: unit_value }
 }
 
 machine unit_list_2(
-    a: u16,
-    b: u16
+    left: u16,
+    right: u16
 ) -> UnitList {
-    mutable u: [u16; 8];
-    u[0u64] = a;
-    u[1u64] = b;
-    UnitList { len: 2u8, units: u }
+    mutable unit_value: [u16; 8];
+    unit_value[0u64] = left;
+    unit_value[1u64] = right;
+    UnitList { len: 2u8, units: unit_value }
 }
 
 machine unit_list_3(
-    a: u16,
-    b: u16,
-    c: u16
+    left: u16,
+    right: u16,
+    count: u16
 ) -> UnitList {
-    mutable u: [u16; 8];
-    u[0u64] = a;
-    u[1u64] = b;
-    u[2u64] = c;
-    UnitList { len: 3u8, units: u }
+    mutable unit_value: [u16; 8];
+    unit_value[0u64] = left;
+    unit_value[1u64] = right;
+    unit_value[2u64] = count;
+    UnitList { len: 3u8, units: unit_value }
 }
 
 machine unit_list_4(
-    a: u16,
-    b: u16,
-    c: u16,
-    d: u16
+    left: u16,
+    right: u16,
+    count: u16,
+    depth: u16
 ) -> UnitList {
-    mutable u: [u16; 8];
-    u[0u64] = a;
-    u[1u64] = b;
-    u[2u64] = c;
-    u[3u64] = d;
-    UnitList { len: 4u8, units: u }
+    mutable unit_value: [u16; 8];
+    unit_value[0u64] = left;
+    unit_value[1u64] = right;
+    unit_value[2u64] = count;
+    unit_value[3u64] = depth;
+    UnitList { len: 4u8, units: unit_value }
 }
 
 machine unit_list_5(
-    a: u16,
-    b: u16,
-    c: u16,
-    d: u16,
-    e: u16
+    left: u16,
+    right: u16,
+    count: u16,
+    depth: u16,
+    entry: u16
 ) -> UnitList {
-    mutable u: [u16; 8];
-    u[0u64] = a;
-    u[1u64] = b;
-    u[2u64] = c;
-    u[3u64] = d;
-    u[4u64] = e;
-    UnitList { len: 5u8, units: u }
+    mutable unit_value: [u16; 8];
+    unit_value[0u64] = left;
+    unit_value[1u64] = right;
+    unit_value[2u64] = count;
+    unit_value[3u64] = depth;
+    unit_value[4u64] = entry;
+    UnitList { len: 5u8, units: unit_value }
 }
 
 machine unit_list_6(
-    a: u16,
-    b: u16,
-    c: u16,
-    d: u16,
-    e: u16,
-    f: u16
+    left: u16,
+    right: u16,
+    count: u16,
+    depth: u16,
+    entry: u16,
+    field_value: u16
 ) -> UnitList {
-    mutable u: [u16; 8];
-    u[0u64] = a;
-    u[1u64] = b;
-    u[2u64] = c;
-    u[3u64] = d;
-    u[4u64] = e;
-    u[5u64] = f;
-    UnitList { len: 6u8, units: u }
+    mutable unit_value: [u16; 8];
+    unit_value[0u64] = left;
+    unit_value[1u64] = right;
+    unit_value[2u64] = count;
+    unit_value[3u64] = depth;
+    unit_value[4u64] = entry;
+    unit_value[5u64] = field_value;
+    UnitList { len: 6u8, units: unit_value }
 }
 
 machine seq_u16_4(
@@ -314,32 +314,32 @@ machine seq_u16_4(
     count: u8
 ) -> [u16; 4]
     requires count <= 4u8 && start <= 1000u16 {
-    mutable arr: [u16; 4];
+    mutable array: [u16; 4];
     match count >= 1u8 {
         true -> {
-            arr[0u64] = start;
+            array[0u64] = start;
         },
         false -> {}
     };
     match count >= 2u8 {
         true -> {
-            arr[1u64] = start + 1u16;
+            array[1u64] = start + 1u16;
         },
         false -> {}
     };
     match count >= 3u8 {
         true -> {
-            arr[2u64] = start + 2u16;
+            array[2u64] = start + 2u16;
         },
         false -> {}
     };
     match count >= 4u8 {
         true -> {
-            arr[3u64] = start + 3u16;
+            array[3u64] = start + 3u16;
         },
         false -> {}
     };
-    arr
+    array
 }
 
 machine exact_size(
@@ -516,19 +516,19 @@ public machine memory_fence_declaration(
 // --- Atomic operations (`form_effects/memory/atomic.rs`) ---
 
 public machine atomic_retries_until_commit(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op >= ATOMIC_OP_FETCH_ADD && op <= ATOMIC_OP_COMPARE_EXCHANGE
+    operation >= ATOMIC_OP_FETCH_ADD && operation <= ATOMIC_OP_COMPARE_EXCHANGE
 }
 
 public machine atomic_input_count(
-    op: u8
+    operation: u8
 ) -> u8
     ensures result <= 3u8 {
-    transition op == ATOMIC_OP_LOAD {
+    transition operation == ATOMIC_OP_LOAD {
         true -> 1u8,
         false -> {
-            match op == ATOMIC_OP_COMPARE_EXCHANGE || op == ATOMIC_OP_COMPARE_EXCHANGE_ONCE {
+            match operation == ATOMIC_OP_COMPARE_EXCHANGE || operation == ATOMIC_OP_COMPARE_EXCHANGE_ONCE {
                 true -> 3u8,
                 false -> 2u8
             }
@@ -537,13 +537,13 @@ public machine atomic_input_count(
 }
 
 public machine atomic_output_count(
-    op: u8
+    operation: u8
 ) -> u8
     ensures result <= 2u8 {
-    transition op == ATOMIC_OP_STORE {
+    transition operation == ATOMIC_OP_STORE {
         true -> 0u8,
         false -> {
-            match op == ATOMIC_OP_COMPARE_EXCHANGE_ONCE {
+            match operation == ATOMIC_OP_COMPARE_EXCHANGE_ONCE {
                 true -> 2u8,
                 false -> 1u8
             }
@@ -570,16 +570,16 @@ public machine compare_exchange_once_byte_count(
 }
 
 public machine atomic_byte_count(
-    op: u8,
+    operation: u8,
     width: u8
 ) -> u16 {
-    transition op == ATOMIC_OP_LOAD || op == ATOMIC_OP_STORE {
+    transition operation == ATOMIC_OP_LOAD || operation == ATOMIC_OP_STORE {
         true -> 4u16,
         false -> {
-            transition op == ATOMIC_OP_COMPARE_EXCHANGE_ONCE {
+            transition operation == ATOMIC_OP_COMPARE_EXCHANGE_ONCE {
                 true -> compare_exchange_once_byte_count(width),
                 false -> {
-                    match op == ATOMIC_OP_COMPARE_EXCHANGE {
+                    match operation == ATOMIC_OP_COMPARE_EXCHANGE {
                         true -> compare_exchange_byte_count(width),
                         false -> RETRY_UPDATE_BYTES
                     }
@@ -590,14 +590,14 @@ public machine atomic_byte_count(
 }
 
 public machine atomic_effects(
-    op: u8,
+    operation: u8,
     width: u8
 ) -> EncodedFormEffects
-    requires op <= 9u8 && width <= 3u8 {
-    let retry: bool8 = atomic_retries_until_commit(op);
-    let compares: bool8 = op == ATOMIC_OP_COMPARE_EXCHANGE || op == ATOMIC_OP_COMPARE_EXCHANGE_ONCE;
-    let in_c: u8 = atomic_input_count(op);
-    let out_c: u8 = atomic_output_count(op);
+    requires operation <= 9u8 && width <= 3u8 {
+    let retry: bool8 = atomic_retries_until_commit(operation);
+    let compares: bool8 = operation == ATOMIC_OP_COMPARE_EXCHANGE || operation == ATOMIC_OP_COMPARE_EXCHANGE_ONCE;
+    let in_c: u8 = atomic_input_count(operation);
+    let out_c: u8 = atomic_output_count(operation);
     let ctrl: u8 = match retry {
         true -> CTRL_ATOMIC_RETRY_UNTIL_COMMIT,
         false -> CTRL_FALL_THROUGH
@@ -614,7 +614,7 @@ public machine atomic_effects(
         memory_tag: MEM_ATOMIC_POINTER,
         memory_sp_or_ptr: 0u16,
         memory_bytes: 0u16,
-        memory_atomic_ordinal: op * 4u8 + width,
+        memory_atomic_ordinal: operation * 4u8 + width,
         trap: TRAP_MAY_ARCHITECTURAL_FAULT,
         control: ctrl
     }
@@ -641,19 +641,19 @@ public machine atomic_effects(
 }
 
 public machine atomic_declaration(
-    op: u8,
+    operation: u8,
     width: u8,
     constraint_key: u32
 ) -> FormEffectDeclaration
-    requires op <= 9u8 && width <= 3u8 {
+    requires operation <= 9u8 && width <= 3u8 {
     FormEffectDeclaration {
         semantic_kind: SEM_ATOMIC_ACCESS,
         constraint_key: constraint_key,
         memory_effect: MEM_ATOMIC_POINTER,
         trap_behavior: TRAP_MAY_ARCHITECTURAL_FAULT,
         barrier: BARRIER_EXTERNAL_EFFECT,
-        size: exact_size(atomic_byte_count(op, width)),
-        effects: atomic_effects(op, width)
+        size: exact_size(atomic_byte_count(operation, width)),
+        effects: atomic_effects(operation, width)
     }
 }
 
@@ -890,19 +890,19 @@ public machine carrier_is_narrow(
 }
 
 public machine trapping_source_count(
-    op: u8
+    operation: u8
 ) -> u8
     ensures result <= 2u8 {
-    match op == TRAP_OP_CONVERT {
+    match operation == TRAP_OP_CONVERT {
         true -> 1u8,
         false -> 2u8
     }
 }
 
 public machine trapping_operand_count(
-    op: u8
+    operation: u8
 ) -> u8 {
-    trapping_source_count(op) + 2u8
+    trapping_source_count(operation) + 2u8
 }
 
 public machine trapping_conversion_high_bit(
@@ -933,24 +933,24 @@ public machine trapping_conversion_high_bit(
 }
 
 public machine trapping_byte_size(
-    op: u8,
+    operation: u8,
     source_signed: bool8,
     carrier: u8
 ) -> u16 {
     let narrow: bool8 = carrier_is_narrow(carrier);
     let signed: bool8 = |sat|::carrier_is_signed(carrier);
-    let words: u16 = trapping_word_count(op, source_signed, carrier, narrow, signed);
+    let words: u16 = trapping_word_count(operation, source_signed, carrier, narrow, signed);
     words * 4u16
 
     machine trapping_word_count(
-        op: u8,
+        operation: u8,
         source_signed: bool8,
         carrier: u8,
         narrow: bool8,
         signed: bool8
     ) -> u16
         ensures result <= 16u16 {
-        transition op == TRAP_OP_CONVERT {
+        transition operation == TRAP_OP_CONVERT {
             true -> {
                 let hb: OptHighBit = trapping_conversion_high_bit(source_signed, carrier);
                 transition {
@@ -960,7 +960,7 @@ public machine trapping_byte_size(
                 }
             },
             false -> {
-                transition op == TRAP_OP_ADD || op == TRAP_OP_SUBTRACT {
+                transition operation == TRAP_OP_ADD || operation == TRAP_OP_SUBTRACT {
                     true -> {
                         match narrow {
                             true -> 4u16,
@@ -968,7 +968,7 @@ public machine trapping_byte_size(
                         }
                     },
                     false -> {
-                        transition op == TRAP_OP_MULTIPLY {
+                        transition operation == TRAP_OP_MULTIPLY {
                             true -> {
                                 transition {
                                     narrow -> 4u16,
@@ -977,7 +977,7 @@ public machine trapping_byte_size(
                                 }
                             },
                             false -> {
-                                transition op == TRAP_OP_DIVIDE || op == TRAP_OP_REMAINDER {
+                                transition operation == TRAP_OP_DIVIDE || operation == TRAP_OP_REMAINDER {
                                     true -> {
                                         let ovf: u16 = match carrier == |sat|::SAT_CARRIER_I64 {
                                             true -> 4u16,
@@ -988,14 +988,14 @@ public machine trapping_byte_size(
                                                 }
                                             }
                                         };
-                                        let rem: u16 = match op == TRAP_OP_REMAINDER {
+                                        let remaining: u16 = match operation == TRAP_OP_REMAINDER {
                                             true -> 1u16,
                                             false -> 0u16
                                         };
-                                        3u16 + ovf + rem
+                                        3u16 + ovf + remaining
                                     },
                                     false -> {
-                                        transition op == TRAP_OP_SHIFT_RIGHT {
+                                        transition operation == TRAP_OP_SHIFT_RIGHT {
                                             true -> 4u16,
                                             false -> {
                                                 match narrow {
@@ -1016,9 +1016,9 @@ public machine trapping_byte_size(
 }
 
 public machine trapping_effects(
-    op: u8
+    operation: u8
 ) -> EncodedFormEffects {
-    let sources: u8 = trapping_source_count(op);
+    let sources: u8 = trapping_source_count(operation);
     EncodedFormEffects {
         read_count: sources,
         reads: seq_u16_4(0u16, sources),
@@ -1037,7 +1037,7 @@ public machine trapping_effects(
 }
 
 public machine trapping_declaration(
-    op: u8,
+    operation: u8,
     source_signed: bool8,
     carrier: u8,
     constraint_key: u32
@@ -1048,8 +1048,8 @@ public machine trapping_declaration(
         memory_effect: MEM_NONE,
         trap_behavior: TRAP_TRAPPING_INTEGER,
         barrier: BARRIER_EXTERNAL_EFFECT,
-        size: exact_size(trapping_byte_size(op, source_signed, carrier)),
-        effects: trapping_effects(op)
+        size: exact_size(trapping_byte_size(operation, source_signed, carrier)),
+        effects: trapping_effects(operation)
     }
 }
 

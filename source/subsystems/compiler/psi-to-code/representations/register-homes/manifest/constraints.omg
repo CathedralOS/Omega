@@ -121,14 +121,14 @@ machine feed_u16_slice(
     machine walk(
         enc: @mutable |dde|::DomainDigestEncoder,
         values: @[u16],
-        i: u64
+        index: u64
     )
-        requires i <= values.length
-        terminates by values.length - i {
-        transition i < values.length {
+        requires index <= values.length
+        terminates by values.length - index {
+        transition index < values.length {
             true -> {
-                |dde|::dde_u16(enc, values[i]);
-                walk(enc, values, i + 1u64)
+                |dde|::dde_u16(enc, values[index]);
+                walk(enc, values, index + 1u64)
             },
             false -> done()
         }
@@ -140,11 +140,11 @@ machine feed_u16_slice(
 
 machine feed_u16_range(
     enc: @mutable |dde|::DomainDigestEncoder,
-    r: |rv|::SliceRange,
+    range_value: |rv|::SliceRange,
     pool: @[u16]
 ) {
-    match |rv|::range_valid(r, pool.length) {
-        true -> feed_u16_slice(enc, @pool[r.start..r.end]),
+    match |rv|::range_valid(range_value, pool.length) {
+        true -> feed_u16_slice(enc, @pool[range_value.start..range_value.end]),
         false -> |dde|::dde_len(enc, 0u64)
     }
 }
@@ -161,15 +161,15 @@ machine feed_classes_slice(
         enc: @mutable |dde|::DomainDigestEncoder,
         rows: @[RegisterClassAvailability],
         view_pool: @[u16],
-        i: u64
+        index: u64
     )
-        requires i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                |dde|::dde_u16(enc, rows[i].class_id);
-                feed_u16_range(enc, rows[i].unconstrained_views, view_pool);
-                walk(enc, rows, view_pool, i + 1u64)
+                |dde|::dde_u16(enc, rows[index].class_id);
+                feed_u16_range(enc, rows[index].unconstrained_views, view_pool);
+                walk(enc, rows, view_pool, index + 1u64)
             },
             false -> done()
         }
@@ -187,14 +187,14 @@ public data AllocatorIdentityResult [copy] {
 machine all_class_ranges_valid(
     rows: @[RegisterClassAvailability],
     view_pool_len: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= rows.length
-    terminates by rows.length - i {
-    transition i < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         true ->
-            match |rv|::range_valid(rows[i].unconstrained_views, view_pool_len) {
-                true -> all_class_ranges_valid(rows, view_pool_len, i + 1u64),
+            match |rv|::range_valid(rows[index].unconstrained_views, view_pool_len) {
+                true -> all_class_ranges_valid(rows, view_pool_len, index + 1u64),
                 false -> false
             },
         false -> true
@@ -310,25 +310,25 @@ public machine count_legality_virtual_registers(
     machine walk(
         rows: @[FunctionAllocationLegality],
         vreg_pool_len: u64,
-        i: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                let r: |rv|::SliceRange = rows[i].virtual_registers;
-                let n: u64 = match |rv|::range_valid(r, vreg_pool_len) {
-                    true -> r.end - r.start,
+                let range_value: |rv|::SliceRange = rows[index].virtual_registers;
+                let count: u64 = match |rv|::range_valid(range_value, vreg_pool_len) {
+                    true -> range_value.end - range_value.start,
                     false -> 0u64
                 };
-                let next_acc: u64 = match acc <= 18446744073709551615u64 - n {
-                    true -> acc + n,
+                let next_acc: u64 = match accumulator <= 18446744073709551615u64 - count {
+                    true -> accumulator + count,
                     false -> 18446744073709551615u64
                 };
-                walk(rows, vreg_pool_len, i + 1u64, next_acc)
+                walk(rows, vreg_pool_len, index + 1u64, next_acc)
             },
-            false -> acc
+            false -> accumulator
         }
     }
 }

@@ -330,32 +330,32 @@ machine classify_sysreg_tag(
 }
 
 machine write_u8(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u8
 ) -> WireCursor {
-    match offset < buf.length {
+    match offset < buffer.length {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
-            buf[offset] = value;
+            buffer[offset] = value;
             WireCursor { code: OK, offset: offset + 1u64 }
         }
     }
 }
 
 machine write_u16_le(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u16
 ) -> WireCursor {
-    match buf.length < 2u64 {
+    match buffer.length < 2u64 {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false ->
-            match offset > buf.length - 2u64 {
+            match offset > buffer.length - 2u64 {
                 true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
                 false -> {
-                    buf[offset] = (value & 0x00ffu16) as u8;
-                    buf[offset + 1u64] = ((value >> 8u16) & 0x00ffu16) as u8;
+                    buffer[offset] = (value & 0x00ffu16) as u8;
+                    buffer[offset + 1u64] = ((value >> 8u16) & 0x00ffu16) as u8;
                     WireCursor { code: OK, offset: offset + 2u64 }
                 }
             }
@@ -363,24 +363,24 @@ machine write_u16_le(
 }
 
 machine write_u64_le(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u64
 ) -> WireCursor {
-    match buf.length < 8u64 {
+    match buffer.length < 8u64 {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false ->
-            match offset > buf.length - 8u64 {
+            match offset > buffer.length - 8u64 {
                 true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
                 false -> {
-                    buf[offset] = (value & 0x00000000000000ffu64) as u8;
-                    buf[offset + 1u64] = ((value >> 8u64) & 0x00000000000000ffu64) as u8;
-                    buf[offset + 2u64] = ((value >> 16u64) & 0x00000000000000ffu64) as u8;
-                    buf[offset + 3u64] = ((value >> 24u64) & 0x00000000000000ffu64) as u8;
-                    buf[offset + 4u64] = ((value >> 32u64) & 0x00000000000000ffu64) as u8;
-                    buf[offset + 5u64] = ((value >> 40u64) & 0x00000000000000ffu64) as u8;
-                    buf[offset + 6u64] = ((value >> 48u64) & 0x00000000000000ffu64) as u8;
-                    buf[offset + 7u64] = ((value >> 56u64) & 0x00000000000000ffu64) as u8;
+                    buffer[offset] = (value & 0x00000000000000ffu64) as u8;
+                    buffer[offset + 1u64] = ((value >> 8u64) & 0x00000000000000ffu64) as u8;
+                    buffer[offset + 2u64] = ((value >> 16u64) & 0x00000000000000ffu64) as u8;
+                    buffer[offset + 3u64] = ((value >> 24u64) & 0x00000000000000ffu64) as u8;
+                    buffer[offset + 4u64] = ((value >> 32u64) & 0x00000000000000ffu64) as u8;
+                    buffer[offset + 5u64] = ((value >> 40u64) & 0x00000000000000ffu64) as u8;
+                    buffer[offset + 6u64] = ((value >> 48u64) & 0x00000000000000ffu64) as u8;
+                    buffer[offset + 7u64] = ((value >> 56u64) & 0x00000000000000ffu64) as u8;
                     WireCursor { code: OK, offset: offset + 8u64 }
                 }
             }
@@ -388,27 +388,27 @@ machine write_u64_le(
 }
 
 machine read_u8(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> ReadU8 {
-    match offset < buf.length {
+    match offset < buffer.length {
         false -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
-        true -> ReadU8 { code: OK, offset: offset + 1u64, value: buf[offset] }
+        true -> ReadU8 { code: OK, offset: offset + 1u64, value: buffer[offset] }
     }
 }
 
 machine read_u16_le(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> ReadU16 {
-    match buf.length < 2u64 {
+    match buffer.length < 2u64 {
         true -> ReadU16 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u16 },
         false ->
-            match offset > buf.length - 2u64 {
+            match offset > buffer.length - 2u64 {
                 true -> ReadU16 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u16 },
                 false -> {
-                    let b0: u16 = buf[offset] as u16;
-                    let b1: u16 = buf[offset + 1u64] as u16;
+                    let b0: u16 = buffer[offset] as u16;
+                    let b1: u16 = buffer[offset + 1u64] as u16;
                     let value: u16 = b0 | (b1 << 8u16);
                     ReadU16 { code: OK, offset: offset + 2u64, value: value }
                 }
@@ -417,23 +417,23 @@ machine read_u16_le(
 }
 
 machine read_id(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> ReadU64 {
-    match buf.length < 8u64 {
+    match buffer.length < 8u64 {
         true -> ReadU64 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u64 },
         false ->
-            match offset > buf.length - 8u64 {
+            match offset > buffer.length - 8u64 {
                 true -> ReadU64 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u64 },
                 false -> {
-                    let b0: u64 = buf[offset] as u64;
-                    let b1: u64 = (buf[offset + 1u64] as u64) << 8u64;
-                    let b2: u64 = (buf[offset + 2u64] as u64) << 16u64;
-                    let b3: u64 = (buf[offset + 3u64] as u64) << 24u64;
-                    let b4: u64 = (buf[offset + 4u64] as u64) << 32u64;
-                    let b5: u64 = (buf[offset + 5u64] as u64) << 40u64;
-                    let b6: u64 = (buf[offset + 6u64] as u64) << 48u64;
-                    let b7: u64 = (buf[offset + 7u64] as u64) << 56u64;
+                    let b0: u64 = buffer[offset] as u64;
+                    let b1: u64 = (buffer[offset + 1u64] as u64) << 8u64;
+                    let b2: u64 = (buffer[offset + 2u64] as u64) << 16u64;
+                    let b3: u64 = (buffer[offset + 3u64] as u64) << 24u64;
+                    let b4: u64 = (buffer[offset + 4u64] as u64) << 32u64;
+                    let b5: u64 = (buffer[offset + 5u64] as u64) << 40u64;
+                    let b6: u64 = (buffer[offset + 6u64] as u64) << 48u64;
+                    let b7: u64 = (buffer[offset + 7u64] as u64) << 56u64;
                     let value: u64 = b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7;
                     match value == 0u64 {
                         true -> ReadU64 { code: ERR_ZERO_IDENTITY, offset: offset, value: 0u64 },
@@ -489,7 +489,7 @@ machine validate_operands(
 }
 
 public machine encode_register_access(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     row: RegisterAccessRow
 ) -> WireCursor {
@@ -497,40 +497,40 @@ public machine encode_register_access(
     let check: u32 = validate_encode_row(row, info);
     match check != OK {
         true -> WireCursor { code: check, offset: offset },
-        false -> encode_register_access_validated(buf, offset, row, info)
+        false -> encode_register_access_validated(buffer, offset, row, info)
     }
 }
 
 machine encode_register_access_validated(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     row: RegisterAccessRow,
     info: CatalogInfo
 ) -> WireCursor {
     let head: WireCursor = match row.has_service {
         true -> {
-            let c0: WireCursor = write_u8(buf, offset, OP_REGISTER_ACCESS_SERVICE);
+            let c0: WireCursor = write_u8(buffer, offset, OP_REGISTER_ACCESS_SERVICE);
             match c0.code != OK {
                 true -> c0,
-                false -> write_u64_le(buf, c0.offset, row.service_id)
+                false -> write_u64_le(buffer, c0.offset, row.service_id)
             }
         },
-        false -> write_u8(buf, offset, OP_REGISTER_ACCESS_UNPRIVILEGED)
+        false -> write_u8(buffer, offset, OP_REGISTER_ACCESS_UNPRIVILEGED)
     };
     match head.code != OK {
         true -> head,
         false -> {
-            let c_tag: WireCursor = write_u16_le(buf, head.offset, row.catalog_tag);
+            let c_tag: WireCursor = write_u16_le(buffer, head.offset, row.catalog_tag);
             match c_tag.code != OK {
                 true -> c_tag,
-                false -> encode_operands(buf, c_tag.offset, row, info.operand_shape)
+                false -> encode_operands(buffer, c_tag.offset, row, info.operand_shape)
             }
         }
     }
 }
 
 machine encode_operands(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     row: RegisterAccessRow,
     shape: u8
@@ -538,13 +538,13 @@ machine encode_operands(
     match shape == SHAPE_NONE {
         true -> WireCursor { code: OK, offset: offset },
         false -> {
-            let c0: WireCursor = write_u64_le(buf, offset, row.operand0);
+            let c0: WireCursor = write_u64_le(buffer, offset, row.operand0);
             match c0.code != OK {
                 true -> c0,
                 false ->
                     match shape == SHAPE_TWO_VALUES || shape == SHAPE_MSR_ENTRY_TARGET {
                         false -> c0,
-                        true -> write_u64_le(buf, c0.offset, row.operand1)
+                        true -> write_u64_le(buffer, c0.offset, row.operand1)
                     }
             }
         }
@@ -552,18 +552,18 @@ machine encode_operands(
 }
 
 public machine decode_register_access_with_opcode(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> DecodedRegisterAccess {
-    let r_op: ReadU8 = read_u8(buf, offset);
+    let r_op: ReadU8 = read_u8(buffer, offset);
     match r_op.code != OK {
         true -> DecodedRegisterAccess { code: r_op.code, offset: offset, row: empty_row() },
         false ->
             match r_op.value == OP_REGISTER_ACCESS_SERVICE {
-                true -> decode_register_access(buf, r_op.offset, true),
+                true -> decode_register_access(buffer, r_op.offset, true),
                 false ->
                     match r_op.value == OP_REGISTER_ACCESS_UNPRIVILEGED {
-                        true -> decode_register_access(buf, r_op.offset, false),
+                        true -> decode_register_access(buffer, r_op.offset, false),
                         false -> DecodedRegisterAccess { code: ERR_INVALID_OPCODE, offset: offset, row: empty_row() }
                     }
             }
@@ -571,29 +571,29 @@ public machine decode_register_access_with_opcode(
 }
 
 public machine decode_register_access(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64,
     requires_service: bool8
 ) -> DecodedRegisterAccess {
     match requires_service {
         true -> {
-            let r_svc: ReadU64 = read_id(buf, offset);
+            let r_svc: ReadU64 = read_id(buffer, offset);
             match r_svc.code != OK {
                 true -> DecodedRegisterAccess { code: r_svc.code, offset: offset, row: empty_row() },
-                false -> decode_after_service(buf, r_svc.offset, true, r_svc.value)
+                false -> decode_after_service(buffer, r_svc.offset, true, r_svc.value)
             }
         },
-        false -> decode_after_service(buf, offset, false, 0u64)
+        false -> decode_after_service(buffer, offset, false, 0u64)
     }
 }
 
 machine decode_after_service(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64,
     has_service: bool8,
     service_id: u64
 ) -> DecodedRegisterAccess {
-    let r_tag: ReadU16 = read_u16_le(buf, offset);
+    let r_tag: ReadU16 = read_u16_le(buffer, offset);
     match r_tag.code != OK {
         true -> DecodedRegisterAccess { code: r_tag.code, offset: offset, row: empty_row() },
         false -> {
@@ -618,7 +618,7 @@ machine decode_after_service(
                                         offset: offset,
                                         row: empty_row()
                                     },
-                                false -> decode_operands(buf, r_tag.offset, has_service, service_id, r_tag.value, info.operand_shape)
+                                false -> decode_operands(buffer, r_tag.offset, has_service, service_id, r_tag.value, info.operand_shape)
                             }
                     }
             }
@@ -627,7 +627,7 @@ machine decode_after_service(
 }
 
 machine decode_operands(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64,
     has_service: bool8,
     service_id: u64,
@@ -641,26 +641,26 @@ machine decode_operands(
                 row: make_row(has_service, service_id, catalog_tag, shape, 0u64, 0u64)
             },
         false -> {
-            let r0: ReadU64 = read_id(buf, offset);
-            match r0.code != OK {
-                true -> DecodedRegisterAccess { code: r0.code, offset: offset, row: empty_row() },
+            let first_value: ReadU64 = read_id(buffer, offset);
+            match first_value.code != OK {
+                true -> DecodedRegisterAccess { code: first_value.code, offset: offset, row: empty_row() },
                 false ->
                     match shape == SHAPE_TWO_VALUES || shape == SHAPE_MSR_ENTRY_TARGET {
                         false ->
                             DecodedRegisterAccess {
                                 code: OK,
-                                offset: r0.offset,
-                                row: make_row(has_service, service_id, catalog_tag, shape, r0.value, 0u64)
+                                offset: first_value.offset,
+                                row: make_row(has_service, service_id, catalog_tag, shape, first_value.value, 0u64)
                             },
                         true -> {
-                            let r1: ReadU64 = read_id(buf, r0.offset);
-                            match r1.code != OK {
-                                true -> DecodedRegisterAccess { code: r1.code, offset: offset, row: empty_row() },
+                            let second_value: ReadU64 = read_id(buffer, first_value.offset);
+                            match second_value.code != OK {
+                                true -> DecodedRegisterAccess { code: second_value.code, offset: offset, row: empty_row() },
                                 false ->
                                     DecodedRegisterAccess {
                                         code: OK,
-                                        offset: r1.offset,
-                                        row: make_row(has_service, service_id, catalog_tag, shape, r0.value, r1.value)
+                                        offset: second_value.offset,
+                                        row: make_row(has_service, service_id, catalog_tag, shape, first_value.value, second_value.value)
                                     }
                             }
                         }

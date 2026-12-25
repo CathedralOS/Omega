@@ -375,9 +375,9 @@ public machine emit_constant(
     checks: IgChecksContext,
     value: u64
 ) -> IgRegResult {
-    let r: IgRegResult = alloc_reg(st);
-    match ig_status_is_ok(r.status) {
-        false -> r,
+    let register: IgRegResult = alloc_reg(st);
+    match ig_status_is_ok(register.status) {
+        false -> register,
         true -> {
             let keys: IgConstraintKeys = st.keys;
             let ps: IgStatus = push_inst(
@@ -386,7 +386,7 @@ public machine emit_constant(
                 IgInst {
                     kind: IgInstKind::MaterializeI64,
                     constraint_key: keys.materialize_i64,
-                    op0: r.reg,
+                    op0: register.reg,
                     op1: 0u32,
                     op2: 0u32,
                     op_count: 1u8,
@@ -397,7 +397,7 @@ public machine emit_constant(
                     provenance_op: checks.operation
                 }
             );
-            IgRegResult { status: ps, reg: r.reg }
+            IgRegResult { status: ps, reg: register.reg }
         }
     }
 }
@@ -424,9 +424,9 @@ public machine emit_binary(
     left: u32,
     right: u32
 ) -> IgRegResult {
-    let r: IgRegResult = alloc_reg(st);
-    match ig_status_is_ok(r.status) {
-        false -> r,
+    let register: IgRegResult = alloc_reg(st);
+    match ig_status_is_ok(register.status) {
+        false -> register,
         true -> {
             let keys: IgConstraintKeys = st.keys;
             let key: u32 = binary_constraint_key(keys, kind);
@@ -438,7 +438,7 @@ public machine emit_binary(
                     constraint_key: key,
                     op0: left,
                     op1: right,
-                    op2: r.reg,
+                    op2: register.reg,
                     op_count: 3u8,
                     byte_offset: 0u32,
                     width_bytes: 8u8,
@@ -447,7 +447,7 @@ public machine emit_binary(
                     provenance_op: checks.operation
                 }
             );
-            IgRegResult { status: ps, reg: r.reg }
+            IgRegResult { status: ps, reg: register.reg }
         }
     }
 }
@@ -720,9 +720,9 @@ public machine emit_load(
                 width == 4u32 -> keys.load32,
                 _ -> keys.load64
             };
-            let r: IgRegResult = alloc_reg(st);
-            match ig_status_is_ok(r.status) {
-                false -> r,
+            let register: IgRegResult = alloc_reg(st);
+            match ig_status_is_ok(register.status) {
+                false -> register,
                 true -> {
                     let fs: IgStatus = push_footprint(st, footprints, checks.operation, place, fp_off, width, fp_role, fp_idx);
                     match ig_status_is_ok(fs) {
@@ -735,7 +735,7 @@ public machine emit_load(
                                     kind: lkind,
                                     constraint_key: lkey,
                                     op0: pointer,
-                                    op1: r.reg,
+                                    op1: register.reg,
                                     op2: 0u32,
                                     op_count: 2u8,
                                     byte_offset: offset,
@@ -745,7 +745,7 @@ public machine emit_load(
                                     provenance_op: checks.operation
                                 }
                             );
-                            IgRegResult { status: ps, reg: r.reg }
+                            IgRegResult { status: ps, reg: register.reg }
                         }
                     }
                 }
@@ -889,9 +889,9 @@ machine try_alloc_reg(
     match ig_status_is_ok(flow.status) {
         false -> 0u32,
         true -> {
-            let r: IgRegResult = alloc_reg(st);
-            flow.status = r.status;
-            r.reg
+            let register: IgRegResult = alloc_reg(st);
+            flow.status = register.status;
+            register.reg
         }
     }
 }
@@ -903,9 +903,9 @@ machine try_alloc_block_id(
     match ig_status_is_ok(flow.status) {
         false -> 0u32,
         true -> {
-            let r: IgRegResult = alloc_block_id(st);
-            flow.status = r.status;
-            r.reg
+            let register: IgRegResult = alloc_block_id(st);
+            flow.status = register.status;
+            register.reg
         }
     }
 }
@@ -970,9 +970,9 @@ machine try_constant(
     match ig_status_is_ok(flow.status) {
         false -> 0u32,
         true -> {
-            let r: IgRegResult = emit_constant(st, insts, checks, value);
-            flow.status = r.status;
-            r.reg
+            let register: IgRegResult = emit_constant(st, insts, checks, value);
+            flow.status = register.status;
+            register.reg
         }
     }
 }
@@ -989,9 +989,9 @@ machine try_binary(
     match ig_status_is_ok(flow.status) {
         false -> 0u32,
         true -> {
-            let r: IgRegResult = emit_binary(st, insts, checks, kind, left, right);
-            flow.status = r.status;
-            r.reg
+            let register: IgRegResult = emit_binary(st, insts, checks, kind, left, right);
+            flow.status = register.status;
+            register.reg
         }
     }
 }
@@ -1007,9 +1007,9 @@ machine try_add(
     match ig_status_is_ok(flow.status) {
         false -> 0u32,
         true -> {
-            let r: IgRegResult = emit_add(st, insts, checks, left, right);
-            flow.status = r.status;
-            r.reg
+            let register: IgRegResult = emit_add(st, insts, checks, left, right);
+            flow.status = register.status;
+            register.reg
         }
     }
 }
@@ -1025,9 +1025,9 @@ machine try_shift_left(
     match ig_status_is_ok(flow.status) {
         false -> 0u32,
         true -> {
-            let r: IgRegResult = emit_shift_left(st, insts, checks, value, bits);
-            flow.status = r.status;
-            r.reg
+            let register: IgRegResult = emit_shift_left(st, insts, checks, value, bits);
+            flow.status = register.status;
+            register.reg
         }
     }
 }
@@ -1044,9 +1044,9 @@ machine try_compare(
     match ig_status_is_ok(flow.status) {
         false -> 0u32,
         true -> {
-            let r: IgRegResult = emit_compare(st, insts, checks, left, right, kind);
-            flow.status = r.status;
-            r.reg
+            let register: IgRegResult = emit_compare(st, insts, checks, left, right, kind);
+            flow.status = register.status;
+            register.reg
         }
     }
 }
@@ -1062,9 +1062,9 @@ machine try_equal(
     match ig_status_is_ok(flow.status) {
         false -> 0u32,
         true -> {
-            let r: IgRegResult = emit_equal(st, insts, checks, left, right);
-            flow.status = r.status;
-            r.reg
+            let register: IgRegResult = emit_equal(st, insts, checks, left, right);
+            flow.status = register.status;
+            register.reg
         }
     }
 }
@@ -1081,9 +1081,9 @@ machine try_address(
     match ig_status_is_ok(flow.status) {
         false -> 0u32,
         true -> {
-            let r: IgRegResult = emit_address(st, insts, checks, base, index, stride);
-            flow.status = r.status;
-            r.reg
+            let register: IgRegResult = emit_address(st, insts, checks, base, index, stride);
+            flow.status = register.status;
+            register.reg
         }
     }
 }
@@ -1105,9 +1105,9 @@ machine try_load(
     match ig_status_is_ok(flow.status) {
         false -> 0u32,
         true -> {
-            let r: IgRegResult = emit_load(st, insts, footprints, checks, place, pointer, offset, width, storage_kind, place_prefix, place_index_count);
-            flow.status = r.status;
-            r.reg
+            let register: IgRegResult = emit_load(st, insts, footprints, checks, place, pointer, offset, width, storage_kind, place_prefix, place_index_count);
+            flow.status = register.status;
+            register.reg
         }
     }
 }
@@ -1123,9 +1123,9 @@ machine try_scratch(
     match ig_status_is_ok(flow.status) {
         false -> 0u32,
         true -> {
-            let r: IgRegResult = emit_scratch(st, insts, footprints, checks, offset);
-            flow.status = r.status;
-            r.reg
+            let register: IgRegResult = emit_scratch(st, insts, footprints, checks, offset);
+            flow.status = register.status;
+            register.reg
         }
     }
 }
@@ -1319,9 +1319,9 @@ machine try_begin_when_nonzero(
     match ig_status_is_ok(flow.status) {
         false -> 0u32,
         true -> {
-            let r: IgRegResult = begin_when_nonzero(st, insts, blocks, checks, predicate);
-            flow.status = r.status;
-            r.reg
+            let register: IgRegResult = begin_when_nonzero(st, insts, blocks, checks, predicate);
+            flow.status = register.status;
+            register.reg
         }
     }
 }
@@ -1513,17 +1513,17 @@ machine table_match_entries_loop(
     checks: IgChecksContext,
     entries: @[IgGuardEntrySpec],
     count: u64,
-    idx: u64,
+    index: u64,
     index_reg: u32,
     selected_reg: u32
 ) -> IgRegResult
     requires count <= entries.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    terminates by count - index {
+    match index >= count {
         true -> IgRegResult { status: IgStatus::Ok, reg: selected_reg },
         false -> {
-            let entry: IgGuardEntrySpec = entries[idx];
+            let entry: IgGuardEntrySpec = entries[index];
             let exp_r: IgRegResult = emit_constant(st, insts, checks, (entry.gate_byte_offset / 16u32) as u64);
             match ig_status_is_ok(exp_r.status) {
                 false -> exp_r,
@@ -1535,7 +1535,7 @@ machine table_match_entries_loop(
                             let or_r: IgRegResult = emit_binary(st, insts, checks, IgInstKind::BitwiseOrI64, selected_reg, eq_r.reg);
                             match ig_status_is_ok(or_r.status) {
                                 false -> or_r,
-                                true -> table_match_entries_loop(st, insts, checks, entries, count, idx + 1u64, index_reg, or_r.reg)
+                                true -> table_match_entries_loop(st, insts, checks, entries, count, index + 1u64, index_reg, or_r.reg)
                             }
                         }
                     }
@@ -1556,19 +1556,19 @@ machine table_verify_entries_loop(
     table_index_count: u32,
     entries: @[IgGuardEntrySpec],
     count: u64,
-    idx: u64
+    index: u64
 ) -> IgStatus
     requires count <= entries.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    terminates by count - index {
+    match index >= count {
         true -> IgStatus::Ok,
         false -> {
-            let entry: IgGuardEntrySpec = entries[idx];
+            let entry: IgGuardEntrySpec = entries[index];
             match entry.gate_byte_offset > 4294967283u32 {
                 true -> IgStatus::Custody,
                 false -> {
-                    let off: u32 = entry.gate_byte_offset;
+                    let offset: u32 = entry.gate_byte_offset;
                     mutable flow: IgFlow = IgFlow { status: IgStatus::Ok };
                     let attr: u32 = try_load(
                         @mutable flow,
@@ -1578,7 +1578,7 @@ machine table_verify_entries_loop(
                         checks,
                         checks.anchor_place,
                         table_reg,
-                        off + 5u32,
+                        offset + 5u32,
                         1u32,
                         IgStorageAccessKind::Place,
                         table_prefix,
@@ -1590,7 +1590,7 @@ machine table_verify_entries_loop(
                             flow.status = emit_validate_gate_attributes(st, insts, blocks, checks, attr);
                         }
                     };
-                    let res: u32 = try_load(
+                    let outcome: u32 = try_load(
                         @mutable flow,
                         st,
                         insts,
@@ -1598,13 +1598,13 @@ machine table_verify_entries_loop(
                         checks,
                         checks.anchor_place,
                         table_reg,
-                        off + 12u32,
+                        offset + 12u32,
                         4u32,
                         IgStorageAccessKind::Place,
                         table_prefix,
                         table_index_count
                     );
-                    try_equal_constant(@mutable flow, st, insts, blocks, checks, res, 0u64);
+                    try_equal_constant(@mutable flow, st, insts, blocks, checks, outcome, 0u64);
                     let ist: u32 = try_load(
                         @mutable flow,
                         st,
@@ -1613,7 +1613,7 @@ machine table_verify_entries_loop(
                         checks,
                         checks.anchor_place,
                         table_reg,
-                        off + 4u32,
+                        offset + 4u32,
                         1u32,
                         IgStorageAccessKind::Place,
                         table_prefix,
@@ -1641,7 +1641,7 @@ machine table_verify_entries_loop(
                         checks,
                         checks.anchor_place,
                         table_reg,
-                        off,
+                        offset,
                         2u32,
                         IgStorageAccessKind::Place,
                         table_prefix,
@@ -1655,7 +1655,7 @@ machine table_verify_entries_loop(
                         checks,
                         checks.anchor_place,
                         table_reg,
-                        off + 6u32,
+                        offset + 6u32,
                         2u32,
                         IgStorageAccessKind::Place,
                         table_prefix,
@@ -1669,7 +1669,7 @@ machine table_verify_entries_loop(
                         checks,
                         checks.anchor_place,
                         table_reg,
-                        off + 8u32,
+                        offset + 8u32,
                         4u32,
                         IgStorageAccessKind::Place,
                         table_prefix,
@@ -1677,8 +1677,8 @@ machine table_verify_entries_loop(
                     );
                     let mid_sh: u32 = try_shift_left(@mutable flow, st, insts, checks, mid, 16u64);
                     let high_sh: u32 = try_shift_left(@mutable flow, st, insts, checks, high, 32u64);
-                    let a1: u32 = try_binary(@mutable flow, st, insts, checks, IgInstKind::BitwiseOrI64, low, mid_sh);
-                    let a2: u32 = try_binary(@mutable flow, st, insts, checks, IgInstKind::BitwiseOrI64, a1, high_sh);
+                    let second_arg: u32 = try_binary(@mutable flow, st, insts, checks, IgInstKind::BitwiseOrI64, low, mid_sh);
+                    let a2: u32 = try_binary(@mutable flow, st, insts, checks, IgInstKind::BitwiseOrI64, second_arg, high_sh);
                     let same: u32 = try_equal(@mutable flow, st, insts, checks, a2, entry.address_reg);
                     try_require(@mutable flow, st, insts, blocks, checks, same);
                     match ig_status_is_ok(flow.status) {
@@ -1695,7 +1695,7 @@ machine table_verify_entries_loop(
                                 table_index_count,
                                 entries,
                                 count,
-                                idx + 1u64
+                                index + 1u64
                             )
                     }
                 }
@@ -1719,23 +1719,23 @@ public machine emit_validate_table(
 ) -> IgStatus
     requires entry_count <= entries.length {
     mutable flow: IgFlow = IgFlow { status: IgStatus::Ok };
-    let cnt: u32 = try_constant(@mutable flow, st, insts, checks, (table_bytes / 16u32) as u64);
-    let lp: LoopHeaderInfo = try_begin_iterate(@mutable flow, st, insts, blocks, footprints, checks, GATE_INDEX, cnt);
-    let ptr: u32 = try_address(@mutable flow, st, insts, checks, table_reg, lp.index_reg, 16u32);
-    let attr: u32 = try_load(@mutable flow, st, insts, footprints, checks, checks.anchor_place, ptr, 5u32, 1u32, IgStorageAccessKind::Backing, 0u32, 0u32);
+    let count: u32 = try_constant(@mutable flow, st, insts, checks, (table_bytes / 16u32) as u64);
+    let lp: LoopHeaderInfo = try_begin_iterate(@mutable flow, st, insts, blocks, footprints, checks, GATE_INDEX, count);
+    let pointer: u32 = try_address(@mutable flow, st, insts, checks, table_reg, lp.index_reg, 16u32);
+    let attr: u32 = try_load(@mutable flow, st, insts, footprints, checks, checks.anchor_place, pointer, 5u32, 1u32, IgStorageAccessKind::Backing, 0u32, 0u32);
     let mask: u32 = try_constant(@mutable flow, st, insts, checks, 128u64);
     let pres: u32 = try_binary(@mutable flow, st, insts, checks, IgInstKind::BitwiseAndI64, attr, mask);
     let sel0: u32 = try_constant(@mutable flow, st, insts, checks, 0u64);
     let sel: u32 = match ig_status_is_ok(flow.status) {
         false -> 0u32,
         true -> {
-            let r: IgRegResult = table_match_entries_loop(st, insts, checks, entries, entry_count, 0u64, lp.index_reg, sel0);
-            flow.status = r.status;
-            r.reg
+            let register: IgRegResult = table_match_entries_loop(st, insts, checks, entries, entry_count, 0u64, lp.index_reg, sel0);
+            flow.status = register.status;
+            register.reg
         }
     };
-    let z: u32 = try_constant(@mutable flow, st, insts, checks, 0u64);
-    let abs: u32 = try_equal(@mutable flow, st, insts, checks, pres, z);
+    let third_value: u32 = try_constant(@mutable flow, st, insts, checks, 0u64);
+    let abs: u32 = try_equal(@mutable flow, st, insts, checks, pres, third_value);
     let perm: u32 = try_binary(@mutable flow, st, insts, checks, IgInstKind::BitwiseOrI64, sel, abs);
     try_require(@mutable flow, st, insts, blocks, checks, perm);
     try_finish_iterate(@mutable flow, st, insts, blocks, footprints, checks, GATE_INDEX, lp.header_block, lp.exit_block);
@@ -1784,9 +1784,9 @@ public machine emit_validate_code_selector(
             let last: u32 = try_constant(@mutable flow, st, insts, checks, (gdt_bytes - 8u32) as u64);
             try_at_most(@mutable flow, st, insts, blocks, checks, sel, last);
             let desc: u32 = try_add(@mutable flow, st, insts, checks, gdt_reg, sel);
-            let acc: u32 = try_load(@mutable flow, st, insts, footprints, checks, gdt_place, desc, 5u32, 1u32, IgStorageAccessKind::Backing, 0u32, 0u32);
+            let accumulator: u32 = try_load(@mutable flow, st, insts, footprints, checks, gdt_place, desc, 5u32, 1u32, IgStorageAccessKind::Backing, 0u32, 0u32);
             let amask: u32 = try_constant(@mutable flow, st, insts, checks, 252u64);
-            let am: u32 = try_binary(@mutable flow, st, insts, checks, IgInstKind::BitwiseAndI64, acc, amask);
+            let am: u32 = try_binary(@mutable flow, st, insts, checks, IgInstKind::BitwiseAndI64, accumulator, amask);
             try_equal_constant(@mutable flow, st, insts, blocks, checks, am, 152u64);
             let flg: u32 = try_load(@mutable flow, st, insts, footprints, checks, gdt_place, desc, 6u32, 1u32, IgStorageAccessKind::Backing, 0u32, 0u32);
             let mmask: u32 = try_constant(@mutable flow, st, insts, checks, 96u64);
@@ -1826,22 +1826,22 @@ public machine emit_validate_arrivals(
             let exp_vec: u32 = try_constant(@mutable flow, st, insts, checks, af.vector);
             try_reset(@mutable flow, st, insts, footprints, checks, MATCH_COUNT);
             let lp: LoopHeaderInfo = try_begin_iterate(@mutable flow, st, insts, blocks, footprints, checks, ARRIVAL_INDEX, arrival_length_reg);
-            let arr: u32 = try_address(@mutable flow, st, insts, checks, arrivals_reg, lp.index_reg, layout.arrival_stride);
-            let vec: u32 = try_load(
+            let array: u32 = try_address(@mutable flow, st, insts, checks, arrivals_reg, lp.index_reg, layout.arrival_stride);
+            let vector_value: u32 = try_load(
                 @mutable flow,
                 st,
                 insts,
                 footprints,
                 checks,
                 arrivals_place,
-                arr,
+                array,
                 layout.arrival_vector,
                 2u32,
                 IgStorageAccessKind::Backing,
                 0u32,
                 0u32
             );
-            let sel: u32 = try_equal(@mutable flow, st, insts, checks, vec, exp_vec);
+            let sel: u32 = try_equal(@mutable flow, st, insts, checks, vector_value, exp_vec);
             let wn: u32 = try_begin_when_nonzero(@mutable flow, st, insts, blocks, checks, sel);
             try_increment(@mutable flow, st, insts, footprints, checks, MATCH_COUNT);
             let fr: u32 = try_load(
@@ -1851,7 +1851,7 @@ public machine emit_validate_arrivals(
                 footprints,
                 checks,
                 arrivals_place,
-                arr,
+                array,
                 layout.arrival_frame,
                 layout.frame_bytes,
                 IgStorageAccessKind::Backing,
@@ -1861,8 +1861,8 @@ public machine emit_validate_arrivals(
             try_equal_constant(@mutable flow, st, insts, blocks, checks, fr, exp_frame);
             try_finish_when_nonzero(@mutable flow, st, blocks, wn);
             try_finish_iterate(@mutable flow, st, insts, blocks, footprints, checks, ARRIVAL_INDEX, lp.header_block, lp.exit_block);
-            let m: u32 = try_scratch(@mutable flow, st, insts, footprints, checks, MATCH_COUNT);
-            try_equal_constant(@mutable flow, st, insts, blocks, checks, m, 1u64);
+            let mask: u32 = try_scratch(@mutable flow, st, insts, footprints, checks, MATCH_COUNT);
+            try_equal_constant(@mutable flow, st, insts, blocks, checks, mask, 1u64);
             flow.status
         }
     }
@@ -1886,8 +1886,8 @@ machine emit_acknowledgement_stack_guard(
             let rw: u32 = try_binary(@mutable flow, st, insts, checks, IgInstKind::WrappingSubtractI64, stack_top, roff);
             try_at_most(@mutable flow, st, insts, blocks, checks, stack_base, rw);
             let prior: u32 = try_scratch(@mutable flow, st, insts, footprints, checks, TIMER_ROOT);
-            let z: u32 = try_constant(@mutable flow, st, insts, checks, 0u64);
-            let first: u32 = try_equal(@mutable flow, st, insts, checks, prior, z);
+            let third_value: u32 = try_constant(@mutable flow, st, insts, checks, 0u64);
+            let first: u32 = try_equal(@mutable flow, st, insts, checks, prior, third_value);
             let same: u32 = try_equal(@mutable flow, st, insts, checks, prior, rw);
             let ok: u32 = try_binary(@mutable flow, st, insts, checks, IgInstKind::BitwiseOrI64, first, same);
             try_require(@mutable flow, st, insts, blocks, checks, ok);
@@ -1980,8 +1980,8 @@ public machine emit_validate_stacks(
                 true -> {
                     let bef: u32 = try_compare(@mutable flow, st, insts, checks, end, root_start_reg, IgInstKind::MaterializeBooleanU64LessOrEqual);
                     let aft: u32 = try_compare(@mutable flow, st, insts, checks, root_end_reg, back, IgInstKind::MaterializeBooleanU64LessOrEqual);
-                    let d: u32 = try_binary(@mutable flow, st, insts, checks, IgInstKind::BitwiseOrI64, bef, aft);
-                    try_require(@mutable flow, st, insts, blocks, checks, d);
+                    let depth: u32 = try_binary(@mutable flow, st, insts, checks, IgInstKind::BitwiseOrI64, bef, aft);
+                    try_require(@mutable flow, st, insts, blocks, checks, depth);
                 }
             };
             let idx_t: u32 = try_address(@mutable flow, st, insts, checks, task_reg, ist, 8u32);
@@ -2000,8 +2000,8 @@ public machine emit_validate_stacks(
             };
             try_finish_when_nonzero(@mutable flow, st, blocks, wn);
             try_finish_iterate(@mutable flow, st, insts, blocks, footprints, checks, STACK_INDEX, lp.header_block, lp.exit_block);
-            let m: u32 = try_scratch(@mutable flow, st, insts, footprints, checks, MATCH_COUNT);
-            try_equal_constant(@mutable flow, st, insts, blocks, checks, m, 1u64);
+            let mask: u32 = try_scratch(@mutable flow, st, insts, footprints, checks, MATCH_COUNT);
+            try_equal_constant(@mutable flow, st, insts, blocks, checks, mask, 1u64);
             flow.status
         }
     }
@@ -2014,24 +2014,24 @@ public machine emit_validate_stacks(
 machine find_unique_entry_by_placement_loop(
     entries: @[IgGuardEntrySpec],
     count: u64,
-    idx: u64,
+    index: u64,
     target_placement: u64,
     found_count: u64,
     found_idx: u64
 ) -> |ig|::CounterpartResult
     requires count <= entries.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    terminates by count - index {
+    match index >= count {
         true -> |ig|::CounterpartResult { found: found_count == 1u64, entry_index: found_idx },
         false ->
-            match entries[idx].req_placement_index == target_placement {
+            match entries[index].req_placement_index == target_placement {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_entry_by_placement_loop(entries, count, idx + 1u64, target_placement, 1u64, idx),
+                        true -> find_unique_entry_by_placement_loop(entries, count, index + 1u64, target_placement, 1u64, index),
                         false -> |ig|::CounterpartResult { found: false, entry_index: 0u64 }
                     },
-                false -> find_unique_entry_by_placement_loop(entries, count, idx + 1u64, target_placement, found_count, found_idx)
+                false -> find_unique_entry_by_placement_loop(entries, count, index + 1u64, target_placement, found_count, found_idx)
             }
     }
 }
@@ -2119,8 +2119,8 @@ machine emit_pair_side_check(
             };
             try_finish_when_nonzero(@mutable flow, st, blocks, wn);
             try_finish_iterate(@mutable flow, st, insts, blocks, footprints, checks, STACK_INDEX, lp.header_block, lp.exit_block);
-            let m: u32 = try_scratch(@mutable flow, st, insts, footprints, checks, MATCH_COUNT);
-            try_equal_constant(@mutable flow, st, insts, blocks, checks, m, 1u64);
+            let mask: u32 = try_scratch(@mutable flow, st, insts, footprints, checks, MATCH_COUNT);
+            try_equal_constant(@mutable flow, st, insts, blocks, checks, mask, 1u64);
             flow.status
         }
     }
@@ -2130,21 +2130,21 @@ machine slice_strictly_increasing_loop(
     pool: @[u64],
     start: u64,
     end: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires end <= pool.length
     requires start <= end
-    requires idx >= start
-    requires idx <= end
-    terminates by end - idx {
+    requires index >= start
+    requires index <= end
+    terminates by end - index {
     match end == 0u64 {
         true -> true,
         false ->
-            match idx >= end - 1u64 {
+            match index >= end - 1u64 {
                 true -> true,
                 false ->
-                    match pool[idx] < pool[idx + 1u64] {
-                        true -> slice_strictly_increasing_loop(pool, start, end, idx + 1u64),
+                    match pool[index] < pool[index + 1u64] {
+                        true -> slice_strictly_increasing_loop(pool, start, end, index + 1u64),
                         false -> false
                     }
             }
@@ -2155,20 +2155,20 @@ machine slice_contains_sorted_loop(
     pool: @[u64],
     start: u64,
     end: u64,
-    idx: u64,
+    index: u64,
     target: u64
 ) -> bool8
     requires end <= pool.length
     requires start <= end
-    requires idx >= start
-    requires idx <= end
-    terminates by end - idx {
-    match idx >= end {
+    requires index >= start
+    requires index <= end
+    terminates by end - index {
+    match index >= end {
         true -> false,
         false ->
-            match pool[idx] == target {
+            match pool[index] == target {
                 true -> true,
-                false -> slice_contains_sorted_loop(pool, start, end, idx + 1u64, target)
+                false -> slice_contains_sorted_loop(pool, start, end, index + 1u64, target)
             }
     }
 }
@@ -2361,7 +2361,7 @@ machine validate_pairs_outer_loop(
     checks: IgChecksContext,
     entries: @[IgGuardEntrySpec],
     entry_count: u64,
-    idx: u64,
+    index: u64,
     simultaneous_pool: @[u64],
     table_reg: u32,
     table_place: u32,
@@ -2373,12 +2373,12 @@ machine validate_pairs_outer_loop(
     layout: IgLayout
 ) -> IgStatus
     requires entry_count <= entries.length
-    requires idx <= entry_count
-    terminates by entry_count - idx {
-    match idx >= entry_count {
+    requires index <= entry_count
+    terminates by entry_count - index {
+    match index >= entry_count {
         true -> IgStatus::Ok,
         false -> {
-            let left: IgGuardEntrySpec = entries[idx];
+            let left: IgGuardEntrySpec = entries[index];
             match !left.has_arrival {
                 true ->
                     validate_pairs_outer_loop(
@@ -2389,7 +2389,7 @@ machine validate_pairs_outer_loop(
                         checks,
                         entries,
                         entry_count,
-                        idx + 1u64,
+                        index + 1u64,
                         simultaneous_pool,
                         table_reg,
                         table_place,
@@ -2442,7 +2442,7 @@ machine validate_pairs_outer_loop(
                                                 checks,
                                                 entries,
                                                 entry_count,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 simultaneous_pool,
                                                 table_reg,
                                                 table_place,
@@ -2510,37 +2510,37 @@ public machine emit_validate_simultaneous_pairs(
 machine validate_entries_preconditions_loop(
     entries: @[IgGuardEntrySpec],
     count: u64,
-    idx: u64,
+    index: u64,
     source_machine: u32,
     operation: u32,
     target_id: u32,
     table_bytes: u32
 ) -> IgStatus
     requires count <= entries.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    terminates by count - index {
+    match index >= count {
         true -> IgStatus::Ok,
         false -> {
-            let e: IgGuardEntrySpec = entries[idx];
-            let assoc_bad: bool8 = e.entry_machine != source_machine || e.entry_operation != operation || e.req_machine != source_machine || e.req_operation != operation
-                || e.req_placement_index != e.entry_placement_index || e.req_psi != e.entry_psi || e.req_target != target_id || e.req_target != e.entry_target
-                || e.req_entry_machine != e.entry_callback_machine || !e.has_canonical_geometry || (e.gate_byte_offset % 16u32) != 0u32 || e.gate_byte_offset > 4294967279u32
-                || (e.gate_byte_offset + 16u32) > table_bytes;
+            let entry: IgGuardEntrySpec = entries[index];
+            let assoc_bad: bool8 = entry.entry_machine != source_machine || entry.entry_operation != operation || entry.req_machine != source_machine
+                || entry.req_operation != operation || entry.req_placement_index != entry.entry_placement_index || entry.req_psi != entry.entry_psi
+                || entry.req_target != target_id || entry.req_target != entry.entry_target || entry.req_entry_machine != entry.entry_callback_machine
+                || !entry.has_canonical_geometry || (entry.gate_byte_offset % 16u32) != 0u32 || entry.gate_byte_offset > 4294967279u32 || (entry.gate_byte_offset + 16u32) > table_bytes;
             match assoc_bad {
                 true -> IgStatus::Custody,
                 false ->
-                    match e.stack_domain == STACK_DOMAIN_DEDICATED {
-                        true -> validate_entries_preconditions_loop(entries, count, idx + 1u64, source_machine, operation, target_id, table_bytes),
+                    match entry.stack_domain == STACK_DOMAIN_DEDICATED {
+                        true -> validate_entries_preconditions_loop(entries, count, index + 1u64, source_machine, operation, target_id, table_bytes),
                         false ->
-                            match e.stack_domain == STACK_DOMAIN_INTERRUPTED {
+                            match entry.stack_domain == STACK_DOMAIN_INTERRUPTED {
                                 true -> {
-                                    let intr_bad: bool8 = !e.has_arrival || !e.has_fault_exclusion || e.frame_kind != |ig|::FRAME_OPAQUE_FATAL
-                                        || e.protocol != |ig|::PROTOCOL_OTHER || e.root_reserve_bytes < e.own_bytes;
+                                    let intr_bad: bool8 = !entry.has_arrival || !entry.has_fault_exclusion || entry.frame_kind != |ig|::FRAME_OPAQUE_FATAL
+                                        || entry.protocol != |ig|::PROTOCOL_OTHER || entry.root_reserve_bytes < entry.own_bytes;
                                     match intr_bad {
                                         true -> IgStatus::Custody,
                                         false ->
-                                            validate_entries_preconditions_loop(entries, count, idx + 1u64, source_machine, operation, target_id, table_bytes)
+                                            validate_entries_preconditions_loop(entries, count, index + 1u64, source_machine, operation, target_id, table_bytes)
                                     }
                                 },
                                 false -> IgStatus::Custody
@@ -2560,31 +2560,31 @@ data RootRosterCheck [copy] {
 machine scan_root_interval_loop(
     entries: @[IgGuardEntrySpec],
     count: u64,
-    idx: u64,
+    index: u64,
     saw_arrival: bool8,
     saw_no_arrival: bool8,
     first_root: u32
 ) -> RootRosterCheck
     requires count <= entries.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    terminates by count - index {
+    match index >= count {
         true ->
             match saw_arrival && saw_no_arrival {
                 true -> RootRosterCheck { valid: false, has_root: false, root_entry: 0u32 },
                 false -> RootRosterCheck { valid: true, has_root: saw_arrival, root_entry: first_root }
             },
         false -> {
-            let e: IgGuardEntrySpec = entries[idx];
-            match e.has_arrival {
-                false -> scan_root_interval_loop(entries, count, idx + 1u64, saw_arrival, true, first_root),
+            let entry: IgGuardEntrySpec = entries[index];
+            match entry.has_arrival {
+                false -> scan_root_interval_loop(entries, count, index + 1u64, saw_arrival, true, first_root),
                 true ->
                     match saw_arrival {
-                        false -> scan_root_interval_loop(entries, count, idx + 1u64, true, saw_no_arrival, e.physical_entry),
+                        false -> scan_root_interval_loop(entries, count, index + 1u64, true, saw_no_arrival, entry.physical_entry),
                         true ->
-                            match e.physical_entry != first_root {
+                            match entry.physical_entry != first_root {
                                 true -> RootRosterCheck { valid: false, has_root: false, root_entry: 0u32 },
-                                false -> scan_root_interval_loop(entries, count, idx + 1u64, true, saw_no_arrival, first_root)
+                                false -> scan_root_interval_loop(entries, count, index + 1u64, true, saw_no_arrival, first_root)
                             }
                     }
             }
@@ -2693,16 +2693,16 @@ machine per_entry_guards_loop(
     layout: IgLayout,
     entries: @[IgGuardEntrySpec],
     count: u64,
-    idx: u64,
+    index: u64,
     root_iv: IgRootIntervalResult
 ) -> IgStatus
     requires count <= entries.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    terminates by count - index {
+    match index >= count {
         true -> IgStatus::Ok,
         false -> {
-            let e: IgGuardEntrySpec = entries[idx];
+            let entry: IgGuardEntrySpec = entries[index];
             mutable flow: IgFlow = IgFlow {
                 status: emit_validate_code_selector(
                     st,
@@ -2716,7 +2716,7 @@ machine per_entry_guards_loop(
                     spec.gdt_reg,
                     spec.gdt_place,
                     layout.gdt_bytes,
-                    e.gate_byte_offset
+                    entry.gate_byte_offset
                 )
             };
             match ig_status_is_ok(flow.status) {
@@ -2732,13 +2732,13 @@ machine per_entry_guards_loop(
                         spec.arrivals_reg,
                         spec.arrival_length_reg,
                         layout,
-                        e
+                        entry
                     );
                 }
             };
             match {
-                !ig_status_is_ok(flow.status) || e.stack_domain != STACK_DOMAIN_DEDICATED -> {},
-                e.gate_byte_offset > 4294967291u32 -> {
+                !ig_status_is_ok(flow.status) || entry.stack_domain != STACK_DOMAIN_DEDICATED -> {},
+                entry.gate_byte_offset > 4294967291u32 -> {
                     flow.status = IgStatus::Custody;
                 },
                 _ -> {
@@ -2750,7 +2750,7 @@ machine per_entry_guards_loop(
                         checks,
                         spec.table_place,
                         spec.table_reg,
-                        e.gate_byte_offset + 4u32,
+                        entry.gate_byte_offset + 4u32,
                         1u32,
                         IgStorageAccessKind::Place,
                         spec.table_prefix,
@@ -2772,7 +2772,7 @@ machine per_entry_guards_loop(
                                 spec.task_reg,
                                 gist,
                                 layout,
-                                e,
+                                entry,
                                 root_iv.has_interval,
                                 root_iv.start_reg,
                                 root_iv.end_reg
@@ -2783,7 +2783,7 @@ machine per_entry_guards_loop(
             };
             match ig_status_is_ok(flow.status) {
                 false -> flow.status,
-                true -> per_entry_guards_loop(st, insts, blocks, footprints, checks, spec, layout, entries, count, idx + 1u64, root_iv)
+                true -> per_entry_guards_loop(st, insts, blocks, footprints, checks, spec, layout, entries, count, index + 1u64, root_iv)
             }
         }
     }
@@ -2890,9 +2890,9 @@ public machine emit_with_validated(
                         end_reg: 0u32
                     },
                 true -> {
-                    let r: IgRootIntervalResult = emit_root_interval(st, insts, blocks, checks, entries, entry_count);
-                    flow.status = r.status;
-                    r
+                    let range_value: IgRootIntervalResult = emit_root_interval(st, insts, blocks, checks, entries, entry_count);
+                    flow.status = range_value.status;
+                    range_value
                 }
             };
             match ig_status_is_ok(flow.status) {

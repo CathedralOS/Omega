@@ -937,17 +937,17 @@ machine visit(
             };
             let id: u64 = pages[index].file.source_id.index;
             let start: u64 = pages[index].file.source.start;
-            let len: u64 = pages[index].file.source.len;
+            let byte_length: u64 = pages[index].file.source.len;
             let generation: u32 = pages[index].parsed.roots.tables.text.sources[0].generation;
             transition {
                 index > 0 && (bindings[index - 1].source_id >= id || bindings[index - 1].generation >= generation) ->
                     ModuleResult::InvalidPage { index: page_index },
                 start <= bytes.length -> {
                     let tail: @[u8] = @bytes[start..bytes.length];
-                    let valid: bool8 = match len <= tail.length {
+                    let valid: bool8 = match byte_length <= tail.length {
                         true ->
                             visit_page(
-                                @tail[0..len],
+                                @tail[0..byte_length],
                                 id,
                                 @pages[index].parsed.roots,
                                 @mutable bindings[index],
@@ -1055,7 +1055,7 @@ machine page_origin(
     indexing: bool8
 ) -> PageOrigin {
     let start: u64 = file.path.start;
-    let len: u64 = file.path.len;
+    let byte_length: u64 = file.path.len;
     let module_path: @[u8] = "<build-prelude>/Build/mod.omg";
     let core: |core_files|::BundledFileResult = match indexing {
         true -> |foundation|::vocabulary_file(bytes, file),
@@ -1067,9 +1067,10 @@ machine page_origin(
         file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.has_package_identity || file.resolution_stratum != |custody|::STRATUM_BASE ->
             PageOrigin::Toolchain,
         |custody|::text_span_eq(file.path, bytes, |custody|::TextSpan { start: 0, len: module_path.length }, module_path) -> PageOrigin::BuildNamespace,
-        start > bytes.length || len > bytes.length - start || !|custody|::is_build_prelude_path(@bytes[start..start + len]) -> PageOrigin::Toolchain,
-        len == |custody|::BUILD_PRELUDE_ROOT.length -> PageOrigin::BuildPrelude,
-        len > |custody|::BUILD_PRELUDE_ROOT.length -> PageOrigin::PreludeModule,
+        start > bytes.length || byte_length > bytes.length - start || !|custody|::is_build_prelude_path(@bytes[start..start + byte_length]) ->
+            PageOrigin::Toolchain,
+        byte_length == |custody|::BUILD_PRELUDE_ROOT.length -> PageOrigin::BuildPrelude,
+        byte_length > |custody|::BUILD_PRELUDE_ROOT.length -> PageOrigin::PreludeModule,
         _ -> PageOrigin::Toolchain
     }
 }
@@ -2250,20 +2251,20 @@ machine resolve_exact(
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         restored: @mutable |syntax|::ParsedText,
         product_entry: bool8,
-        i: u64
+        entry_index: u64
     ) -> ModuleResult
-        requires i <= imports.length && imports.length <= resolved.file_aliases.length
-        terminates by imports.length - i {
+        requires entry_index <= imports.length && imports.length <= resolved.file_aliases.length
+        terminates by imports.length - entry_index {
         transition {
             !|rside|::is_ok(resolved) -> ModuleResult::Capacity,
-            i == imports.length -> ModuleResult::Complete,
+            entry_index == imports.length -> ModuleResult::Complete,
             _ -> {
-                let row: |selected|::SourceImportBinding = imports[i];
+                let row: |selected|::SourceImportBinding = imports[entry_index];
                 let target: u64 = locate(slots, bindings.length, row.declaration_source_id);
                 let at: u64 = locate(slots, bindings.length, row.importer_source_id);
                 let back: bool8 = row.declaration_source_id == entry_file.source_id.index;
                 transition {
-                    at < bindings.length && (i == 0 || imports[i - 1].importer_source_id != row.importer_source_id) && !|packed|::read(pages, at, restored) ->
+                    at < bindings.length && (entry_index == 0 || imports[entry_index - 1].importer_source_id != row.importer_source_id) && !|packed|::read(pages, at, restored) ->
                         ModuleResult::InvalidPage { index: at },
                     back && !product_entry -> ModuleResult::InvalidPage { index: target },
                     !back && (target >= bindings.length || bindings[target].module_scope <= |rside|::ROOT_SYMBOL) -> ModuleResult::InvalidPage { index: target },
@@ -2272,9 +2273,9 @@ machine resolve_exact(
                             row.importer_source_id == entry_file.source_id.index -> alias_name(entry, roots, row, resolved),
                             at < bindings.length -> {
                                 let start: u64 = |packed|::source_file(pages, at).source.start;
-                                let len: u64 = |packed|::source_file(pages, at).source.len;
-                                let end: u64 = start +| len;
-                                match start <= end && end <= bytes.length && len == end - start {
+                                let byte_length: u64 = |packed|::source_file(pages, at).source.len;
+                                let end: u64 = start +| byte_length;
+                                match start <= end && end <= bytes.length && byte_length == end - start {
                                     true -> alias_name(@bytes[start..end], @restored.roots, row, resolved),
                                     false -> 0u32
                                 }
@@ -2282,7 +2283,7 @@ machine resolve_exact(
                             _ -> 0u32
                         };
                         transition {
-                            name == 0 || !claim_alias(@resolved.file_aliases[..i], aliases, row.importer_source_id, name) ->
+                            name == 0 || !claim_alias(@resolved.file_aliases[..entry_index], aliases, row.importer_source_id, name) ->
                                 ModuleResult::InvalidPage { index: at },
                             _ -> {
                                 let importer: |custody|::SourceFile = match at < bindings.length {
@@ -2304,7 +2305,7 @@ machine resolve_exact(
                                 transition back && (rooted || !access.visible || !access.same_instance || importer.resolution_stratum != |custody|::STRATUM_BASE) {
                                     true -> ModuleResult::InvalidPage { index: at },
                                     false -> {
-                                        resolved.file_aliases[i] = |rside|::FileAlias {
+                                        resolved.file_aliases[entry_index] = |rside|::FileAlias {
                                             importer: row.importer_source_id,
                                             import_ordinal: row.import_ordinal,
                                             generation: match at < bindings.length {
@@ -2319,7 +2320,7 @@ machine resolve_exact(
                                             },
                                             same_instance: access.same_instance && !anonymous_dependency
                                         };
-                                        resolved.file_alias_count = i + 1;
+                                        resolved.file_alias_count = entry_index + 1;
                                         register(
                                             entry,
                                             entry_file,
@@ -2333,7 +2334,7 @@ machine resolve_exact(
                                             resolved,
                                             restored,
                                             product_entry,
-                                            i + 1
+                                            entry_index + 1
                                         )
                                     }
                                 }
@@ -2381,8 +2382,8 @@ machine resolve_exact(
                     false -> 0
                 };
                 let start: u64 = |packed|::source_file(pages, index).source.start;
-                let len: u64 = |packed|::source_file(pages, index).source.len;
-                let end: u64 = start +| len;
+                let byte_length: u64 = |packed|::source_file(pages, index).source.len;
+                let end: u64 = start +| byte_length;
                 let foreign_package: bool8 = |packed|::source_file(pages, index).has_package_identity && !|file_inputs|::file_visibility(
                     entry_file,
                     |packed|::source_file(pages, index),
@@ -2391,7 +2392,7 @@ machine resolve_exact(
                 transition {
                     id <= entry_id || gen <= entry_binding.generation || (index > 0 && (id <= bindings[index - 1].source_id || gen <= bindings[index - 1].generation)) ->
                         ModuleResult::InvalidPage { index: index },
-                    start > end || end > bytes.length || len != end - start -> ModuleResult::InvalidPage { index: index },
+                    start > end || end > bytes.length || byte_length != end - start -> ModuleResult::InvalidPage { index: index },
                     !visit_page(@bytes[start..end], id, @restored.roots, @mutable bindings[index], resolved, page_origin(bytes, |packed|::source_file(pages, index), indexing), foreign_package, indexing, headers_only, member_query) ->
                         ModuleResult::InvalidPage { index: index },
                     !|rside|::is_ok(resolved) -> ModuleResult::Refused { source_id: id, refusal: resolved.refusal },
@@ -2458,11 +2459,11 @@ public machine complete_deferred_bodies(
             index >= bindings.length || resolved.outstanding_bodies == 0 -> ModuleResult::Complete,
             _ -> {
                 let start: u64 = |packed|::source_file(pages, index).source.start;
-                let len: u64 = |packed|::source_file(pages, index).source.len;
+                let byte_length: u64 = |packed|::source_file(pages, index).source.len;
                 let id: u64 = |packed|::source_file(pages, index).source_id.index;
-                let end: u64 = start +| len;
+                let end: u64 = start +| byte_length;
                 transition {
-                    start > end || end > bytes.length || len != end - start || !|packed|::read(pages, index, restored) ->
+                    start > end || end > bytes.length || byte_length != end - start || !|packed|::read(pages, index, restored) ->
                         ModuleResult::InvalidPage { index: index },
                     _ -> {
                         match bindings[index].module_scope != |rside|::SYMBOL_NONE {
@@ -2608,9 +2609,9 @@ public machine bind_all_parsed_imports_from_entry(
             true -> ImportBindResult::Complete { count: written },
             false -> {
                 let start: u64 = additional[page_index].file.source.start;
-                let len: u64 = additional[page_index].file.source.len;
-                let end: u64 = start +| len;
-                transition start <= end && end <= bytes.length && len == end - start {
+                let byte_length: u64 = additional[page_index].file.source.len;
+                let end: u64 = start +| byte_length;
+                transition start <= end && end <= bytes.length && byte_length == end - start {
                     false -> ImportBindResult::Unmatched { import_ordinal: 0 },
                     true -> {
                         let next: ImportBindResult = bind_page_imports(
@@ -2954,11 +2955,11 @@ machine bind_page_imports(
         ident: |syntax_ids|::Identifier,
         expected: @[u8]
     ) -> bool8 {
-        let s: u64 = ident.source_span.span.start as u64;
-        let e: u64 = ident.source_span.span.end as u64;
-        transition s < e && e <= source.length {
+        let state: u64 = ident.source_span.span.start as u64;
+        let entry: u64 = ident.source_span.span.end as u64;
+        transition state < entry && entry <= source.length {
             false -> false,
-            true -> bytes_equal(@source[s..e], expected, 0)
+            true -> bytes_equal(@source[state..entry], expected, 0)
         }
     }
 

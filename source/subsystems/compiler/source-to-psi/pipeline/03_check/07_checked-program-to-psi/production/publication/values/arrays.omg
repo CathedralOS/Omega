@@ -47,11 +47,11 @@ machine emit_byte_array(
     ) -> bool8
         requires index <= data_bytes.length
         terminates by data_bytes.length - index {
-        let op: u64 = output.op_count;
+        let operation: u64 = output.op_count;
         let arg: u64 = output.struct_id_count;
         transition {
             index == data_bytes.length -> true,
-            op >= output.ops.length || arg >= output.struct_ids.length -> false,
+            operation >= output.ops.length || arg >= output.struct_ids.length -> false,
             _ -> {
                 let byte: u64 = data_bytes[index] as u64;
                 transition byte < constants.length {
@@ -59,13 +59,13 @@ machine emit_byte_array(
                     true -> {
                         match constants[byte] == 0 {
                             true -> {
-                                let added: u64 = op -| start;
+                                let added: u64 = operation -| start;
                                 let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
                                     id: base.next_value_id +| added,
                                     scalar_type: |scalar_body|::unsigned_type(8)
                                 };
-                                output.ops[op] = |scalar_body|::integer_constant(base.next_op_id +| added, value, byte, 0);
-                                output.op_count = op + 1;
+                                output.ops[operation] = |scalar_body|::integer_constant(base.next_op_id +| added, value, byte, 0);
+                                output.op_count = operation + 1;
                                 constants[byte] = value.id;
                             },
                             false -> {}

@@ -366,12 +366,12 @@ machine lower_bound_forwarded_pair(
         true -> lo,
         false -> {
             let half: u64 = span / 2u64;
-            let rem: u64 = span - half;
-            match half < span && half < end_bound - lo && rem >= 1u64 {
+            let remaining: u64 = span - half;
+            match half < span && half < end_bound - lo && remaining >= 1u64 {
                 true -> {
                     let mid: u64 = lo + half;
                     match out[mid].callee_pos < callee_pos {
-                        true -> lower_bound_forwarded_pair(out, end_bound, mid + 1u64, rem - 1u64, callee_pos),
+                        true -> lower_bound_forwarded_pair(out, end_bound, mid + 1u64, remaining - 1u64, callee_pos),
                         false -> lower_bound_forwarded_pair(out, end_bound, lo, half, callee_pos)
                     }
                 },
@@ -388,41 +388,41 @@ public machine insert_sorted_unique_pair_loop(
     index: u64
 ) -> bool8
     requires index <= out.length {
-    let cur: u64 = $count;
-    transition cur > out.length || index >= cur {
+    let current: u64 = $count;
+    transition current > out.length || index >= current {
         true ->
-            match cur < out.length {
+            match current < out.length {
                 true -> {
-                    out[cur] = pair;
-                    $count = cur + 1u64;
+                    out[current] = pair;
+                    $count = current + 1u64;
                     true
                 },
                 false -> false
             },
         false -> {
             // O(1) ascending-append fast path; otherwise O(log N) binary search over [index..cur).
-            let last: ForwardedPair = out[cur - 1u64];
+            let last: ForwardedPair = out[current - 1u64];
             transition last.callee_pos < pair.callee_pos {
                 true ->
-                    match cur < out.length {
+                    match current < out.length {
                         true -> {
-                            out[cur] = pair;
-                            $count = cur + 1u64;
+                            out[current] = pair;
+                            $count = current + 1u64;
                             true
                         },
                         false -> false
                     },
                 false -> {
-                    let pos: u64 = lower_bound_forwarded_pair(@out[..], cur, index, cur - index, pair.callee_pos);
-                    transition pos < cur && out[pos].callee_pos == pair.callee_pos {
+                    let position: u64 = lower_bound_forwarded_pair(@out[..], current, index, current - index, pair.callee_pos);
+                    transition position < current && out[position].callee_pos == pair.callee_pos {
                         // Deduplicate by callee_pos keeping the first entry.
                         true -> true,
                         false -> {
-                            let shifted: bool8 = shift_pairs_right_loop(out, cur, pos);
-                            match shifted && cur < out.length && pos < out.length {
+                            let shifted: bool8 = shift_pairs_right_loop(out, current, position);
+                            match shifted && current < out.length && position < out.length {
                                 true -> {
-                                    out[pos] = pair;
-                                    $count = cur + 1u64;
+                                    out[position] = pair;
+                                    $count = current + 1u64;
                                     true
                                 },
                                 false -> false
@@ -437,15 +437,15 @@ public machine insert_sorted_unique_pair_loop(
 
 public machine shift_pairs_right_loop(
     out: @mutable [ForwardedPair],
-    pos: u64,
+    position: u64,
     stop: u64
 ) -> bool8
-    terminates by pos {
-    match pos <= stop || pos >= out.length {
-        true -> pos < out.length,
+    terminates by position {
+    match position <= stop || position >= out.length {
+        true -> position < out.length,
         false -> {
-            let prev: u64 = pos - 1u64;
-            out[pos] = out[prev];
+            let prev: u64 = position - 1u64;
+            out[position] = out[prev];
             shift_pairs_right_loop(out, prev, stop)
         }
     }
@@ -485,11 +485,11 @@ public machine collect_same_inst_forwarded_loop(
     match index >= binding_count || index >= binding_kinds.length {
         true -> true,
         false -> {
-            let cur: u64 = $out_count;
-            let _add: bool8 = match (binding_kinds[index] == static_val_machine()) && (cur < out.length) {
+            let current: u64 = $out_count;
+            let _add: bool8 = match (binding_kinds[index] == static_val_machine()) && (current < out.length) {
                 true -> {
-                    out[cur] = ForwardedPair { callee_pos: index, caller_pos: index };
-                    $out_count = cur + 1u64;
+                    out[current] = ForwardedPair { callee_pos: index, caller_pos: index };
+                    $out_count = current + 1u64;
                     true
                 },
                 false -> true
@@ -543,15 +543,15 @@ machine hash_callee_pos(
 
 machine clear_forwarded_slots(
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         false -> {},
         true -> {
-            slots[idx] = FORWARDED_INDEX_EMPTY_SLOT;
-            clear_forwarded_slots(slots, idx + 1u64)
+            slots[index] = FORWARDED_INDEX_EMPTY_SLOT;
+            clear_forwarded_slots(slots, index + 1u64)
         }
     }
 }
@@ -968,10 +968,10 @@ public machine step_record_member(
     };
     match ok {
         true -> {
-            let cur: u64 = $binding_count;
-            match cur < 1000000u64 {
+            let current: u64 = $binding_count;
+            match current < 1000000u64 {
                 true -> {
-                    $binding_count = cur + 1u64;
+                    $binding_count = current + 1u64;
                 },
                 false -> {}
             };

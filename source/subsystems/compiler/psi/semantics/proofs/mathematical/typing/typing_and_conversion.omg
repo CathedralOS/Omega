@@ -426,7 +426,7 @@ public machine infer_leaf_type(
     levels: @mutable [|levels_mod|::LevelNode],
     level_len: u32,
     decls: @[|terms_mod|::SignatureEntry],
-    ctx: @[u32],
+    context: @[u32],
     ctx_len: u64,
     level_arity: u32,
     term: u32,
@@ -436,7 +436,7 @@ public machine infer_leaf_type(
     remap_steps: u64,
     level_visits: @mutable [|levels_mod|::LevelVisit]
 ) -> JudgmentResult
-    requires ctx_len <= ctx.length {
+    requires ctx_len <= context.length {
     let term_index: u64 = term as u64;
     match term_index >= (term_len as u64) || term_index >= terms.length {
         true -> error_judgment(TYPE_ERR_INVALID_HANDLE, term_len, level_len, budget),
@@ -449,7 +449,7 @@ public machine infer_leaf_type(
                     match !binding_pos.found || binding_pos.position >= ctx_len {
                         true -> error_judgment(TYPE_ERR_UNBOUND_VAR, term_len, level_len, budget),
                         false -> {
-                            let stored_type: u32 = ctx[binding_pos.position];
+                            let stored_type: u32 = context[binding_pos.position];
                             let shifted_type: |terms_mod|::TermOpResult = |terms_mod|::shift(
                                 term_info,
                                 terms,
@@ -710,7 +710,7 @@ machine push_continuation(
 // for the branch types, including when the branches are proofs.
 machine compare_cases(
     terms: @mutable [|terms_mod|::TermNode],
-    len: u32,
+    byte_length: u32,
     level_len: u32,
     ctx_len: u64,
     frames: @mutable [JudgmentFrame],
@@ -721,7 +721,7 @@ machine compare_cases(
 ) -> DriverStep
     requires top <= frames.length
     ensures result.next_ctx_len == ctx_len && result.next_top <= frames.length {
-    mutable arena: |builder|::State = |builder|::State { term_count: len as u64, .. };
+    mutable arena: |builder|::State = |builder|::State { term_count: byte_length as u64, .. };
     let two: u32 = |builder|::two(@mutable arena, terms);
     let branches: |elim|::Cases = |elim|::cases(@mutable arena, terms, left.c0);
     let count: u64 = arena.term_count;
@@ -733,9 +733,9 @@ machine compare_cases(
     ) || !push_continuation(frames, @mutable index, compare(left.c3, right.c3, two));
     let next: u64 = index;
     transition {
-        arena.status != |terms_mod|::KERNEL_OK -> step_error(map_kernel_error(arena.status), len, level_len, ctx_len, top, budget),
-        count > 4294967295u64 -> step_error(TYPE_ERR_ARENA_FULL, len, level_len, ctx_len, top, budget),
-        full || next > frames.length -> step_error(TYPE_ERR_STACK_OVERFLOW, len, level_len, ctx_len, top, budget),
+        arena.status != |terms_mod|::KERNEL_OK -> step_error(map_kernel_error(arena.status), byte_length, level_len, ctx_len, top, budget),
+        count > 4294967295u64 -> step_error(TYPE_ERR_ARENA_FULL, byte_length, level_len, ctx_len, top, budget),
+        full || next > frames.length -> step_error(TYPE_ERR_STACK_OVERFLOW, byte_length, level_len, ctx_len, top, budget),
         _ ->
             push_frame_and_next(
                 frames,
@@ -769,7 +769,7 @@ machine enter_heads_once(
     levels: @mutable [|levels_mod|::LevelNode],
     initial_level_len: u32,
     decls: @[|terms_mod|::SignatureEntry],
-    ctx: @mutable [u32],
+    context: @mutable [u32],
     ctx_len: u64,
     frames: @mutable [JudgmentFrame],
     frame_top: u64,
@@ -785,8 +785,8 @@ machine enter_heads_once(
     level_visits: @mutable [|levels_mod|::LevelVisit],
     normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> DriverStep
-    requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
-    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
+    requires context.length <= 4294967295u64 && ctx_len <= context.length && frame_top <= frames.length
+    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length {
     mutable level_len: u32 = initial_level_len;
     match |seq_eq|::structurally_equal(
             @terms[..],
@@ -962,11 +962,11 @@ machine enter_heads_once(
                                         false -> {
                                             let head_index: u64 = whnf_type.handle as u64;
                                             match head_index < (whnf_type.next_len as u64) && head_index < terms.length && terms[head_index].tag == |terms_mod|::TERM_PI
-                                                    && ctx_len < ctx.length {
+                                                    && ctx_len < context.length {
                                                 true -> {
                                                     let domain_type: u32 = terms[head_index].c0;
                                                     let codomain_type: u32 = terms[head_index].c1;
-                                                    ctx[ctx_len] = domain_type;
+                                                    context[ctx_len] = domain_type;
                                                     push_frame_and_next(
                                                         frames,
                                                         frame_top,
@@ -1289,7 +1289,7 @@ machine enter_heads_once(
                                         false -> {
                                             let head_index: u64 = whnf_type.handle as u64;
                                             match head_index < (whnf_type.next_len as u64) && head_index < terms.length && terms[head_index].tag == |terms_mod|::TERM_PI
-                                                    && ctx_len < ctx.length {
+                                                    && ctx_len < context.length {
                                                 true -> {
                                                     let domain_type: u32 = terms[head_index].c0;
                                                     let codomain_type: u32 = terms[head_index].c1;
@@ -1373,7 +1373,7 @@ machine enter_heads_once(
                                                                                 whnf_type.budget
                                                                             ),
                                                                         false -> {
-                                                                            ctx[ctx_len] = domain_type;
+                                                                            context[ctx_len] = domain_type;
                                                                             push_frame_and_next(
                                                                                 frames,
                                                                                 frame_top,
@@ -1571,7 +1571,7 @@ machine start_non_strict_once(
     levels: @mutable [|levels_mod|::LevelNode],
     initial_level_len: u32,
     decls: @[|terms_mod|::SignatureEntry],
-    ctx: @mutable [u32],
+    context: @mutable [u32],
     ctx_len: u64,
     frames: @mutable [JudgmentFrame],
     frame_top: u64,
@@ -1588,8 +1588,8 @@ machine start_non_strict_once(
     level_visits: @mutable [|levels_mod|::LevelVisit],
     normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> DriverStep
-    requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
-    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
+    requires context.length <= 4294967295u64 && ctx_len <= context.length && frame_top <= frames.length
+    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length {
     mutable level_len: u32 = initial_level_len;
     let delta_result: |delta|::Result = |delta|::compare(
         @terms[..],
@@ -1661,7 +1661,7 @@ machine start_non_strict_once(
                                         levels,
                                         level_len,
                                         decls,
-                                        ctx,
+                                        context,
                                         ctx_len,
                                         frames,
                                         frame_top,
@@ -1686,29 +1686,29 @@ machine start_non_strict_once(
 }
 
 machine check_body(
-    ctx: @mutable [u32],
+    context: @mutable [u32],
     ctx_len: u64,
     frames: @mutable [JudgmentFrame],
     top: u64,
     domain: u32,
     body: u32,
     codomain: u32,
-    len: u32,
+    byte_length: u32,
     level_len: u32,
     budget: |terms_mod|::Budget
 ) -> DriverStep
-    requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && top <= frames.length
-    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
-    match ctx_len < ctx.length {
-        false -> step_error(TYPE_ERR_STACK_OVERFLOW, len, level_len, ctx_len, top, budget),
+    requires context.length <= 4294967295u64 && ctx_len <= context.length && top <= frames.length
+    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length {
+    match ctx_len < context.length {
+        false -> step_error(TYPE_ERR_STACK_OVERFLOW, byte_length, level_len, ctx_len, top, budget),
         true -> {
-            ctx[ctx_len] = domain;
+            context[ctx_len] = domain;
             push_frame_and_next(
                 frames,
                 top,
                 JudgmentFrame { kind: FRAME_CHECK_SCOPE, a: ctx_len as u32, .. },
                 Operation::CheckFormed { term: body, expected: codomain },
-                len,
+                byte_length,
                 level_len,
                 ctx_len + 1,
                 budget
@@ -1727,7 +1727,7 @@ machine step_op_once(
     levels: @mutable [|levels_mod|::LevelNode],
     initial_level_len: u32,
     decls: @[|terms_mod|::SignatureEntry],
-    ctx: @mutable [u32],
+    context: @mutable [u32],
     ctx_len: u64,
     level_arity: u32,
     frames: @mutable [JudgmentFrame],
@@ -1743,8 +1743,8 @@ machine step_op_once(
     level_visits: @mutable [|levels_mod|::LevelVisit],
     normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> DriverStep
-    requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
-    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
+    requires context.length <= 4294967295u64 && ctx_len <= context.length && frame_top <= frames.length
+    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length {
     mutable level_len: u32 = initial_level_len;
     match operation {
         Operation::Infer { term } -> {
@@ -2001,7 +2001,7 @@ machine step_op_once(
                                 levels,
                                 level_len,
                                 decls,
-                                @ctx[..],
+                                @context[..],
                                 ctx_len,
                                 level_arity,
                                 term,
@@ -2038,7 +2038,7 @@ machine step_op_once(
                 levels,
                 level_len,
                 decls,
-                ctx,
+                context,
                 ctx_len,
                 frames,
                 frame_top,
@@ -2117,7 +2117,7 @@ machine step_op_once(
                                 levels,
                                 level_len,
                                 decls,
-                                ctx,
+                                context,
                                 ctx_len,
                                 frames,
                                 frame_top,
@@ -2191,7 +2191,7 @@ machine check_elimination(
     top: u64,
     rule: |elim|::Rule,
     actual: ValueState,
-    len: u32,
+    byte_length: u32,
     level_len: u32,
     ctx_len: u64,
     budget: |terms_mod|::Budget
@@ -2204,8 +2204,8 @@ machine check_elimination(
         || !push_continuation(frames, @mutable cursor, JudgmentFrame { kind: FRAME_CHECK_ACTUAL, a: rule.motive_type,.. });
     let next: u64 = cursor;
     transition next <= frames.length && !full {
-        false -> step_error(TYPE_ERR_STACK_OVERFLOW, len, level_len, ctx_len, top, budget),
-        true -> step_value(actual, len, level_len, ctx_len, next, budget)
+        false -> step_error(TYPE_ERR_STACK_OVERFLOW, byte_length, level_len, ctx_len, top, budget),
+        true -> step_value(actual, byte_length, level_len, ctx_len, next, budget)
     }
 
     machine premise(
@@ -2225,7 +2225,7 @@ machine check_formed(
     levels: @mutable [|levels_mod|::LevelNode],
     initial_level_len: u32,
     decls: @[|terms_mod|::SignatureEntry],
-    ctx: @mutable [u32],
+    context: @mutable [u32],
     ctx_len: u64,
     frames: @mutable [JudgmentFrame],
     frame_top: u64,
@@ -2240,8 +2240,8 @@ machine check_formed(
     remap_steps: u64,
     level_visits: @mutable [|levels_mod|::LevelVisit]
 ) -> DriverStep
-    requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
-    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
+    requires context.length <= 4294967295u64 && ctx_len <= context.length && frame_top <= frames.length
+    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length {
     mutable level_len: u32 = initial_level_len;
     let index: u64 = term as u64;
     match {
@@ -2258,9 +2258,9 @@ machine check_formed(
                 b: shared,
                 ..
             };
-            let op: Operation = Operation::Infer { term: term };
+            let operation: Operation = Operation::Infer { term: term };
             match node.tag == |terms_mod|::TERM_LAMBDA || node.tag == |terms_mod|::TERM_PAIR {
-                false -> push_frame_and_next(frames, frame_top, infer, op, term_len, level_len, ctx_len, budget),
+                false -> push_frame_and_next(frames, frame_top, infer, operation, term_len, level_len, ctx_len, budget),
                 true -> {
                     let head: |terms_mod|::TermOpResult = |terms_mod|::weak_head_normalize(
                         term_info,
@@ -2307,7 +2307,8 @@ machine check_formed(
                                     ),
                                 node.tag == |terms_mod|::TERM_LAMBDA && target.tag == |terms_mod|::TERM_PI ->
                                     match node.c0 == target.c0 {
-                                        true -> check_body(ctx, ctx_len, frames, frame_top, node.c0, node.c1, target.c1, head.next_len, level_len, head.budget),
+                                        true ->
+                                            check_body(context, ctx_len, frames, frame_top, node.c0, node.c1, target.c1, head.next_len, level_len, head.budget),
                                         false ->
                                             push_frame_and_next(
                                                 frames,
@@ -2328,7 +2329,7 @@ machine check_formed(
                                                 head.budget
                                             )
                                     },
-                                _ -> push_frame_and_next(frames, frame_top, infer, op, head.next_len, level_len, ctx_len, head.budget)
+                                _ -> push_frame_and_next(frames, frame_top, infer, operation, head.next_len, level_len, ctx_len, head.budget)
                             }
                         }
                     }
@@ -2347,7 +2348,7 @@ machine resume_inferred_once(
     levels: @mutable [|levels_mod|::LevelNode],
     initial_level_len: u32,
     decls: @[|terms_mod|::SignatureEntry],
-    ctx: @mutable [u32],
+    context: @mutable [u32],
     ctx_len: u64,
     frames: @mutable [JudgmentFrame],
     frame_top: u64,
@@ -2362,8 +2363,8 @@ machine resume_inferred_once(
     visits: @mutable [|seq_eq|::PairVisit],
     normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> DriverStep
-    requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
-    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
+    requires context.length <= 4294967295u64 && ctx_len <= context.length && frame_top <= frames.length
+    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length {
     mutable level_len: u32 = initial_level_len;
     match frame.kind {
         1u8 -> {
@@ -2387,9 +2388,9 @@ machine resume_inferred_once(
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
                 false ->
-                    match ctx_len < ctx.length {
+                    match ctx_len < context.length {
                         true -> {
-                            ctx[ctx_len] = frame.a;
+                            context[ctx_len] = frame.a;
                             push_frame_and_next(
                                 frames,
                                 frame_top,
@@ -2433,7 +2434,7 @@ machine resume_inferred_once(
             match codomain_sort.status != TYPE_OK {
                 true -> step_error(codomain_sort.status, codomain_sort.next_term_len, level_len, ctx_len, frame_top, codomain_sort.budget),
                 false -> {
-                    let prev_ctx_len: u64 = match (frame.c as u64) <= ctx.length {
+                    let prev_ctx_len: u64 = match (frame.c as u64) <= context.length {
                         true -> frame.c as u64,
                         false -> 0u64
                     };
@@ -2573,9 +2574,9 @@ machine resume_inferred_once(
             match domain_sort.status != TYPE_OK {
                 true -> step_error(domain_sort.status, domain_sort.next_term_len, level_len, ctx_len, frame_top, domain_sort.budget),
                 false ->
-                    match ctx_len < ctx.length {
+                    match ctx_len < context.length {
                         true -> {
-                            ctx[ctx_len] = frame.a;
+                            context[ctx_len] = frame.a;
                             push_frame_and_next(
                                 frames,
                                 frame_top,
@@ -2592,7 +2593,7 @@ machine resume_inferred_once(
             }
         },
         5u8 -> {
-            let prev_ctx_len: u64 = match (frame.b as u64) <= ctx.length {
+            let prev_ctx_len: u64 = match (frame.b as u64) <= context.length {
                 true -> frame.b as u64,
                 false -> 0u64
             };
@@ -3262,7 +3263,7 @@ machine resume_inferred_once(
                                 levels,
                                 level_len,
                                 decls,
-                                ctx,
+                                context,
                                 ctx_len,
                                 frames,
                                 frame_top,
@@ -3332,7 +3333,7 @@ machine resume_inferred_once(
         39u8 ->
             match value_state.flag {
                 false -> step_error(TYPE_ERR_TYPE_MISMATCH, term_len, level_len, ctx_len, frame_top, budget),
-                true -> check_body(ctx, ctx_len, frames, frame_top, frame.a, frame.b, frame.d, term_len, level_len, budget)
+                true -> check_body(context, ctx_len, frames, frame_top, frame.a, frame.b, frame.d, term_len, level_len, budget)
             },
         40u8 ->
             step_next_operation(
@@ -3416,7 +3417,7 @@ machine resume_conv_once(
     levels: @mutable [|levels_mod|::LevelNode],
     initial_level_len: u32,
     decls: @[|terms_mod|::SignatureEntry],
-    ctx: @mutable [u32],
+    context: @mutable [u32],
     ctx_len: u64,
     frames: @mutable [JudgmentFrame],
     frame_top: u64,
@@ -3432,8 +3433,8 @@ machine resume_conv_once(
     level_visits: @mutable [|levels_mod|::LevelVisit],
     normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> DriverStep
-    requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
-    ensures result.next_ctx_len <= ctx.length && result.next_top <= frames.length {
+    requires context.length <= 4294967295u64 && ctx_len <= context.length && frame_top <= frames.length
+    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length {
     mutable level_len: u32 = initial_level_len;
     match frame.kind {
         20u8 ->
@@ -3442,7 +3443,7 @@ machine resume_conv_once(
                 false -> step_error(TYPE_ERR_TYPE_MISMATCH, term_len, level_len, ctx_len, frame_top, budget)
             },
         21u8 -> {
-            let prev_ctx_len: u64 = match (frame.a as u64) <= ctx.length {
+            let prev_ctx_len: u64 = match (frame.a as u64) <= context.length {
                 true -> frame.a as u64,
                 false -> 0u64
             };
@@ -3515,7 +3516,7 @@ machine resume_conv_once(
                                 levels,
                                 level_len,
                                 decls,
-                                ctx,
+                                context,
                                 ctx_len,
                                 frames,
                                 frame_top,
@@ -3549,7 +3550,7 @@ machine resume_conv_once(
                 false -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, frame_top, budget)
             },
         25u8 -> {
-            let prev_ctx_len: u64 = match (frame.a as u64) <= ctx.length {
+            let prev_ctx_len: u64 = match (frame.a as u64) <= context.length {
                 true -> frame.a as u64,
                 false -> 0u64
             };
@@ -3559,9 +3560,9 @@ machine resume_conv_once(
             match !value_state.flag {
                 true -> step_value(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, frame_top, budget),
                 false ->
-                    match ctx_len < ctx.length {
+                    match ctx_len < context.length {
                         true -> {
-                            ctx[ctx_len] = frame.a;
+                            context[ctx_len] = frame.a;
                             push_frame_and_next(
                                 frames,
                                 frame_top,
@@ -3756,7 +3757,7 @@ public machine infer_sort(
     level_arity: u32,
     term: u32,
     budget: |terms_mod|::Budget,
-    ctx: @mutable [u32],
+    context: @mutable [u32],
     type_slots: @mutable [|types|::Slot],
     frames: @mutable [JudgmentFrame],
     applications: @mutable [|delta|::Application],
@@ -3781,7 +3782,7 @@ public machine infer_sort(
         level_arity,
         Judgment::Infer { term: term },
         budget,
-        ctx,
+        context,
         type_slots,
         frames,
         applications,
@@ -3835,7 +3836,7 @@ public machine drive_judgment(
     level_arity: u32,
     initial_operation: Judgment,
     budget: |terms_mod|::Budget,
-    ctx: @mutable [u32],
+    context: @mutable [u32],
     type_slots: @mutable [|types|::Slot],
     frames: @mutable [JudgmentFrame],
     applications: @mutable [|delta|::Application],
@@ -3849,10 +3850,10 @@ public machine drive_judgment(
 ) -> JudgmentResult {
     mutable intern_count: u64 = 0;
     mutable type_count: |types|::State;
-    match init_ctx.length > ctx.length || ctx.length > 4294967295u64 {
+    match init_ctx.length > context.length || context.length > 4294967295u64 {
         true -> error_judgment(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget),
         false -> {
-            copy_context_entries(init_ctx, ctx, 0u64);
+            copy_context_entries(init_ctx, context, 0u64);
             run_judgment_loop(
                 term_info,
                 intern_slots,
@@ -3862,7 +3863,7 @@ public machine drive_judgment(
                 levels,
                 level_len,
                 decls,
-                ctx,
+                context,
                 init_ctx.length,
                 level_arity,
                 type_slots,
@@ -3915,7 +3916,7 @@ public machine drive_judgment(
         levels: @mutable [|levels_mod|::LevelNode],
         level_len: u32,
         decls: @[|terms_mod|::SignatureEntry],
-        ctx: @mutable [u32],
+        context: @mutable [u32],
         ctx_len: u64,
         level_arity: u32,
         type_slots: @mutable [|types|::Slot],
@@ -3934,7 +3935,7 @@ public machine drive_judgment(
         level_visits: @mutable [|levels_mod|::LevelVisit],
         normal_params: @mutable [|levels_mod|::NormalParameter]
     ) -> JudgmentResult
-        requires ctx.length <= 4294967295u64 && ctx_len <= ctx.length && frame_top <= frames.length
+        requires context.length <= 4294967295u64 && ctx_len <= context.length && frame_top <= frames.length
         terminates by (remaining_steps, unwinding) {
         let current_budget: |terms_mod|::Budget = |terms_mod|::Budget { remaining_steps: remaining_steps };
         // A judgment consumes one step. Returning its value through
@@ -3955,10 +3956,10 @@ public machine drive_judgment(
                             Operation::Infer { term } -> {
                                 // A closed term has the same type under every binder prefix.
                                 // Without a summary keep the whole scope, including for generated terms.
-                                let i: u64 = term as u64;
-                                match i < term_info.length && term_info[i].req_bind == 0 {
-                                    true -> |types|::request(type_slots, type_count, @ctx[..0], term),
-                                    false -> |types|::request(type_slots, type_count, @ctx[..ctx_len], term)
+                                let index: u64 = term as u64;
+                                match index < term_info.length && term_info[index].req_bind == 0 {
+                                    true -> |types|::request(type_slots, type_count, @context[..0], term),
+                                    false -> |types|::request(type_slots, type_count, @context[..ctx_len], term)
                                 }
                             },
                             _ -> |types|::Key { .. }
@@ -3990,7 +3991,7 @@ public machine drive_judgment(
                                     levels,
                                     level_len,
                                     decls,
-                                    ctx,
+                                    context,
                                     ctx_len,
                                     level_arity,
                                     frames,
@@ -4033,7 +4034,7 @@ public machine drive_judgment(
                                             levels,
                                             level_len,
                                             decls,
-                                            ctx,
+                                            context,
                                             ctx_len,
                                             frames,
                                             next_top,
@@ -4058,7 +4059,7 @@ public machine drive_judgment(
                                             levels,
                                             level_len,
                                             decls,
-                                            ctx,
+                                            context,
                                             ctx_len,
                                             frames,
                                             next_top,
@@ -4113,7 +4114,7 @@ public machine drive_judgment(
                                     levels,
                                     step.next_level_len,
                                     decls,
-                                    ctx,
+                                    context,
                                     step.next_ctx_len,
                                     level_arity,
                                     type_slots,

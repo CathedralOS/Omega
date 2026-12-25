@@ -99,16 +99,16 @@ data SiteCollectResult [copy] {
 machine find_type(
     types: @[TypeMeta],
     type_id: u64,
-    idx: u64
+    entry_index: u64
 ) -> LookupIdx
-    requires idx <= types.length
-    terminates by types.length - idx {
-    transition idx < types.length {
+    requires entry_index <= types.length
+    terminates by types.length - entry_index {
+    transition entry_index < types.length {
         false -> LookupIdx { found: false, index: 0u64 },
         true ->
-            match types[idx].id == type_id {
-                true -> LookupIdx { found: true, index: idx },
-                _ -> find_type(types, type_id, idx + 1u64)
+            match types[entry_index].id == type_id {
+                true -> LookupIdx { found: true, index: entry_index },
+                _ -> find_type(types, type_id, entry_index + 1u64)
             }
     }
 }
@@ -120,8 +120,8 @@ machine is_clean_opaque(
     let found: LookupIdx = find_type(types, type_id, 0u64);
     match found.found && found.index < types.length {
         true -> {
-            let t: TypeMeta = types[found.index];
-            t.shape_kind == SHAPE_OPAQUE && !t.has_cleanup && !t.has_requires
+            let type_entry: TypeMeta = types[found.index];
+            type_entry.shape_kind == SHAPE_OPAQUE && !type_entry.has_cleanup && !type_entry.has_requires
         },
         _ -> false
     }
@@ -131,19 +131,19 @@ machine all_clean_opaque(
     types: @[TypeMeta],
     witness_ids: @[u64],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64
 ) -> bool8
-    requires offset <= len
-    terminates by len - offset {
-    transition offset < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    transition offset < byte_length {
         false -> true,
         true ->
             match start > witness_ids.length || offset >= witness_ids.length - start {
                 true -> false,
                 _ ->
                     match is_clean_opaque(types, witness_ids[start + offset]) {
-                        true -> all_clean_opaque(types, witness_ids, start, len, offset + 1u64),
+                        true -> all_clean_opaque(types, witness_ids, start, byte_length, offset + 1u64),
                         _ -> false
                     }
             }
@@ -221,17 +221,17 @@ public machine validate_package_catalog(
         machine check_asc(
             schemas: @[PackageSchemaRow],
             prev: u64,
-            idx: u64
+            index: u64
         ) -> bool8
-            requires idx <= schemas.length
-            terminates by schemas.length - idx {
-            transition idx < schemas.length {
+            requires index <= schemas.length
+            terminates by schemas.length - index {
+            transition index < schemas.length {
                 false -> true,
                 true -> {
-                    let cur: u64 = schemas[idx].record;
-                    match prev >= cur {
+                    let current: u64 = schemas[index].record;
+                    match prev >= current {
                         true -> false,
-                        _ -> check_asc(schemas, cur, idx + 1u64)
+                        _ -> check_asc(schemas, current, index + 1u64)
                     }
                 }
             }
@@ -250,18 +250,18 @@ public machine validate_package_catalog(
             sites: @[PackageSiteRow],
             prev_m: u64,
             prev_op: u64,
-            idx: u64
+            index: u64
         ) -> bool8
-            requires idx <= sites.length
-            terminates by sites.length - idx {
-            transition idx < sites.length {
+            requires index <= sites.length
+            terminates by sites.length - index {
+            transition index < sites.length {
                 false -> true,
                 true -> {
-                    let cur: PackageSiteRow = sites[idx];
-                    let lt: bool8 = prev_m < cur.machine_id || (prev_m == cur.machine_id && prev_op < cur.operation_id);
+                    let current: PackageSiteRow = sites[index];
+                    let lt: bool8 = prev_m < current.machine_id || (prev_m == current.machine_id && prev_op < current.operation_id);
                     match !lt {
                         true -> false,
-                        _ -> check_asc(sites, cur.machine_id, cur.operation_id, idx + 1u64)
+                        _ -> check_asc(sites, current.machine_id, current.operation_id, index + 1u64)
                     }
                 }
             }
@@ -272,21 +272,21 @@ public machine validate_package_catalog(
         types: @[TypeMeta],
         schemas: @[PackageSchemaRow],
         witness_ids: @[u64],
-        idx: u64
+        entry_index: u64
     ) -> u8
-        requires idx <= schemas.length
-        terminates by schemas.length - idx {
-        transition idx < schemas.length {
+        requires entry_index <= schemas.length
+        terminates by schemas.length - entry_index {
+        transition entry_index < schemas.length {
             false -> CAT_OK,
             true -> {
-                let row: PackageSchemaRow = schemas[idx];
+                let row: PackageSchemaRow = schemas[entry_index];
                 match row.witnesses_len == 0u64 || !all_clean_opaque(types, witness_ids, row.witnesses_start, row.witnesses_len, 0u64) {
                     true -> CAT_INVALID_SCHEMA_WITNESS,
                     _ -> {
-                        let rec: LookupIdx = find_type(types, row.record, 0u64);
-                        match !rec.found || rec.index >= types.length || types[rec.index].shape_kind != SHAPE_RECORD {
+                        let record_entry: LookupIdx = find_type(types, row.record, 0u64);
+                        match !record_entry.found || record_entry.index >= types.length || types[record_entry.index].shape_kind != SHAPE_RECORD {
                             true -> CAT_NON_RECORD_SCHEMA,
-                            _ -> check_schemas(types, schemas, witness_ids, idx + 1u64)
+                            _ -> check_schemas(types, schemas, witness_ids, entry_index + 1u64)
                         }
                     }
                 }
@@ -299,14 +299,14 @@ public machine validate_package_catalog(
         schemas: @[PackageSchemaRow],
         openings: @[PackageOpeningRow],
         witness_ids: @[u64],
-        idx: u64
+        entry_index: u64
     ) -> u8
-        requires idx <= openings.length
-        terminates by openings.length - idx {
-        transition idx < openings.length {
+        requires entry_index <= openings.length
+        terminates by openings.length - entry_index {
+        transition entry_index < openings.length {
             false -> CAT_OK,
             true -> {
-                let row: PackageOpeningRow = openings[idx];
+                let row: PackageOpeningRow = openings[entry_index];
                 let decl: LookupIdx = find_schema_bsearch(schemas, row.record);
                 match !decl.found || decl.index >= schemas.length {
                     true -> CAT_UNDECLARED_PACKAGE,
@@ -320,7 +320,7 @@ public machine validate_package_catalog(
                                 0u64
                             ) {
                             true -> CAT_INVALID_OPENING,
-                            _ -> check_openings(types, schemas, openings, witness_ids, idx + 1u64)
+                            _ -> check_openings(types, schemas, openings, witness_ids, entry_index + 1u64)
                         }
                     }
                 }
@@ -341,16 +341,16 @@ public machine bind_witness_substitution(
     machine contains_id(
         list: @[u64],
         target: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= list.length
-        terminates by list.length - idx {
-        transition idx < list.length {
+        requires index <= list.length
+        terminates by list.length - index {
+        transition index < list.length {
             false -> false,
             true ->
-                match list[idx] == target {
+                match list[index] == target {
                     true -> true,
-                    _ -> contains_id(list, target, idx + 1u64)
+                    _ -> contains_id(list, target, index + 1u64)
                 }
         }
     }
@@ -358,16 +358,16 @@ public machine bind_witness_substitution(
     machine lookup(
         bindings: @[TypePair],
         formal: u64,
-        idx: u64
+        entry_index: u64
     ) -> LookupIdx
-        requires idx <= bindings.length
-        terminates by bindings.length - idx {
-        transition idx < bindings.length {
+        requires entry_index <= bindings.length
+        terminates by bindings.length - entry_index {
+        transition entry_index < bindings.length {
             false -> LookupIdx { found: false, index: 0 },
             true ->
-                match bindings[idx].formal == formal {
-                    true -> LookupIdx { found: true, index: idx },
-                    false -> lookup(bindings, formal, idx + 1)
+                match bindings[entry_index].formal == formal {
+                    true -> LookupIdx { found: true, index: entry_index },
+                    false -> lookup(bindings, formal, entry_index + 1)
                 }
         }
     }
@@ -377,23 +377,23 @@ public machine bind_witness_substitution(
         opened: @[u64],
         pairs: @[TypePair],
         bindings: @mutable [TypePair],
-        idx: u64,
+        entry_index: u64,
         count: u64
     ) -> bool8
-        requires idx <= pairs.length && count <= bindings.length
-        terminates by pairs.length - idx {
-        transition idx < pairs.length {
+        requires entry_index <= pairs.length && count <= bindings.length
+        terminates by pairs.length - entry_index {
+        transition entry_index < pairs.length {
             false -> true,
             true -> {
-                let pair: TypePair = pairs[idx];
+                let pair: TypePair = pairs[entry_index];
                 match contains_id(opened, pair.formal, 0) {
-                    false -> check_pairs(types, opened, pairs, bindings, idx + 1, count),
+                    false -> check_pairs(types, opened, pairs, bindings, entry_index + 1, count),
                     true -> {
                         let prev: LookupIdx = lookup(@bindings[..count], pair.formal, 0);
                         match prev.found {
                             true ->
                                 match prev.index < count && bindings[prev.index].actual == pair.actual {
-                                    true -> check_pairs(types, opened, pairs, bindings, idx + 1, count),
+                                    true -> check_pairs(types, opened, pairs, bindings, entry_index + 1, count),
                                     false -> false
                                 },
                             false ->
@@ -401,7 +401,7 @@ public machine bind_witness_substitution(
                                     false -> false,
                                     true -> {
                                         bindings[count] = pair;
-                                        check_pairs(types, opened, pairs, bindings, idx + 1, count + 1)
+                                        check_pairs(types, opened, pairs, bindings, entry_index + 1, count + 1)
                                     }
                                 }
                         }
@@ -434,17 +434,17 @@ public machine validate_package_sites(
     machine has_projected(
         projected: @[ProjectedOrigin],
         key: ProjectedOrigin,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= projected.length
-        terminates by projected.length - idx {
-        transition idx < projected.length {
+        requires index <= projected.length
+        terminates by projected.length - index {
+        transition index < projected.length {
             false -> false,
             true -> {
-                let row: ProjectedOrigin = projected[idx];
+                let row: ProjectedOrigin = projected[index];
                 match row.machine_id == key.machine_id && row.kind == key.kind && row.id == key.id {
                     true -> true,
-                    false -> has_projected(projected, key, idx + 1)
+                    false -> has_projected(projected, key, index + 1)
                 }
             }
         }
@@ -454,26 +454,26 @@ public machine validate_package_sites(
         openings: @[PackageOpeningRow],
         sites: @[PackageSiteRow],
         projected: @mutable [ProjectedOrigin],
-        idx: u64,
+        index: u64,
         count: u64
     ) -> SiteCollectResult
-        requires idx <= sites.length && count <= projected.length
-        terminates by sites.length - idx {
-        transition idx < sites.length {
+        requires index <= sites.length && count <= projected.length
+        terminates by sites.length - index {
+        transition index < sites.length {
             false -> SiteCollectResult { err: SITE_OK, count: count },
             true -> {
-                let s: PackageSiteRow = sites[idx];
-                let needs_opening: bool8 = s.event_kind == EVENT_PROJECT || s.event_kind == EVENT_INVOKE || s.event_kind == EVENT_STORE;
-                match needs_opening && (s.opening_index >= openings.length || openings[s.opening_index].machine_id != s.machine_id) {
+                let state: PackageSiteRow = sites[index];
+                let needs_opening: bool8 = state.event_kind == EVENT_PROJECT || state.event_kind == EVENT_INVOKE || state.event_kind == EVENT_STORE;
+                match needs_opening && (state.opening_index >= openings.length || openings[state.opening_index].machine_id != state.machine_id) {
                     true -> SiteCollectResult { err: SITE_WRONG_OPENING_OWNER, count: count },
                     false ->
-                        match s.projected_kind == PROJ_NONE {
-                            true -> collect_sites(openings, sites, projected, idx + 1, count),
+                        match state.projected_kind == PROJ_NONE {
+                            true -> collect_sites(openings, sites, projected, index + 1, count),
                             false -> {
                                 let key: ProjectedOrigin = ProjectedOrigin {
-                                    machine_id: s.machine_id,
-                                    kind: s.projected_kind,
-                                    id: s.projected_id
+                                    machine_id: state.machine_id,
+                                    kind: state.projected_kind,
+                                    id: state.projected_id
                                 };
                                 match has_projected(@projected[..count], key, 0) {
                                     true -> SiteCollectResult { err: SITE_DUPLICATE_PROJECTED_CLAIM, count: count },
@@ -482,7 +482,7 @@ public machine validate_package_sites(
                                             false -> SiteCollectResult { err: SITE_PROJECTION_SPACE_EXHAUSTED, count: count },
                                             true -> {
                                                 projected[count] = key;
-                                                collect_sites(openings, sites, projected, idx + 1, count + 1)
+                                                collect_sites(openings, sites, projected, index + 1, count + 1)
                                             }
                                         }
                                 }
@@ -497,17 +497,17 @@ public machine validate_package_sites(
         sites: @[PackageSiteRow],
         machine_id: u64,
         op_id: u64,
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= sites.length
-        terminates by sites.length - idx {
-        transition idx < sites.length {
+        requires index <= sites.length
+        terminates by sites.length - index {
+        transition index < sites.length {
             false -> EVENT_NONE,
             true -> {
-                let s: PackageSiteRow = sites[idx];
-                match s.machine_id == machine_id && s.operation_id == op_id {
-                    true -> s.event_kind,
-                    _ -> find_site_event(sites, machine_id, op_id, idx + 1u64)
+                let state: PackageSiteRow = sites[index];
+                match state.machine_id == machine_id && state.operation_id == op_id {
+                    true -> state.event_kind,
+                    _ -> find_site_event(sites, machine_id, op_id, index + 1u64)
                 }
             }
         }
@@ -518,34 +518,34 @@ public machine validate_package_sites(
         sites: @[PackageSiteRow],
         projected: @[ProjectedOrigin],
         ops: @[OperationCheckRow],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= ops.length
-        terminates by ops.length - idx {
-        transition idx < ops.length {
+        requires index <= ops.length
+        terminates by ops.length - index {
+        transition index < ops.length {
             false -> SITE_OK,
             true -> {
-                let op: OperationCheckRow = ops[idx];
-                match op.terminator_enters_package {
+                let operation: OperationCheckRow = ops[index];
+                match operation.terminator_enters_package {
                     true -> SITE_TERMINATOR_ESCAPES_PACKAGE,
                     _ -> {
-                        let ev: u8 = find_site_event(sites, op.machine_id, op.operation_id, 0u64);
-                        let is_pkg_rec: bool8 = op.is_establish_record && find_schema_bsearch(schemas, op.result_type).found;
+                        let ev: u8 = find_site_event(sites, operation.machine_id, operation.operation_id, 0u64);
+                        let is_pkg_rec: bool8 = operation.is_establish_record && find_schema_bsearch(schemas, operation.result_type).found;
                         match is_pkg_rec && ev != EVENT_CONSTRUCT {
                             true -> SITE_CONSTRUCT_MISSING_SUBSTITUTION,
                             _ -> {
-                                let callee_projected: bool8 = op.is_call_machine && (has_projected(
+                                let callee_projected: bool8 = operation.is_call_machine && (has_projected(
                                     projected,
                                     ProjectedOrigin {
-                                        machine_id: op.machine_id,
+                                        machine_id: operation.machine_id,
                                         kind: PROJ_DESCRIPTOR,
-                                        id: op.callee_id
+                                        id: operation.callee_id
                                     },
                                     0
-                                ) || op.callee_uses_abstract_witness);
+                                ) || operation.callee_uses_abstract_witness);
                                 match callee_projected && ev != EVENT_INVOKE {
                                     true -> SITE_INVOKE_MISSING_OPENING,
-                                    _ -> check_ops(schemas, sites, projected, ops, idx + 1u64)
+                                    _ -> check_ops(schemas, sites, projected, ops, index + 1u64)
                                 }
                             }
                         }

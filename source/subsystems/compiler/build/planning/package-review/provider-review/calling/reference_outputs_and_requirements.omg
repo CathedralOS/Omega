@@ -300,20 +300,20 @@ public machine validate_checked_requirement_axes_and_role(
 machine entries_sorted_non_decreasing(
     entries: @[SortedSourcePathEntry],
     entry_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires entry_count <= entries.length
-    requires idx <= entry_count
-    terminates by entry_count - idx {
-    match entry_count <= 1u64 || idx >= entry_count - 1u64 {
+    requires index <= entry_count
+    terminates by entry_count - index {
+    match entry_count <= 1u64 || index >= entry_count - 1u64 {
         true -> true,
         false -> {
-            let cur: SortedSourcePathEntry = entries[idx];
-            let next: SortedSourcePathEntry = entries[idx + 1u64];
-            let ordered: bool8 = cur.source_set_key < next.source_set_key || (cur.source_set_key == next.source_set_key && cur.result_path_key <= next.result_path_key);
+            let current: SortedSourcePathEntry = entries[index];
+            let next: SortedSourcePathEntry = entries[index + 1u64];
+            let ordered: bool8 = current.source_set_key < next.source_set_key || (current.source_set_key == next.source_set_key && current.result_path_key <= next.result_path_key);
             match ordered {
                 false -> false,
-                true -> entries_sorted_non_decreasing(entries, entry_count, idx + 1u64)
+                true -> entries_sorted_non_decreasing(entries, entry_count, index + 1u64)
             }
         }
     }

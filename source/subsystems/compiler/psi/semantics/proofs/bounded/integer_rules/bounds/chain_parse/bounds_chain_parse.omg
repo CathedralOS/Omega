@@ -40,20 +40,20 @@ public machine check_chain_defs_layout(
 
     machine consume_literals(
         has_lit: @[bool8],
-        idx: u64,
+        index: u64,
         remaining: u64
     ) -> bool8
-        requires idx <= has_lit.length
-        terminates by has_lit.length - idx {
-        transition idx < has_lit.length {
+        requires index <= has_lit.length
+        terminates by has_lit.length - index {
+        transition index < has_lit.length {
             false -> remaining == 0u64,
             true ->
-                match has_lit[idx] {
-                    false -> consume_literals(has_lit, idx + 1u64, remaining),
+                match has_lit[index] {
+                    false -> consume_literals(has_lit, index + 1u64, remaining),
                     true ->
                         match remaining > 0u64 {
                             false -> false,
-                            true -> consume_literals(has_lit, idx + 1u64, remaining - 1u64)
+                            true -> consume_literals(has_lit, index + 1u64, remaining - 1u64)
                         }
                 }
         }

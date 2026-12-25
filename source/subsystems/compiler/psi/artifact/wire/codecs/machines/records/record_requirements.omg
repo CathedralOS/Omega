@@ -257,10 +257,10 @@ machine atom(
         tag < |proposition|::EQUAL || tag > |proposition|::LESS_OR_EQUAL -> unknown,
         operands.left >= operands.right || operands.right >= bytes.length -> unknown,
         _ -> {
-            let a: @[u8] = @bytes[operands.left..operands.right];
-            let b: @[u8] = @bytes[operands.right..];
-            let lhs: |predicates|::Field = |predicates|::evaluate(a, subject, fields);
-            let rhs: |predicates|::Field = |predicates|::evaluate(b, subject, fields);
+            let left_slice: @[u8] = @bytes[operands.left..operands.right];
+            let right_slice: @[u8] = @bytes[operands.right..];
+            let lhs: |predicates|::Field = |predicates|::evaluate(left_slice, subject, fields);
+            let rhs: |predicates|::Field = |predicates|::evaluate(right_slice, subject, fields);
             let left: |ranges|::ScalarInterval = lhs.value;
             let right: |ranges|::ScalarInterval = rhs.value;
             let same: bool8 = lhs.source != 0 && lhs.source == rhs.source;
@@ -271,12 +271,12 @@ machine atom(
                         possible: true,
                         bounds: full
                     },
-                single_field(a) && right.lo == right.hi -> Fact {
+                single_field(left_slice) && right.lo == right.hi -> Fact {
                         possible: true,
                         bounds: |ranges|::constrain(full, tag, true, right.lo),
                         ..
                     },
-                single_field(b) && left.lo == left.hi -> Fact {
+                single_field(right_slice) && left.lo == left.hi -> Fact {
                         possible: true,
                         bounds: |ranges|::constrain(full, tag, false, left.lo),
                         ..

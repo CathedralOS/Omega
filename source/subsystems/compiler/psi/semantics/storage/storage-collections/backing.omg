@@ -66,15 +66,15 @@ public machine no_backing(
 machine find_unique_decl_loop(
     types: @[CollectionTypeDecl],
     target_id: u64,
-    idx: u64,
+    index: u64,
     found_idx: u64,
     matches: u64
 ) -> u64
-    requires idx <= types.length
+    requires index <= types.length
     requires found_idx <= types.length
     ensures result <= types.length
-    terminates by types.length - idx {
-    transition (idx == types.length) {
+    terminates by types.length - index {
+    transition (index == types.length) {
         true -> {
             transition (matches == 1u64) {
                 true -> found_idx,
@@ -82,14 +82,14 @@ machine find_unique_decl_loop(
             }
         },
         false -> {
-            transition (types[idx].type_id == target_id) {
+            transition (types[index].type_id == target_id) {
                 true -> {
                     transition (matches >= 1u64) {
                         true -> types.length,
-                        false -> find_unique_decl_loop(types, target_id, idx + 1u64, idx, 1u64)
+                        false -> find_unique_decl_loop(types, target_id, index + 1u64, index, 1u64)
                     }
                 },
-                false -> find_unique_decl_loop(types, target_id, idx + 1u64, found_idx, matches)
+                false -> find_unique_decl_loop(types, target_id, index + 1u64, found_idx, matches)
             }
         }
     }
@@ -98,17 +98,17 @@ machine find_unique_decl_loop(
 machine find_first_decl_loop(
     types: @[CollectionTypeDecl],
     target_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= types.length
+    requires index <= types.length
     ensures result <= types.length
-    terminates by types.length - idx {
-    transition (idx == types.length) {
+    terminates by types.length - index {
+    transition (index == types.length) {
         true -> types.length,
         false -> {
-            transition (types[idx].type_id == target_id) {
-                true -> idx,
-                false -> find_first_decl_loop(types, target_id, idx + 1u64)
+            transition (types[index].type_id == target_id) {
+                true -> index,
+                false -> find_first_decl_loop(types, target_id, index + 1u64)
             }
         }
     }
@@ -235,10 +235,10 @@ public machine collection_backing(
     collection_id: u64,
     element_id: u64
 ) -> CollectionBacking {
-    let idx: u64 = find_unique_decl_loop(types, collection_id, 0u64, types.length, 0u64);
-    transition (idx == types.length) {
+    let index: u64 = find_unique_decl_loop(types, collection_id, 0u64, types.length, 0u64);
+    transition (index == types.length) {
         true -> no_backing(),
-        false -> collection_shape_backing(types, types[idx], element_id)
+        false -> collection_shape_backing(types, types[index], element_id)
     }
 }
 

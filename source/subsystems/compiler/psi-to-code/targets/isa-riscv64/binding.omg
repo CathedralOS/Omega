@@ -93,19 +93,19 @@ public data RvSavedSlot [copy] {
 
 machine collect_reg_mask_loop(
     mask: u32,
-    reg: u8,
+    register: u8,
     out: @mutable [u8],
     count: u64
 ) -> u64
-    requires count <= out.length && reg <= 32u8
+    requires count <= out.length && register <= 32u8
     ensures result <= out.length
-    terminates by 32u8 - reg {
-    transition reg >= 32u8 {
+    terminates by 32u8 - register {
+    transition register >= 32u8 {
         true -> count,
         _ -> {
-            let bit: u32 = 1u32 << (reg as u32);
-            let next_count: u64 = push_reg_if_set(mask, bit, reg, out, count);
-            collect_reg_mask_loop(mask, reg + 1u8, out, next_count)
+            let bit: u32 = 1u32 << (register as u32);
+            let next_count: u64 = push_reg_if_set(mask, bit, register, out, count);
+            collect_reg_mask_loop(mask, register + 1u8, out, next_count)
         }
     }
 }
@@ -113,7 +113,7 @@ machine collect_reg_mask_loop(
 machine push_reg_if_set(
     mask: u32,
     bit: u32,
-    reg: u8,
+    register: u8,
     out: @mutable [u8],
     count: u64
 ) -> u64
@@ -121,7 +121,7 @@ machine push_reg_if_set(
     ensures result <= out.length {
     transition (mask & bit) != 0u32 && count < out.length {
         true -> {
-            out[count] = reg;
+            out[count] = register;
             count + 1u64
         },
         _ -> count
@@ -379,21 +379,29 @@ machine home_bsearch_loop(
 public machine rv_lookup_home(
     homes: @[RvHomeEntry],
     home_count: u64,
-    reg: RvRegSpec
+    register: RvRegSpec
 ) -> RvHomeLookup
     requires home_count <= homes.length {
-    transition reg.kind == REG_FIXED_INT {
+    transition register.kind == REG_FIXED_INT {
         true -> RvHomeLookup {
-                location: RvLocation { slot_index: 0u64, kind: LOC_INT_REG, reg_num: reg.reg_num },
+                location: RvLocation {
+                    slot_index: 0u64,
+                    kind: LOC_INT_REG,
+                    reg_num: register.reg_num
+                },
                 found: true
             },
         _ -> {
-            transition reg.kind == REG_FIXED_FLOAT {
+            transition register.kind == REG_FIXED_FLOAT {
                 true -> RvHomeLookup {
-                        location: RvLocation { slot_index: 0u64, kind: LOC_FLOAT_REG, reg_num: reg.reg_num },
+                        location: RvLocation {
+                            slot_index: 0u64,
+                            kind: LOC_FLOAT_REG,
+                            reg_num: register.reg_num
+                        },
                         found: true
                     },
-                _ -> home_bsearch_loop(homes, 0u64, home_count, reg.value_id)
+                _ -> home_bsearch_loop(homes, 0u64, home_count, register.value_id)
             }
         }
     }
@@ -404,17 +412,17 @@ machine emit_saved_int_loop(
     count: u64,
     is_load: bool8,
     saved: @[RvSavedSlot],
-    idx: u64
+    index: u64
 ) -> u64
-    requires count <= out.length && idx <= saved.length
+    requires count <= out.length && index <= saved.length
     ensures result <= out.length
-    terminates by saved.length - idx {
-    transition idx >= saved.length {
+    terminates by saved.length - index {
+    transition index >= saved.length {
         true -> count,
         _ -> {
-            let slot: RvSavedSlot = saved[idx];
+            let slot: RvSavedSlot = saved[index];
             let next_count: u64 = rv_bind_stack_int_into(out, count, is_load, slot.reg_num, |enc|::RV_SP, slot.offset);
-            emit_saved_int_loop(out, next_count, is_load, saved, idx + 1u64)
+            emit_saved_int_loop(out, next_count, is_load, saved, index + 1u64)
         }
     }
 }
@@ -424,17 +432,17 @@ machine emit_saved_float_loop(
     count: u64,
     is_load: bool8,
     saved: @[RvSavedSlot],
-    idx: u64
+    index: u64
 ) -> u64
-    requires count <= out.length && idx <= saved.length
+    requires count <= out.length && index <= saved.length
     ensures result <= out.length
-    terminates by saved.length - idx {
-    transition idx >= saved.length {
+    terminates by saved.length - index {
+    transition index >= saved.length {
         true -> count,
         _ -> {
-            let slot: RvSavedSlot = saved[idx];
+            let slot: RvSavedSlot = saved[index];
             let next_count: u64 = rv_bind_stack_float_into(out, count, is_load, slot.reg_num, |enc|::RV_SP, slot.offset);
-            emit_saved_float_loop(out, next_count, is_load, saved, idx + 1u64)
+            emit_saved_float_loop(out, next_count, is_load, saved, index + 1u64)
         }
     }
 }

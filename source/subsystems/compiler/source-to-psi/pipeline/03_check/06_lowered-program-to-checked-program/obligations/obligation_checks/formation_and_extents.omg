@@ -155,21 +155,21 @@ public machine push_implication_premises(
 machine push_premises_step(
     scope: FormationScopeState,
     premise_ids: @[u64],
-    idx: u64,
+    index: u64,
     premises_buf: @mutable [u64]
 ) -> FormationScopeState
-    requires idx <= premise_ids.length
-    terminates by premise_ids.length - idx {
-    match idx < premise_ids.length && scope.premises_len < premises_buf.length {
+    requires index <= premise_ids.length
+    terminates by premise_ids.length - index {
+    match index < premise_ids.length && scope.premises_len < premises_buf.length {
         false -> scope,
         true -> {
-            premises_buf[scope.premises_len] = premise_ids[idx];
+            premises_buf[scope.premises_len] = premise_ids[index];
             let next_scope: FormationScopeState = FormationScopeState {
                 premises_len: scope.premises_len + 1u64,
                 proved_log_len: scope.proved_log_len,
                 proved_goals_mask: scope.proved_goals_mask
             };
-            push_premises_step(next_scope, premise_ids, idx + 1u64, premises_buf)
+            push_premises_step(next_scope, premise_ids, index + 1u64, premises_buf)
         }
     }
 }
@@ -254,19 +254,19 @@ public machine pop_implication_premises(
 
 machine count_scalar_tail_step(
     order_is_scalar: @[bool8],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= order_is_scalar.length && acc <= idx
-    terminates by order_is_scalar.length - idx {
-    match idx < order_is_scalar.length {
-        false -> acc,
+    requires index <= order_is_scalar.length && accumulator <= index
+    terminates by order_is_scalar.length - index {
+    match index < order_is_scalar.length {
+        false -> accumulator,
         true -> {
-            let next_acc: u64 = match order_is_scalar[idx] {
-                true -> acc + 1u64,
-                false -> acc
+            let next_acc: u64 = match order_is_scalar[index] {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            count_scalar_tail_step(order_is_scalar, idx + 1u64, next_acc)
+            count_scalar_tail_step(order_is_scalar, index + 1u64, next_acc)
         }
     }
 }
@@ -295,16 +295,16 @@ public machine first_static_scalar(
 machine find_type_node_step(
     nodes: @[StructuralTypeNode],
     type_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= nodes.length
-    terminates by nodes.length - idx {
-    match idx < nodes.length {
+    requires index <= nodes.length
+    terminates by nodes.length - index {
+    match index < nodes.length {
         false -> nodes.length,
         true ->
-            match nodes[idx].type_id == type_id {
-                true -> idx,
-                false -> find_type_node_step(nodes, type_id, idx + 1u64)
+            match nodes[index].type_id == type_id {
+                true -> index,
+                false -> find_type_node_step(nodes, type_id, index + 1u64)
             }
     }
 }
@@ -312,16 +312,16 @@ machine find_type_node_step(
 machine is_abstract_opaque_step(
     referents: @[ReferentRow],
     type_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= referents.length
-    terminates by referents.length - idx {
-    match idx < referents.length {
+    requires index <= referents.length
+    terminates by referents.length - index {
+    match index < referents.length {
         false -> false,
         true ->
-            match referents[idx].type_id == type_id && referents[idx].abstract_opaque {
+            match referents[index].type_id == type_id && referents[index].abstract_opaque {
                 true -> true,
-                false -> is_abstract_opaque_step(referents, type_id, idx + 1u64)
+                false -> is_abstract_opaque_step(referents, type_id, index + 1u64)
             }
     }
 }
@@ -412,7 +412,7 @@ machine classify_dfs_step(
                                                                     match decl.has_quotient_carrier {
                                                                         true -> {
                                                                             pending[pop_len] = decl.quotient_carrier;
-                                                                            let p1: u64 = pop_len + 1u64;
+                                                                            let second_param: u64 = pop_len + 1u64;
                                                                             match has_child {
                                                                                 false ->
                                                                                     classify_dfs_step(
@@ -422,14 +422,14 @@ machine classify_dfs_step(
                                                                                         visited_header,
                                                                                         visited_marks,
                                                                                         pending,
-                                                                                        p1,
+                                                                                        second_param,
                                                                                         remaining_steps - 1u64
                                                                                     ),
                                                                                 true ->
-                                                                                    match p1 < pending.length {
+                                                                                    match second_param < pending.length {
                                                                                         false -> true,
                                                                                         true -> {
-                                                                                            pending[p1] = decl.child_type_id;
+                                                                                            pending[second_param] = decl.child_type_id;
                                                                                             classify_dfs_step(
                                                                                                 nodes,
                                                                                                 referents,
@@ -437,7 +437,7 @@ machine classify_dfs_step(
                                                                                                 visited_header,
                                                                                                 visited_marks,
                                                                                                 pending,
-                                                                                                p1 + 1u64,
+                                                                                                second_param + 1u64,
                                                                                                 remaining_steps - 1u64
                                                                                             )
                                                                                         }

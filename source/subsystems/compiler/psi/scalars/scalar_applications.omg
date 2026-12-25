@@ -84,8 +84,8 @@ public machine insert_scalar_application(
     transition decl.kind == APP_MISSING {
         true -> InsertAppResult { err: ERR_APP_SENTINEL, app_id: 0u64, new_len: cur_len },
         false -> {
-            let cap: u64 = decls.length;
-            transition cur_len < cap {
+            let capacity: u64 = decls.length;
+            transition cur_len < capacity {
                 true -> {
                     decls[cur_len] = decl;
                     let next_len: u64 = cur_len + 1u64;

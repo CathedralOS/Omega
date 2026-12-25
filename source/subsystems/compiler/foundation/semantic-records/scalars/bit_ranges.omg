@@ -37,28 +37,28 @@ public machine bit_width_mask_u64(
 }
 
 machine bit_at_pos(
-    pos: u64
+    position: u64
 ) -> u64
-    requires pos < 64u64 {
-    1u64 << pos
+    requires position < 64u64 {
+    1u64 << position
 }
 
 // Returns the number of bits needed to represent `x` (`64 - leading_zeros(x)`).
 machine active_bit_width(
-    x: u64
+    first_value: u64
 ) -> u64
     ensures result <= 64u64 {
-    loop_w(x, 0u64)
+    loop_w(first_value, 0u64)
 
     machine loop_w(
-        rem: u64,
+        remaining: u64,
         bit_count: u64
     ) -> u64
         requires bit_count <= 64u64
         ensures result <= 64u64
         terminates by 64u64 - bit_count {
-        transition rem > 0u64 && bit_count < 64u64 {
-            true -> loop_w(rem >> 1u64, bit_count + 1u64),
+        transition remaining > 0u64 && bit_count < 64u64 {
+            true -> loop_w(remaining >> 1u64, bit_count + 1u64),
             false -> bit_count
         }
     }
@@ -66,12 +66,12 @@ machine active_bit_width(
 
 // Reinterprets a signed `i64` into its two's-complement `u64` bit pattern.
 public machine i64_to_raw_u64(
-    v: i64
+    value: i64
 ) -> u64 {
-    match v >= 0i64 {
-        true -> v as u64,
+    match value >= 0i64 {
+        true -> value as u64,
         false -> {
-            let shifted: i64 = v + 9223372036854775807i64 + 1i64;
+            let shifted: i64 = value + 9223372036854775807i64 + 1i64;
             (shifted as u64) | 9223372036854775808u64
         }
     }
@@ -105,11 +105,11 @@ machine known_bits_from_masked_range(
 }
 
 machine transfer_known_bits(
-    op: u8,
+    operation: u8,
     left: KnownBits,
     right: KnownBits
 ) -> KnownBits {
-    match op {
+    match operation {
         0u8 -> KnownBits {
                 ones: left.ones & right.ones,
                 zeros: left.zeros | right.zeros
@@ -128,20 +128,20 @@ machine transfer_known_bits(
 // Bitwise bounds for unsigned integer carrier of `width` bits (1 <= width <= 64).
 public machine unsigned_bitwise_bounds(
     width: u64,
-    op: u8,
+    operation: u8,
     left_low: u64,
     left_high: u64,
     right_low: u64,
     right_high: u64
 ) -> OptUnsignedBounds {
-    match width < 1u64 || width > 64u64 || op > BIT_OP_XOR {
+    match width < 1u64 || width > 64u64 || operation > BIT_OP_XOR {
         true -> OptUnsignedBounds { some: false, low: 0u64, high: 0u64 },
-        false -> compute_u(width, op, left_low, left_high, right_low, right_high)
+        false -> compute_u(width, operation, left_low, left_high, right_low, right_high)
     }
 
     machine compute_u(
         width: u64,
-        op: u8,
+        operation: u8,
         left_low: u64,
         left_high: u64,
         right_low: u64,
@@ -154,14 +154,14 @@ public machine unsigned_bitwise_bounds(
             true -> {
                 let kl: KnownBits = known_bits_from_masked_range(left_low, left_high, mask);
                 let kr: KnownBits = known_bits_from_masked_range(right_low, right_high, mask);
-                let kb: KnownBits = transfer_known_bits(op, kl, kr);
+                let kb: KnownBits = transfer_known_bits(operation, kl, kr);
                 let low: u64 = kb.ones;
                 let raw_high: u64 = mask & (~kb.zeros);
-                let high1: u64 = match op == BIT_OP_AND && left_high < raw_high {
+                let high1: u64 = match operation == BIT_OP_AND && left_high < raw_high {
                     true -> left_high,
                     false -> raw_high
                 };
-                let high2: u64 = match op == BIT_OP_AND && right_high < high1 {
+                let high2: u64 = match operation == BIT_OP_AND && right_high < high1 {
                     true -> right_high,
                     false -> high1
                 };
@@ -173,14 +173,14 @@ public machine unsigned_bitwise_bounds(
 
 public machine signed_admits(
     width: u64,
-    v: i64
+    value: i64
 ) -> bool8
     requires width >= 1u64 && width <= 64u64 {
     match width == 64u64 {
         true -> true,
         false -> {
             let limit: i64 = (1u64 << (width - 1u64)) as i64;
-            v >= (0i64 - limit) && v <= (limit - 1i64)
+            value >= (0i64 - limit) && value <= (limit - 1i64)
         }
     }
 }
@@ -203,20 +203,20 @@ public machine sign_extend_u64(
 // Bitwise bounds for signed integer carrier of `width` bits (1 <= width <= 64).
 public machine signed_bitwise_bounds(
     width: u64,
-    op: u8,
+    operation: u8,
     left_low: i64,
     left_high: i64,
     right_low: i64,
     right_high: i64
 ) -> OptSignedBounds {
-    match width < 1u64 || width > 64u64 || op > BIT_OP_XOR {
+    match width < 1u64 || width > 64u64 || operation > BIT_OP_XOR {
         true -> OptSignedBounds { some: false, low: 0i64, high: 0i64 },
-        false -> compute_s(width, op, left_low, left_high, right_low, right_high)
+        false -> compute_s(width, operation, left_low, left_high, right_low, right_high)
     }
 
     machine compute_s(
         width: u64,
-        op: u8,
+        operation: u8,
         left_low: i64,
         left_high: i64,
         right_low: i64,
@@ -237,7 +237,7 @@ public machine signed_bitwise_bounds(
                     true -> KnownBits { ones: 0u64, zeros: 0u64 },
                     false -> known_bits_from_masked_range(i64_to_raw_u64(right_low), i64_to_raw_u64(right_high), mask)
                 };
-                let kb: KnownBits = transfer_known_bits(op, kl, kr);
+                let kb: KnownBits = transfer_known_bits(operation, kl, kr);
                 let sign_bit: u64 = bit_at_pos(width - 1u64);
                 let sign_unknown: bool8 = ((kb.ones | kb.zeros) & sign_bit) == 0u64;
                 let low_bits: u64 = match sign_unknown {

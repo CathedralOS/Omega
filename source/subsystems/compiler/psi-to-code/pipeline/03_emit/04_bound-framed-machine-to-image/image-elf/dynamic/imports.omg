@@ -107,26 +107,26 @@ public machine format_origin_component_path(
     }
 
     machine copy_bytes(
-        src: @[u8],
-        idx: u64,
-        dst: @mutable [u8],
-        pos: u64
+        source: @[u8],
+        index: u64,
+        destination: @mutable [u8],
+        position: u64
     ) -> |cb|::WriteResult
-        requires idx <= src.length && pos <= dst.length
-        ensures result.next_pos <= dst.length
+        requires index <= source.length && position <= destination.length
+        ensures result.next_pos <= destination.length
         reaches none
-        terminates by src.length - idx {
-        transition src.length >= 8u64 && idx <= src.length - 8u64 && dst.length >= 8u64 && pos <= dst.length - 8u64 {
+        terminates by source.length - index {
+        transition source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && position <= destination.length - 8u64 {
             true -> {
-                |byte_obs|::store_u64_le(dst, pos, |byte_obs|::load_u64_le(src, idx));
-                copy_bytes(src, idx + 8u64, dst, pos + 8u64)
+                |byte_obs|::store_u64_le(destination, position, |byte_obs|::load_u64_le(source, index));
+                copy_bytes(source, index + 8u64, destination, position + 8u64)
             },
             false ->
-                match idx < src.length && pos < dst.length {
-                    false -> |cb|::WriteResult { ok: idx >= src.length, next_pos: pos },
+                match index < source.length && position < destination.length {
+                    false -> |cb|::WriteResult { ok: index >= source.length, next_pos: position },
                     true -> {
-                        dst[pos] = src[idx];
-                        copy_bytes(src, idx + 1u64, dst, pos + 1u64)
+                        destination[position] = source[index];
+                        copy_bytes(source, index + 1u64, destination, position + 1u64)
                     }
                 }
         }
@@ -207,27 +207,27 @@ public machine canonical_referenced_imports(
     machine verify_no_import_relocations(
         syms: @[SymbolRecord],
         rels: @[RelocationRow],
-        idx: u64
+        index: u64
     ) -> CanonicalImportsResult
-        requires idx <= rels.length
+        requires index <= rels.length
         ensures result.request_count == 0u64
         reaches none
-        terminates by rels.length - idx {
-        transition idx < rels.length {
+        terminates by rels.length - index {
+        transition index < rels.length {
             false -> CanonicalImportsResult {
                     status: ELF_IMPORT_OK,
                     request_count: 0u64,
                     offending_row: 0u64
                 },
             true -> {
-                let rel: RelocationRow = rels[idx];
+                let rel: RelocationRow = rels[index];
                 let slot: u64 = rel.symbol_handle.slot as u64;
                 match is_valid_symbol(syms, rel.symbol_handle) && slot < syms.length {
-                    false -> verify_no_import_relocations(syms, rels, idx + 1u64),
+                    false -> verify_no_import_relocations(syms, rels, index + 1u64),
                     true ->
                         match syms[slot].kind == SYM_KIND_IMPORT {
-                            true -> fail_imports(ELF_IMPORT_ERR_MISSING_IMPORT_ROW, idx),
-                            false -> verify_no_import_relocations(syms, rels, idx + 1u64)
+                            true -> fail_imports(ELF_IMPORT_ERR_MISSING_IMPORT_ROW, index),
+                            false -> verify_no_import_relocations(syms, rels, index + 1u64)
                         }
                 }
             }
@@ -235,37 +235,37 @@ public machine canonical_referenced_imports(
     }
 
     machine clear_u32(
-        buf: @mutable [u32],
-        idx: u64,
+        buffer: @mutable [u32],
+        index: u64,
         count: u64,
-        val: u32
+        value: u32
     ) -> u64
-        requires count <= buf.length && idx <= count
+        requires count <= buffer.length && index <= count
         reaches none
-        terminates by count - idx {
-        transition idx < count {
-            false -> idx,
+        terminates by count - index {
+        transition index < count {
+            false -> index,
             true -> {
-                buf[idx] = val;
-                clear_u32(buf, idx + 1u64, count, val)
+                buffer[index] = value;
+                clear_u32(buffer, index + 1u64, count, value)
             }
         }
     }
 
     machine clear_u64(
-        buf: @mutable [u64],
-        idx: u64,
+        buffer: @mutable [u64],
+        index: u64,
         count: u64,
-        val: u64
+        value: u64
     ) -> u64
-        requires count <= buf.length && idx <= count
+        requires count <= buffer.length && index <= count
         reaches none
-        terminates by count - idx {
-        transition idx < count {
-            false -> idx,
+        terminates by count - index {
+        transition index < count {
+            false -> index,
             true -> {
-                buf[idx] = val;
-                clear_u64(buf, idx + 1u64, count, val)
+                buffer[index] = value;
+                clear_u64(buffer, index + 1u64, count, value)
             }
         }
     }
@@ -274,17 +274,17 @@ public machine canonical_referenced_imports(
         seen: @[u64],
         count: u64,
         id: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires count <= seen.length && idx <= count
+        requires count <= seen.length && index <= count
         reaches none
-        terminates by count - idx {
-        transition idx < count {
+        terminates by count - index {
+        transition index < count {
             false -> false,
             true ->
-                match seen[idx] == id {
+                match seen[index] == id {
                     true -> true,
-                    false -> has_identity(seen, count, id, idx + 1u64)
+                    false -> has_identity(seen, count, id, index + 1u64)
                 }
         }
     }
@@ -363,39 +363,39 @@ public machine canonical_referenced_imports(
         s2r: @[u32],
         counts: @mutable [u64],
         imp_len: u64,
-        idx: u64
+        index: u64
     ) -> CanonicalImportsResult
-        requires s2r.length == syms.length && counts.length >= imp_len && idx <= rels.length
+        requires s2r.length == syms.length && counts.length >= imp_len && index <= rels.length
         ensures result.request_count == 0u64
         reaches none
-        terminates by rels.length - idx {
-        transition idx < rels.length {
+        terminates by rels.length - index {
+        transition index < rels.length {
             false -> CanonicalImportsResult {
                     status: ELF_IMPORT_OK,
                     request_count: 0u64,
                     offending_row: 0u64
                 },
             true -> {
-                let rel: RelocationRow = rels[idx];
+                let rel: RelocationRow = rels[index];
                 let slot: u64 = rel.symbol_handle.slot as u64;
                 match is_valid_symbol(syms, rel.symbol_handle) && slot < syms.length && slot < s2r.length {
-                    false -> count_relocations(syms, rels, s2r, counts, imp_len, idx + 1u64),
+                    false -> count_relocations(syms, rels, s2r, counts, imp_len, index + 1u64),
                     true -> {
                         let sym: SymbolRecord = syms[slot];
                         match sym.kind != SYM_KIND_IMPORT {
-                            true -> count_relocations(syms, rels, s2r, counts, imp_len, idx + 1u64),
+                            true -> count_relocations(syms, rels, s2r, counts, imp_len, index + 1u64),
                             false -> {
                                 let row_u32: u32 = s2r[slot];
                                 let row_u64: u64 = row_u32 as u64;
                                 match row_u32 == ROW_UNSET || row_u64 >= imp_len || row_u64 >= counts.length {
-                                    true -> fail_imports(ELF_IMPORT_ERR_MISSING_IMPORT_ROW, idx),
+                                    true -> fail_imports(ELF_IMPORT_ERR_MISSING_IMPORT_ROW, index),
                                     false -> {
-                                        let cur: u64 = counts[row_u64];
-                                        match cur == 18446744073709551615u64 {
-                                            true -> fail_imports(ELF_IMPORT_ERR_CAPACITY, idx),
+                                        let current: u64 = counts[row_u64];
+                                        match current == 18446744073709551615u64 {
+                                            true -> fail_imports(ELF_IMPORT_ERR_CAPACITY, index),
                                             false -> {
-                                                counts[row_u64] = cur + 1u64;
-                                                count_relocations(syms, rels, s2r, counts, imp_len, idx + 1u64)
+                                                counts[row_u64] = current + 1u64;
+                                                count_relocations(syms, rels, s2r, counts, imp_len, index + 1u64)
                                             }
                                         }
                                     }

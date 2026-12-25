@@ -65,7 +65,7 @@ machine with_placement_buffers(
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<|recolor|::RecolorDomain>(DOMAIN_LIMIT) {
         |dyn|::CreateOutcome::Failed -> false,
-        |dyn|::CreateOutcome::Ok { buffer as d } -> alloc_rest_1(views, masks, interference, early, copies, use_incumbent, homes, move d)
+        |dyn|::CreateOutcome::Ok { buffer as depth } -> alloc_rest_1(views, masks, interference, early, copies, use_incumbent, homes, move depth)
     }
 }
 
@@ -77,15 +77,15 @@ machine alloc_rest_1(
     copies: @[|exact|::SolverEdge],
     use_incumbent: bool8,
     homes: @mutable [u64],
-    d: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>
+    depth: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>
 ) -> bool8
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<u32>(8192u64) {
         |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|recolor|::RecolorDomain>(move d);
+            |dyn|::release::<|recolor|::RecolorDomain>(move depth);
             false
         },
-        |dyn|::CreateOutcome::Ok { buffer as n } -> alloc_rest_2(views, masks, interference, early, copies, use_incumbent, homes, move d, move n)
+        |dyn|::CreateOutcome::Ok { buffer as count } -> alloc_rest_2(views, masks, interference, early, copies, use_incumbent, homes, move depth, move count)
     }
 }
 
@@ -97,17 +97,18 @@ machine alloc_rest_2(
     copies: @[|exact|::SolverEdge],
     use_incumbent: bool8,
     homes: @mutable [u64],
-    d: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
-    n: |dyn|::DynamicBuffer<u32>
+    depth: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    count: |dyn|::DynamicBuffer<u32>
 ) -> bool8
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<|recolor|::WeightedAffinity>(2048u64) {
         |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|recolor|::RecolorDomain>(move d);
-            |dyn|::release::<u32>(move n);
+            |dyn|::release::<|recolor|::RecolorDomain>(move depth);
+            |dyn|::release::<u32>(move count);
             false
         },
-        |dyn|::CreateOutcome::Ok { buffer as a } -> alloc_rest_3(views, masks, interference, early, copies, use_incumbent, homes, move d, move n, move a)
+        |dyn|::CreateOutcome::Ok { buffer as left } ->
+            alloc_rest_3(views, masks, interference, early, copies, use_incumbent, homes, move depth, move count, move left)
     }
 }
 
@@ -119,20 +120,20 @@ machine alloc_rest_3(
     copies: @[|exact|::SolverEdge],
     use_incumbent: bool8,
     homes: @mutable [u64],
-    d: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
-    n: |dyn|::DynamicBuffer<u32>,
-    a: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>
+    depth: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    count: |dyn|::DynamicBuffer<u32>,
+    left: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>
 ) -> bool8
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<u64>(192u64) {
         |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|recolor|::RecolorDomain>(move d);
-            |dyn|::release::<u32>(move n);
-            |dyn|::release::<|recolor|::WeightedAffinity>(move a);
+            |dyn|::release::<|recolor|::RecolorDomain>(move depth);
+            |dyn|::release::<u32>(move count);
+            |dyn|::release::<|recolor|::WeightedAffinity>(move left);
             false
         },
         |dyn|::CreateOutcome::Ok { buffer as al } ->
-            alloc_rest_4(views, masks, interference, early, copies, use_incumbent, homes, move d, move n, move a, move al)
+            alloc_rest_4(views, masks, interference, early, copies, use_incumbent, homes, move depth, move count, move left, move al)
     }
 }
 
@@ -144,22 +145,22 @@ machine alloc_rest_4(
     copies: @[|exact|::SolverEdge],
     use_incumbent: bool8,
     homes: @mutable [u64],
-    d: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
-    n: |dyn|::DynamicBuffer<u32>,
-    a: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
+    depth: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    count: |dyn|::DynamicBuffer<u32>,
+    left: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
     al: |dyn|::DynamicBuffer<u64>
 ) -> bool8
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<u16>(DOMAIN_LIMIT) {
         |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|recolor|::RecolorDomain>(move d);
-            |dyn|::release::<u32>(move n);
-            |dyn|::release::<|recolor|::WeightedAffinity>(move a);
+            |dyn|::release::<|recolor|::RecolorDomain>(move depth);
+            |dyn|::release::<u32>(move count);
+            |dyn|::release::<|recolor|::WeightedAffinity>(move left);
             |dyn|::release::<u64>(move al);
             false
         },
         |dyn|::CreateOutcome::Ok { buffer as hm } ->
-            alloc_rest_5(views, masks, interference, early, copies, use_incumbent, homes, move d, move n, move a, move al, move hm)
+            alloc_rest_5(views, masks, interference, early, copies, use_incumbent, homes, move depth, move count, move left, move al, move hm)
     }
 }
 
@@ -171,24 +172,24 @@ machine alloc_rest_5(
     copies: @[|exact|::SolverEdge],
     use_incumbent: bool8,
     homes: @mutable [u64],
-    d: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
-    n: |dyn|::DynamicBuffer<u32>,
-    a: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
+    depth: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    count: |dyn|::DynamicBuffer<u32>,
+    left: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
     al: |dyn|::DynamicBuffer<u64>,
     hm: |dyn|::DynamicBuffer<u16>
 ) -> bool8
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<u16>(DOMAIN_LIMIT) {
         |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|recolor|::RecolorDomain>(move d);
-            |dyn|::release::<u32>(move n);
-            |dyn|::release::<|recolor|::WeightedAffinity>(move a);
+            |dyn|::release::<|recolor|::RecolorDomain>(move depth);
+            |dyn|::release::<u32>(move count);
+            |dyn|::release::<|recolor|::WeightedAffinity>(move left);
             |dyn|::release::<u64>(move al);
             |dyn|::release::<u16>(move hm);
             false
         },
         |dyn|::CreateOutcome::Ok { buffer as co } ->
-            alloc_rest_6(views, masks, interference, early, copies, use_incumbent, homes, move d, move n, move a, move al, move hm, move co)
+            alloc_rest_6(views, masks, interference, early, copies, use_incumbent, homes, move depth, move count, move left, move al, move hm, move co)
     }
 }
 
@@ -200,9 +201,9 @@ machine alloc_rest_6(
     copies: @[|exact|::SolverEdge],
     use_incumbent: bool8,
     homes: @mutable [u64],
-    d: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
-    n: |dyn|::DynamicBuffer<u32>,
-    a: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
+    depth: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    count: |dyn|::DynamicBuffer<u32>,
+    left: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
     al: |dyn|::DynamicBuffer<u64>,
     hm: |dyn|::DynamicBuffer<u16>,
     co: |dyn|::DynamicBuffer<u16>
@@ -210,16 +211,16 @@ machine alloc_rest_6(
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<u64>(2048u64) {
         |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|recolor|::RecolorDomain>(move d);
-            |dyn|::release::<u32>(move n);
-            |dyn|::release::<|recolor|::WeightedAffinity>(move a);
+            |dyn|::release::<|recolor|::RecolorDomain>(move depth);
+            |dyn|::release::<u32>(move count);
+            |dyn|::release::<|recolor|::WeightedAffinity>(move left);
             |dyn|::release::<u64>(move al);
             |dyn|::release::<u16>(move hm);
             |dyn|::release::<u16>(move co);
             false
         },
         |dyn|::CreateOutcome::Ok { buffer as cd } ->
-            alloc_rest_7(views, masks, interference, early, copies, use_incumbent, homes, move d, move n, move a, move al, move hm, move co, move cd)
+            alloc_rest_7(views, masks, interference, early, copies, use_incumbent, homes, move depth, move count, move left, move al, move hm, move co, move cd)
     }
 }
 
@@ -231,9 +232,9 @@ machine alloc_rest_7(
     copies: @[|exact|::SolverEdge],
     use_incumbent: bool8,
     homes: @mutable [u64],
-    d: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
-    n: |dyn|::DynamicBuffer<u32>,
-    a: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
+    depth: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    count: |dyn|::DynamicBuffer<u32>,
+    left: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
     al: |dyn|::DynamicBuffer<u64>,
     hm: |dyn|::DynamicBuffer<u16>,
     co: |dyn|::DynamicBuffer<u16>,
@@ -242,9 +243,9 @@ machine alloc_rest_7(
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<u16>(2048u64) {
         |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|recolor|::RecolorDomain>(move d);
-            |dyn|::release::<u32>(move n);
-            |dyn|::release::<|recolor|::WeightedAffinity>(move a);
+            |dyn|::release::<|recolor|::RecolorDomain>(move depth);
+            |dyn|::release::<u32>(move count);
+            |dyn|::release::<|recolor|::WeightedAffinity>(move left);
             |dyn|::release::<u64>(move al);
             |dyn|::release::<u16>(move hm);
             |dyn|::release::<u16>(move co);
@@ -252,7 +253,23 @@ machine alloc_rest_7(
             false
         },
         |dyn|::CreateOutcome::Ok { buffer as cv } ->
-            alloc_rest_8(views, masks, interference, early, copies, use_incumbent, homes, move d, move n, move a, move al, move hm, move co, move cd, move cv)
+            alloc_rest_8(
+                views,
+                masks,
+                interference,
+                early,
+                copies,
+                use_incumbent,
+                homes,
+                move depth,
+                move count,
+                move left,
+                move al,
+                move hm,
+                move co,
+                move cd,
+                move cv
+            )
     }
 }
 
@@ -264,9 +281,9 @@ machine alloc_rest_8(
     copies: @[|exact|::SolverEdge],
     use_incumbent: bool8,
     homes: @mutable [u64],
-    d: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
-    n: |dyn|::DynamicBuffer<u32>,
-    a: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
+    depth: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
+    count: |dyn|::DynamicBuffer<u32>,
+    left: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
     al: |dyn|::DynamicBuffer<u64>,
     hm: |dyn|::DynamicBuffer<u16>,
     co: |dyn|::DynamicBuffer<u16>,
@@ -276,9 +293,9 @@ machine alloc_rest_8(
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<u64>(DOMAIN_LIMIT) {
         |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|recolor|::RecolorDomain>(move d);
-            |dyn|::release::<u32>(move n);
-            |dyn|::release::<|recolor|::WeightedAffinity>(move a);
+            |dyn|::release::<|recolor|::RecolorDomain>(move depth);
+            |dyn|::release::<u32>(move count);
+            |dyn|::release::<|recolor|::WeightedAffinity>(move left);
             |dyn|::release::<u64>(move al);
             |dyn|::release::<u16>(move hm);
             |dyn|::release::<u16>(move co);
@@ -288,9 +305,9 @@ machine alloc_rest_8(
         },
         |dyn|::CreateOutcome::Ok { buffer as ep } -> {
             mutable bufs: PlacementBuffers = PlacementBuffers {
-                domains: move d,
-                neighbors: move n,
-                affinities: move a,
+                domains: move depth,
+                neighbors: move count,
+                affinities: move left,
                 aliases: move al,
                 homes: move hm,
                 colors: move co,

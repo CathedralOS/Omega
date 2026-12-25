@@ -107,8 +107,8 @@ public machine call_target_canonical_bytes(
                 true -> CanonicalBytesResult { ok: false, len: 0u64 },
                 _ -> {
                     out[0u64] = CALL_TARGET_MACHINE;
-                    let w: |cb|::WriteResult = |cb|::write_u64(out, 1u64, target.machine_id);
-                    CanonicalBytesResult { ok: w.ok == true, len: 9u64 }
+                    let writer: |cb|::WriteResult = |cb|::write_u64(out, 1u64, target.machine_id);
+                    CanonicalBytesResult { ok: writer.ok == true, len: 9u64 }
                 }
             },
         2u8 ->

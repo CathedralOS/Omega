@@ -185,15 +185,15 @@ machine call_ensures_param_element_interval(
         call_inst: |lpir|::LoweredInst,
         callee: |lpir|::LoweredMachine,
         local_id: u32,
-        pos: u64,
+        position: u64,
         limit: u64
     ) -> u32
-        requires pos <= limit
-        terminates by limit - pos {
-        transition pos >= limit {
+        requires position <= limit
+        terminates by limit - position {
+        transition position >= limit {
             true -> 0u32,
             false -> {
-                let arg_idx: u64 = (call_inst.arg_b as u64) +| pos;
+                let arg_idx: u64 = (call_inst.arg_b as u64) +| position;
                 let matches_local: bool8 = match arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
                     false -> false,
                     true -> {
@@ -211,13 +211,13 @@ machine call_ensures_param_element_interval(
                 };
                 match matches_local {
                     true -> {
-                        let out_id: u64 = (callee.param_start as u64) +| pos +| 1u64;
+                        let out_id: u64 = (callee.param_start as u64) +| position +| 1u64;
                         match out_id <= 4294967295u64 {
                             true -> out_id as u32,
                             false -> 0u32
                         }
                     },
-                    false -> find_borrowed_param(program, call_inst, callee, local_id, pos + 1u64, limit)
+                    false -> find_borrowed_param(program, call_inst, callee, local_id, position + 1u64, limit)
                 }
             }
         }
@@ -368,9 +368,9 @@ machine param_index_bound_via_call_ensures(
                     false -> 0u32,
                     true -> {
                         let ctor: |lpir|::LoweredInst = program.insts[slot];
-                        let off: u64 = offsets[remaining] as u64;
-                        let arg_pos: u64 = (ctor.arg_a as u64) +| off;
-                        transition off < (ctor.arg_b as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
+                        let offset: u64 = offsets[remaining] as u64;
+                        let arg_pos: u64 = (ctor.arg_a as u64) +| offset;
+                        transition offset < (ctor.arg_b as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
                             true -> walk_to_parent(program, block_idx, program.args[arg_pos], offsets, remaining - 1u64),
                             false -> 0u32
                         }
@@ -454,9 +454,9 @@ machine apply_call_ensures_element_bounds(
                             false -> 0u32,
                             true -> {
                                 let ctor: |lpir|::LoweredInst = program.insts[bslot];
-                                let off: u64 = row.arg_b as u64;
-                                let arg_pos: u64 = (ctor.arg_a as u64) +| off;
-                                match off < (ctor.arg_b as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
+                                let offset: u64 = row.arg_b as u64;
+                                let arg_pos: u64 = (ctor.arg_a as u64) +| offset;
+                                match offset < (ctor.arg_b as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
                                     true -> trace_holder_load(program, block_idx, program.args[arg_pos], fuel - 1u64),
                                     false -> 0u32
                                 }

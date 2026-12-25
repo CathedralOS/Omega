@@ -47,10 +47,10 @@ public data HostLongParseResult [copy] {
 // Mirrors `host_numeric.rs::host_affine_transform`.
 public machine host_affine_transform(
     target_is_macos: bool8,
-    a: f64,
-    b: f64,
-    c: f64,
-    d: f64,
+    left: f64,
+    right: f64,
+    count: f64,
+    depth: f64,
     tx: f64,
     ty: f64
 ) -> HostAffineTransformResult {
@@ -69,7 +69,7 @@ public machine host_affine_transform(
             },
         true -> HostAffineTransformResult {
                 available: true,
-                transform: HostAffineTransform { a: a, b: b, c: c, d: d, tx: tx, ty: ty }
+                transform: HostAffineTransform { a: left, b: right, c: count, d: depth, tx: tx, ty: ty }
             }
     }
 }
@@ -200,17 +200,17 @@ machine digit_value(
 
 machine skip_spaces(
     bytes: @[u8],
-    pos: u64
+    position: u64
 ) -> u64
-    requires pos <= bytes.length
+    requires position <= bytes.length
     ensures result <= bytes.length
-    terminates by bytes.length - pos {
-    match pos == bytes.length {
-        true -> pos,
+    terminates by bytes.length - position {
+    match position == bytes.length {
+        true -> position,
         false ->
-            match is_c_space(bytes[pos]) {
-                true -> skip_spaces(bytes, pos + 1u64),
-                false -> pos
+            match is_c_space(bytes[position]) {
+                true -> skip_spaces(bytes, position + 1u64),
+                false -> position
             }
     }
 }
@@ -224,44 +224,44 @@ data DigitAccum [copy] {
 
 machine scan_digits(
     bytes: @[u8],
-    pos: u64,
+    position: u64,
     radix: u64,
     limit: u64,
     mag: u64,
     overflowed: bool8,
     consumed_any: bool8
 ) -> DigitAccum
-    requires pos <= bytes.length
+    requires position <= bytes.length
     requires radix >= 2u64 && radix <= 36u64
     requires limit <= I64_MIN_MAG_U64
     requires mag <= limit
     ensures result.end_pos <= bytes.length
     ensures result.mag <= limit
-    terminates by bytes.length - pos {
-    match pos == bytes.length {
+    terminates by bytes.length - position {
+    match position == bytes.length {
         true -> DigitAccum {
                 mag: mag,
                 overflowed: overflowed,
                 consumed_any: consumed_any,
-                end_pos: pos
+                end_pos: position
             },
         false -> {
-            let d: u64 = digit_value(bytes[pos], radix);
-            match d >= radix {
+            let depth: u64 = digit_value(bytes[position], radix);
+            match depth >= radix {
                 true -> DigitAccum {
                         mag: mag,
                         overflowed: overflowed,
                         consumed_any: consumed_any,
-                        end_pos: pos
+                        end_pos: position
                     },
                 false ->
                     match overflowed {
-                        true -> scan_digits(bytes, pos + 1u64, radix, limit, limit, true, true),
+                        true -> scan_digits(bytes, position + 1u64, radix, limit, limit, true, true),
                         false -> {
-                            let next_mag_128: u128 = ((mag as u128) * (radix as u128)) + (d as u128);
+                            let next_mag_128: u128 = ((mag as u128) * (radix as u128)) + (depth as u128);
                             match next_mag_128 <= (limit as u128) {
-                                true -> scan_digits(bytes, pos + 1u64, radix, limit, next_mag_128 as u64, false, true),
-                                false -> scan_digits(bytes, pos + 1u64, radix, limit, limit, true, true)
+                                true -> scan_digits(bytes, position + 1u64, radix, limit, next_mag_128 as u64, false, true),
+                                false -> scan_digits(bytes, position + 1u64, radix, limit, limit, true, true)
                             }
                         }
                     }
@@ -315,21 +315,21 @@ public machine parse_host_long(
                     match digit_start <= bytes.length && eff_radix >= 2u64 && eff_radix <= 36u64 {
                         false -> HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
                         true -> {
-                            let acc: DigitAccum = scan_digits(bytes, digit_start, eff_radix, limit, 0u64, false, false);
-                            let end_offset: u64 = match acc.consumed_any {
-                                true -> acc.end_pos,
+                            let accumulator: DigitAccum = scan_digits(bytes, digit_start, eff_radix, limit, 0u64, false, false);
+                            let end_offset: u64 = match accumulator.consumed_any {
+                                true -> accumulator.end_pos,
                                 false -> 0u64
                             };
                             match end_offset >= bytes.length {
                                 true -> HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
                                 false ->
-                                    match (!negative && acc.mag <= I64_MAX_U64) || (negative && acc.mag <= I64_MIN_MAG_U64) {
+                                    match (!negative && accumulator.mag <= I64_MAX_U64) || (negative && accumulator.mag <= I64_MIN_MAG_U64) {
                                         false -> HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
                                         true ->
                                             HostLongParseResult {
                                                 valid: true,
-                                                value: match acc.consumed_any {
-                                                    true -> signed_from_mag(acc.mag, negative),
+                                                value: match accumulator.consumed_any {
+                                                    true -> signed_from_mag(accumulator.mag, negative),
                                                     false -> 0i64
                                                 },
                                                 end_offset: end_offset

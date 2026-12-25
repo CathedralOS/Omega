@@ -125,17 +125,22 @@ machine sym_decl_lt(
 
 machine sym_decls_is_sorted_loop(
     decls: @[SymbolDeclEntry],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= decls.length && idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires byte_length <= decls.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> true,
         false ->
-            match idx > 0u64 && sym_decl_lt(decls[idx].arena_index, decls[idx].generation, decls[idx - 1u64].arena_index, decls[idx - 1u64].generation) {
+            match index > 0u64 && sym_decl_lt(
+                    decls[index].arena_index,
+                    decls[index].generation,
+                    decls[index - 1u64].arena_index,
+                    decls[index - 1u64].generation
+                ) {
                 true -> false,
-                false -> sym_decls_is_sorted_loop(decls, len, idx + 1u64)
+                false -> sym_decls_is_sorted_loop(decls, byte_length, index + 1u64)
             }
     }
 }
@@ -188,16 +193,16 @@ machine sym_decls_sift_down(
 
 machine sym_decls_heapify_loop(
     decls: @mutable [SymbolDeclEntry],
-    idx: u64,
-    len: u64
+    index: u64,
+    byte_length: u64
 )
-    requires len <= decls.length && idx <= len
-    terminates by idx {
-    transition idx > 0u64 {
+    requires byte_length <= decls.length && index <= byte_length
+    terminates by index {
+    transition index > 0u64 {
         true -> {
-            let parent: u64 = idx - 1u64;
-            sym_decls_sift_down(decls, parent, len);
-            sym_decls_heapify_loop(decls, parent, len)
+            let parent: u64 = index - 1u64;
+            sym_decls_sift_down(decls, parent, byte_length);
+            sym_decls_heapify_loop(decls, parent, byte_length)
         },
         false -> {}
     }
@@ -212,9 +217,9 @@ machine sym_decls_extract_loop(
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: SymbolDeclEntry = decls[0u64];
+            let temporary: SymbolDeclEntry = decls[0u64];
             decls[0u64] = decls[last];
-            decls[last] = tmp;
+            decls[last] = temporary;
             sym_decls_sift_down(decls, 0u64, last);
             sym_decls_extract_loop(decls, last)
         },
@@ -228,14 +233,14 @@ public machine sort_symbol_decls_step(
     _idx: u64
 ) -> u64
     requires _idx <= count {
-    let len: u64 = match count <= decls.length {
+    let byte_length: u64 = match count <= decls.length {
         true -> count,
         false -> decls.length
     };
-    match len > 1u64 && !sym_decls_is_sorted_loop(decls, len, 1u64) {
+    match byte_length > 1u64 && !sym_decls_is_sorted_loop(decls, byte_length, 1u64) {
         true -> {
-            sym_decls_heapify_loop(decls, len / 2u64, len);
-            sym_decls_extract_loop(decls, len);
+            sym_decls_heapify_loop(decls, byte_length / 2u64, byte_length);
+            sym_decls_extract_loop(decls, byte_length);
             count
         },
         false -> count
@@ -301,17 +306,17 @@ public machine lookup_unique_by_symbol(
 
 machine any_static_interrupt_boundary_step(
     boundaries: @[BoundaryDeclSpec],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= boundaries.length
-    terminates by boundaries.length - idx {
-    match idx == boundaries.length {
+    requires index <= boundaries.length
+    terminates by boundaries.length - index {
+    match index == boundaries.length {
         true -> false,
         false -> {
-            let k: u8 = boundaries[idx].execution_kind;
-            match k == EXEC_STATIC_INTERRUPT_INSTALL || k == EXEC_STATIC_INTERRUPT_BEGIN_COMPLETION {
+            let key: u8 = boundaries[index].execution_kind;
+            match key == EXEC_STATIC_INTERRUPT_INSTALL || key == EXEC_STATIC_INTERRUPT_BEGIN_COMPLETION {
                 true -> true,
-                false -> any_static_interrupt_boundary_step(boundaries, idx + 1u64)
+                false -> any_static_interrupt_boundary_step(boundaries, index + 1u64)
             }
         }
     }
@@ -320,11 +325,11 @@ machine any_static_interrupt_boundary_step(
 machine find_boundary_step(
     boundaries: @[BoundaryDeclSpec],
     boundary_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= boundaries.length
+    requires index <= boundaries.length
     ensures result <= boundaries.length {
-    match idx == 0u64 && boundaries.length > 0u64 {
+    match index == 0u64 && boundaries.length > 0u64 {
         true ->
             match boundary_id > 0u64 && boundary_id - 1u64 < boundaries.length && boundaries[boundary_id - 1u64].boundary_id == boundary_id {
                 true -> boundary_id - 1u64,
@@ -346,23 +351,23 @@ machine find_boundary_step(
                         }
                     }
             },
-        false -> scan(boundaries, boundary_id, idx)
+        false -> scan(boundaries, boundary_id, index)
     }
 
     machine scan(
         rows: @[BoundaryDeclSpec],
         wanted: u64,
-        pos: u64
+        position: u64
     ) -> u64
-        requires pos <= rows.length
+        requires position <= rows.length
         ensures result <= rows.length
-        terminates by rows.length - pos {
-        match pos == rows.length {
+        terminates by rows.length - position {
+        match position == rows.length {
             true -> rows.length,
             false ->
-                match rows[pos].boundary_id == wanted {
-                    true -> pos,
-                    false -> scan(rows, wanted, pos + 1u64)
+                match rows[position].boundary_id == wanted {
+                    true -> position,
+                    false -> scan(rows, wanted, position + 1u64)
                 }
         }
     }
@@ -372,16 +377,16 @@ machine find_site_step(
     sites: @[InstallSiteSpec],
     machine_id: u64,
     op_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= sites.length
-    terminates by sites.length - idx {
-    match idx == sites.length {
+    requires index <= sites.length
+    terminates by sites.length - index {
+    match index == sites.length {
         true -> sites.length,
         false ->
-            match sites[idx].machine_id == machine_id && sites[idx].op_id == op_id {
-                true -> idx,
-                false -> find_site_step(sites, machine_id, op_id, idx + 1u64)
+            match sites[index].machine_id == machine_id && sites[index].op_id == op_id {
+                true -> index,
+                false -> find_site_step(sites, machine_id, op_id, index + 1u64)
             }
     }
 }
@@ -394,23 +399,23 @@ data MaxAppIdxOut [copy] {
 machine max_app_index_step(
     rows: @[CallbackApplicationRow],
     count: u64,
-    idx: u64,
+    index: u64,
     has_any: bool8,
     cur_max: u32
 ) -> MaxAppIdxOut
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> MaxAppIdxOut { has_any: has_any, max_val: cur_max },
         false ->
-            match idx < rows.length {
+            match index < rows.length {
                 true -> {
-                    let v: u32 = rows[idx].application_index;
-                    let next_max: u32 = match !has_any || v > cur_max {
-                        true -> v,
+                    let value: u32 = rows[index].application_index;
+                    let next_max: u32 = match !has_any || value > cur_max {
+                        true -> value,
                         false -> cur_max
                     };
-                    max_app_index_step(rows, count, idx + 1u64, true, next_max)
+                    max_app_index_step(rows, count, index + 1u64, true, next_max)
                 },
                 false -> MaxAppIdxOut { has_any: has_any, max_val: cur_max }
             }
@@ -429,15 +434,15 @@ machine emit_native_callbacks_for_boundary_step(
     boundary_id: u64,
     registrar_machine: u64,
     registrar_op: u64,
-    idx: u64,
+    index: u64,
     out_callbacks: @mutable [CallbackApplicationRow],
     out_count: u64,
     next_app_idx: u32,
     matched_any: bool8
 ) -> EmitCallbacksOut
-    requires idx <= native_cbs.length
-    terminates by native_cbs.length - idx {
-    match idx == native_cbs.length {
+    requires index <= native_cbs.length
+    terminates by native_cbs.length - index {
+    match index == native_cbs.length {
         true -> EmitCallbacksOut {
                 status: PUB_OK,
                 out_count: out_count,
@@ -445,7 +450,7 @@ machine emit_native_callbacks_for_boundary_step(
                 matched_any: matched_any
             },
         false -> {
-            let cb: NativeCallbackSpec = native_cbs[idx];
+            let cb: NativeCallbackSpec = native_cbs[index];
             match cb.boundary_id != boundary_id {
                 true ->
                     emit_native_callbacks_for_boundary_step(
@@ -453,7 +458,7 @@ machine emit_native_callbacks_for_boundary_step(
                         boundary_id,
                         registrar_machine,
                         registrar_op,
-                        idx + 1u64,
+                        index + 1u64,
                         out_callbacks,
                         out_count,
                         next_app_idx,
@@ -479,7 +484,7 @@ machine emit_native_callbacks_for_boundary_step(
                                 boundary_id,
                                 registrar_machine,
                                 registrar_op,
-                                idx + 1u64,
+                                index + 1u64,
                                 out_callbacks,
                                 out_count + 1u64,
                                 next_app_idx + 1u32,
@@ -524,8 +529,8 @@ machine emit_helper_callbacks_step(
         false ->
             match helper_start <= helpers.length && offset < helpers.length - helper_start {
                 true -> {
-                    let h: HelperBindingSpec = helpers[helper_start + offset];
-                    match !h.is_machine_binding {
+                    let handle: HelperBindingSpec = helpers[helper_start + offset];
+                    match !handle.is_machine_binding {
                         true ->
                             emit_helper_callbacks_step(
                                 helpers,
@@ -551,7 +556,7 @@ machine emit_helper_callbacks_step(
                                     },
                                 false -> {
                                     let next_ord: u32 = ordinal + 1u32;
-                                    match !h.is_nominal_contract {
+                                    match !handle.is_nominal_contract {
                                         true ->
                                             emit_helper_callbacks_step(
                                                 helpers,
@@ -571,8 +576,8 @@ machine emit_helper_callbacks_step(
                                             let body: UniqueLookupResult = lookup_unique_by_symbol(
                                                 sorted_decls,
                                                 decl_count,
-                                                h.selected_arena_index,
-                                                h.selected_generation
+                                                handle.selected_arena_index,
+                                                handle.selected_generation
                                             );
                                             match !body.found {
                                                 true ->
@@ -590,7 +595,7 @@ machine emit_helper_callbacks_step(
                                                                 registrar_machine: registrar_machine,
                                                                 registrar_op: registrar_op,
                                                                 static_machine_ordinal: ordinal,
-                                                                requirement_id: h.requirement_id,
+                                                                requirement_id: handle.requirement_id,
                                                                 has_boundary: false,
                                                                 boundary_id: 0u64,
                                                                 published_contract: body.contract_id,
@@ -705,7 +710,7 @@ data PublishLoopOut [copy] {
 
 machine publish_calls_step(
     calls: @[BoundaryCallOpSpec],
-    idx: u64,
+    index: u64,
     boundaries: @[BoundaryDeclSpec],
     native_cbs: @[NativeCallbackSpec],
     helpers: @[HelperBindingSpec],
@@ -721,9 +726,9 @@ machine publish_calls_step(
     reg_cb_count: u64,
     next_app_idx: u32
 ) -> PublishLoopOut
-    requires idx <= calls.length
-    terminates by calls.length - idx {
-    match idx == calls.length {
+    requires index <= calls.length
+    terminates by calls.length - index {
+    match index == calls.length {
         true -> PublishLoopOut {
                 status: PUB_OK,
                 cb_count: cb_count,
@@ -732,13 +737,13 @@ machine publish_calls_step(
                 next_app_idx: next_app_idx
             },
         false -> {
-            let call: BoundaryCallOpSpec = calls[idx];
+            let call: BoundaryCallOpSpec = calls[index];
             let b_idx: u64 = find_boundary_step(boundaries, call.boundary_id, 0u64);
             match b_idx >= boundaries.length {
                 true ->
                     publish_calls_step(
                         calls,
-                        idx + 1u64,
+                        index + 1u64,
                         boundaries,
                         native_cbs,
                         helpers,
@@ -781,7 +786,7 @@ machine publish_calls_step(
                                 true ->
                                     publish_calls_step(
                                         calls,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         boundaries,
                                         native_cbs,
                                         helpers,
@@ -802,7 +807,7 @@ machine publish_calls_step(
                                         false ->
                                             publish_calls_step(
                                                 calls,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 boundaries,
                                                 native_cbs,
                                                 helpers,
@@ -847,7 +852,7 @@ machine publish_calls_step(
                                                         true ->
                                                             publish_calls_step(
                                                                 calls,
-                                                                idx + 1u64,
+                                                                index + 1u64,
                                                                 boundaries,
                                                                 native_cbs,
                                                                 helpers,
@@ -871,7 +876,7 @@ machine publish_calls_step(
                                                                         true ->
                                                                             publish_calls_step(
                                                                                 calls,
-                                                                                idx + 1u64,
+                                                                                index + 1u64,
                                                                                 boundaries,
                                                                                 native_cbs,
                                                                                 helpers,
@@ -948,7 +953,7 @@ machine publish_calls_step(
                                                                                     };
                                                                                     publish_calls_step(
                                                                                         calls,
-                                                                                        idx + 1u64,
+                                                                                        index + 1u64,
                                                                                         boundaries,
                                                                                         native_cbs,
                                                                                         helpers,
@@ -1021,7 +1026,7 @@ public machine publish_installed_interrupts(
                     },
                 false -> 0u32
             };
-            let res: PublishLoopOut = publish_calls_step(
+            let outcome: PublishLoopOut = publish_calls_step(
                 calls,
                 0u64,
                 boundaries,
@@ -1040,11 +1045,11 @@ public machine publish_installed_interrupts(
                 start_idx
             );
             PublishInterruptsResult {
-                status: res.status,
-                callback_count: res.cb_count,
-                registration_count: res.reg_count,
-                reg_callback_count: res.reg_cb_count,
-                next_application_index: res.next_app_idx,
+                status: outcome.status,
+                callback_count: outcome.cb_count,
+                registration_count: outcome.reg_count,
+                reg_callback_count: outcome.reg_cb_count,
+                next_application_index: outcome.next_app_idx,
                 skipped_fast_path: false
             }
         }

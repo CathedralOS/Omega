@@ -249,15 +249,15 @@ machine is_strictly_ascending_u64(
 
     machine scan(
         xs: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= xs.length
-        terminates by xs.length - idx {
-        transition idx >= xs.length {
+        requires index >= 1u64 && index <= xs.length
+        terminates by xs.length - index {
+        transition index >= xs.length {
             true -> true,
             false ->
-                match xs[idx - 1u64] < xs[idx] {
-                    true -> scan(xs, idx + 1u64),
+                match xs[index - 1u64] < xs[index] {
+                    true -> scan(xs, index + 1u64),
                     false -> false
                 }
         }
@@ -277,16 +277,16 @@ machine is_non_decreasing_u64(
 
     machine scan(
         xs: @[u64],
-        idx: u64,
+        index: u64,
         end: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= end && end <= xs.length
-        terminates by end - idx {
-        transition idx >= end {
+        requires index >= 1u64 && index <= end && end <= xs.length
+        terminates by end - index {
+        transition index >= end {
             true -> true,
             false ->
-                match xs[idx - 1u64] <= xs[idx] {
-                    true -> scan(xs, idx + 1u64, end),
+                match xs[index - 1u64] <= xs[index] {
+                    true -> scan(xs, index + 1u64, end),
                     false -> false
                 }
         }
@@ -300,33 +300,33 @@ machine u64_slice_all_unique(
 
     machine inner(
         xs: @[u64],
-        val: u64,
-        j: u64
+        value: u64,
+        inner_index: u64
     ) -> bool8
-        requires j <= xs.length
-        terminates by xs.length - j {
-        transition j >= xs.length {
+        requires inner_index <= xs.length
+        terminates by xs.length - inner_index {
+        transition inner_index >= xs.length {
             true -> true,
             false ->
-                match xs[j] == val {
+                match xs[inner_index] == value {
                     true -> false,
-                    false -> inner(xs, val, j + 1u64)
+                    false -> inner(xs, value, inner_index + 1u64)
                 }
         }
     }
 
     machine outer(
         xs: @[u64],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= xs.length
-        terminates by xs.length - i {
-        transition i >= xs.length {
+        requires index <= xs.length
+        terminates by xs.length - index {
+        transition index >= xs.length {
             true -> true,
             false ->
-                match inner(xs, xs[i], i + 1u64) {
+                match inner(xs, xs[index], index + 1u64) {
                     false -> false,
-                    true -> outer(xs, i + 1u64)
+                    true -> outer(xs, index + 1u64)
                 }
         }
     }
@@ -542,28 +542,28 @@ machine collect_text_relocations_loop(
 }
 
 machine relocation_span_less(
-    a: IndexedTextRelocationSpan,
-    b: IndexedTextRelocationSpan
+    left: IndexedTextRelocationSpan,
+    right: IndexedTextRelocationSpan
 ) -> bool8 {
-    match a.span_start != b.span_start {
-        true -> a.span_start < b.span_start,
-        false -> a.prefix_max_end < b.prefix_max_end
+    match left.span_start != right.span_start {
+        true -> left.span_start < right.span_start,
+        false -> left.prefix_max_end < right.prefix_max_end
     }
 }
 
 machine relocation_spans_is_sorted_loop(
     spans: @[IndexedTextRelocationSpan],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= spans.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires count <= spans.length && index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> true,
         false ->
-            match idx > 0u64 && relocation_span_less(spans[idx], spans[idx - 1u64]) {
+            match index > 0u64 && relocation_span_less(spans[index], spans[index - 1u64]) {
                 true -> false,
-                false -> relocation_spans_is_sorted_loop(spans, count, idx + 1u64)
+                false -> relocation_spans_is_sorted_loop(spans, count, index + 1u64)
             }
     }
 }
@@ -596,9 +596,9 @@ machine relocation_spans_sift_down(
             };
             match best != root && best < heap_len && heap_len - best < heap_len - root {
                 true -> {
-                    let tmp: IndexedTextRelocationSpan = spans[root];
+                    let temporary: IndexedTextRelocationSpan = spans[root];
                     spans[root] = spans[best];
-                    spans[best] = tmp;
+                    spans[best] = temporary;
                     relocation_spans_sift_down(spans, best, heap_len)
                 },
                 false -> {}
@@ -610,14 +610,14 @@ machine relocation_spans_sift_down(
 
 machine relocation_spans_heapify_loop(
     spans: @mutable [IndexedTextRelocationSpan],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= spans.length && idx <= count
-    terminates by idx {
-    transition idx > 0u64 {
+    requires count <= spans.length && index <= count
+    terminates by index {
+    transition index > 0u64 {
         true -> {
-            let parent: u64 = idx - 1u64;
+            let parent: u64 = index - 1u64;
             relocation_spans_sift_down(spans, parent, count);
             relocation_spans_heapify_loop(spans, parent, count)
         },
@@ -634,9 +634,9 @@ machine relocation_spans_extract_loop(
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: IndexedTextRelocationSpan = spans[0u64];
+            let temporary: IndexedTextRelocationSpan = spans[0u64];
             spans[0u64] = spans[last];
-            spans[last] = tmp;
+            spans[last] = temporary;
             relocation_spans_sift_down(spans, 0u64, last);
             relocation_spans_extract_loop(spans, last)
         },
@@ -730,30 +730,30 @@ public machine try_build_text_relocation_spans(
         sections: @[u8],
         offsets: @[u64],
         widths: @[u64],
-        cap: u64,
-        idx: u64,
+        capacity: u64,
+        index: u64,
         text_count: u64
     ) -> RelocationSpanBuildResult
-        requires sections.length == offsets.length && sections.length == widths.length && idx <= sections.length && text_count <= cap
-        terminates by sections.length - idx {
-        transition idx < sections.length {
+        requires sections.length == offsets.length && sections.length == widths.length && index <= sections.length && text_count <= capacity
+        terminates by sections.length - index {
+        transition index < sections.length {
             false -> RelocationSpanBuildResult { ok: true, span_count: text_count },
             true -> {
-                let sec: u8 = sections[idx];
+                let sec: u8 = sections[index];
                 match sec != SECTION_TEXT && sec != SECTION_DATA {
                     true -> RelocationSpanBuildResult { ok: false, span_count: 0u64 },
                     false -> {
-                        let start_val: u64 = offsets[idx];
-                        let width_val: u64 = widths[idx];
+                        let start_val: u64 = offsets[index];
+                        let width_val: u64 = widths[index];
                         match width_val <= 18446744073709551615u64 - start_val {
                             false -> RelocationSpanBuildResult { ok: false, span_count: 0u64 },
                             true ->
                                 match sec == SECTION_TEXT {
-                                    false -> validate_inputs(sections, offsets, widths, cap, idx + 1u64, text_count),
+                                    false -> validate_inputs(sections, offsets, widths, capacity, index + 1u64, text_count),
                                     true ->
-                                        match text_count < cap {
+                                        match text_count < capacity {
                                             false -> RelocationSpanBuildResult { ok: false, span_count: 0u64 },
-                                            true -> validate_inputs(sections, offsets, widths, cap, idx + 1u64, text_count + 1u64)
+                                            true -> validate_inputs(sections, offsets, widths, capacity, index + 1u64, text_count + 1u64)
                                         }
                                 }
                         }
@@ -774,23 +774,23 @@ machine relocation_spans_are_canonical(
     machine scan(
         xs: @[IndexedTextRelocationSpan],
         count: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= count && count <= xs.length
-        terminates by count - idx {
-        transition idx < count {
+        requires index <= count && count <= xs.length
+        terminates by count - index {
+        transition index < count {
             false -> true,
             true -> {
-                let cur: IndexedTextRelocationSpan = xs[idx];
-                match cur.prefix_max_end < cur.span_start {
+                let current: IndexedTextRelocationSpan = xs[index];
+                match current.prefix_max_end < current.span_start {
                     true -> false,
                     false ->
-                        match idx == 0u64 {
-                            true -> scan(xs, count, idx + 1u64),
+                        match index == 0u64 {
+                            true -> scan(xs, count, index + 1u64),
                             false -> {
-                                let prev: IndexedTextRelocationSpan = xs[idx - 1u64];
-                                match prev.span_start <= cur.span_start && prev.prefix_max_end <= cur.prefix_max_end {
-                                    true -> scan(xs, count, idx + 1u64),
+                                let prev: IndexedTextRelocationSpan = xs[index - 1u64];
+                                match prev.span_start <= current.span_start && prev.prefix_max_end <= current.prefix_max_end {
+                                    true -> scan(xs, count, index + 1u64),
                                     false -> false
                                 }
                             }

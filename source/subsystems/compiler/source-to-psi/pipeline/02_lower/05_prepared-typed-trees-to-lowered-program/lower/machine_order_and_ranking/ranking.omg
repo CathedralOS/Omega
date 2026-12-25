@@ -246,16 +246,16 @@ machine check_rank_carriers_loop(
     before: @[RankValue],
     after: @[RankValue],
     count: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= before.length
-    terminates by before.length - pos {
-    match (pos < count) && (pos < before.length) && (pos < after.length) {
+    requires position <= before.length
+    terminates by before.length - position {
+    match (position < count) && (position < before.length) && (position < after.length) {
         false -> true,
         true ->
-            match before[pos].integer_type == after[pos].integer_type {
+            match before[position].integer_type == after[position].integer_type {
                 false -> false,
-                true -> check_rank_carriers_loop(before, after, count, pos + 1u64)
+                true -> check_rank_carriers_loop(before, after, count, position + 1u64)
             }
     }
 }
@@ -316,16 +316,16 @@ machine in_head_members(
     heads: @[u64],
     head_count: u64,
     target: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= heads.length
-    terminates by heads.length - pos {
-    match (pos < head_count) && (pos < heads.length) {
+    requires position <= heads.length
+    terminates by heads.length - position {
+    match (position < head_count) && (position < heads.length) {
         false -> false,
         true ->
-            match heads[pos] == target {
+            match heads[position] == target {
                 true -> true,
-                false -> in_head_members(heads, head_count, target, pos + 1u64)
+                false -> in_head_members(heads, head_count, target, position + 1u64)
             }
     }
 }
@@ -395,16 +395,16 @@ public data LookupResult [copy] {
 machine any_block_has_rank(
     block_ranks: @[BlockRankEntry],
     block_count: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= block_ranks.length
-    terminates by block_ranks.length - pos {
-    match (pos < block_count) && (pos < block_ranks.length) {
+    requires position <= block_ranks.length
+    terminates by block_ranks.length - position {
+    match (position < block_count) && (position < block_ranks.length) {
         false -> false,
         true ->
-            match block_ranks[pos].has_rank {
+            match block_ranks[position].has_rank {
                 true -> true,
-                false -> any_block_has_rank(block_ranks, block_count, pos + 1u64)
+                false -> any_block_has_rank(block_ranks, block_count, position + 1u64)
             }
     }
 }
@@ -413,24 +413,24 @@ machine find_head_member(
     heads: @[HeadBinding],
     head_count: u64,
     target_block: u64,
-    pos: u64
+    position: u64
 ) -> LookupResult
-    requires pos <= heads.length
-    terminates by heads.length - pos {
-    match (pos < head_count) && (pos < heads.length) {
+    requires position <= heads.length
+    terminates by heads.length - position {
+    match (position < head_count) && (position < heads.length) {
         false -> LookupResult {
                 found: false,
                 value: 0u64,
                 rank: RankValue { integer_type: 0u64, value_id: 0u64 }
             },
         true ->
-            match heads[pos].block_id == target_block {
+            match heads[position].block_id == target_block {
                 true -> LookupResult {
                         found: true,
-                        value: heads[pos].member_id,
+                        value: heads[position].member_id,
                         rank: RankValue { integer_type: 0u64, value_id: 0u64 }
                     },
-                false -> find_head_member(heads, head_count, target_block, pos + 1u64)
+                false -> find_head_member(heads, head_count, target_block, position + 1u64)
             }
     }
 }
@@ -440,20 +440,20 @@ machine find_transfer(
     transfer_count: u64,
     source_block: u64,
     target_key: u64,
-    pos: u64
+    position: u64
 ) -> LookupResult
-    requires pos <= transfers.length
-    terminates by transfers.length - pos {
-    match (pos < transfer_count) && (pos < transfers.length) {
+    requires position <= transfers.length
+    terminates by transfers.length - position {
+    match (position < transfer_count) && (position < transfers.length) {
         false -> LookupResult {
                 found: false,
                 value: 0u64,
                 rank: RankValue { integer_type: 0u64, value_id: 0u64 }
             },
         true ->
-            match (transfers[pos].source_block == source_block) && (transfers[pos].target_key == target_key) {
-                true -> LookupResult { found: true, value: pos, rank: transfers[pos].rank },
-                false -> find_transfer(transfers, transfer_count, source_block, target_key, pos + 1u64)
+            match (transfers[position].source_block == source_block) && (transfers[position].target_key == target_key) {
+                true -> LookupResult { found: true, value: position, rank: transfers[position].rank },
+                false -> find_transfer(transfers, transfer_count, source_block, target_key, position + 1u64)
             }
     }
 }
@@ -471,16 +471,16 @@ machine publish_edges_loop(
     assembly_transfer_count: u64,
     edges: @[CycleEdge],
     edge_count: u64,
-    pos: u64,
+    position: u64,
     strict_edges: u64,
     preserving_edges: u64,
     same_comp_calls: u64,
     stack_left: @mutable [u64],
     stack_right: @mutable [u64]
 ) -> PublishRankingSummary
-    requires pos <= edges.length
-    terminates by edges.length - pos {
-    match (pos < edge_count) && (pos < edges.length) && (strict_edges < 1000u64) && (preserving_edges < 1000u64) && (same_comp_calls < 1000u64) {
+    requires position <= edges.length
+    terminates by edges.length - position {
+    match (position < edge_count) && (position < edges.length) && (strict_edges < 1000u64) && (preserving_edges < 1000u64) && (same_comp_calls < 1000u64) {
         false ->
             PublishRankingSummary {
                 ok: true,
@@ -498,9 +498,9 @@ machine publish_edges_loop(
                 same_comp_calls: same_comp_calls
             },
         true -> {
-            let e: CycleEdge = edges[pos];
-            let valid_blocks: bool8 = (e.source_block < block_count) && (e.source_block < block_ranks.length) && (e.target_block < block_count)
-                && (e.target_block < block_ranks.length) && block_ranks[e.source_block].has_rank && block_ranks[e.target_block].has_rank;
+            let edge: CycleEdge = edges[position];
+            let valid_blocks: bool8 = (edge.source_block < block_count) && (edge.source_block < block_ranks.length) && (edge.target_block < block_count)
+                && (edge.target_block < block_ranks.length) && block_ranks[edge.source_block].has_rank && block_ranks[edge.target_block].has_rank;
             match valid_blocks {
                 false ->
                     PublishRankingSummary {
@@ -516,10 +516,10 @@ machine publish_edges_loop(
                         same_comp_calls: same_comp_calls
                     },
                 true -> {
-                    let source_rank: RankValue = block_ranks[e.source_block].rank;
-                    let head_hit: LookupResult = find_head_member(heads, head_count, e.target_block, 0u64);
+                    let source_rank: RankValue = block_ranks[edge.source_block].rank;
+                    let head_hit: LookupResult = find_head_member(heads, head_count, edge.target_block, 0u64);
                     let transferred: LookupResult = match head_hit.found {
-                        true -> find_transfer(successor_transfers, successor_transfer_count, e.source_block, head_hit.value, 0u64),
+                        true -> find_transfer(successor_transfers, successor_transfer_count, edge.source_block, head_hit.value, 0u64),
                         false -> LookupResult {
                                 found: false,
                                 value: 0u64,
@@ -532,7 +532,7 @@ machine publish_edges_loop(
                                 value: 0u64,
                                 rank: RankValue { integer_type: 0u64, value_id: 0u64 }
                             },
-                        false -> find_transfer(assembly_transfers, assembly_transfer_count, e.source_block, e.target_block, 0u64)
+                        false -> find_transfer(assembly_transfers, assembly_transfer_count, edge.source_block, edge.target_block, 0u64)
                     };
                     let has_transfer: bool8 = transferred.found || assembly.found;
                     // Gate `same_rank_computation` on transfer/assembly edges:
@@ -552,7 +552,7 @@ machine publish_edges_loop(
                                 assembly_transfer_count,
                                 edges,
                                 edge_count,
-                                pos + 1u64,
+                                position + 1u64,
                                 strict_edges,
                                 preserving_edges + 1u64,
                                 same_comp_calls,
@@ -589,7 +589,7 @@ machine publish_edges_loop(
                                 assembly_transfer_count,
                                 edges,
                                 edge_count,
-                                pos + 1u64,
+                                position + 1u64,
                                 next_strict,
                                 next_preserving,
                                 same_comp_calls + 1u64,

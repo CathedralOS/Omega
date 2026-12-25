@@ -211,7 +211,7 @@ public machine finish(
     input: @mutable |codec|::CanonicalPublishInput,
     rows: Arguments,
     start: u64,
-    op: u64,
+    operation: u64,
     id: u64,
     result: |scalar|::ScalarValue,
     storage_id: u64
@@ -227,12 +227,12 @@ public machine finish(
         rows.first_struct > |codec|::CANONICAL_MAX_STRUCT_ARGS || count > |codec|::CANONICAL_MAX_DECL_MIXED_PARAMS -> Emitted { .. },
         (boundary || count != 0) && (!|codec|::has_room(input, index, input.struct_ops.length) || index >= input.struct_ops.length) -> Emitted { .. },
         storage_id != 0 -> {
-            let place: u64 = |codec|::push_structural_call(input, op, storage_id, id, start, rows.first_struct, boundary);
+            let place: u64 = |codec|::push_structural_call(input, operation, storage_id, id, start, rows.first_struct, boundary);
             Emitted { ok: place != 0, place: place }
         },
         _ -> {
             mutable call: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
-                id: op,
+                id: operation,
                 result: result,
                 argument_start: start,
                 argument_count: input.arg_count - start,
@@ -290,7 +290,7 @@ public machine direct(
     inst: |ir|::LoweredInst,
     numbering: |machine_order|::Numbering,
     slot: u64,
-    op: u64,
+    operation: u64,
     result: |scalar|::ScalarValue,
     storage_id: u64,
     values: @[u64],
@@ -327,7 +327,7 @@ public machine direct(
                 !valid || inst.imm_u64 != (callee.param_count as u64) -> Emitted { .. },
                 !append(typed, program, values, carriers, places, moves, input, rows, 0) -> Emitted { .. },
                 // Resolve the signature locally. Only the emitted target is module-relative.
-                _ -> finish(input, rows, start, op, |machine_order|::published(numbering, id), result, storage_id)
+                _ -> finish(input, rows, start, operation, |machine_order|::published(numbering, id), result, storage_id)
             }
         }
     }
@@ -473,11 +473,11 @@ machine bind_requirements_inner(
         transition slot == end {
             true -> true,
             false -> {
-                let op: |scalar|::ScalarOperation = input.ops[slot];
-                let direct_id: u64 = |codec|::direct_call_callee(input, op);
-                let boundary_id: u64 = match direct_id == 0u64 && op.kind == |codec|::OP_STRUCTURAL_DISPATCH && op.constant < input.struct_op_count
-                        && op.constant < input.struct_ops.length && input.struct_ops[op.constant].op_tag == |wire|::OP_BOUNDARY_CALL {
-                    true -> input.struct_ops[op.constant].id_a,
+                let operation: |scalar|::ScalarOperation = input.ops[slot];
+                let direct_id: u64 = |codec|::direct_call_callee(input, operation);
+                let boundary_id: u64 = match direct_id == 0u64 && operation.kind == |codec|::OP_STRUCTURAL_DISPATCH && operation.constant < input.struct_op_count
+                        && operation.constant < input.struct_ops.length && input.struct_ops[operation.constant].op_tag == |wire|::OP_BOUNDARY_CALL {
+                    true -> input.struct_ops[operation.constant].id_a,
                     false -> 0u64
                 };
                 let id: u64 = match direct_id != 0u64 {
@@ -491,9 +491,9 @@ machine bind_requirements_inner(
                         // Scalar calls read the callee's crash mask at encoding time.
                         // Structural calls store it on the call, even if the callee
                         // has no requirements. Boundary calls have their own contract.
-                        match direct_id != 0 && op.kind == |codec|::OP_STRUCTURAL_DISPATCH && op.constant < input.struct_ops.length {
+                        match direct_id != 0 && operation.kind == |codec|::OP_STRUCTURAL_DISPATCH && operation.constant < input.struct_ops.length {
                             true -> {
-                                input.struct_ops[op.constant].sub_tag = input.machines[id - 1].promises.crash_mask;
+                                input.struct_ops[operation.constant].sub_tag = input.machines[id - 1].promises.crash_mask;
                             },
                             false -> {}
                         };
@@ -510,7 +510,7 @@ machine bind_requirements_inner(
                         transition {
                             count == 0 -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next),
                             count > 18446744073709551615u64 - next -> false,
-                            !attach(input, slot, op, next, count) -> false,
+                            !attach(input, slot, operation, next, count) -> false,
                             _ -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next + count)
                         }
                     }
@@ -524,16 +524,16 @@ machine bind_requirements_inner(
     machine attach(
         input: @mutable |codec|::CanonicalPublishInput,
         slot: u64,
-        op: |scalar|::ScalarOperation,
+        operation: |scalar|::ScalarOperation,
         next: u64,
         count: u64
     ) -> bool8
         requires slot < input.ops.length, count <= 18446744073709551615u64 - next {
-        let row: u64 = op.constant;
+        let row: u64 = operation.constant;
         let first: u64 = input.struct_id_count;
         transition {
-            op.requirements.count != 0 || slot >= input.ops.length -> false,
-            |scalar|::direct_call(op.kind) -> {
+            operation.requirements.count != 0 || slot >= input.ops.length -> false,
+            |scalar|::direct_call(operation.kind) -> {
                 input.ops[slot].requirements.first = next;
                 input.ops[slot].requirements.count = count;
                 true

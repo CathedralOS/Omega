@@ -112,37 +112,37 @@ machine compare_capped_density(
 // Matches Rust `SpillCandidateRank::cmp` across the full u64 `loop_uses` range,
 // including the post-density `occurrences` tie-breaker.
 public machine spill_candidate_precedes(
-    a: SpillCandidate,
-    b: SpillCandidate
+    left: SpillCandidate,
+    right: SpillCandidate
 ) -> bool8 {
-    let a_indirect: bool8 = a.direct_relief == 0u64;
-    let b_indirect: bool8 = b.direct_relief == 0u64;
-    let a_span: u64 = clamp_relief_span(a.live_points);
-    let b_span: u64 = clamp_relief_span(b.live_points);
-    let density_cmp: u8 = compare_capped_density(a.loop_uses, a_span, b.loop_uses, b_span);
+    let a_indirect: bool8 = left.direct_relief == 0u64;
+    let b_indirect: bool8 = right.direct_relief == 0u64;
+    let a_span: u64 = clamp_relief_span(left.live_points);
+    let b_span: u64 = clamp_relief_span(right.live_points);
+    let density_cmp: u8 = compare_capped_density(left.loop_uses, a_span, right.loop_uses, b_span);
     match {
         a_indirect != b_indirect -> !a_indirect,
-        a.zero_relief != b.zero_relief -> !a.zero_relief,
+        left.zero_relief != right.zero_relief -> !left.zero_relief,
         density_cmp != 0u8 -> density_cmp == 1u8,
-        a.occurrences != b.occurrences -> a.occurrences < b.occurrences,
-        a.is_member != b.is_member -> a.is_member,
-        a.direct_relief != b.direct_relief -> a.direct_relief > b.direct_relief,
-        a.live_points != b.live_points -> a.live_points > b.live_points,
-        _ -> a.reg_id < b.reg_id
+        left.occurrences != right.occurrences -> left.occurrences < right.occurrences,
+        left.is_member != right.is_member -> left.is_member,
+        left.direct_relief != right.direct_relief -> left.direct_relief > right.direct_relief,
+        left.live_points != right.live_points -> left.live_points > right.live_points,
+        _ -> left.reg_id < right.reg_id
     }
 }
 
 machine select_best_spill_loop(
     candidates: @[SpillCandidate],
     active_pos: @[u32],
-    idx: u64,
+    index: u64,
     has_best: bool8,
     best_idx: u64
 ) -> u64
-    requires idx <= candidates.length && best_idx <= candidates.length
+    requires index <= candidates.length && best_idx <= candidates.length
     ensures result <= candidates.length
-    terminates by candidates.length - idx {
-    match idx < candidates.length {
+    terminates by candidates.length - index {
+    match index < candidates.length {
         false -> {
             match has_best {
                 true -> best_idx,
@@ -150,19 +150,19 @@ machine select_best_spill_loop(
             }
         },
         true -> {
-            let cand: SpillCandidate = candidates[idx];
+            let cand: SpillCandidate = candidates[index];
             let reg64: u64 = cand.reg_id as u64;
             let is_active: bool8 = reg64 < active_pos.length && active_pos[reg64] != INVALID_POS;
             match is_active {
-                false -> select_best_spill_loop(candidates, active_pos, idx + 1u64, has_best, best_idx),
+                false -> select_best_spill_loop(candidates, active_pos, index + 1u64, has_best, best_idx),
                 true -> {
                     match has_best && best_idx < candidates.length {
-                        false -> select_best_spill_loop(candidates, active_pos, idx + 1u64, true, idx),
+                        false -> select_best_spill_loop(candidates, active_pos, index + 1u64, true, index),
                         true -> {
                             let cur_best: SpillCandidate = candidates[best_idx];
                             match spill_candidate_precedes(cand, cur_best) {
-                                true -> select_best_spill_loop(candidates, active_pos, idx + 1u64, true, idx),
-                                false -> select_best_spill_loop(candidates, active_pos, idx + 1u64, true, best_idx)
+                                true -> select_best_spill_loop(candidates, active_pos, index + 1u64, true, index),
+                                false -> select_best_spill_loop(candidates, active_pos, index + 1u64, true, best_idx)
                             }
                         }
                     }
@@ -183,18 +183,18 @@ public machine select_best_spill_candidate(
 
 // Cold headroom ordering: higher degree, higher direct relief, longer live_points, smaller reg_id.
 public machine cold_headroom_precedes(
-    a: SpillCandidate,
-    b: SpillCandidate
+    left: SpillCandidate,
+    right: SpillCandidate
 ) -> bool8 {
-    match a.neighbor_degree != b.neighbor_degree {
-        true -> a.neighbor_degree > b.neighbor_degree,
+    match left.neighbor_degree != right.neighbor_degree {
+        true -> left.neighbor_degree > right.neighbor_degree,
         false -> {
-            match a.direct_relief != b.direct_relief {
-                true -> a.direct_relief > b.direct_relief,
+            match left.direct_relief != right.direct_relief {
+                true -> left.direct_relief > right.direct_relief,
                 false -> {
-                    match a.live_points != b.live_points {
-                        true -> a.live_points > b.live_points,
-                        false -> a.reg_id < b.reg_id
+                    match left.live_points != right.live_points {
+                        true -> left.live_points > right.live_points,
+                        false -> left.reg_id < right.reg_id
                     }
                 }
             }
@@ -206,22 +206,22 @@ machine insert_cold_headroom_shift(
     candidates: @[SpillCandidate],
     out_indices: @mutable [u64],
     cand: SpillCandidate,
-    pos: u64
+    position: u64
 ) -> u64
-    requires pos < out_indices.length
-    ensures result <= pos
-    terminates by pos {
-    match pos == 0u64 {
-        true -> pos,
+    requires position < out_indices.length
+    ensures result <= position
+    terminates by position {
+    match position == 0u64 {
+        true -> position,
         false -> {
-            let prev_pos: u64 = pos - 1u64;
+            let prev_pos: u64 = position - 1u64;
             let prev_cand_idx: u64 = out_indices[prev_pos];
             match prev_cand_idx < candidates.length && cold_headroom_precedes(cand, candidates[prev_cand_idx]) {
                 true -> {
-                    out_indices[pos] = prev_cand_idx;
+                    out_indices[position] = prev_cand_idx;
                     insert_cold_headroom_shift(candidates, out_indices, cand, prev_pos)
                 },
-                false -> pos
+                false -> position
             }
         }
     }
@@ -232,41 +232,41 @@ machine select_cold_headroom_loop(
     active_pos: @[u32],
     out_indices: @mutable [u64],
     limit: u64,
-    idx: u64,
+    index: u64,
     written: u64
 ) -> u64
-    requires limit <= out_indices.length && idx <= candidates.length && written <= limit
+    requires limit <= out_indices.length && index <= candidates.length && written <= limit
     ensures result <= limit
-    terminates by candidates.length - idx {
-    match idx < candidates.length {
+    terminates by candidates.length - index {
+    match index < candidates.length {
         false -> written,
         true -> {
-            let cand: SpillCandidate = candidates[idx];
+            let cand: SpillCandidate = candidates[index];
             let reg64: u64 = cand.reg_id as u64;
             let eligible: bool8 = cand.direct_relief > 0u64 && reg64 < active_pos.length && active_pos[reg64] != INVALID_POS && !cand.zero_relief
                 && cand.loop_uses == 0u64;
             match eligible {
-                false -> select_cold_headroom_loop(candidates, active_pos, out_indices, limit, idx + 1u64, written),
+                false -> select_cold_headroom_loop(candidates, active_pos, out_indices, limit, index + 1u64, written),
                 true -> {
                     match written < limit {
                         true -> {
                             let ins: u64 = insert_cold_headroom_shift(candidates, out_indices, cand, written);
-                            out_indices[ins] = idx;
-                            select_cold_headroom_loop(candidates, active_pos, out_indices, limit, idx + 1u64, written + 1u64)
+                            out_indices[ins] = index;
+                            select_cold_headroom_loop(candidates, active_pos, out_indices, limit, index + 1u64, written + 1u64)
                         },
                         false -> {
                             match limit > 0u64 {
-                                false -> select_cold_headroom_loop(candidates, active_pos, out_indices, limit, idx + 1u64, written),
+                                false -> select_cold_headroom_loop(candidates, active_pos, out_indices, limit, index + 1u64, written),
                                 true -> {
                                     let last_pos: u64 = limit - 1u64;
                                     let last_idx: u64 = out_indices[last_pos];
                                     match last_idx < candidates.length && cold_headroom_precedes(cand, candidates[last_idx]) {
                                         true -> {
                                             let ins: u64 = insert_cold_headroom_shift(candidates, out_indices, cand, last_pos);
-                                            out_indices[ins] = idx;
-                                            select_cold_headroom_loop(candidates, active_pos, out_indices, limit, idx + 1u64, written)
+                                            out_indices[ins] = index;
+                                            select_cold_headroom_loop(candidates, active_pos, out_indices, limit, index + 1u64, written)
                                         },
-                                        false -> select_cold_headroom_loop(candidates, active_pos, out_indices, limit, idx + 1u64, written)
+                                        false -> select_cold_headroom_loop(candidates, active_pos, out_indices, limit, index + 1u64, written)
                                     }
                                 }
                             }
@@ -434,24 +434,24 @@ public machine next_no_candidate_recovery_action(
     attempted: @mutable [u8],
     reg_id: u32
 ) -> u8 {
-    let idx: u64 = reg_id as u64;
-    match idx < attempted.length {
+    let index: u64 = reg_id as u64;
+    match index < attempted.length {
         false -> ACTION_EXHAUSTED,
         true -> {
-            let flags: u8 = attempted[idx];
+            let flags: u8 = attempted[index];
             let valid_mask: u8 = ATTEMPT_STANDARD | ATTEMPT_PER_USE;
             match (flags & (255u8 ^ valid_mask)) != 0u8 {
                 true -> ACTION_EXHAUSTED,
                 false ->
                     match (flags & ATTEMPT_STANDARD) == 0u8 {
                         true -> {
-                            attempted[idx] = flags | ATTEMPT_STANDARD;
+                            attempted[index] = flags | ATTEMPT_STANDARD;
                             ACTION_TRY_STANDARD
                         },
                         false -> {
                             match (flags & ATTEMPT_PER_USE) == 0u8 {
                                 true -> {
-                                    attempted[idx] = flags | ATTEMPT_PER_USE;
+                                    attempted[index] = flags | ATTEMPT_PER_USE;
                                     ACTION_TRY_PER_USE
                                 },
                                 false -> ACTION_EXHAUSTED
@@ -471,19 +471,19 @@ public machine roster_remove_register(
     summary: RosterSummary,
     reg_id: u32
 ) -> RosterSummary {
-    let idx: u64 = reg_id as u64;
-    match idx < active_pos.length && idx < split_inadmissible.length && idx < remat_inadmissible.length {
+    let index: u64 = reg_id as u64;
+    match index < active_pos.length && index < split_inadmissible.length && index < remat_inadmissible.length {
         false -> summary,
         true -> {
-            match active_pos[idx] == INVALID_POS {
+            match active_pos[index] == INVALID_POS {
                 true -> summary,
                 false -> {
-                    active_pos[idx] = INVALID_POS;
-                    let next_split: u64 = match !split_inadmissible[idx] && summary.remaining_split > 0u64 {
+                    active_pos[index] = INVALID_POS;
+                    let next_split: u64 = match !split_inadmissible[index] && summary.remaining_split > 0u64 {
                         true -> summary.remaining_split - 1u64,
                         false -> summary.remaining_split
                     };
-                    let next_remat: u64 = match !remat_inadmissible[idx] && summary.remaining_remat > 0u64 {
+                    let next_remat: u64 = match !remat_inadmissible[index] && summary.remaining_remat > 0u64 {
                         true -> summary.remaining_remat - 1u64,
                         false -> summary.remaining_remat
                     };

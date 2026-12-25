@@ -504,11 +504,11 @@ public machine compute_conventional_sum_layout(
                 match range.field_start <= all_fields.length {
                     false -> CasesPassResult { ok: false, max_case_size: 0u64, max_payload_align: 1u64 },
                     _ -> {
-                        let rem: u64 = all_fields.length - range.field_start;
-                        match range.field_count <= rem {
+                        let remaining: u64 = all_fields.length - range.field_start;
+                        match range.field_count <= remaining {
                             false -> CasesPassResult { ok: false, max_case_size: 0u64, max_payload_align: 1u64 },
                             _ -> {
-                                let slack: u64 = rem - range.field_count;
+                                let slack: u64 = remaining - range.field_count;
                                 let range_end: u64 = all_fields.length - slack;
                                 let case_res: SeqFieldsResult = layout_fields_seq(0u64, @all_fields[range.field_start..range_end], out, range.field_start);
                                 match (!case_res.ok) || (case_res.max_align > MAX_LAYOUT_ALIGN) {

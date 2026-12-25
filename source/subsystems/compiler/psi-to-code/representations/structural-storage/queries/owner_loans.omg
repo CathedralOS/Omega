@@ -11,9 +11,9 @@ public machine is_bounded_owner_loan(
     match |sch|::is_reading_borrow(param.access) && param.multiplicity == |sch|::MULT_UNRESTRICTED && param.projected_qual_count == 0u32 {
         false -> false,
         true -> {
-            let idx: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
-            match idx.found && idx.index < decls.length {
-                true -> decls[idx.index].shape_kind == |sch|::SHAPE_BYTE_BOUNDED_OWNED,
+            let entry_index: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
+            match entry_index.found && entry_index.index < decls.length {
+                true -> decls[entry_index.index].shape_kind == |sch|::SHAPE_BYTE_BOUNDED_OWNED,
                 false -> false
             }
         }
@@ -27,9 +27,9 @@ public machine is_shared_byte_view(
     match param.access == |stc|::ACCESS_SHARED_BORROW && param.multiplicity == |sch|::MULT_UNRESTRICTED && param.projected_qual_count == 0u32 {
         false -> false,
         true -> {
-            let idx: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
-            match idx.found && idx.index < decls.length {
-                true -> decls[idx.index].shape_kind == |sch|::SHAPE_BYTE_BORROWED_VIEW,
+            let entry_index: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
+            match entry_index.found && entry_index.index < decls.length {
+                true -> decls[entry_index.index].shape_kind == |sch|::SHAPE_BYTE_BORROWED_VIEW,
                 false -> false
             }
         }
@@ -43,9 +43,9 @@ public machine is_owned_bounded_byte_parameter(
     match param.access == |stc|::ACCESS_OWNED && param.multiplicity == |sch|::MULT_UNRESTRICTED && param.projected_qual_count == 0u32 {
         false -> false,
         true -> {
-            let idx: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
-            match idx.found && idx.index < decls.length {
-                true -> decls[idx.index].shape_kind == |sch|::SHAPE_BYTE_BOUNDED_OWNED,
+            let entry_index: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
+            match entry_index.found && entry_index.index < decls.length {
+                true -> decls[entry_index.index].shape_kind == |sch|::SHAPE_BYTE_BOUNDED_OWNED,
                 false -> false
             }
         }

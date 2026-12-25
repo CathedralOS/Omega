@@ -30,10 +30,10 @@ public data DecodedCheckResult [copy] {
 
 public machine row_at(
     rows: DecodedRows,
-    idx: u64
+    index: u64
 ) -> DecodedRow
-    requires idx < 4u64 {
-    transition (idx) {
+    requires index < 4u64 {
+    transition (index) {
         0u64 -> rows.r0,
         1u64 -> rows.r1,
         2u64 -> rows.r2,
@@ -43,12 +43,12 @@ public machine row_at(
 
 machine set_row(
     rows: DecodedRows,
-    idx: u64,
+    index: u64,
     row: DecodedRow
 ) -> DecodedRows
-    requires idx < 4u64
+    requires index < 4u64
     ensures result.len == rows.len {
-    transition (idx) {
+    transition (index) {
         0u64 -> DecodedRows {
                 len: rows.len,
                 r0: row,
@@ -82,32 +82,32 @@ machine set_row(
 
 machine swap_rows(
     rows: DecodedRows,
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> DecodedRows
-    requires a < 4u64
-    requires b < 4u64
+    requires left < 4u64
+    requires right < 4u64
     ensures result.len == rows.len {
-    let ra: DecodedRow = row_at(rows, a);
-    let rb: DecodedRow = row_at(rows, b);
-    let r1: DecodedRows = set_row(rows, a, rb);
-    set_row(r1, b, ra)
+    let ra: DecodedRow = row_at(rows, left);
+    let rb: DecodedRow = row_at(rows, right);
+    let second_value: DecodedRows = set_row(rows, left, rb);
+    set_row(second_value, right, ra)
 }
 
 machine rows_strictly_sorted_loop(
     rows: DecodedRows,
-    idx: u64
+    index: u64
 ) -> bool8
     requires rows.len <= 4u64
-    requires idx <= rows.len
-    terminates by rows.len - idx {
-    transition (idx + 1u64 >= rows.len) {
+    requires index <= rows.len
+    terminates by rows.len - index {
+    transition (index + 1u64 >= rows.len) {
         true -> true,
         false -> {
-            let prev: DecodedRow = row_at(rows, idx);
-            let next: DecodedRow = row_at(rows, idx + 1u64);
+            let prev: DecodedRow = row_at(rows, index);
+            let next: DecodedRow = row_at(rows, index + 1u64);
             transition (prev.field_id < next.field_id) {
-                true -> rows_strictly_sorted_loop(rows, idx + 1u64),
+                true -> rows_strictly_sorted_loop(rows, index + 1u64),
                 false -> false
             }
         }
@@ -123,20 +123,20 @@ public machine rows_strictly_sorted(
 
 machine sort_pair_if_needed(
     rows: DecodedRows,
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> DecodedRows
     requires rows.len <= 4u64
-    requires a < 4u64
-    requires b < 4u64
+    requires left < 4u64
+    requires right < 4u64
     ensures result.len == rows.len {
-    transition (b >= rows.len) {
+    transition (right >= rows.len) {
         true -> rows,
         false -> {
-            let ra: DecodedRow = row_at(rows, a);
-            let rb: DecodedRow = row_at(rows, b);
+            let ra: DecodedRow = row_at(rows, left);
+            let rb: DecodedRow = row_at(rows, right);
             transition (rb.field_id < ra.field_id) {
-                true -> swap_rows(rows, a, b),
+                true -> swap_rows(rows, left, right),
                 false -> rows
             }
         }
@@ -158,19 +158,19 @@ machine sort_rows_small(
 
 machine has_adjacent_duplicate_loop(
     rows: DecodedRows,
-    idx: u64
+    index: u64
 ) -> bool8
     requires rows.len <= 4u64
-    requires idx <= rows.len
-    terminates by rows.len - idx {
-    transition (idx + 1u64 >= rows.len) {
+    requires index <= rows.len
+    terminates by rows.len - index {
+    transition (index + 1u64 >= rows.len) {
         true -> false,
         false -> {
-            let prev: DecodedRow = row_at(rows, idx);
-            let next: DecodedRow = row_at(rows, idx + 1u64);
+            let prev: DecodedRow = row_at(rows, index);
+            let next: DecodedRow = row_at(rows, index + 1u64);
             transition (prev.field_id == next.field_id) {
                 true -> true,
-                false -> has_adjacent_duplicate_loop(rows, idx + 1u64)
+                false -> has_adjacent_duplicate_loop(rows, index + 1u64)
             }
         }
     }
@@ -317,10 +317,10 @@ public data InlineFieldSpec [copy] {
 
 machine carrier_at(
     table: CarrierTypeTable,
-    idx: u64
+    index: u64
 ) -> CarrierTypeSpec
-    requires idx < 4u64 {
-    transition (idx) {
+    requires index < 4u64 {
+    transition (index) {
         0u64 -> table.t0,
         1u64 -> table.t1,
         2u64 -> table.t2,
@@ -330,21 +330,21 @@ machine carrier_at(
 
 machine count_matching_carriers_loop(
     table: CarrierTypeTable,
-    idx: u64,
+    index: u64,
     target_id: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires table.len <= 4u64
-    requires idx <= table.len
-    requires acc <= idx
-    terminates by table.len - idx {
-    transition (idx >= table.len) {
-        true -> acc,
+    requires index <= table.len
+    requires accumulator <= index
+    terminates by table.len - index {
+    transition (index >= table.len) {
+        true -> accumulator,
         false -> {
-            let item: CarrierTypeSpec = carrier_at(table, idx);
+            let item: CarrierTypeSpec = carrier_at(table, index);
             transition (item.id == target_id) {
-                true -> count_matching_carriers_loop(table, idx + 1u64, target_id, acc + 1u64),
-                false -> count_matching_carriers_loop(table, idx + 1u64, target_id, acc)
+                true -> count_matching_carriers_loop(table, index + 1u64, target_id, accumulator + 1u64),
+                false -> count_matching_carriers_loop(table, index + 1u64, target_id, accumulator)
             }
         }
     }
@@ -352,19 +352,19 @@ machine count_matching_carriers_loop(
 
 machine find_carrier_slot_loop(
     table: CarrierTypeTable,
-    idx: u64,
+    index: u64,
     target_id: u64
 ) -> u64
     requires table.len <= 4u64
-    requires idx <= table.len
-    terminates by table.len - idx {
-    transition (idx >= table.len) {
+    requires index <= table.len
+    terminates by table.len - index {
+    transition (index >= table.len) {
         true -> 999u64,
         false -> {
-            let item: CarrierTypeSpec = carrier_at(table, idx);
+            let item: CarrierTypeSpec = carrier_at(table, index);
             transition (item.id == target_id) {
-                true -> idx,
-                false -> find_carrier_slot_loop(table, idx + 1u64, target_id)
+                true -> index,
+                false -> find_carrier_slot_loop(table, index + 1u64, target_id)
             }
         }
     }

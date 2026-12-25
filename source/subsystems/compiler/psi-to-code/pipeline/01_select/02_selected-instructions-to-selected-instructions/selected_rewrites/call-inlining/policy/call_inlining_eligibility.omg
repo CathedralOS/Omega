@@ -811,22 +811,32 @@ public machine compute_callee_cycles_csr_into(
         queue: @mutable [u64],
         q_head: u64,
         q_len: u64,
-        rem: u64
+        remaining: u64
     ) -> bool8
         requires block_count < succ_offsets.length && block_count <= visited.length && block_count <= queue.length && q_head <= q_len && q_len <= block_count
-        terminates by rem {
-        transition q_head < q_len && rem > 0u64 {
+        terminates by remaining {
+        transition q_head < q_len && remaining > 0u64 {
             false -> false,
             true -> {
-                let cur: u64 = queue[q_head];
-                match cur == target_self {
+                let current: u64 = queue[q_head];
+                match current == target_self {
                     true -> true,
                     false ->
-                        match cur < block_count {
+                        match current < block_count {
                             false -> false,
                             true -> {
-                                let next_q_len: u64 = enqueue_block_succs(cur, block_count, succ_offsets, succ_targets, visited, queue, q_len);
-                                bfs_reaches_self(block_count, succ_offsets, succ_targets, target_self, visited, queue, q_head + 1u64, next_q_len, rem - 1u64)
+                                let next_q_len: u64 = enqueue_block_succs(current, block_count, succ_offsets, succ_targets, visited, queue, q_len);
+                                bfs_reaches_self(
+                                    block_count,
+                                    succ_offsets,
+                                    succ_targets,
+                                    target_self,
+                                    visited,
+                                    queue,
+                                    q_head + 1u64,
+                                    next_q_len,
+                                    remaining - 1u64
+                                )
                             }
                         }
                 }
@@ -910,15 +920,15 @@ public machine count_sparse_block_params(
 
         machine scan(
             xs: @[SparseBlockParamEntry],
-            idx: u64
+            index: u64
         ) -> bool8
-            requires idx >= 1u64 && idx <= xs.length
-            terminates by xs.length - idx {
-            transition idx < xs.length {
+            requires index >= 1u64 && index <= xs.length
+            terminates by xs.length - index {
+            transition index < xs.length {
                 false -> true,
                 true ->
-                    match xs[idx - 1u64].block_index <= xs[idx].block_index {
-                        true -> scan(xs, idx + 1u64),
+                    match xs[index - 1u64].block_index <= xs[index].block_index {
+                        true -> scan(xs, index + 1u64),
                         false -> false
                     }
             }
@@ -957,16 +967,16 @@ public machine count_sparse_block_params(
         entries: @[SparseBlockParamEntry],
         target_block: u64,
         cursor: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
-        requires cursor <= entries.length && acc <= cursor
+        requires cursor <= entries.length && accumulator <= cursor
         terminates by entries.length - cursor {
         transition cursor < entries.length {
-            false -> acc,
+            false -> accumulator,
             true ->
                 match entries[cursor].block_index == target_block {
-                    true -> count_run(entries, target_block, cursor + 1u64, acc + 1u64),
-                    false -> acc
+                    true -> count_run(entries, target_block, cursor + 1u64, accumulator + 1u64),
+                    false -> accumulator
                 }
         }
     }
@@ -1014,14 +1024,14 @@ public machine init_return_copy_ranges(
     machine fill_none(
         ranges: @mutable [ReturnCopyRange],
         count: u64,
-        i: u64
+        index: u64
     )
-        requires count <= ranges.length && i <= count
-        terminates by count - i {
-        transition i < count {
+        requires count <= ranges.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                ranges[i] = ReturnCopyRange { start: RETURN_COPY_NONE_U32, end: RETURN_COPY_NONE_U32 };
-                fill_none(ranges, count, i + 1u64)
+                ranges[index] = ReturnCopyRange { start: RETURN_COPY_NONE_U32, end: RETURN_COPY_NONE_U32 };
+                fill_none(ranges, count, index + 1u64)
             },
             false -> {}
         }
@@ -1051,17 +1061,17 @@ public machine commit_return_copy_block(
     machine copy_pairs(
         pool: @mutable [ReturnCopyPair],
         base: u64,
-        src: @[ReturnCopyPair],
+        source: @[ReturnCopyPair],
         count: u64,
-        i: u64
+        index: u64
     )
         requires base <= pool.length && count <= pool.length - base
-        requires count <= src.length && i <= count
-        terminates by count - i {
-        transition i < count {
+        requires count <= source.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                pool[base + i] = src[i];
-                copy_pairs(pool, base, src, count, i + 1u64)
+                pool[base + index] = source[index];
+                copy_pairs(pool, base, source, count, index + 1u64)
             },
             false -> {}
         }
@@ -1080,8 +1090,8 @@ public machine take_return_copy_block(
                 end: RETURN_COPY_NONE_U32
             },
         true -> {
-            let r: ReturnCopyRange = ranges[block_idx];
-            transition r.start == RETURN_COPY_NONE_U32 && r.end == RETURN_COPY_NONE_U32 {
+            let range_value: ReturnCopyRange = ranges[block_idx];
+            transition range_value.start == RETURN_COPY_NONE_U32 && range_value.end == RETURN_COPY_NONE_U32 {
                 true -> ReturnCopyTakeOutcome {
                         found: false,
                         start: RETURN_COPY_NONE_U32,
@@ -1089,7 +1099,7 @@ public machine take_return_copy_block(
                     },
                 false -> {
                     ranges[block_idx] = ReturnCopyRange { start: RETURN_COPY_NONE_U32, end: RETURN_COPY_NONE_U32 };
-                    ReturnCopyTakeOutcome { found: true, start: r.start, end: r.end }
+                    ReturnCopyTakeOutcome { found: true, start: range_value.start, end: range_value.end }
                 }
             }
         }

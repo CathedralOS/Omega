@@ -35,17 +35,17 @@ public data ShiftConstantResult [copy] {
 machine has_dup_inner_slice(
     ids: @[u64],
     count: u64,
-    i: u64,
-    j: u64
+    index: u64,
+    inner_index: u64
 ) -> bool8
-    requires count <= ids.length && i < count && j <= count
-    terminates by count - j {
-    transition j >= count {
+    requires count <= ids.length && index < count && inner_index <= count
+    terminates by count - inner_index {
+    transition inner_index >= count {
         true -> false,
         false ->
-            match ids[i] == ids[j] {
+            match ids[index] == ids[inner_index] {
                 true -> true,
-                false -> has_dup_inner_slice(ids, count, i, j + 1u64)
+                false -> has_dup_inner_slice(ids, count, index, inner_index + 1u64)
             }
     }
 }
@@ -53,33 +53,33 @@ machine has_dup_inner_slice(
 machine has_dup_outer_slice(
     ids: @[u64],
     count: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires count <= ids.length && i <= count
-    terminates by count - i {
-    transition i >= count {
+    requires count <= ids.length && index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> false,
         false ->
-            match has_dup_inner_slice(ids, count, i, i + 1u64) {
+            match has_dup_inner_slice(ids, count, index, index + 1u64) {
                 true -> true,
-                false -> has_dup_outer_slice(ids, count, i + 1u64)
+                false -> has_dup_outer_slice(ids, count, index + 1u64)
             }
     }
 }
 
 machine copy_u64_prefix_loop(
-    src: @[u64],
-    dst: @mutable [u64],
+    source: @[u64],
+    destination: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= src.length && count <= dst.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires count <= source.length && count <= destination.length && index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> {},
         false -> {
-            dst[idx] = src[idx];
-            copy_u64_prefix_loop(src, dst, count, idx + 1u64)
+            destination[index] = source[index];
+            copy_u64_prefix_loop(source, destination, count, index + 1u64)
         }
     }
 }
@@ -186,15 +186,15 @@ public machine plan_disjunct_injection(
 machine clear_u64_prefix_loop(
     words: @mutable [u64],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= words.length && idx <= limit
-    terminates by limit - idx {
-    transition idx >= limit {
+    requires limit <= words.length && index <= limit
+    terminates by limit - index {
+    transition index >= limit {
         true -> {},
         false -> {
-            words[idx] = 0u64;
-            clear_u64_prefix_loop(words, limit, idx + 1u64)
+            words[index] = 0u64;
+            clear_u64_prefix_loop(words, limit, index + 1u64)
         }
     }
 }
@@ -204,32 +204,32 @@ machine validate_exhaust_slice_loop(
     tested_count: u64,
     declared_cases: u64,
     seen_words: @mutable [u64],
-    idx: u64
+    index: u64
 ) -> u64
-    requires tested_count <= tested_positions.length && idx <= tested_count
-    terminates by tested_count - idx {
-    transition idx >= tested_count {
+    requires tested_count <= tested_positions.length && index <= tested_count
+    terminates by tested_count - index {
+    transition index >= tested_count {
         true ->
             match tested_count != declared_cases {
                 true -> EXHAUST_OMITTED_CASE,
                 false -> EXHAUST_OK
             },
         false -> {
-            let pos: u64 = tested_positions[idx];
-            transition pos >= declared_cases {
+            let position: u64 = tested_positions[index];
+            transition position >= declared_cases {
                 true -> EXHAUST_UNKNOWN_CASE,
                 false -> {
-                    let word: u64 = pos >> 6u64;
+                    let word: u64 = position >> 6u64;
                     transition word >= seen_words.length {
                         true -> EXHAUST_ERR_CAPACITY,
                         false -> {
-                            let bit: u64 = 1u64 << (pos & 63u64);
-                            let cur: u64 = seen_words[word];
-                            transition (cur & bit) != 0u64 {
+                            let bit: u64 = 1u64 << (position & 63u64);
+                            let current: u64 = seen_words[word];
+                            transition (current & bit) != 0u64 {
                                 true -> EXHAUST_DUPLICATE_CASE,
                                 false -> {
-                                    seen_words[word] = cur | bit;
-                                    validate_exhaust_slice_loop(tested_positions, tested_count, declared_cases, seen_words, idx + 1u64)
+                                    seen_words[word] = current | bit;
+                                    validate_exhaust_slice_loop(tested_positions, tested_count, declared_cases, seen_words, index + 1u64)
                                 }
                             }
                         }

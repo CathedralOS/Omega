@@ -89,17 +89,17 @@ public machine plan_distance_operands(
 machine match_segments_loop(
     measure_segments: @[u64],
     owner_segments: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= owner_segments.length
+    requires index <= owner_segments.length
     requires owner_segments.length <= measure_segments.length
-    terminates by owner_segments.length - idx {
-    match idx < owner_segments.length {
+    terminates by owner_segments.length - index {
+    match index < owner_segments.length {
         false -> true,
         true ->
-            match measure_segments[idx] == owner_segments[idx] {
+            match measure_segments[index] == owner_segments[index] {
                 false -> false,
-                true -> match_segments_loop(measure_segments, owner_segments, idx + 1u64)
+                true -> match_segments_loop(measure_segments, owner_segments, index + 1u64)
             }
     }
 }
@@ -125,7 +125,7 @@ public machine measure_owner_prefix_matches(
 // Frame phases: 0 = visit node, 1 = build unary after child0, 2 = visit child1,
 // 3 = build binary after child1.
 machine subst_loop(
-    src: @[RankExprNode],
+    source: @[RankExprNode],
     subject_id: u64,
     out: @mutable [RankExprNode],
     out_len: u64,
@@ -138,7 +138,7 @@ machine subst_loop(
     free_out: u64,
     phase2_count: u64
 ) -> SubstResult
-    requires src.length > 0u64
+    requires source.length > 0u64
     requires out.length > 0u64
     requires out_len <= out.length
     requires frame_node.length <= MAX_RANKING_FRAMES
@@ -159,10 +159,10 @@ machine subst_loop(
             let top: u64 = sp - 1u64;
             let nid: u64 = frame_node[top];
             let phase: u64 = frame_phase[top];
-            match nid < src.length {
+            match nid < source.length {
                 false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len },
                 true -> {
-                    let node: RankExprNode = src[nid];
+                    let node: RankExprNode = source[nid];
                     match phase == 0u64 {
                         true ->
                             match node.kind == EXPR_SLOT {
@@ -171,7 +171,7 @@ machine subst_loop(
                                         true -> {
                                             val_stack[vp] = subject_id;
                                             subst_loop(
-                                                src,
+                                                source,
                                                 subject_id,
                                                 out,
                                                 out_len,
@@ -195,7 +195,7 @@ machine subst_loop(
                                                     out[out_len] = node;
                                                     val_stack[vp] = out_len;
                                                     subst_loop(
-                                                        src,
+                                                        source,
                                                         subject_id,
                                                         out,
                                                         out_len + 1u64,
@@ -223,7 +223,7 @@ machine subst_loop(
                                                             frame_node[sp] = node.child0;
                                                             frame_phase[sp] = 0u64;
                                                             subst_loop(
-                                                                src,
+                                                                source,
                                                                 subject_id,
                                                                 out,
                                                                 out_len,
@@ -246,7 +246,7 @@ machine subst_loop(
                                                             frame_node[sp] = node.child0;
                                                             frame_phase[sp] = 0u64;
                                                             subst_loop(
-                                                                src,
+                                                                source,
                                                                 subject_id,
                                                                 out,
                                                                 out_len,
@@ -281,7 +281,7 @@ machine subst_loop(
                                             };
                                             val_stack[vp - 1u64] = out_len;
                                             subst_loop(
-                                                src,
+                                                source,
                                                 subject_id,
                                                 out,
                                                 out_len + 1u64,
@@ -307,7 +307,7 @@ machine subst_loop(
                                                     frame_node[sp] = node.child1;
                                                     frame_phase[sp] = 0u64;
                                                     subst_loop(
-                                                        src,
+                                                        source,
                                                         subject_id,
                                                         out,
                                                         out_len,
@@ -337,7 +337,7 @@ machine subst_loop(
                                                     };
                                                     val_stack[vp - 1u64] = out_len;
                                                     subst_loop(
-                                                        src,
+                                                        source,
                                                         subject_id,
                                                         out,
                                                         out_len + 1u64,
@@ -363,7 +363,7 @@ machine subst_loop(
 }
 
 public machine substitute_measure_slot(
-    src: @[RankExprNode],
+    source: @[RankExprNode],
     root_id: u64,
     subject_id: u64,
     out: @mutable [RankExprNode],
@@ -372,7 +372,7 @@ public machine substitute_measure_slot(
     frame_child0: @mutable [u64],
     val_stack: @mutable [u64]
 ) -> SubstResult
-    requires src.length > 0u64
+    requires source.length > 0u64
     requires out.length > 0u64
     requires frame_node.length > 0u64
     requires frame_node.length == frame_phase.length
@@ -385,7 +385,7 @@ public machine substitute_measure_slot(
             frame_node[0u64] = root_id;
             frame_phase[0u64] = 0u64;
             frame_child0[0u64] = 0u64;
-            subst_loop(src, subject_id, out, 0u64, frame_node, frame_phase, frame_child0, 1u64, val_stack, 0u64, out_cap, 0u64)
+            subst_loop(source, subject_id, out, 0u64, frame_node, frame_phase, frame_child0, 1u64, val_stack, 0u64, out_cap, 0u64)
         }
     }
 }

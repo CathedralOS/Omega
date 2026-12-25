@@ -91,9 +91,9 @@ public machine bytes_is_valid_utf8(
     scan(bytes, 0u64)
 
     machine is_cont(
-        b: u8
+        byte: u8
     ) -> bool8 {
-        b >= 128u8 && b <= 191u8
+        byte >= 128u8 && byte <= 191u8
     }
 
     machine scan(
@@ -214,9 +214,9 @@ public machine bp_set_holding(
         terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true -> {
-                let b: u8 = bytes[byte_index];
-                let next_ascii: bool8 = ascii && b < 128u8;
-                let next_no_nul: bool8 = no_nul && b != 0u8;
+                let byte: u8 = bytes[byte_index];
+                let next_ascii: bool8 = ascii && byte < 128u8;
+                let next_no_nul: bool8 = no_nul && byte != 0u8;
                 scan_ascii_nul(bytes, byte_index + 1u64, next_ascii, next_no_nul)
             },
             false -> finish(bytes, ascii, no_nul)

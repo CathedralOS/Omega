@@ -137,26 +137,26 @@ public const ENDS_ERR_UNOWNED_END: u8 = 2u8;
 public const ENDS_ERR_CAPACITY: u8 = 3u8;
 
 public machine point_eq(
-    a: ProgramPoint,
-    b: ProgramPoint
+    left: ProgramPoint,
+    right: ProgramPoint
 ) -> bool8 {
-    a.kind == b.kind && a.id == b.id
+    left.kind == right.kind && left.id == right.id
 }
 
 public machine point_lt(
-    a: ProgramPoint,
-    b: ProgramPoint
+    left: ProgramPoint,
+    right: ProgramPoint
 ) -> bool8 {
-    a.kind < b.kind || (a.kind == b.kind && a.id < b.id)
+    left.kind < right.kind || (left.kind == right.kind && left.id < right.id)
 }
 
 machine lookup_authored_origin(
     origins: @[SourceOriginSpec],
     has_idx: bool8,
-    idx: u64
+    index: u64
 ) -> SourceOriginSpec {
-    match has_idx && idx < origins.length && origins[idx].is_authored {
-        true -> origins[idx],
+    match has_idx && index < origins.length && origins[index].is_authored {
+        true -> origins[index],
         false -> SourceOriginSpec {
                 is_authored: false,
                 source_id: 0u64,
@@ -207,14 +207,14 @@ public machine planning_refusal(
 }
 
 public machine candidates_refusal(
-    err: CandidateErrorSpec,
+    error: CandidateErrorSpec,
     edge_origins: @[SourceOriginSpec],
     op_origins: @[SourceOriginSpec],
     block_origins: @[SourceOriginSpec]
 ) -> RefusalRecord {
-    let from_edge: SourceOriginSpec = lookup_authored_origin(edge_origins, err.has_edge, err.edge_idx);
-    let from_op: SourceOriginSpec = lookup_authored_origin(op_origins, err.has_operation, err.operation_idx);
-    let from_block: SourceOriginSpec = lookup_authored_origin(block_origins, err.has_block, err.block_idx);
+    let from_edge: SourceOriginSpec = lookup_authored_origin(edge_origins, error.has_edge, error.edge_idx);
+    let from_op: SourceOriginSpec = lookup_authored_origin(op_origins, error.has_operation, error.operation_idx);
+    let from_block: SourceOriginSpec = lookup_authored_origin(block_origins, error.has_block, error.block_idx);
     let origin: SourceOriginSpec = match from_edge.is_authored {
         true -> from_edge,
         false ->
@@ -223,37 +223,37 @@ public machine candidates_refusal(
                 false -> from_block
             }
     };
-    let construct_kind: u8 = match err.has_edge {
+    let construct_kind: u8 = match error.has_edge {
         true -> CONSTRUCT_EDGE,
         false ->
-            match err.has_operation {
+            match error.has_operation {
                 true -> CONSTRUCT_OPERATION,
                 false ->
-                    match err.has_block {
+                    match error.has_block {
                         true -> CONSTRUCT_BLOCK,
                         false -> CONSTRUCT_MACHINE
                     }
             }
     };
-    let construct_idx: u64 = match err.has_edge {
-        true -> err.edge_idx,
+    let construct_idx: u64 = match error.has_edge {
+        true -> error.edge_idx,
         false ->
-            match err.has_operation {
-                true -> err.operation_idx,
+            match error.has_operation {
+                true -> error.operation_idx,
                 false ->
-                    match err.has_block {
-                        true -> err.block_idx,
+                    match error.has_block {
+                        true -> error.block_idx,
                         false -> 0u64
                     }
             }
     };
-    let reason: u8 = match err.error_kind == ERR_KIND_CYCLIC_ANCESTRY || err.error_kind == ERR_KIND_NO_FINITE_SLOTS || err.error_kind == ERR_KIND_NO_LIVE_BACKING {
+    let reason: u8 = match error.error_kind == ERR_KIND_CYCLIC_ANCESTRY || error.error_kind == ERR_KIND_NO_FINITE_SLOTS || error.error_kind == ERR_KIND_NO_LIVE_BACKING {
         true -> REFUSAL_UNSUPPORTED,
         false -> REFUSAL_FOREIGN_IDENTITY
     };
     RefusalRecord {
         reason: reason,
-        machine_id: err.machine_id,
+        machine_id: error.machine_id,
         construct_kind: construct_kind,
         construct_idx: construct_idx,
         has_span: origin.is_authored,
@@ -269,16 +269,16 @@ machine find_interned_place_step(
     parent: u64,
     seg_kind: u8,
     seg_value: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= place_count
-    terminates by place_count - idx {
-    match idx == place_count {
+    requires index <= place_count
+    terminates by place_count - index {
+    match index == place_count {
         true -> place_count,
         false ->
-            match idx < places.length && places[idx].parent_place == parent && places[idx].seg_kind == seg_kind && places[idx].seg_value == seg_value {
-                true -> idx,
-                false -> find_interned_place_step(places, place_count, parent, seg_kind, seg_value, idx + 1u64)
+            match index < places.length && places[index].parent_place == parent && places[index].seg_kind == seg_kind && places[index].seg_value == seg_value {
+                true -> index,
+                false -> find_interned_place_step(places, place_count, parent, seg_kind, seg_value, index + 1u64)
             }
     }
 }
@@ -512,7 +512,7 @@ machine rebuild_block_positions_step(
     ends: @[ReferenceEndSpec],
     end_cursor: u64,
     segments: @[PathSegment],
-    pos: u64,
+    position: u64,
     op_count: u64,
     before: ProgramPoint,
     out_ops: @mutable [OperationRecord],
@@ -523,12 +523,12 @@ machine rebuild_block_positions_step(
     relocated: @mutable [RelocationPair],
     relocated_count: u64
 ) -> RebuildBlockOut
-    requires pos <= op_count
+    requires position <= op_count
     requires end_cursor <= ends.length
-    terminates by op_count - pos {
+    terminates by op_count - position {
     let emitted: EmitEndsAtPosOut = emit_ends_at_position_step(
         block.block_id,
-        pos,
+        position,
         base_op_count,
         ends,
         end_cursor,
@@ -572,7 +572,7 @@ machine rebuild_block_positions_step(
                         },
                         false -> relocated_count
                     };
-                    match pos == op_count {
+                    match position == op_count {
                         true ->
                             RebuildBlockOut {
                                 status: REFUSAL_OK,
@@ -584,10 +584,10 @@ machine rebuild_block_positions_step(
                                 relocated_count: next_reloc
                             },
                         false ->
-                            match block.op_start <= in_ops.length && pos < in_ops.length - block.op_start && emitted.out_op_cursor < out_ops.length
+                            match block.op_start <= in_ops.length && position < in_ops.length - block.op_start && emitted.out_op_cursor < out_ops.length
                                     && emitted.end_cursor <= ends.length {
                                 true -> {
-                                    let orig_op: OperationRecord = in_ops[block.op_start + pos];
+                                    let orig_op: OperationRecord = in_ops[block.op_start + position];
                                     out_ops[emitted.out_op_cursor] = orig_op;
                                     rebuild_block_positions_step(
                                         block,
@@ -596,7 +596,7 @@ machine rebuild_block_positions_step(
                                         ends,
                                         emitted.end_cursor,
                                         segments,
-                                        pos + 1u64,
+                                        position + 1u64,
                                         op_count,
                                         ProgramPoint { kind: POINT_AFTER_OP, id: orig_op.op_id },
                                         out_ops,
@@ -799,18 +799,18 @@ machine process_blocks_step(
 machine is_relocated_sorted_step(
     relocated: @[RelocationPair],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count || idx + 1u64 >= count {
+    requires index <= count
+    terminates by count - index {
+    match index == count || index + 1u64 >= count {
         true -> true,
         false ->
-            match idx < relocated.length && idx + 1u64 < relocated.length {
+            match index < relocated.length && index + 1u64 < relocated.length {
                 true ->
-                    match point_lt(relocated[idx + 1u64].before, relocated[idx].before) {
+                    match point_lt(relocated[index + 1u64].before, relocated[index].before) {
                         true -> false,
-                        false -> is_relocated_sorted_step(relocated, count, idx + 1u64)
+                        false -> is_relocated_sorted_step(relocated, count, index + 1u64)
                     },
                 false -> true
             }
@@ -855,16 +855,16 @@ machine relocated_sift_down(
 
 machine relocated_heapify_loop(
     relocated: @mutable [RelocationPair],
-    idx: u64,
-    len: u64
+    index: u64,
+    byte_length: u64
 )
-    requires len <= relocated.length && idx <= len
-    terminates by idx {
-    transition idx > 0u64 {
+    requires byte_length <= relocated.length && index <= byte_length
+    terminates by index {
+    transition index > 0u64 {
         true -> {
-            let parent: u64 = idx - 1u64;
-            relocated_sift_down(relocated, parent, len);
-            relocated_heapify_loop(relocated, parent, len)
+            let parent: u64 = index - 1u64;
+            relocated_sift_down(relocated, parent, byte_length);
+            relocated_heapify_loop(relocated, parent, byte_length)
         },
         false -> {}
     }
@@ -879,9 +879,9 @@ machine relocated_extract_loop(
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: RelocationPair = relocated[0u64];
+            let temporary: RelocationPair = relocated[0u64];
             relocated[0u64] = relocated[last];
-            relocated[last] = tmp;
+            relocated[last] = temporary;
             relocated_sift_down(relocated, 0u64, last);
             relocated_extract_loop(relocated, last)
         },
@@ -895,14 +895,14 @@ machine sort_relocated_step(
     _idx: u64
 ) -> u64
     requires _idx <= count {
-    let len: u64 = match count <= relocated.length {
+    let byte_length: u64 = match count <= relocated.length {
         true -> count,
         false -> relocated.length
     };
-    match len > 1u64 {
+    match byte_length > 1u64 {
         true -> {
-            relocated_heapify_loop(relocated, len / 2u64, len);
-            relocated_extract_loop(relocated, len);
+            relocated_heapify_loop(relocated, byte_length / 2u64, byte_length);
+            relocated_extract_loop(relocated, byte_length);
             count
         },
         false -> count
@@ -947,27 +947,27 @@ machine relocate_obligations_inplace_step(
     obligations: @mutable [ObligationEntry],
     relocated: @[RelocationPair],
     reloc_count: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= obligations.length
-    terminates by obligations.length - idx {
-    match idx == obligations.length {
+    requires index <= obligations.length
+    terminates by obligations.length - index {
+    match index == obligations.length {
         true -> obligations.length,
         false -> {
-            let ob: ObligationEntry = obligations[idx];
+            let ob: ObligationEntry = obligations[index];
             match ob.precedes_execution {
                 true -> {
                     let found: u64 = binary_search_relocated_step(relocated, reloc_count, ob.created_at, 0u64, reloc_count);
                     match found < reloc_count && found < relocated.length {
                         true -> {
-                            obligations[idx] = ObligationEntry { precedes_execution: true, created_at: relocated[found].after };
+                            obligations[index] = ObligationEntry { precedes_execution: true, created_at: relocated[found].after };
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            relocate_obligations_inplace_step(obligations, relocated, reloc_count, idx + 1u64)
+            relocate_obligations_inplace_step(obligations, relocated, reloc_count, index + 1u64)
         }
     }
 }
@@ -976,22 +976,22 @@ machine relocate_contracts_inplace_step(
     contracts: @mutable [CollectionContractEntry],
     relocated: @[RelocationPair],
     reloc_count: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= contracts.length
-    terminates by contracts.length - idx {
-    match idx == contracts.length {
+    requires index <= contracts.length
+    terminates by contracts.length - index {
+    match index == contracts.length {
         true -> contracts.length,
         false -> {
-            let c: CollectionContractEntry = contracts[idx];
-            let found: u64 = binary_search_relocated_step(relocated, reloc_count, c.point, 0u64, reloc_count);
+            let count: CollectionContractEntry = contracts[index];
+            let found: u64 = binary_search_relocated_step(relocated, reloc_count, count.point, 0u64, reloc_count);
             match found < reloc_count && found < relocated.length {
                 true -> {
-                    contracts[idx] = CollectionContractEntry { point: relocated[found].after };
+                    contracts[index] = CollectionContractEntry { point: relocated[found].after };
                 },
                 false -> {}
             };
-            relocate_contracts_inplace_step(contracts, relocated, reloc_count, idx + 1u64)
+            relocate_contracts_inplace_step(contracts, relocated, reloc_count, index + 1u64)
         }
     }
 }
@@ -1134,29 +1134,29 @@ public machine find_unique_formation_loan(
 
     machine scan(
         loans: @[IndexedFormationLoan],
-        idx: u64,
+        index: u64,
         expected_access: u8,
         root_place: u64,
         path_hash: u64,
         has_match: bool8,
         matched_id: u64
     ) -> UniqueLoanMatch
-        requires idx <= loans.length
-        terminates by loans.length - idx {
-        match idx >= loans.length {
+        requires index <= loans.length
+        terminates by loans.length - index {
+        match index >= loans.length {
             true ->
                 match has_match {
                     true -> UniqueLoanMatch { status: LOAN_MATCH_UNIQUE, obligation_id: matched_id },
                     false -> UniqueLoanMatch { status: LOAN_MATCH_ABSENT, obligation_id: 0u64 }
                 },
             false -> {
-                let row: IndexedFormationLoan = loans[idx];
+                let row: IndexedFormationLoan = loans[index];
                 match (row.access == expected_access) && (row.root_place == root_place) && (row.path_hash == path_hash) {
-                    false -> scan(loans, idx + 1u64, expected_access, root_place, path_hash, has_match, matched_id),
+                    false -> scan(loans, index + 1u64, expected_access, root_place, path_hash, has_match, matched_id),
                     true ->
                         match has_match {
                             true -> UniqueLoanMatch { status: LOAN_MATCH_AMBIGUOUS, obligation_id: 0u64 },
-                            false -> scan(loans, idx + 1u64, expected_access, root_place, path_hash, true, row.obligation_id)
+                            false -> scan(loans, index + 1u64, expected_access, root_place, path_hash, true, row.obligation_id)
                         }
                 }
             }
@@ -1338,14 +1338,14 @@ machine sparse_positions_sift_down(
 
 machine sparse_positions_heapify_loop(
     sparse_positions: @mutable [SparseOperationPosition],
-    idx: u64,
+    index: u64,
     sparse_count: u64
 )
-    requires sparse_count <= sparse_positions.length && idx <= sparse_count
-    terminates by idx {
-    transition idx > 0u64 {
+    requires sparse_count <= sparse_positions.length && index <= sparse_count
+    terminates by index {
+    transition index > 0u64 {
         true -> {
-            let parent: u64 = idx - 1u64;
+            let parent: u64 = index - 1u64;
             sparse_positions_sift_down(sparse_positions, parent, sparse_count);
             sparse_positions_heapify_loop(sparse_positions, parent, sparse_count)
         },
@@ -1362,9 +1362,9 @@ machine sparse_positions_extract_loop(
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: SparseOperationPosition = sparse_positions[0u64];
+            let temporary: SparseOperationPosition = sparse_positions[0u64];
             sparse_positions[0u64] = sparse_positions[last];
-            sparse_positions[last] = tmp;
+            sparse_positions[last] = temporary;
             sparse_positions_sift_down(sparse_positions, 0u64, last);
             sparse_positions_extract_loop(sparse_positions, last)
         },

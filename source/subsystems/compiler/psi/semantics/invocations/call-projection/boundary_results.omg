@@ -59,23 +59,23 @@ machine family_covers_step(
     pat_start: u64,
     act_start: u64,
     offset: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires offset <= len
+    requires offset <= byte_length
     requires pat_start <= segs.length
-    requires len <= segs.length - pat_start
+    requires byte_length <= segs.length - pat_start
     requires act_start <= segs.length
-    requires len <= segs.length - act_start
-    terminates by len - offset {
-    transition offset == len {
+    requires byte_length <= segs.length - act_start
+    terminates by byte_length - offset {
+    transition offset == byte_length {
         true -> true,
         false -> {
-            let p: BoundaryPathSeg = segs[pat_start + offset];
-            let a: BoundaryPathSeg = segs[act_start + offset];
-            let matched: bool8 = (p.kind == a.kind && p.value == a.value) || (p.kind == B_SEG_ALL_ELEMENTS && a.kind == B_SEG_FIXED_INDEX);
+            let path: BoundaryPathSeg = segs[pat_start + offset];
+            let left: BoundaryPathSeg = segs[act_start + offset];
+            let matched: bool8 = (path.kind == left.kind && path.value == left.value) || (path.kind == B_SEG_ALL_ELEMENTS && left.kind == B_SEG_FIXED_INDEX);
             transition matched {
                 false -> false,
-                true -> family_covers_step(segs, pat_start, act_start, offset + 1u64, len)
+                true -> family_covers_step(segs, pat_start, act_start, offset + 1u64, byte_length)
             }
         }
     }
@@ -115,26 +115,26 @@ public machine family_path_covers(
 machine count_covering_declared_step(
     segs: @[BoundaryPathSeg],
     declared: @[PathSlice],
-    idx: u64,
+    index: u64,
     decl_len: u64,
     leaf: PathSlice,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires idx <= decl_len
+    requires index <= decl_len
     requires decl_len <= declared.length
-    requires acc <= 2u64
-    terminates by decl_len - idx {
-    transition idx == decl_len {
-        true -> acc,
+    requires accumulator <= 2u64
+    terminates by decl_len - index {
+    transition index == decl_len {
+        true -> accumulator,
         false -> {
-            transition family_path_covers(segs, declared[idx], leaf) {
+            transition family_path_covers(segs, declared[index], leaf) {
                 true -> {
-                    transition acc < 2u64 {
-                        true -> count_covering_declared_step(segs, declared, idx + 1u64, decl_len, leaf, acc + 1u64),
+                    transition accumulator < 2u64 {
+                        true -> count_covering_declared_step(segs, declared, index + 1u64, decl_len, leaf, accumulator + 1u64),
                         false -> 2u64
                     }
                 },
-                false -> count_covering_declared_step(segs, declared, idx + 1u64, decl_len, leaf, acc)
+                false -> count_covering_declared_step(segs, declared, index + 1u64, decl_len, leaf, accumulator)
             }
         }
     }
@@ -270,20 +270,20 @@ public machine resolve_boundary_descriptor_access(
 
 machine has_dup_dest_before_step(
     outputs: @[BoundaryRefOutputRow],
-    idx: u64,
+    index: u64,
     target_idx: u64
 ) -> bool8
-    requires idx <= target_idx
+    requires index <= target_idx
     requires target_idx < outputs.length
-    terminates by target_idx - idx {
-    transition idx == target_idx {
+    terminates by target_idx - index {
+    transition index == target_idx {
         true -> false,
         false -> {
-            let a: BoundaryRefOutputRow = outputs[idx];
-            let b: BoundaryRefOutputRow = outputs[target_idx];
-            transition a.dest_param == b.dest_param && a.dest_path_tag == b.dest_path_tag {
+            let left: BoundaryRefOutputRow = outputs[index];
+            let right: BoundaryRefOutputRow = outputs[target_idx];
+            transition left.dest_param == right.dest_param && left.dest_path_tag == right.dest_path_tag {
                 true -> true,
-                false -> has_dup_dest_before_step(outputs, idx + 1u64, target_idx)
+                false -> has_dup_dest_before_step(outputs, index + 1u64, target_idx)
             }
         }
     }
@@ -292,21 +292,21 @@ machine has_dup_dest_before_step(
 machine has_dup_anchor_before_step(
     anchors: @[BoundaryAnchorRow],
     start: u64,
-    idx: u64,
+    index: u64,
     target_idx: u64
 ) -> bool8
-    requires start <= idx
-    requires idx <= target_idx
+    requires start <= index
+    requires index <= target_idx
     requires target_idx < anchors.length
-    terminates by target_idx - idx {
-    transition idx == target_idx {
+    terminates by target_idx - index {
+    transition index == target_idx {
         true -> false,
         false -> {
-            let a: BoundaryAnchorRow = anchors[idx];
-            let b: BoundaryAnchorRow = anchors[target_idx];
-            transition a.is_stored == b.is_stored && a.arg_index == b.arg_index && a.access == b.access && a.path_tag == b.path_tag {
+            let left: BoundaryAnchorRow = anchors[index];
+            let right: BoundaryAnchorRow = anchors[target_idx];
+            transition left.is_stored == right.is_stored && left.arg_index == right.arg_index && left.access == right.access && left.path_tag == right.path_tag {
                 true -> true,
-                false -> has_dup_anchor_before_step(anchors, start, idx + 1u64, target_idx)
+                false -> has_dup_anchor_before_step(anchors, start, index + 1u64, target_idx)
             }
         }
     }
@@ -316,30 +316,30 @@ machine validate_anchors_step(
     params: @[BoundaryParamRow],
     anchors: @[BoundaryAnchorRow],
     start: u64,
-    idx: u64,
+    index: u64,
     end: u64
 ) -> u8
-    requires start <= idx
-    requires idx <= end
+    requires start <= index
+    requires index <= end
     requires end <= anchors.length
-    terminates by end - idx {
-    transition idx == end {
+    terminates by end - index {
+    transition index == end {
         true -> OUT_OK,
         false -> {
-            transition has_dup_anchor_before_step(anchors, start, start, idx) {
+            transition has_dup_anchor_before_step(anchors, start, start, index) {
                 true -> OUT_DUPLICATE_ANCHOR,
                 false -> {
-                    let dep: BoundaryAnchorRow = anchors[idx];
-                    let pos: u64 = dep.arg_index as u64;
-                    transition pos < params.length {
+                    let dep: BoundaryAnchorRow = anchors[index];
+                    let position: u64 = dep.arg_index as u64;
+                    transition position < params.length {
                         false -> OUT_BAD_ANCHOR_ACCESS,
                         true -> {
-                            let param: BoundaryParamRow = params[pos];
+                            let param: BoundaryParamRow = params[position];
                             let valid: bool8 = (!dep.is_stored && is_borrowed_access(dep.access) && param.access == dep.access) || (dep.is_stored
                                 && is_borrowed_access(dep.access) && is_readable_access(param.access));
                             transition valid {
                                 false -> OUT_BAD_ANCHOR_ACCESS,
-                                true -> validate_anchors_step(params, anchors, start, idx + 1u64, end)
+                                true -> validate_anchors_step(params, anchors, start, index + 1u64, end)
                             }
                         }
                     }

@@ -213,11 +213,11 @@ machine sorted_contains_u32_loop(
         true -> false,
         _ -> {
             let mid: u64 = safe_midpoint(lo, hi);
-            let val: u32 = items[mid];
-            transition val == needle {
+            let value: u32 = items[mid];
+            transition value == needle {
                 true -> true,
                 _ -> {
-                    transition val < needle {
+                    transition value < needle {
                         true -> sorted_contains_u32_loop(items, mid + 1u64, hi, needle, steps_remaining - 1u64),
                         _ -> sorted_contains_u32_loop(items, lo, mid, needle, steps_remaining - 1u64)
                     }
@@ -240,11 +240,11 @@ machine sorted_contains_u64_loop(
         true -> false,
         _ -> {
             let mid: u64 = safe_midpoint(lo, hi);
-            let val: u64 = items[mid];
-            transition val == needle {
+            let value: u64 = items[mid];
+            transition value == needle {
                 true -> true,
                 _ -> {
-                    transition val < needle {
+                    transition value < needle {
                         true -> sorted_contains_u64_loop(items, mid + 1u64, hi, needle, steps_remaining - 1u64),
                         _ -> sorted_contains_u64_loop(items, lo, mid, needle, steps_remaining - 1u64)
                     }
@@ -331,25 +331,25 @@ machine admits_scalar_kind(
 machine check_operands_loop(
     operands: @[AdmissionOperandSpec],
     n_ops: u64,
-    idx: u64,
+    index: u64,
     expect_vec: bool8,
     vreg_count: u64,
     is_gpr64: @[bool8],
     is_vec128: @[bool8]
 ) -> bool8
-    requires n_ops <= operands.length && idx <= n_ops && vreg_count <= is_gpr64.length && vreg_count <= is_vec128.length
-    terminates by n_ops - idx {
-    transition idx >= n_ops {
+    requires n_ops <= operands.length && index <= n_ops && vreg_count <= is_gpr64.length && vreg_count <= is_vec128.length
+    terminates by n_ops - index {
+    transition index >= n_ops {
         true -> true,
         _ -> {
-            let op: AdmissionOperandSpec = operands[idx];
-            let v_idx: u64 = op.vreg as u64;
-            let expected_access: u8 = expected_operand_access(idx, n_ops);
-            transition v_idx < vreg_count && !op.has_fixed_view && !op.has_tied_to && op.access == expected_access {
+            let operation: AdmissionOperandSpec = operands[index];
+            let v_idx: u64 = operation.vreg as u64;
+            let expected_access: u8 = expected_operand_access(index, n_ops);
+            transition v_idx < vreg_count && !operation.has_fixed_view && !operation.has_tied_to && operation.access == expected_access {
                 true -> {
                     let bank_ok: bool8 = operand_bank_ok(expect_vec, is_gpr64[v_idx], is_vec128[v_idx]);
                     transition bank_ok {
-                        true -> check_operands_loop(operands, n_ops, idx + 1u64, expect_vec, vreg_count, is_gpr64, is_vec128),
+                        true -> check_operands_loop(operands, n_ops, index + 1u64, expect_vec, vreg_count, is_gpr64, is_vec128),
                         _ -> false
                     }
                 },
@@ -360,11 +360,11 @@ machine check_operands_loop(
 }
 
 machine expected_operand_access(
-    idx: u64,
+    index: u64,
     n_ops: u64
 ) -> u8
-    requires idx < n_ops {
-    transition idx + 1u64 == n_ops {
+    requires index < n_ops {
+    transition index + 1u64 == n_ops {
         true -> ADM_ACCESS_DEF,
         _ -> ADM_ACCESS_USE
     }
@@ -373,10 +373,10 @@ machine expected_operand_access(
 machine operand_bank_ok(
     expect_vec: bool8,
     gpr: bool8,
-    vec: bool8
+    vector: bool8
 ) -> bool8 {
     transition expect_vec {
-        true -> vec,
+        true -> vector,
         _ -> gpr
     }
 }

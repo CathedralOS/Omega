@@ -43,8 +43,8 @@ public machine plan_split_chunks(
                 false -> {
                     let count: u64 = (total + 15u64) / 16u64;
                     let base: u64 = total / count;
-                    let rem: u64 = total % count;
-                    ChunkPlan { chunk_count: count, base_size: base, remainder: rem }
+                    let remaining: u64 = total % count;
+                    ChunkPlan { chunk_count: count, base_size: base, remainder: remaining }
                 }
             }
         }
@@ -53,10 +53,10 @@ public machine plan_split_chunks(
 
 public machine chunk_len_at(
     plan: ChunkPlan,
-    idx: u64
+    index: u64
 ) -> u64
     requires plan.base_size <= 1000000u64 {
-    transition (idx < plan.remainder) {
+    transition (index < plan.remainder) {
         true -> {
             plan.base_size + 1u64
         },
@@ -99,14 +99,14 @@ machine partition_point_le_slice(
 
 machine first_keys_strictly_sorted_slice_step(
     first_keys: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires 1u64 <= idx && idx <= first_keys.length
-    terminates by first_keys.length - idx {
-    transition idx < first_keys.length {
+    requires 1u64 <= index && index <= first_keys.length
+    terminates by first_keys.length - index {
+    transition index < first_keys.length {
         true ->
-            match first_keys[idx - 1u64] < first_keys[idx] {
-                true -> first_keys_strictly_sorted_slice_step(first_keys, idx + 1u64),
+            match first_keys[index - 1u64] < first_keys[index] {
+                true -> first_keys_strictly_sorted_slice_step(first_keys, index + 1u64),
                 false -> false
             },
         false -> true

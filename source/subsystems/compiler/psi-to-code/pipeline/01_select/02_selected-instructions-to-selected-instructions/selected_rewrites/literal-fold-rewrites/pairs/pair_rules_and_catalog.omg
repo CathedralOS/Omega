@@ -256,14 +256,14 @@ public machine pair_rewritten_row_roles(
     rule: SelectedInstructionPairRule
 ) -> RowRoles {
     let rk: u8 = rule.operand_shape.result_kind;
-    let res: u8 = rule.result;
-    transition rk == OP_RES_SURVIVING && res == RESULT_SCALAR_REGISTER {
+    let outcome: u8 = rule.result;
+    transition rk == OP_RES_SURVIVING && outcome == RESULT_SCALAR_REGISTER {
         true -> RowRoles { valid: true, has_surviving_use: true, has_scalar_def: true },
         false -> {
-            transition (rk == OP_RES_SURVIVING || rk == OP_RES_SWAPPED) && res == RESULT_IMPLICIT_UNITS {
+            transition (rk == OP_RES_SURVIVING || rk == OP_RES_SWAPPED) && outcome == RESULT_IMPLICIT_UNITS {
                 true -> RowRoles { valid: true, has_surviving_use: true, has_scalar_def: false },
                 false -> {
-                    transition (rk == OP_RES_CONSTANT_OF_LITERAL || rk == OP_RES_LITERAL_RECOMPUTE) && res == RESULT_SCALAR_REGISTER {
+                    transition (rk == OP_RES_CONSTANT_OF_LITERAL || rk == OP_RES_LITERAL_RECOMPUTE) && outcome == RESULT_SCALAR_REGISTER {
                         true -> RowRoles { valid: true, has_surviving_use: false, has_scalar_def: true },
                         false -> RowRoles {
                                 valid: false,
@@ -387,18 +387,18 @@ machine admits_consumer_ops_loop(
     ops: @[RuleOperandMeta],
     admits_fixed: bool8,
     admits_early: bool8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    transition idx < ops.length {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    transition index < ops.length {
         false -> true,
         true -> {
-            let op: RuleOperandMeta = ops[idx];
-            let ok: bool8 = !op.has_tied_to && (admits_fixed || !op.has_fixed_view) && (admits_early || !op.early_clobber);
+            let operation: RuleOperandMeta = ops[index];
+            let ok: bool8 = !operation.has_tied_to && (admits_fixed || !operation.has_fixed_view) && (admits_early || !operation.early_clobber);
             transition !ok {
                 true -> false,
-                false -> admits_consumer_ops_loop(ops, admits_fixed, admits_early, idx + 1u64)
+                false -> admits_consumer_ops_loop(ops, admits_fixed, admits_early, index + 1u64)
             }
         }
     }
@@ -481,7 +481,7 @@ machine make_rule(
     consumer: u8,
     carrier: u8,
     rewritten: u8,
-    pos: u8,
+    cursor_position: u8,
     res_kind: u8,
     tail: u8,
     bound_kind: u8,
@@ -496,7 +496,7 @@ machine make_rule(
         consumer: consumer,
         consumer_carrier: carrier,
         rewritten: rewritten,
-        operand_shape: PairOperandShape { position: pos, result_kind: res_kind, tail: tail },
+        operand_shape: PairOperandShape { position: cursor_position, result_kind: res_kind, tail: tail },
         bound_kind: bound_kind,
         bound_value: bound_value,
         result: result_disp,
@@ -749,22 +749,22 @@ public machine catalog_row(
 
 machine push_rule(
     out: @mutable [SelectedInstructionPairRule],
-    cur: CollectRulesResult,
+    current: CollectRulesResult,
     rule: SelectedInstructionPairRule
 ) -> CollectRulesResult {
-    transition !cur.ok || cur.count >= out.length {
-        true -> CollectRulesResult { ok: false, count: cur.count },
+    transition !current.ok || current.count >= out.length {
+        true -> CollectRulesResult { ok: false, count: current.count },
         false -> {
-            out[cur.count] = rule;
-            CollectRulesResult { ok: true, count: cur.count + 1u64 }
+            out[current.count] = rule;
+            CollectRulesResult { ok: true, count: current.count + 1u64 }
         }
     }
 }
 
 machine sat_add_zero_carrier_order(
-    idx: u64
+    index: u64
 ) -> u8 {
-    transition idx {
+    transition index {
         0u64 -> CARRIER_U64,
         1u64 -> CARRIER_I8,
         2u64 -> CARRIER_I16,
@@ -778,9 +778,9 @@ machine sat_add_zero_carrier_order(
 }
 
 machine all_carrier_order(
-    idx: u64
+    index: u64
 ) -> u8 {
-    transition idx {
+    transition index {
         0u64 -> CARRIER_U8,
         1u64 -> CARRIER_U16,
         2u64 -> CARRIER_U32,
@@ -795,16 +795,16 @@ machine all_carrier_order(
 
 machine emit_sat_add_zero_loop(
     out: @mutable [SelectedInstructionPairRule],
-    cur: CollectRulesResult,
-    idx: u64
+    current: CollectRulesResult,
+    index: u64
 ) -> CollectRulesResult
-    requires idx <= 8u64
-    terminates by 8u64 - idx {
-    transition idx < 8u64 {
-        false -> cur,
+    requires index <= 8u64
+    terminates by 8u64 - index {
+    transition index < 8u64 {
+        false -> current,
         true -> {
-            let c: u8 = sat_add_zero_carrier_order(idx);
-            let tail: u8 = match c == CARRIER_U64 {
+            let byte: u8 = sat_add_zero_carrier_order(index);
+            let tail: u8 = match byte == CARRIER_U64 {
                 true -> TAIL_BARE,
                 false -> TAIL_SCRATCH_DEFS
             };
@@ -816,11 +816,11 @@ machine emit_sat_add_zero_loop(
             };
             let s1: CollectRulesResult = push_rule(
                 out,
-                cur,
+                current,
                 make_rule(
                     23u8,
                     SEM_SATURATING_ADD,
-                    c,
+                    byte,
                     SEM_COPY_I64,
                     POS_RIGHT,
                     OP_RES_SURVIVING,
@@ -838,7 +838,7 @@ machine emit_sat_add_zero_loop(
                 make_rule(
                     23u8,
                     SEM_SATURATING_ADD,
-                    c,
+                    byte,
                     SEM_COPY_I64,
                     POS_LEFT,
                     OP_RES_SURVIVING,
@@ -850,23 +850,23 @@ machine emit_sat_add_zero_loop(
                     me
                 )
             );
-            emit_sat_add_zero_loop(out, s2, idx + 1u64)
+            emit_sat_add_zero_loop(out, s2, index + 1u64)
         }
     }
 }
 
 machine emit_sat_sub_zero_loop(
     out: @mutable [SelectedInstructionPairRule],
-    cur: CollectRulesResult,
-    idx: u64
+    current: CollectRulesResult,
+    index: u64
 ) -> CollectRulesResult
-    requires idx <= 8u64
-    terminates by 8u64 - idx {
-    transition idx < 8u64 {
-        false -> cur,
+    requires index <= 8u64
+    terminates by 8u64 - index {
+    transition index < 8u64 {
+        false -> current,
         true -> {
-            let c: u8 = all_carrier_order(idx);
-            let tail: u8 = match carrier_is_signed(c) {
+            let byte: u8 = all_carrier_order(index);
+            let tail: u8 = match carrier_is_signed(byte) {
                 true -> TAIL_SCRATCH_DEFS,
                 false -> TAIL_BARE
             };
@@ -878,11 +878,11 @@ machine emit_sat_sub_zero_loop(
             };
             let s1: CollectRulesResult = push_rule(
                 out,
-                cur,
+                current,
                 make_rule(
                     24u8,
                     SEM_SATURATING_SUBTRACT,
-                    c,
+                    byte,
                     SEM_COPY_I64,
                     POS_RIGHT,
                     OP_RES_SURVIVING,
@@ -894,30 +894,30 @@ machine emit_sat_sub_zero_loop(
                     me
                 )
             );
-            emit_sat_sub_zero_loop(out, s1, idx + 1u64)
+            emit_sat_sub_zero_loop(out, s1, index + 1u64)
         }
     }
 }
 
 machine emit_sat_div_loop(
     out: @mutable [SelectedInstructionPairRule],
-    cur: CollectRulesResult,
+    current: CollectRulesResult,
     opt_row: u8,
     zero_dividend: bool8,
-    idx: u64
+    index: u64
 ) -> CollectRulesResult
-    requires idx <= 8u64
-    terminates by 8u64 - idx {
-    transition idx < 8u64 {
-        false -> cur,
+    requires index <= 8u64
+    terminates by 8u64 - index {
+    transition index < 8u64 {
+        false -> current,
         true -> {
-            let c: u8 = all_carrier_order(idx);
+            let byte: u8 = all_carrier_order(index);
             let rule: SelectedInstructionPairRule = match zero_dividend {
                 true ->
                     make_rule(
                         opt_row,
                         SEM_SATURATING_DIVIDE,
-                        c,
+                        byte,
                         SEM_MATERIALIZE_I64,
                         POS_LEFT,
                         OP_RES_CONSTANT_OF_LITERAL,
@@ -937,7 +937,7 @@ machine emit_sat_div_loop(
                     make_rule(
                         opt_row,
                         SEM_SATURATING_DIVIDE,
-                        c,
+                        byte,
                         SEM_COPY_I64,
                         POS_RIGHT,
                         OP_RES_SURVIVING,
@@ -954,26 +954,26 @@ machine emit_sat_div_loop(
                         }
                     )
             };
-            let s1: CollectRulesResult = push_rule(out, cur, rule);
-            emit_sat_div_loop(out, s1, opt_row, zero_dividend, idx + 1u64)
+            let s1: CollectRulesResult = push_rule(out, current, rule);
+            emit_sat_div_loop(out, s1, opt_row, zero_dividend, index + 1u64)
         }
     }
 }
 
 machine emit_unsigned_sat_const_loop(
     out: @mutable [SelectedInstructionPairRule],
-    cur: CollectRulesResult,
+    current: CollectRulesResult,
     opt_row: u8,
     kind: u8,
-    idx: u64
+    index: u64
 ) -> CollectRulesResult
-    requires idx <= 4u64
-    terminates by 4u64 - idx {
-    transition idx < 4u64 {
-        false -> cur,
+    requires index <= 4u64
+    terminates by 4u64 - index {
+    transition index < 4u64 {
+        false -> current,
         true -> {
-            let c: u8 = all_carrier_order(idx);
-            let max_b: u64 = carrier_maximum_bits(c);
+            let byte: u8 = all_carrier_order(index);
+            let max_b: u64 = carrier_maximum_bits(byte);
             let me: PairMachineEffects = PairMachineEffects {
                 non_unit: NON_UNIT_ISOLATED,
                 index_operand: 0u16,
@@ -984,11 +984,11 @@ machine emit_unsigned_sat_const_loop(
                 true ->
                     push_rule(
                         out,
-                        cur,
+                        current,
                         make_rule(
                             opt_row,
                             SEM_SATURATING_SUBTRACT,
-                            c,
+                            byte,
                             SEM_MATERIALIZE_I64,
                             POS_LEFT,
                             OP_RES_CONSTANT_OF_LITERAL,
@@ -1005,11 +1005,11 @@ machine emit_unsigned_sat_const_loop(
                         true -> {
                             let s1: CollectRulesResult = push_rule(
                                 out,
-                                cur,
+                                current,
                                 make_rule(
                                     opt_row,
                                     SEM_SATURATING_ADD,
-                                    c,
+                                    byte,
                                     SEM_MATERIALIZE_I64,
                                     POS_RIGHT,
                                     OP_RES_CONSTANT_OF_LITERAL,
@@ -1027,7 +1027,7 @@ machine emit_unsigned_sat_const_loop(
                                 make_rule(
                                     opt_row,
                                     SEM_SATURATING_ADD,
-                                    c,
+                                    byte,
                                     SEM_MATERIALIZE_I64,
                                     POS_LEFT,
                                     OP_RES_CONSTANT_OF_LITERAL,
@@ -1043,11 +1043,11 @@ machine emit_unsigned_sat_const_loop(
                         false ->
                             push_rule(
                                 out,
-                                cur,
+                                current,
                                 make_rule(
                                     opt_row,
                                     SEM_SATURATING_SUBTRACT,
-                                    c,
+                                    byte,
                                     SEM_MATERIALIZE_I64,
                                     POS_RIGHT,
                                     OP_RES_CONSTANT_OF_LITERAL,
@@ -1061,7 +1061,7 @@ machine emit_unsigned_sat_const_loop(
                             )
                     }
             };
-            emit_unsigned_sat_const_loop(out, next, opt_row, kind, idx + 1u64)
+            emit_unsigned_sat_const_loop(out, next, opt_row, kind, index + 1u64)
         }
     }
 }
@@ -1069,7 +1069,7 @@ machine emit_unsigned_sat_const_loop(
 machine emit_row_rules(
     row_index: u64,
     out: @mutable [SelectedInstructionPairRule],
-    cur: CollectRulesResult
+    current: CollectRulesResult
 ) -> CollectRulesResult {
     let iso_u: PairUnitEffects = ue_isolated();
     let iso_m: PairMachineEffects = me_isolated();
@@ -1077,7 +1077,7 @@ machine emit_row_rules(
         8u64 -> {
             let s1: CollectRulesResult = push_rule(
                 out,
-                cur,
+                current,
                 make_rule(
                     8u8,
                     SEM_EXACT_ADD_I64,
@@ -1115,7 +1115,7 @@ machine emit_row_rules(
         9u64 ->
             push_rule(
                 out,
-                cur,
+                current,
                 make_rule(
                     9u8,
                     SEM_EXACT_SUB_I64,
@@ -1140,7 +1140,7 @@ machine emit_row_rules(
             };
             let s1: CollectRulesResult = push_rule(
                 out,
-                cur,
+                current,
                 make_rule(
                     10u8,
                     SEM_COMPARE_I64,
@@ -1214,7 +1214,7 @@ machine emit_row_rules(
         11u64 -> {
             let s1: CollectRulesResult = push_rule(
                 out,
-                cur,
+                current,
                 make_rule(
                     11u8,
                     SEM_ZERO_EXTEND_U8,
@@ -1324,7 +1324,7 @@ machine emit_row_rules(
         12u64 ->
             push_rule(
                 out,
-                cur,
+                current,
                 make_rule(
                     12u8,
                     SEM_LOAD8_INDEXED,
@@ -1348,7 +1348,7 @@ machine emit_row_rules(
         13u64 ->
             push_rule(
                 out,
-                cur,
+                current,
                 make_rule(
                     13u8,
                     SEM_COPY_I64,
@@ -1367,7 +1367,7 @@ machine emit_row_rules(
         14u64 -> {
             let s1: CollectRulesResult = push_rule(
                 out,
-                cur,
+                current,
                 make_rule(
                     14u8,
                     SEM_BYTE_VIEW_ADDRESS,
@@ -1405,7 +1405,7 @@ machine emit_row_rules(
         15u64 ->
             push_rule(
                 out,
-                cur,
+                current,
                 make_rule(
                     15u8,
                     SEM_EXACT_DIVIDE_U64,
@@ -1429,7 +1429,7 @@ machine emit_row_rules(
         16u64 ->
             push_rule(
                 out,
-                cur,
+                current,
                 make_rule(
                     16u8,
                     SEM_WRAPPING_REMAINDER_I64,
@@ -1453,7 +1453,7 @@ machine emit_row_rules(
         17u64 -> {
             let s1: CollectRulesResult = push_rule(
                 out,
-                cur,
+                current,
                 make_rule(
                     17u8,
                     SEM_BITWISE_AND_I64,
@@ -1491,7 +1491,7 @@ machine emit_row_rules(
         18u64 -> {
             let s1: CollectRulesResult = push_rule(
                 out,
-                cur,
+                current,
                 make_rule(
                     18u8,
                     SEM_BITWISE_XOR_I64,
@@ -1529,7 +1529,7 @@ machine emit_row_rules(
         19u64 -> {
             let s1: CollectRulesResult = push_rule(
                 out,
-                cur,
+                current,
                 make_rule(
                     19u8,
                     SEM_WRAPPING_ADD_I64,
@@ -1567,7 +1567,7 @@ machine emit_row_rules(
         20u64 -> {
             let s1: CollectRulesResult = push_rule(
                 out,
-                cur,
+                current,
                 make_rule(
                     20u8,
                     SEM_BITWISE_AND_I64,
@@ -1605,7 +1605,7 @@ machine emit_row_rules(
         21u64 ->
             push_rule(
                 out,
-                cur,
+                current,
                 make_rule(
                     21u8,
                     SEM_WRAPPING_REMAINDER_I64,
@@ -1629,7 +1629,7 @@ machine emit_row_rules(
         22u64 ->
             push_rule(
                 out,
-                cur,
+                current,
                 make_rule(
                     22u8,
                     SEM_EXACT_DIVIDE_U64,
@@ -1650,16 +1650,16 @@ machine emit_row_rules(
                     }
                 )
             ),
-        23u64 -> emit_sat_add_zero_loop(out, cur, 0u64),
-        24u64 -> emit_sat_sub_zero_loop(out, cur, 0u64),
-        25u64 -> emit_sat_div_loop(out, cur, 25u8, false, 0u64),
-        26u64 -> emit_sat_div_loop(out, cur, 26u8, true, 0u64),
-        27u64 -> emit_unsigned_sat_const_loop(out, cur, 27u8, 0u8, 0u64),
-        28u64 -> emit_unsigned_sat_const_loop(out, cur, 28u8, 1u8, 0u64),
+        23u64 -> emit_sat_add_zero_loop(out, current, 0u64),
+        24u64 -> emit_sat_sub_zero_loop(out, current, 0u64),
+        25u64 -> emit_sat_div_loop(out, current, 25u8, false, 0u64),
+        26u64 -> emit_sat_div_loop(out, current, 26u8, true, 0u64),
+        27u64 -> emit_unsigned_sat_const_loop(out, current, 27u8, 0u8, 0u64),
+        28u64 -> emit_unsigned_sat_const_loop(out, current, 28u8, 1u8, 0u64),
         29u64 ->
             push_rule(
                 out,
-                cur,
+                current,
                 make_rule(
                     29u8,
                     SEM_WRAPPING_REMAINDER_I64,
@@ -1680,8 +1680,8 @@ machine emit_row_rules(
                     }
                 )
             ),
-        30u64 -> emit_unsigned_sat_const_loop(out, cur, 30u8, 2u8, 0u64),
-        _ -> cur
+        30u64 -> emit_unsigned_sat_const_loop(out, current, 30u8, 2u8, 0u64),
+        _ -> current
     }
 }
 
@@ -1689,18 +1689,18 @@ machine collect_catalog_loop(
     policy_bits: u32,
     row_idx: u64,
     out: @mutable [SelectedInstructionPairRule],
-    cur: CollectRulesResult
+    current: CollectRulesResult
 ) -> CollectRulesResult
     requires row_idx <= CATALOG_LEN
     terminates by CATALOG_LEN - row_idx {
     transition row_idx < CATALOG_LEN {
-        false -> cur,
+        false -> current,
         true -> {
             let row: CatalogRow = catalog_row(row_idx);
             let enabled: bool8 = !row.is_structural && row.policy_bit != 0u32 && (policy_bits & row.policy_bit) == row.policy_bit;
             let next: CollectRulesResult = match enabled {
-                true -> emit_row_rules(row_idx, out, cur),
-                false -> cur
+                true -> emit_row_rules(row_idx, out, current),
+                false -> current
             };
             collect_catalog_loop(policy_bits, row_idx + 1u64, out, next)
         }

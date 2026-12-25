@@ -179,52 +179,52 @@ machine access_admits_source(
 // ---------------------------------------------------------------------------
 
 machine rseg_eq(
-    a: RefPathSeg,
-    b: RefPathSeg
+    left: RefPathSeg,
+    right: RefPathSeg
 ) -> bool8 {
-    a.kind == b.kind && a.id == b.id
+    left.kind == right.kind && left.id == right.id
 }
 
 machine rpath_eq_loop(
-    a: @[RefPathSeg],
-    b: @[RefPathSeg],
-    idx: u64
+    left_slice: @[RefPathSeg],
+    bytes: @[RefPathSeg],
+    index: u64
 ) -> bool8
-    requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx {
-    transition idx < a.length {
+    requires left_slice.length == bytes.length && index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition index < left_slice.length {
         false -> true,
         true ->
-            match rseg_eq(a[idx], b[idx]) {
+            match rseg_eq(left_slice[index], bytes[index]) {
                 false -> false,
-                true -> rpath_eq_loop(a, b, idx + 1u64)
+                true -> rpath_eq_loop(left_slice, bytes, index + 1u64)
             }
     }
 }
 
 public machine rpath_eq(
-    a: @[RefPathSeg],
-    b: @[RefPathSeg]
+    left_slice: @[RefPathSeg],
+    bytes: @[RefPathSeg]
 ) -> bool8 {
-    match a.length == b.length {
+    match left_slice.length == bytes.length {
         false -> false,
-        true -> rpath_eq_loop(a, b, 0u64)
+        true -> rpath_eq_loop(left_slice, bytes, 0u64)
     }
 }
 
 machine rpath_starts_with_loop(
     haystack: @[RefPathSeg],
     prefix: @[RefPathSeg],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires prefix.length <= haystack.length && idx <= prefix.length
-    terminates by prefix.length - idx {
-    transition idx < prefix.length {
+    requires prefix.length <= haystack.length && index <= prefix.length
+    terminates by prefix.length - index {
+    transition index < prefix.length {
         false -> true,
         true ->
-            match rseg_eq(haystack[idx], prefix[idx]) {
+            match rseg_eq(haystack[index], prefix[index]) {
                 false -> false,
-                true -> rpath_starts_with_loop(haystack, prefix, idx + 1u64)
+                true -> rpath_starts_with_loop(haystack, prefix, index + 1u64)
             }
     }
 }
@@ -240,65 +240,65 @@ public machine rpath_starts_with(
 }
 
 machine rpath_contains_kind_loop(
-    p: @[RefPathSeg],
+    path: @[RefPathSeg],
     kind: u8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= p.length
-    terminates by p.length - idx {
-    transition idx < p.length {
+    requires index <= path.length
+    terminates by path.length - index {
+    transition index < path.length {
         false -> false,
         true ->
-            match p[idx].kind == kind {
+            match path[index].kind == kind {
                 true -> true,
-                false -> rpath_contains_kind_loop(p, kind, idx + 1u64)
+                false -> rpath_contains_kind_loop(path, kind, index + 1u64)
             }
     }
 }
 
 public machine rpath_contains_kind(
-    p: @[RefPathSeg],
+    path: @[RefPathSeg],
     kind: u8
 ) -> bool8 {
-    rpath_contains_kind_loop(p, kind, 0u64)
+    rpath_contains_kind_loop(path, kind, 0u64)
 }
 
 machine rpath_only_static_members_loop(
-    p: @[RefPathSeg],
-    idx: u64
+    path: @[RefPathSeg],
+    index: u64
 ) -> bool8
-    requires idx <= p.length
-    terminates by p.length - idx {
-    transition idx < p.length {
+    requires index <= path.length
+    terminates by path.length - index {
+    transition index < path.length {
         false -> true,
         true -> {
-            let k: u8 = p[idx].kind;
-            match k == RSEG_FIELD || k == RSEG_CASE || k == RSEG_FIXED_INDEX {
+            let key: u8 = path[index].kind;
+            match key == RSEG_FIELD || key == RSEG_CASE || key == RSEG_FIXED_INDEX {
                 false -> false,
-                true -> rpath_only_static_members_loop(p, idx + 1u64)
+                true -> rpath_only_static_members_loop(path, index + 1u64)
             }
         }
     }
 }
 
 public machine rpath_only_static_members(
-    p: @[RefPathSeg]
+    path: @[RefPathSeg]
 ) -> bool8 {
-    rpath_only_static_members_loop(p, 0u64)
+    rpath_only_static_members_loop(path, 0u64)
 }
 
 machine copy_rpath_segs_loop(
-    src: @[RefPathSeg],
-    dst: @mutable [RefPathSeg],
-    idx: u64
+    source: @[RefPathSeg],
+    destination: @mutable [RefPathSeg],
+    index: u64
 )
-    requires src.length <= dst.length && idx <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires source.length <= destination.length && index <= source.length
+    terminates by source.length - index {
+    transition index < source.length {
         false -> {},
         true -> {
-            dst[idx] = src[idx];
-            copy_rpath_segs_loop(src, dst, idx + 1u64)
+            destination[index] = source[index];
+            copy_rpath_segs_loop(source, destination, index + 1u64)
         }
     }
 }
@@ -307,16 +307,16 @@ machine has_home_slice_loop(
     homes: @[LiveHomeSlot],
     home_count: u64,
     place: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires home_count <= homes.length && idx <= home_count
-    terminates by home_count - idx {
-    transition idx < home_count {
+    requires home_count <= homes.length && index <= home_count
+    terminates by home_count - index {
+    transition index < home_count {
         false -> false,
         true ->
-            match homes[idx].active && homes[idx].place == place {
+            match homes[index].active && homes[index].place == place {
                 true -> true,
-                false -> has_home_slice_loop(homes, home_count, place, idx + 1u64)
+                false -> has_home_slice_loop(homes, home_count, place, index + 1u64)
             }
     }
 }
@@ -325,16 +325,16 @@ machine has_view_slice_loop(
     views: @[LiveViewSlot],
     view_count: u64,
     place: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires view_count <= views.length && idx <= view_count
-    terminates by view_count - idx {
-    transition idx < view_count {
+    requires view_count <= views.length && index <= view_count
+    terminates by view_count - index {
+    transition index < view_count {
         false -> false,
         true ->
-            match views[idx].active && views[idx].place == place {
+            match views[index].active && views[index].place == place {
                 true -> true,
-                false -> has_view_slice_loop(views, view_count, place, idx + 1u64)
+                false -> has_view_slice_loop(views, view_count, place, index + 1u64)
             }
     }
 }
@@ -343,16 +343,16 @@ machine has_any_ref_for_place_loop(
     refs: @[LiveRefSlot],
     ref_count: u64,
     place: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires ref_count <= refs.length && idx <= ref_count
-    terminates by ref_count - idx {
-    transition idx < ref_count {
+    requires ref_count <= refs.length && index <= ref_count
+    terminates by ref_count - index {
+    transition index < ref_count {
         false -> false,
         true ->
-            match refs[idx].active && refs[idx].carrier_place == place {
+            match refs[index].active && refs[index].carrier_place == place {
                 true -> true,
-                false -> has_any_ref_for_place_loop(refs, ref_count, place, idx + 1u64)
+                false -> has_any_ref_for_place_loop(refs, ref_count, place, index + 1u64)
             }
     }
 }
@@ -361,16 +361,16 @@ machine has_root_ref_for_place_loop(
     refs: @[LiveRefSlot],
     ref_count: u64,
     place: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires ref_count <= refs.length && idx <= ref_count
-    terminates by ref_count - idx {
-    transition idx < ref_count {
+    requires ref_count <= refs.length && index <= ref_count
+    terminates by ref_count - index {
+    transition index < ref_count {
         false -> false,
         true ->
-            match refs[idx].active && refs[idx].carrier_place == place && refs[idx].path_len == 0u64 {
+            match refs[index].active && refs[index].carrier_place == place && refs[index].path_len == 0u64 {
                 true -> true,
-                false -> has_root_ref_for_place_loop(refs, ref_count, place, idx + 1u64)
+                false -> has_root_ref_for_place_loop(refs, ref_count, place, index + 1u64)
             }
     }
 }
@@ -382,23 +382,26 @@ machine find_ref_exact_checked_loop(
     path_seg_count: u64,
     place: u64,
     path: @[RefPathSeg],
-    idx: u64
+    index: u64
 ) -> u8
-    requires ref_count <= refs.length && path_seg_count <= path_segs.length && idx <= ref_count
-    terminates by ref_count - idx {
-    transition idx < ref_count {
+    requires ref_count <= refs.length && path_seg_count <= path_segs.length && index <= ref_count
+    terminates by ref_count - index {
+    transition index < ref_count {
         false -> FIND_NOT_FOUND,
         true -> {
-            let r: LiveRefSlot = refs[idx];
-            match !r.active {
-                true -> find_ref_exact_checked_loop(refs, ref_count, path_segs, path_seg_count, place, path, idx + 1u64),
+            let range_value: LiveRefSlot = refs[index];
+            match !range_value.active {
+                true -> find_ref_exact_checked_loop(refs, ref_count, path_segs, path_seg_count, place, path, index + 1u64),
                 false ->
-                    match r.path_offset <= path_seg_count && r.path_len <= path_seg_count - r.path_offset {
+                    match range_value.path_offset <= path_seg_count && range_value.path_len <= path_seg_count - range_value.path_offset {
                         false -> FIND_INVALID,
                         true ->
-                            match r.carrier_place == place && rpath_eq(@path_segs[r.path_offset..r.path_offset + r.path_len], path) {
+                            match range_value.carrier_place == place && rpath_eq(
+                                    @path_segs[range_value.path_offset..range_value.path_offset + range_value.path_len],
+                                    path
+                                ) {
                                 true -> FIND_FOUND,
-                                false -> find_ref_exact_checked_loop(refs, ref_count, path_segs, path_seg_count, place, path, idx + 1u64)
+                                false -> find_ref_exact_checked_loop(refs, ref_count, path_segs, path_seg_count, place, path, index + 1u64)
                             }
                     }
             }
@@ -430,8 +433,8 @@ machine insert_ref_with_path(
                         true -> {
                             let seg_start: u64 = counts.path_seg_count;
                             copy_rpath_segs_loop(path, @mutable path_segs[seg_start..seg_start + path.length], 0u64);
-                            let pos: u64 = counts.ref_count;
-                            refs[pos] = LiveRefSlot {
+                            let position: u64 = counts.ref_count;
+                            refs[position] = LiveRefSlot {
                                 carrier_place: carrier_place,
                                 path_offset: seg_start,
                                 path_len: path.length,
@@ -443,7 +446,7 @@ machine insert_ref_with_path(
                                 has_rep_view_origin: has_rep_view_origin
                             };
                             counts.path_seg_count = seg_start + path.length;
-                            counts.ref_count = pos + 1u64;
+                            counts.ref_count = position + 1u64;
                             true
                         }
                     }
@@ -1017,11 +1020,11 @@ machine classify_origin_step_slice_loop(
     origins: @[OriginStepSpec],
     saw_local: bool8,
     saw_external: bool8,
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= origins.length
-    terminates by origins.length - idx {
-    transition idx < origins.length {
+    requires index <= origins.length
+    terminates by origins.length - index {
+    transition index < origins.length {
         false ->
             match saw_external {
                 true ->
@@ -1032,13 +1035,13 @@ machine classify_origin_step_slice_loop(
                 false -> REGIONS_LOCAL_OK
             },
         true -> {
-            let o: OriginStepSpec = origins[idx];
-            match o.base_kind == ORIG_BASE_INCOMING_CONTENTS || o.base_kind == ORIG_BASE_NATIVE_ADDRESS {
-                true -> classify_origin_step_slice_loop(origins, saw_local, true, idx + 1u64),
+            let offset: OriginStepSpec = origins[index];
+            match offset.base_kind == ORIG_BASE_INCOMING_CONTENTS || offset.base_kind == ORIG_BASE_NATIVE_ADDRESS {
+                true -> classify_origin_step_slice_loop(origins, saw_local, true, index + 1u64),
                 false ->
-                    match !o.cursor_ok {
+                    match !offset.cursor_ok {
                         true -> REGIONS_ERR,
-                        false -> classify_origin_step_slice_loop(origins, true, saw_external, idx + 1u64)
+                        false -> classify_origin_step_slice_loop(origins, true, saw_external, index + 1u64)
                     }
             }
         }
@@ -1054,19 +1057,19 @@ public machine classify_referent_step_origins(
 machine elem_view_rel_match_slice_loop(
     prefix: @[RefPathSeg],
     stored: @[RefPathSeg],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires prefix.length <= stored.length && idx <= prefix.length
-    terminates by prefix.length - idx {
-    transition idx < prefix.length {
+    requires prefix.length <= stored.length && index <= prefix.length
+    terminates by prefix.length - index {
+    transition index < prefix.length {
         false -> true,
         true -> {
-            let sel: RefPathSeg = prefix[idx];
-            let res: RefPathSeg = stored[idx];
-            let ok: bool8 = rseg_eq(res, sel) || (sel.kind == RSEG_RUNTIME_INDEX && res.kind == RSEG_FIXED_INDEX);
+            let sel: RefPathSeg = prefix[index];
+            let outcome: RefPathSeg = stored[index];
+            let ok: bool8 = rseg_eq(outcome, sel) || (sel.kind == RSEG_RUNTIME_INDEX && outcome.kind == RSEG_FIXED_INDEX);
             match !ok {
                 true -> false,
-                false -> elem_view_rel_match_slice_loop(prefix, stored, idx + 1u64)
+                false -> elem_view_rel_match_slice_loop(prefix, stored, index + 1u64)
             }
         }
     }
@@ -1091,20 +1094,20 @@ machine normalize_elem_view_slot_slice_loop(
     prefix: @[RefPathSeg],
     parent_is_elem_view: @[bool8],
     out: @mutable [RefPathSeg],
-    idx: u64
+    index: u64
 )
-    requires prefix.length <= parent_is_elem_view.length && prefix.length <= out.length && idx <= prefix.length
-    terminates by prefix.length - idx {
-    transition idx < prefix.length {
+    requires prefix.length <= parent_is_elem_view.length && prefix.length <= out.length && index <= prefix.length
+    terminates by prefix.length - index {
+    transition index < prefix.length {
         false -> {},
         true -> {
-            let s: RefPathSeg = prefix[idx];
-            let is_idx: bool8 = s.kind == RSEG_FIXED_INDEX || s.kind == RSEG_RUNTIME_INDEX;
-            out[idx] = match is_idx && parent_is_elem_view[idx] {
+            let state: RefPathSeg = prefix[index];
+            let is_idx: bool8 = state.kind == RSEG_FIXED_INDEX || state.kind == RSEG_RUNTIME_INDEX;
+            out[index] = match is_idx && parent_is_elem_view[index] {
                 true -> RefPathSeg { kind: RSEG_ALL_ELEMENTS, id: 0u64 },
-                false -> s
+                false -> state
             };
-            normalize_elem_view_slot_slice_loop(prefix, parent_is_elem_view, out, idx + 1u64)
+            normalize_elem_view_slot_slice_loop(prefix, parent_is_elem_view, out, index + 1u64)
         }
     }
 }
@@ -1222,19 +1225,19 @@ public data BlockScalarParamSpec [copy] {
 }
 
 machine u64_slice_contains_loop(
-    arr: @[u64],
+    array: @[u64],
     count: u64,
     needle: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= arr.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= array.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> false,
         true ->
-            match arr[idx] == needle {
+            match array[index] == needle {
                 true -> true,
-                false -> u64_slice_contains_loop(arr, count, needle, idx + 1u64)
+                false -> u64_slice_contains_loop(array, count, needle, index + 1u64)
             }
     }
 }
@@ -1243,28 +1246,28 @@ machine validate_block_params_slice_loop(
     params: @[BlockScalarParamSpec],
     seen_scratch: @mutable [u64],
     seen_count: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires seen_count <= seen_scratch.length && idx <= params.length
-    terminates by params.length - idx {
-    transition idx < params.length {
+    requires seen_count <= seen_scratch.length && index <= params.length
+    terminates by params.length - index {
+    transition index < params.length {
         false -> RET_OK,
         true -> {
-            let p: BlockScalarParamSpec = params[idx];
-            match p.is_entry_block {
-                true -> validate_block_params_slice_loop(params, seen_scratch, seen_count, idx + 1u64),
+            let parameter: BlockScalarParamSpec = params[index];
+            match parameter.is_entry_block {
+                true -> validate_block_params_slice_loop(params, seen_scratch, seen_count, index + 1u64),
                 false ->
-                    match !p.shape_valid {
+                    match !parameter.shape_valid {
                         true -> RET_ERR_VALUE_TYPE_MISMATCH,
                         false ->
-                            match u64_slice_contains_loop(seen_scratch, seen_count, p.value_id, 0u64) {
+                            match u64_slice_contains_loop(seen_scratch, seen_count, parameter.value_id, 0u64) {
                                 true -> RET_ERR_DUPLICATE_VALUE,
                                 false ->
                                     match seen_count < seen_scratch.length {
                                         false -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
                                         true -> {
-                                            seen_scratch[seen_count] = p.value_id;
-                                            validate_block_params_slice_loop(params, seen_scratch, seen_count + 1u64, idx + 1u64)
+                                            seen_scratch[seen_count] = parameter.value_id;
+                                            validate_block_params_slice_loop(params, seen_scratch, seen_count + 1u64, index + 1u64)
                                         }
                                     }
                             }
@@ -1304,17 +1307,17 @@ data RehomeAccCounts [copy] {
 // A binding selects a suffix of an existing immutable path. Stage only the
 // destination row and the indices consumed by moves. Scratch is never live.
 machine capture_reference(
-    r: LiveRefSlot,
-    idx: u64,
+    range_value: LiveRefSlot,
+    index: u64,
     path: @[RefPathSeg],
-    b: @RehomeBindingSpec,
+    right: @RehomeBindingSpec,
     prefix: @[RefPathSeg],
     copies: bool8,
     moved: @mutable [u64],
     pending: @mutable [LiveRefSlot],
-    acc: RehomeAccCounts
+    accumulator: RehomeAccCounts
 ) -> RehomeAccCounts
-    requires acc.src_count <= moved.length && acc.new_count <= pending.length
+    requires accumulator.src_count <= moved.length && accumulator.new_count <= pending.length
     ensures result.src_count <= moved.length && result.new_count <= pending.length {
     let invalid: RehomeAccCounts = RehomeAccCounts {
         src_count: 0u64,
@@ -1322,37 +1325,38 @@ machine capture_reference(
         err: RET_ERR_UNSUPPORTED_CONTROL_FLOW
     };
     transition {
-        !r.active -> acc,
-        r.path_offset > path.length || r.path_len > path.length - r.path_offset -> invalid,
-        r.carrier_place != b.arg_place || r.path_len < prefix.length -> acc,
+        !range_value.active -> accumulator,
+        range_value.path_offset > path.length || range_value.path_len > path.length - range_value.path_offset -> invalid,
+        range_value.carrier_place != right.arg_place || range_value.path_len < prefix.length -> accumulator,
         _ -> {
-            let end: u64 = r.path_offset + r.path_len;
-            let start: u64 = end - (r.path_len - prefix.length);
+            let end: u64 = range_value.path_offset + range_value.path_len;
+            let start: u64 = end - (range_value.path_len - prefix.length);
             transition {
-                !rpath_starts_with(@path[r.path_offset..end], prefix) || rpath_contains_kind(@path[start..end], RSEG_REFERENT) -> acc,
-                !b.leaf_referent_matches || acc.new_count >= pending.length -> invalid,
-                copies && r.carrier_access != |oar|::ACCESS_SHARED_BORROW -> invalid,
-                !copies && u64_slice_contains_loop(moved, acc.src_count, idx, 0u64) -> invalid,
-                find_ref_exact_checked_loop(pending, acc.new_count, path, path.length, b.param_place, @path[start..end], 0u64) != FIND_NOT_FOUND -> invalid,
+                !rpath_starts_with(@path[range_value.path_offset..end], prefix) || rpath_contains_kind(@path[start..end], RSEG_REFERENT) -> accumulator,
+                !right.leaf_referent_matches || accumulator.new_count >= pending.length -> invalid,
+                copies && range_value.carrier_access != |oar|::ACCESS_SHARED_BORROW -> invalid,
+                !copies && u64_slice_contains_loop(moved, accumulator.src_count, index, 0u64) -> invalid,
+                find_ref_exact_checked_loop(pending, accumulator.new_count, path, path.length, right.param_place, @path[start..end], 0u64) != FIND_NOT_FOUND ->
+                    invalid,
                 _ -> {
-                    mutable row: LiveRefSlot = r;
-                    row.carrier_place = b.param_place;
-                    row.carrier_type = b.new_carrier_type;
+                    mutable row: LiveRefSlot = range_value;
+                    row.carrier_place = right.param_place;
+                    row.carrier_type = right.new_carrier_type;
                     row.path_offset = start;
                     row.path_len = end - start;
-                    pending[acc.new_count] = row;
+                    pending[accumulator.new_count] = row;
                     transition {
                         copies -> RehomeAccCounts {
-                                src_count: acc.src_count,
-                                new_count: acc.new_count + 1u64,
+                                src_count: accumulator.src_count,
+                                new_count: accumulator.new_count + 1u64,
                                 err: RET_OK
                             },
-                        acc.src_count >= moved.length -> invalid,
+                        accumulator.src_count >= moved.length -> invalid,
                         _ -> {
-                            moved[acc.src_count] = idx;
+                            moved[accumulator.src_count] = index;
                             RehomeAccCounts {
-                                src_count: acc.src_count + 1u64,
-                                new_count: acc.new_count + 1u64,
+                                src_count: accumulator.src_count + 1u64,
+                                new_count: accumulator.new_count + 1u64,
                                 err: RET_OK
                             }
                         }
@@ -1366,22 +1370,22 @@ machine capture_reference(
 machine capture_refs_for_binding_loop(
     refs: @[LiveRefSlot],
     path: @[RefPathSeg],
-    b: @RehomeBindingSpec,
+    right: @RehomeBindingSpec,
     prefix: @[RefPathSeg],
     copies: bool8,
     moved: @mutable [u64],
     pending: @mutable [LiveRefSlot],
-    acc: RehomeAccCounts,
-    idx: u64
+    accumulator: RehomeAccCounts,
+    index: u64
 ) -> RehomeAccCounts
-    requires acc.src_count <= moved.length && acc.new_count <= pending.length && idx <= refs.length
+    requires accumulator.src_count <= moved.length && accumulator.new_count <= pending.length && index <= refs.length
     ensures result.src_count <= moved.length && result.new_count <= pending.length
-    terminates by refs.length - idx {
-    transition idx < refs.length && acc.err == RET_OK {
-        false -> acc,
+    terminates by refs.length - index {
+    transition index < refs.length && accumulator.err == RET_OK {
+        false -> accumulator,
         true -> {
-            let next: RehomeAccCounts = capture_reference(refs[idx], idx, path, b, prefix, copies, moved, pending, acc);
-            capture_refs_for_binding_loop(refs, path, b, prefix, copies, moved, pending, next, idx + 1u64)
+            let next: RehomeAccCounts = capture_reference(refs[index], index, path, right, prefix, copies, moved, pending, accumulator);
+            capture_refs_for_binding_loop(refs, path, right, prefix, copies, moved, pending, next, index + 1u64)
         }
     }
 }
@@ -1395,35 +1399,35 @@ machine rehome_bindings_loop(
     binding_path_segs: @[RefPathSeg],
     src_indices_scratch: @mutable [u64],
     new_refs_scratch: @mutable [LiveRefSlot],
-    acc: RehomeAccCounts,
-    idx: u64
+    accumulator: RehomeAccCounts,
+    index: u64
 ) -> RehomeAccCounts
     requires ref_count <= refs.length
         && path_seg_count <= path_segs.length
-        && acc.src_count <= src_indices_scratch.length
-        && acc.new_count <= new_refs_scratch.length
-        && idx <= bindings.length
+        && accumulator.src_count <= src_indices_scratch.length
+        && accumulator.new_count <= new_refs_scratch.length
+        && index <= bindings.length
     ensures result.src_count <= src_indices_scratch.length && result.new_count <= new_refs_scratch.length
-    terminates by bindings.length - idx {
-    transition idx < bindings.length {
-        false -> acc,
+    terminates by bindings.length - index {
+    transition index < bindings.length {
+        false -> accumulator,
         true -> {
-            let b: RehomeBindingSpec = bindings[idx];
-            match b.arg_path_offset <= binding_path_segs.length && b.arg_path_len <= binding_path_segs.length - b.arg_path_offset {
+            let right: RehomeBindingSpec = bindings[index];
+            match right.arg_path_offset <= binding_path_segs.length && right.arg_path_len <= binding_path_segs.length - right.arg_path_offset {
                 false -> RehomeAccCounts {
-                        src_count: acc.src_count,
-                        new_count: acc.new_count,
+                        src_count: accumulator.src_count,
+                        new_count: accumulator.new_count,
                         err: RET_ERR_UNSUPPORTED_CONTROL_FLOW
                     },
                 true ->
-                    match b.binding_param != b.param_place {
+                    match right.binding_param != right.param_place {
                         true -> RehomeAccCounts {
-                                src_count: acc.src_count,
-                                new_count: acc.new_count,
+                                src_count: accumulator.src_count,
+                                new_count: accumulator.new_count,
                                 err: RET_ERR_UNSUPPORTED_CONTROL_FLOW
                             },
                         false ->
-                            match b.param_access != |oar|::ACCESS_OWNED || b.arg_access != |oar|::ACCESS_OWNED {
+                            match right.param_access != |oar|::ACCESS_OWNED || right.arg_access != |oar|::ACCESS_OWNED {
                                 true ->
                                     rehome_bindings_loop(
                                         refs,
@@ -1434,27 +1438,28 @@ machine rehome_bindings_loop(
                                         binding_path_segs,
                                         src_indices_scratch,
                                         new_refs_scratch,
-                                        acc,
-                                        idx + 1u64
+                                        accumulator,
+                                        index + 1u64
                                     ),
                                 false -> {
-                                    let copies: bool8 = b.param_multiplicity == |oar|::MULTIPLICITY_UNRESTRICTED;
-                                    match copies && !b.value_input_unrestricted {
-                                        true -> RehomeAccCounts {
-                                                src_count: acc.src_count,
-                                                new_count: acc.new_count,
+                                    let copies: bool8 = right.param_multiplicity == |oar|::MULTIPLICITY_UNRESTRICTED;
+                                    match copies && !right.value_input_unrestricted {
+                                        true ->
+                                            RehomeAccCounts {
+                                                src_count: accumulator.src_count,
+                                                new_count: accumulator.new_count,
                                                 err: RET_ERR_UNSUPPORTED_CONTROL_FLOW
                                             },
                                         false -> {
                                             let next_acc: RehomeAccCounts = capture_refs_for_binding_loop(
                                                 @refs[..ref_count],
                                                 @path_segs[..path_seg_count],
-                                                @b,
-                                                @binding_path_segs[b.arg_path_offset..b.arg_path_offset + b.arg_path_len],
+                                                @right,
+                                                @binding_path_segs[right.arg_path_offset..right.arg_path_offset + right.arg_path_len],
                                                 copies,
                                                 src_indices_scratch,
                                                 new_refs_scratch,
-                                                acc,
+                                                accumulator,
                                                 0u64
                                             );
                                             match next_acc.err != RET_OK {
@@ -1470,7 +1475,7 @@ machine rehome_bindings_loop(
                                                         src_indices_scratch,
                                                         new_refs_scratch,
                                                         next_acc,
-                                                        idx + 1u64
+                                                        index + 1u64
                                                     )
                                             }
                                         }
@@ -1486,16 +1491,16 @@ machine rehome_bindings_loop(
 machine is_owned_param_place_slice_loop(
     bindings: @[RehomeBindingSpec],
     place: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= bindings.length
-    terminates by bindings.length - idx {
-    transition idx < bindings.length {
+    requires index <= bindings.length
+    terminates by bindings.length - index {
+    transition index < bindings.length {
         false -> false,
         true ->
-            match bindings[idx].param_access == |oar|::ACCESS_OWNED && bindings[idx].param_place == place {
+            match bindings[index].param_access == |oar|::ACCESS_OWNED && bindings[index].param_place == place {
                 true -> true,
-                false -> is_owned_param_place_slice_loop(bindings, place, idx + 1u64)
+                false -> is_owned_param_place_slice_loop(bindings, place, index + 1u64)
             }
     }
 }
@@ -1504,21 +1509,21 @@ machine drop_owned_param_refs_loop(
     refs: @mutable [LiveRefSlot],
     ref_count: u64,
     bindings: @[RehomeBindingSpec],
-    idx: u64
+    index: u64
 )
-    requires ref_count <= refs.length && idx <= ref_count
-    terminates by ref_count - idx {
-    transition idx < ref_count {
+    requires ref_count <= refs.length && index <= ref_count
+    terminates by ref_count - index {
+    transition index < ref_count {
         false -> {},
         true -> {
-            let carrier: u64 = refs[idx].carrier_place;
-            match refs[idx].active && is_owned_param_place_slice_loop(bindings, carrier, 0u64) {
+            let carrier: u64 = refs[index].carrier_place;
+            match refs[index].active && is_owned_param_place_slice_loop(bindings, carrier, 0u64) {
                 true -> {
-                    refs[idx].active = false;
+                    refs[index].active = false;
                 },
                 false -> {}
             };
-            drop_owned_param_refs_loop(refs, ref_count, bindings, idx + 1u64)
+            drop_owned_param_refs_loop(refs, ref_count, bindings, index + 1u64)
         }
     }
 }
@@ -1527,21 +1532,21 @@ machine deactivate_moved_srcs_loop(
     refs: @mutable [LiveRefSlot],
     src_indices: @[u64],
     src_count: u64,
-    idx: u64
+    index: u64
 )
-    requires src_count <= src_indices.length && idx <= src_count
-    terminates by src_count - idx {
-    transition idx < src_count {
+    requires src_count <= src_indices.length && index <= src_count
+    terminates by src_count - index {
+    transition index < src_count {
         false -> {},
         true -> {
-            let slot: u64 = src_indices[idx];
+            let slot: u64 = src_indices[index];
             match slot < refs.length {
                 true -> {
                     refs[slot].active = false;
                 },
                 false -> {}
             };
-            deactivate_moved_srcs_loop(refs, src_indices, src_count, idx + 1u64)
+            deactivate_moved_srcs_loop(refs, src_indices, src_count, index + 1u64)
         }
     }
 }
@@ -1549,15 +1554,15 @@ machine deactivate_moved_srcs_loop(
 machine install_rehomed_refs_loop(
     dest: @mutable [LiveRefSlot],
     pending: @[LiveRefSlot],
-    idx: u64
+    index: u64
 )
-    requires idx <= pending.length && pending.length <= dest.length
-    terminates by pending.length - idx {
-    transition idx < pending.length {
+    requires index <= pending.length && pending.length <= dest.length
+    terminates by pending.length - index {
+    transition index < pending.length {
         false -> {},
         true -> {
-            dest[idx] = pending[idx];
-            install_rehomed_refs_loop(dest, pending, idx + 1u64)
+            dest[index] = pending[index];
+            install_rehomed_refs_loop(dest, pending, index + 1u64)
         }
     }
 }
@@ -1595,7 +1600,7 @@ public machine re_home_bound_references(
                     match !borrowed_capture_ok {
                         true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
                         false -> {
-                            let acc: RehomeAccCounts = rehome_bindings_loop(
+                            let accumulator: RehomeAccCounts = rehome_bindings_loop(
                                 refs,
                                 counts.ref_count,
                                 path_segs,
@@ -1607,18 +1612,18 @@ public machine re_home_bound_references(
                                 RehomeAccCounts { src_count: 0u64, new_count: 0u64, err: RET_OK },
                                 0u64
                             );
-                            match acc.err != RET_OK {
-                                true -> err_ret(acc.err),
+                            match accumulator.err != RET_OK {
+                                true -> err_ret(accumulator.err),
                                 false ->
-                                    match acc.new_count <= refs.length - counts.ref_count {
+                                    match accumulator.new_count <= refs.length - counts.ref_count {
                                         false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
                                         true -> {
                                             drop_owned_param_refs_loop(refs, counts.ref_count, bindings, 0u64);
-                                            deactivate_moved_srcs_loop(refs, src_indices_scratch, acc.src_count, 0u64);
+                                            deactivate_moved_srcs_loop(refs, src_indices_scratch, accumulator.src_count, 0u64);
                                             // Each pending destination is unique and has an owned
                                             // parameter, so the old destination was just dropped.
-                                            install_rehomed_refs_loop(@mutable refs[counts.ref_count..], @new_refs_scratch[..acc.new_count], 0u64);
-                                            counts.ref_count = counts.ref_count + acc.new_count;
+                                            install_rehomed_refs_loop(@mutable refs[counts.ref_count..], @new_refs_scratch[..accumulator.new_count], 0u64);
+                                            counts.ref_count = counts.ref_count + accumulator.new_count;
                                             RefLoweringOut {
                                                 err: RET_OK,
                                                 op_id: 0u64,
@@ -1629,7 +1634,7 @@ public machine re_home_bound_references(
                                                 inserted_view: false,
                                                 inserted_ref: false,
                                                 inserted_home: false,
-                                                rehomed_count: acc.new_count,
+                                                rehomed_count: accumulator.new_count,
                                                 copied_count: 0u64
                                             }
                                         }
@@ -1723,26 +1728,26 @@ machine crosses_loan_leaf_loop(
     path_seg_count: u64,
     place: u64,
     arg_path: @[RefPathSeg],
-    idx: u64
+    index: u64
 ) -> u8
-    requires ref_count <= refs.length && path_seg_count <= path_segs.length && idx <= ref_count
-    terminates by ref_count - idx {
-    transition idx < ref_count {
+    requires ref_count <= refs.length && path_seg_count <= path_segs.length && index <= ref_count
+    terminates by ref_count - index {
+    transition index < ref_count {
         false -> CROSS_NO,
         true -> {
-            let r: LiveRefSlot = refs[idx];
-            match !r.active {
-                true -> crosses_loan_leaf_loop(refs, ref_count, path_segs, path_seg_count, place, arg_path, idx + 1u64),
+            let range_value: LiveRefSlot = refs[index];
+            match !range_value.active {
+                true -> crosses_loan_leaf_loop(refs, ref_count, path_segs, path_seg_count, place, arg_path, index + 1u64),
                 false ->
-                    match r.path_offset <= path_seg_count && r.path_len <= path_seg_count - r.path_offset {
+                    match range_value.path_offset <= path_seg_count && range_value.path_len <= path_seg_count - range_value.path_offset {
                         false -> CROSS_INVALID,
                         true ->
-                            match r.carrier_place == place && arg_path.length > r.path_len && rpath_starts_with(
+                            match range_value.carrier_place == place && arg_path.length > range_value.path_len && rpath_starts_with(
                                     arg_path,
-                                    @path_segs[r.path_offset..r.path_offset + r.path_len]
+                                    @path_segs[range_value.path_offset..range_value.path_offset + range_value.path_len]
                                 ) {
                                 true -> CROSS_YES,
-                                false -> crosses_loan_leaf_loop(refs, ref_count, path_segs, path_seg_count, place, arg_path, idx + 1u64)
+                                false -> crosses_loan_leaf_loop(refs, ref_count, path_segs, path_seg_count, place, arg_path, index + 1u64)
                             }
                     }
             }
@@ -1757,28 +1762,28 @@ machine validate_structural_bindings_loop(
     path_seg_count: u64,
     bindings: @[StructuralEdgeBindingSpec],
     binding_path_segs: @[RefPathSeg],
-    idx: u64
+    index: u64
 ) -> u8
-    requires ref_count <= refs.length && path_seg_count <= path_segs.length && idx <= bindings.length
-    terminates by bindings.length - idx {
-    transition idx < bindings.length {
+    requires ref_count <= refs.length && path_seg_count <= path_segs.length && index <= bindings.length
+    terminates by bindings.length - index {
+    transition index < bindings.length {
         false -> RET_OK,
         true -> {
-            let b: StructuralEdgeBindingSpec = bindings[idx];
-            match b.kind == BIND_KIND_ADDRESS_JOIN {
+            let right: StructuralEdgeBindingSpec = bindings[index];
+            match right.kind == BIND_KIND_ADDRESS_JOIN {
                 true ->
-                    match b.binding_param != b.param_place || !validate_address_join_argument(@b.address_join_spec) {
+                    match right.binding_param != right.param_place || !validate_address_join_argument(@right.address_join_spec) {
                         true -> RET_ERR_STRUCTURAL_STATE_BINDING_MISMATCH,
-                        false -> validate_structural_bindings_loop(refs, ref_count, path_segs, path_seg_count, bindings, binding_path_segs, idx + 1u64)
+                        false -> validate_structural_bindings_loop(refs, ref_count, path_segs, path_seg_count, bindings, binding_path_segs, index + 1u64)
                     },
                 false ->
-                    match b.kind == BIND_KIND_DESCRIPTOR_JOIN {
+                    match right.kind == BIND_KIND_DESCRIPTOR_JOIN {
                         true ->
-                            match !b.descriptor_projection_ok {
+                            match !right.descriptor_projection_ok {
                                 true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
                                 false ->
-                                    match b.binding_param != b.param_place || b.arg_access != b.param_access || (b.descriptor_selected_type != b.param_type
-                                            && !b.storage_backs_view_param) {
+                                    match right.binding_param != right.param_place || right.arg_access != right.param_access || (right.descriptor_selected_type != right.param_type
+                                            && !right.storage_backs_view_param) {
                                         true -> RET_ERR_DESCRIPTOR_STATE_BINDING_MISMATCH,
                                         false ->
                                             validate_structural_bindings_loop(
@@ -1788,44 +1793,44 @@ machine validate_structural_bindings_loop(
                                                 path_seg_count,
                                                 bindings,
                                                 binding_path_segs,
-                                                idx + 1u64
+                                                index + 1u64
                                             )
                                     }
                             },
                         false ->
-                            match b.param_contains_reference && (b.param_access != |oar|::ACCESS_OWNED || b.arg_access != |oar|::ACCESS_OWNED) {
+                            match right.param_contains_reference && (right.param_access != |oar|::ACCESS_OWNED || right.arg_access != |oar|::ACCESS_OWNED) {
                                 true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
                                 false ->
-                                    match b.param_access == |oar|::ACCESS_OWNED && !b.value_input_ok {
+                                    match right.param_access == |oar|::ACCESS_OWNED && !right.value_input_ok {
                                         true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
                                         false ->
-                                            match b.arg_path_offset <= binding_path_segs.length && b.arg_path_len <= binding_path_segs.length - b.arg_path_offset {
+                                            match right.arg_path_offset <= binding_path_segs.length && right.arg_path_len <= binding_path_segs.length - right.arg_path_offset {
                                                 false -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
                                                 true -> {
-                                                    let owned_contract_ok: bool8 = b.param_access != |oar|::ACCESS_OWNED || (b.arg_path_len > 0u64
-                                                        || b.value_input_multiplicity == b.param_multiplicity);
-                                                    let access_type_matches: bool8 = match b.param_access == |oar|::ACCESS_OWNED {
-                                                        true -> b.argument_type == b.param_type || b.descriptor_value_transfer_matches,
-                                                        false -> b.borrowed_referent_matches
+                                                    let owned_contract_ok: bool8 = right.param_access != |oar|::ACCESS_OWNED || (right.arg_path_len > 0u64
+                                                        || right.value_input_multiplicity == right.param_multiplicity);
+                                                    let access_type_matches: bool8 = match right.param_access == |oar|::ACCESS_OWNED {
+                                                        true -> right.argument_type == right.param_type || right.descriptor_value_transfer_matches,
+                                                        false -> right.borrowed_referent_matches
                                                     };
-                                                    let type_ok: bool8 = b.argument_type_found && access_type_matches;
+                                                    let type_ok: bool8 = right.argument_type_found && access_type_matches;
                                                     let cross_status: u8 = crosses_loan_leaf_loop(
                                                         refs,
                                                         ref_count,
                                                         path_segs,
                                                         path_seg_count,
-                                                        b.arg_place,
-                                                        @binding_path_segs[b.arg_path_offset..b.arg_path_offset + b.arg_path_len],
+                                                        right.arg_place,
+                                                        @binding_path_segs[right.arg_path_offset..right.arg_path_offset + right.arg_path_len],
                                                         0u64
                                                     );
                                                     match cross_status == CROSS_INVALID {
                                                         true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
                                                         false -> {
                                                             let crosses: bool8 = cross_status == CROSS_YES;
-                                                            let path_bad: bool8 = b.arg_path_len > 0u64 && (!b.is_static_projection || (b.param_access != |oar|::ACCESS_OWNED
-                                                                && !b.param_is_bounded_owned_bytes));
-                                                            let acc_ok: bool8 = b.param_access == |oar|::ACCESS_OWNED || is_reading_borrow(b.param_access);
-                                                            match b.binding_param != b.param_place || !owned_contract_ok || !type_ok || b.arg_access != b.param_access
+                                                            let path_bad: bool8 = right.arg_path_len > 0u64 && (!right.is_static_projection || (right.param_access != |oar|::ACCESS_OWNED
+                                                                && !right.param_is_bounded_owned_bytes));
+                                                            let acc_ok: bool8 = right.param_access == |oar|::ACCESS_OWNED || is_reading_borrow(right.param_access);
+                                                            match right.binding_param != right.param_place || !owned_contract_ok || !type_ok || right.arg_access != right.param_access
                                                                     || crosses || path_bad || !acc_ok {
                                                                 true -> RET_ERR_STRUCTURAL_STATE_BINDING_MISMATCH,
                                                                 false ->
@@ -1836,7 +1841,7 @@ machine validate_structural_bindings_loop(
                                                                         path_seg_count,
                                                                         bindings,
                                                                         binding_path_segs,
-                                                                        idx + 1u64
+                                                                        index + 1u64
                                                                     )
                                                             }
                                                         }
@@ -1853,17 +1858,18 @@ machine validate_structural_bindings_loop(
 
 machine validate_scalar_bindings_slice_loop(
     bindings: @[ScalarEdgeBindingSpec],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= bindings.length
-    terminates by bindings.length - idx {
-    transition idx < bindings.length {
+    requires index <= bindings.length
+    terminates by bindings.length - index {
+    transition index < bindings.length {
         false -> RET_OK,
         true -> {
-            let s: ScalarEdgeBindingSpec = bindings[idx];
-            match s.binding_param != s.param_value || s.binding_scalar_type != s.param_scalar_type || !s.resolved_scalar_found || s.resolved_scalar_type != s.param_scalar_type {
+            let state: ScalarEdgeBindingSpec = bindings[index];
+            match state.binding_param != state.param_value || state.binding_scalar_type != state.param_scalar_type || !state.resolved_scalar_found
+                    || state.resolved_scalar_type != state.param_scalar_type {
                 true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
-                false -> validate_scalar_bindings_slice_loop(bindings, idx + 1u64)
+                false -> validate_scalar_bindings_slice_loop(bindings, index + 1u64)
             }
         }
     }

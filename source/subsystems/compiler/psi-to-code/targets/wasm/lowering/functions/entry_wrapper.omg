@@ -25,14 +25,14 @@ public data EntryWrapperSpec [copy] {
 machine push_op(
     out_ops: @mutable [|am|::WasmOp],
     cursor: u64,
-    op: |am|::WasmOp
+    operation: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length
     ensures result.count <= out_ops.length {
     match cursor < out_ops.length {
         false -> |am|::EmitStreamResult { ok: false, count: cursor },
         _ -> {
-            out_ops[cursor] = op;
+            out_ops[cursor] = operation;
             |am|::EmitStreamResult { ok: true, count: cursor + 1u64 }
         }
     }
@@ -106,8 +106,8 @@ machine seed_extent_slots_loop(
                     match out_ops.length - cursor >= 3u64 {
                         false -> |am|::EmitStreamResult { ok: false, count: cursor },
                         _ -> {
-                            let r1: |am|::EmitStreamResult = push_op(out_ops, cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, frame_local_idx));
-                            let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, wasm_op_addr_const(|emit_wrap|::NULL_GUARD_END, is_memory64));
+                            let second_value: |am|::EmitStreamResult = push_op(out_ops, cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, frame_local_idx));
+                            let r2: |am|::EmitStreamResult = push_op(out_ops, second_value.count, wasm_op_addr_const(|emit_wrap|::NULL_GUARD_END, is_memory64));
                             let store_op: |am|::WasmOp = match is_memory64 {
                                 true -> |am|::wasm_op_mem(|am|::OP_I64_STORE, 3u32, slot.offset_bytes),
                                 _ -> |am|::wasm_op_mem(|am|::OP_I32_STORE, 2u32, slot.offset_bytes)
@@ -138,10 +138,10 @@ machine push_entry_args_loop(
             let param_vt: u8 = param_val_types[param_index];
             transition param_index < spec.scalar_param_count {
                 true -> {
-                    let r: |am|::EmitStreamResult = push_op(out_ops, cursor, zero_value_instruction(param_vt));
-                    match r.ok {
-                        false -> r,
-                        _ -> push_entry_args_loop(out_ops, r.count, spec, param_val_types, slots, param_index + 1u64)
+                    let range_value: |am|::EmitStreamResult = push_op(out_ops, cursor, zero_value_instruction(param_vt));
+                    match range_value.ok {
+                        false -> range_value,
+                        _ -> push_entry_args_loop(out_ops, range_value.count, spec, param_val_types, slots, param_index + 1u64)
                     }
                 },
                 _ -> {
@@ -149,14 +149,18 @@ machine push_entry_args_loop(
                     transition spec.frame_bytes > 0u64 && slot_idx < slots.length {
                         true -> {
                             let slot: |emit_wrap|::MaterializedSlotRow = slots[slot_idx];
-                            let r1: |am|::EmitStreamResult = push_op(out_ops, cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, spec.frame_local_idx));
-                            match r1.ok {
-                                false -> r1,
+                            let second_value: |am|::EmitStreamResult = push_op(out_ops, cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, spec.frame_local_idx));
+                            match second_value.ok {
+                                false -> second_value,
                                 _ ->
                                     match slot.offset_bytes == 0u64 {
-                                        true -> push_entry_args_loop(out_ops, r1.count, spec, param_val_types, slots, param_index + 1u64),
+                                        true -> push_entry_args_loop(out_ops, second_value.count, spec, param_val_types, slots, param_index + 1u64),
                                         _ -> {
-                                            let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, wasm_op_addr_const(slot.offset_bytes, spec.is_memory64));
+                                            let r2: |am|::EmitStreamResult = push_op(
+                                                out_ops,
+                                                second_value.count,
+                                                wasm_op_addr_const(slot.offset_bytes, spec.is_memory64)
+                                            );
                                             match r2.ok {
                                                 false -> r2,
                                                 _ -> {
@@ -172,10 +176,10 @@ machine push_entry_args_loop(
                             }
                         },
                         _ -> {
-                            let r: |am|::EmitStreamResult = push_op(out_ops, cursor, zero_value_instruction(param_vt));
-                            match r.ok {
-                                false -> r,
-                                _ -> push_entry_args_loop(out_ops, r.count, spec, param_val_types, slots, param_index + 1u64)
+                            let right_value: |am|::EmitStreamResult = push_op(out_ops, cursor, zero_value_instruction(param_vt));
+                            match right_value.ok {
+                                false -> right_value,
+                                _ -> push_entry_args_loop(out_ops, right_value.count, spec, param_val_types, slots, param_index + 1u64)
                             }
                         }
                     }
@@ -204,8 +208,12 @@ public machine emit_entry_call_with_materialized_params(
             match out_ops.length - start_cursor >= 5u64 {
                 false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
                 _ -> {
-                    let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_GLOBAL_GET, |am|::GLOBAL_STACK_POINTER));
-                    let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, wasm_op_addr_const(spec.frame_bytes, spec.is_memory64));
+                    let second_value: |am|::EmitStreamResult = push_op(
+                        out_ops,
+                        start_cursor,
+                        |am|::wasm_op_u32(|am|::OP_GLOBAL_GET, |am|::GLOBAL_STACK_POINTER)
+                    );
+                    let r2: |am|::EmitStreamResult = push_op(out_ops, second_value.count, wasm_op_addr_const(spec.frame_bytes, spec.is_memory64));
                     let r3: |am|::EmitStreamResult = push_op(out_ops, r2.count, wasm_op_addr_sub(spec.is_memory64));
                     let r4: |am|::EmitStreamResult = push_op(out_ops, r3.count, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, spec.frame_local_idx));
                     let r5: |am|::EmitStreamResult = push_op(out_ops, r4.count, |am|::wasm_op_u32(|am|::OP_GLOBAL_SET, |am|::GLOBAL_STACK_POINTER));
@@ -271,18 +279,18 @@ public machine emit_component_run_epilogue(
                 _ ->
                     match result_val_type == |am|::VALTYPE_I32 {
                         true -> {
-                            let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32));
-                            push_op(out_ops, r1.count, |am|::wasm_op_simple(|am|::OP_I32_NE))
+                            let second_value: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32));
+                            push_op(out_ops, second_value.count, |am|::wasm_op_simple(|am|::OP_I32_NE))
                         },
                         _ ->
                             match result_val_type == |am|::VALTYPE_I64 {
                                 true -> {
-                                    let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0u64));
-                                    push_op(out_ops, r1.count, |am|::wasm_op_simple(|am|::OP_I64_NE))
+                                    let high_word: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0u64));
+                                    push_op(out_ops, high_word.count, |am|::wasm_op_simple(|am|::OP_I64_NE))
                                 },
                                 _ -> {
-                                    let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_simple(|am|::OP_DROP));
-                                    push_op(out_ops, r1.count, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32))
+                                    let right_value: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_simple(|am|::OP_DROP));
+                                    push_op(out_ops, right_value.count, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32))
                                 }
                             }
                     }
@@ -313,8 +321,8 @@ public machine emit_core_start_epilogue(
                             match out_ops.length - start_cursor >= 2u64 {
                                 false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
                                 _ -> {
-                                    let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_simple(|am|::OP_I32_WRAP_I64));
-                                    push_op(out_ops, r1.count, |am|::wasm_op_u32(|am|::OP_CALL, proc_exit_func_idx))
+                                    let second_value: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_simple(|am|::OP_I32_WRAP_I64));
+                                    push_op(out_ops, second_value.count, |am|::wasm_op_u32(|am|::OP_CALL, proc_exit_func_idx))
                                 }
                             },
                         _ -> push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_CALL, proc_exit_func_idx))
@@ -325,8 +333,8 @@ public machine emit_core_start_epilogue(
                             match out_ops.length - start_cursor >= 3u64 {
                                 false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
                                 _ -> {
-                                    let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY));
-                                    let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, |am|::wasm_op_simple(|am|::OP_UNREACHABLE));
+                                    let high_word: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY));
+                                    let r2: |am|::EmitStreamResult = push_op(out_ops, high_word.count, |am|::wasm_op_simple(|am|::OP_UNREACHABLE));
                                     push_op(out_ops, r2.count, |am|::wasm_op_simple(|am|::OP_END))
                                 }
                             },
@@ -336,8 +344,12 @@ public machine emit_core_start_epilogue(
                                     match out_ops.length - start_cursor >= 5u64 {
                                         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
                                         _ -> {
-                                            let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0u64));
-                                            let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, |am|::wasm_op_simple(|am|::OP_I64_NE));
+                                            let right_value: |am|::EmitStreamResult = push_op(
+                                                out_ops,
+                                                start_cursor,
+                                                |am|::wasm_op_i64(|am|::OP_I64_CONST, 0u64)
+                                            );
+                                            let r2: |am|::EmitStreamResult = push_op(out_ops, right_value.count, |am|::wasm_op_simple(|am|::OP_I64_NE));
                                             let r3: |am|::EmitStreamResult = push_op(out_ops, r2.count, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY));
                                             let r4: |am|::EmitStreamResult = push_op(out_ops, r3.count, |am|::wasm_op_simple(|am|::OP_UNREACHABLE));
                                             push_op(out_ops, r4.count, |am|::wasm_op_simple(|am|::OP_END))

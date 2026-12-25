@@ -125,9 +125,14 @@ machine signature(
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.signature_parameter_start };
             let params: @[u8] = @bytes[..end];
-            let n: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, params, 1);
-            n.status == |codec|::CODEC_OK && n.value == row.signature_parameter_count && parameters(params, counts, tables, @mutable reader, n.value)
-                && references(bytes, counts, tables, end, row.realized_service_ceiling_count, Inventory::Services)
+            let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, params, 1);
+            count.status == |codec|::CODEC_OK && count.value == row.signature_parameter_count && parameters(
+                params,
+                counts,
+                tables,
+                @mutable reader,
+                count.value
+            ) && references(bytes, counts, tables, end, row.realized_service_ceiling_count, Inventory::Services)
         }
     }
 
@@ -142,10 +147,11 @@ machine signature(
         transition remaining == 0 {
             true -> true,
             false -> {
-                let p: |providers|::ProviderParameter = |providers|::decode_provider_parameter(reader, bytes);
+                let parameter: |providers|::ProviderParameter = |providers|::decode_provider_parameter(reader, bytes);
                 transition {
-                    p.status != |codec|::CODEC_OK || !contains (tables, Inventory::Types, p.structural_type, counts.structural_type_count) -> false,
-                    !references(bytes, counts, tables, p.qualifications_start, p.qualification_count, Inventory::Domains) -> false,
+                    parameter.status != |codec|::CODEC_OK || !contains (tables, Inventory::Types, parameter.structural_type, counts.structural_type_count) ->
+                        false,
+                    !references(bytes, counts, tables, parameter.qualifications_start, parameter.qualification_count, Inventory::Domains) -> false,
                     _ -> parameters(bytes, counts, tables, reader, remaining - 1)
                 }
             }
@@ -168,13 +174,13 @@ machine references(
     kind: Inventory
 ) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
-    let n: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 8);
+    let total_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 8);
     let size: u64 = match kind {
         Inventory::Services -> counts.service_count,
         Inventory::Domains -> counts.structural_domain_count,
         _ -> 0
     };
-    n.status == |codec|::CODEC_OK && n.value == count && check(bytes, @mutable reader, tables, kind, size, count)
+    total_count.status == |codec|::CODEC_OK && total_count.value == count && check(bytes, @mutable reader, tables, kind, size, count)
 
     machine check(
         bytes: @[u8],
@@ -208,15 +214,15 @@ machine contains(
     transition remaining == 0 {
         true -> false,
         false -> {
-            let i: u64 = remaining - 1;
+            let index: u64 = remaining - 1;
             let found: bool8 = match kind {
-                Inventory::Types -> i < tables.structural_types.length && tables.structural_types[i].header.type_id == id,
-                Inventory::Domains -> i < tables.structural_domains.length && tables.structural_domains[i].id == id,
-                Inventory::Services -> i < tables.services.length && tables.services[i].service_id == id
+                Inventory::Types -> index < tables.structural_types.length && tables.structural_types[index].header.type_id == id,
+                Inventory::Domains -> index < tables.structural_domains.length && tables.structural_domains[index].id == id,
+                Inventory::Services -> index < tables.services.length && tables.services[index].service_id == id
             };
             transition found {
                 true -> true,
-                false -> contains (tables, kind, id, i)
+                false -> contains (tables, kind, id, index)
             }
         }
     }

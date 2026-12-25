@@ -96,15 +96,15 @@ public machine project_pool_init(
 machine copy_slice_into(
     backing: @mutable [u8],
     destination: u64,
-    src: @[u8],
+    source: @[u8],
     byte_index: u64
 )
-    requires destination <= backing.length && src.length <= backing.length - destination && byte_index <= src.length
-    terminates by src.length - byte_index {
-    transition byte_index < src.length {
+    requires destination <= backing.length && source.length <= backing.length - destination && byte_index <= source.length
+    terminates by source.length - byte_index {
+    transition byte_index < source.length {
         true -> {
-            backing[destination + byte_index] = src[byte_index];
-            copy_slice_into(backing, destination, src, byte_index + 1u64)
+            backing[destination + byte_index] = source[byte_index];
+            copy_slice_into(backing, destination, source, byte_index + 1u64)
         },
         false -> {}
     }
@@ -135,7 +135,7 @@ machine copy_internal_bytes(
 public machine pool_append_meta(
     state: @mutable ProjectPoolState,
     backing: @mutable [u8],
-    src: @[u8]
+    source: @[u8]
 ) -> PoolSpanResult {
     let meta_limit: u64 = match
     state.layout.meta_base <= backing.length && state.layout.meta_cap <= backing.length - state.layout.meta_base {
@@ -143,13 +143,13 @@ public machine pool_append_meta(
     }
     ;
     let dest: u64 = state.meta_end;
-    transition dest <= meta_limit && src.length <= meta_limit - dest && meta_limit <= backing.length && dest <= backing.length && src.length <= backing.length - dest {
+    transition dest <= meta_limit && source.length <= meta_limit - dest && meta_limit <= backing.length && dest <= backing.length && source.length <= backing.length - dest {
         true -> {
-            copy_slice_into(backing, dest, src, 0u64);
-            state.meta_end = dest + src.length;
+            copy_slice_into(backing, dest, source, 0u64);
+            state.meta_end = dest + source.length;
             PoolSpanResult {
                 status: POOL_OK,
-                span: PoolByteSpan { start: dest, len: src.length }
+                span: PoolByteSpan { start: dest, len: source.length }
             }
         },
         _ -> PoolSpanResult { status: POOL_ERR_CAPACITY, span: pool_span_empty() }

@@ -86,11 +86,11 @@ public data PhysicalReplayGates [copy] {
 
 // Mirrors `RetainedPhysicalInputs::belongs_to`.
 public machine retained_inputs_belong_to_layout(
-    m: RetainedInputsMatch
+    mask: RetainedInputsMatch
 ) -> bool8 {
-    m.identity_matches && m.publication_matches && m.shared_plan_named && m.encoding_bindings_match && m.baseline_bindings_match && m.protocol_matches
-        && m.frame_matches && m.context_matches && m.layout_requirements_match && m.exit_requirements_match && m.fragment_origins_match && m.frame_demands_match
-        && m.encoding_matches && m.control_alternatives_match && m.baseline_roots_match
+    mask.identity_matches && mask.publication_matches && mask.shared_plan_named && mask.encoding_bindings_match && mask.baseline_bindings_match
+        && mask.protocol_matches && mask.frame_matches && mask.context_matches && mask.layout_requirements_match && mask.exit_requirements_match
+        && mask.fragment_origins_match && mask.frame_demands_match && mask.encoding_matches && mask.control_alternatives_match && mask.baseline_roots_match
 }
 
 // Mirrors `RetainedPhysicalInputs::check_object`.
@@ -137,9 +137,10 @@ public machine verify_physical_origins_gates(
 
 // Mirrors `verify_published_objects.rs::retained_target`.
 public machine check_retained_target_join(
-    j: RetainedTargetJoin
+    inner_index: RetainedTargetJoin
 ) -> u8 {
-    match j.belongs_to_semantic && j.alloc_unit_id == j.opt_unit_id && j.alloc_selection_id == j.opt_selection_id && j.alloc_budget_per_pass == j.opt_budget_per_pass {
+    match inner_index.belongs_to_semantic && inner_index.alloc_unit_id == inner_index.opt_unit_id && inner_index.alloc_selection_id == inner_index.opt_selection_id
+            && inner_index.alloc_budget_per_pass == inner_index.opt_budget_per_pass {
         true -> AUDIT_OK,
         false -> AUDIT_ERR_TARGET_JOIN_MISMATCH
     }
@@ -206,14 +207,14 @@ public machine verify_function_abis(
                         false -> UniqueLowered { unique: false, index: 0u64 },
                         true -> {
                             let mid: u64 = low_index + half_span;
-                            let cur: u32 = targeted[mid].
+                            let current: u32 = targeted[mid].
 
                             machine;
 
-                            match cur == machine_id {
+                            match current == machine_id {
                                 true -> UniqueLowered { unique: true, index: mid },
                                 false ->
-                                    match cur < machine_id {
+                                    match current < machine_id {
                                         true -> {
                                             let next_low: u64 = mid + 1u64;
                                             let next_span: u64 = remaining_span - half_span - 1u64;
@@ -298,22 +299,22 @@ public machine verify_function_abis(
 
 // Mirrors `verify_published_objects.rs::physical::verify_originals` verification gate order.
 public machine verify_physical_originals_gates(
-    g: PhysicalReplayGates
+    group: PhysicalReplayGates
 ) -> u8 {
-    match !g.allocation_publication_ok || !g.allocation_roots_ok || !g.current_program_ok {
+    match !group.allocation_publication_ok || !group.allocation_roots_ok || !group.current_program_ok {
         true -> AUDIT_ERR_STAGE_FAILED,
         false ->
-            match !g.belongs_to_layout {
+            match !group.belongs_to_layout {
                 true -> AUDIT_ERR_ROOT_MISMATCH,
                 false ->
-                    match !g.encoding_ok || !g.resolved_layout_ok || !g.layout_opt_ok {
+                    match !group.encoding_ok || !group.resolved_layout_ok || !group.layout_opt_ok {
                         true -> AUDIT_ERR_STAGE_FAILED,
                         false -> {
-                            let bytes_needed: bool8 = !g.has_threading && !g.has_elision;
-                            match (bytes_needed && !g.resolved_layout_bytes_ok) || !g.callee_saved_ok {
+                            let bytes_needed: bool8 = !group.has_threading && !group.has_elision;
+                            match (bytes_needed && !group.resolved_layout_bytes_ok) || !group.callee_saved_ok {
                                 true -> AUDIT_ERR_STAGE_FAILED,
                                 false ->
-                                    match !g.fragment_origins_match || !g.exits_match || !g.frame_demands_match {
+                                    match !group.fragment_origins_match || !group.exits_match || !group.frame_demands_match {
                                         true -> AUDIT_ERR_ROOT_MISMATCH,
                                         false -> AUDIT_OK
                                     }

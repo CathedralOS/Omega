@@ -270,11 +270,11 @@ machine copy_imm_bytes_loop(
 public machine encode_prefixed_op(
     out_bytes: @mutable [u8],
     start_cursor: u64,
-    op: WasmPrefixedOp
+    operation: WasmPrefixedOp
 ) -> |leb|::EncodeResult
     requires start_cursor <= out_bytes.length {
-    let valid_prefix: bool8 = (op.prefix == |am|::PREFIX_MISC_FC) || (op.prefix == PREFIX_SIMD_FD) || (op.prefix == |am|::PREFIX_ATOMICS_FE);
-    match valid_prefix && (op.imm.byte_len <= 16u8) {
+    let valid_prefix: bool8 = (operation.prefix == |am|::PREFIX_MISC_FC) || (operation.prefix == PREFIX_SIMD_FD) || (operation.prefix == |am|::PREFIX_ATOMICS_FE);
+    match valid_prefix && (operation.imm.byte_len <= 16u8) {
         false -> |leb|::EncodeResult {
                 status: |mc|::CODEC_ERR_INVALID_ENCODING,
                 next_cursor: start_cursor
@@ -286,24 +286,24 @@ public machine encode_prefixed_op(
                         next_cursor: start_cursor
                     },
                 _ -> {
-                    out_bytes[start_cursor] = op.prefix;
-                    let after_subop: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, start_cursor + 1u64, op.subopcode);
+                    out_bytes[start_cursor] = operation.prefix;
+                    let after_subop: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, start_cursor + 1u64, operation.subopcode);
                     match after_subop.status == |leb|::CODEC_OK && after_subop.next_cursor <= out_bytes.length {
                         false -> after_subop,
                         _ -> {
-                            let after_mem: |leb|::EncodeResult = match op.has_memarg {
+                            let after_mem: |leb|::EncodeResult = match operation.has_memarg {
                                 false -> after_subop,
                                 _ -> {
-                                    let after_align: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, after_subop.next_cursor, op.mem_align_log2);
+                                    let after_align: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, after_subop.next_cursor, operation.mem_align_log2);
                                     match after_align.status == |leb|::CODEC_OK && after_align.next_cursor <= out_bytes.length {
                                         false -> after_align,
-                                        _ -> |leb|::encode_u64(out_bytes, after_align.next_cursor, op.mem_offset)
+                                        _ -> |leb|::encode_u64(out_bytes, after_align.next_cursor, operation.mem_offset)
                                     }
                                 }
                             };
                             match after_mem.status == |leb|::CODEC_OK && after_mem.next_cursor <= out_bytes.length {
                                 false -> after_mem,
-                                _ -> copy_imm_bytes_loop(out_bytes, after_mem.next_cursor, @op.imm.bytes[..], 0u64, op.imm.byte_len as u64)
+                                _ -> copy_imm_bytes_loop(out_bytes, after_mem.next_cursor, @operation.imm.bytes[..], 0u64, operation.imm.byte_len as u64)
                             }
                         }
                     }
@@ -386,14 +386,14 @@ public machine encode_data_drop_op(
 machine push_wasm_op(
     out_ops: @mutable [|am|::WasmOp],
     cursor: u64,
-    op: |am|::WasmOp
+    operation: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length
     ensures result.count <= out_ops.length {
     match cursor < out_ops.length {
         false -> |am|::EmitStreamResult { ok: false, count: cursor },
         _ -> {
-            out_ops[cursor] = op;
+            out_ops[cursor] = operation;
             |am|::EmitStreamResult { ok: true, count: cursor + 1u64 }
         }
     }
@@ -410,13 +410,13 @@ public machine emit_addr_offset_const(
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
-    let r1: |am|::EmitStreamResult = push_wasm_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, addr_local));
-    match !r1.ok || byte_offset == 0u64 {
-        true -> r1,
+    let second_value: |am|::EmitStreamResult = push_wasm_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, addr_local));
+    match !second_value.ok || byte_offset == 0u64 {
+        true -> second_value,
         _ ->
             match is_memory64 {
                 true -> {
-                    let r2: |am|::EmitStreamResult = push_wasm_op(out_ops, r1.count, |am|::wasm_op_i64(|am|::OP_I64_CONST, byte_offset));
+                    let r2: |am|::EmitStreamResult = push_wasm_op(out_ops, second_value.count, |am|::wasm_op_i64(|am|::OP_I64_CONST, byte_offset));
                     match r2.ok {
                         false -> r2,
                         _ -> push_wasm_op(out_ops, r2.count, |am|::wasm_op_simple(|am|::OP_I64_ADD))
@@ -424,9 +424,13 @@ public machine emit_addr_offset_const(
                 },
                 _ ->
                     match byte_offset <= 0xFFFFFFFFu64 {
-                        false -> |am|::EmitStreamResult { ok: false, count: r1.count },
+                        false -> |am|::EmitStreamResult { ok: false, count: second_value.count },
                         _ -> {
-                            let r2: |am|::EmitStreamResult = push_wasm_op(out_ops, r1.count, |am|::wasm_op_u32(|am|::OP_I32_CONST, byte_offset as u32));
+                            let r2: |am|::EmitStreamResult = push_wasm_op(
+                                out_ops,
+                                second_value.count,
+                                |am|::wasm_op_u32(|am|::OP_I32_CONST, byte_offset as u32)
+                            );
                             match r2.ok {
                                 false -> r2,
                                 _ -> push_wasm_op(out_ops, r2.count, |am|::wasm_op_simple(OP_I32_ADD_TAG))
@@ -450,11 +454,11 @@ public machine emit_addr_scaled_offset(
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
-    let r1: |am|::EmitStreamResult = push_wasm_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, addr_local));
-    match r1.ok {
-        false -> r1,
+    let second_value: |am|::EmitStreamResult = push_wasm_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, addr_local));
+    match second_value.ok {
+        false -> second_value,
         _ -> {
-            let r2: |am|::EmitStreamResult = push_wasm_op(out_ops, r1.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, index_addr_local));
+            let r2: |am|::EmitStreamResult = push_wasm_op(out_ops, second_value.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, index_addr_local));
             match r2.ok {
                 false -> r2,
                 _ ->

@@ -14,16 +14,16 @@ public const CONSTRAINED_HEAD_RECORD: u32 = 2u32;
 
 machine any_type_param_step(
     param_is_type: @[bool8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= param_is_type.length
-    terminates by param_is_type.length - idx {
-    match idx >= param_is_type.length {
+    requires index <= param_is_type.length
+    terminates by param_is_type.length - index {
+    match index >= param_is_type.length {
         true -> false,
         false ->
-            match param_is_type[idx] {
+            match param_is_type[index] {
                 true -> true,
-                false -> any_type_param_step(param_is_type, idx + 1u64)
+                false -> any_type_param_step(param_is_type, index + 1u64)
             }
     }
 }
@@ -42,17 +42,17 @@ machine contains_hash_step(
     items: @[u64],
     limit: u64,
     needle: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires limit <= items.length
-    requires idx <= limit
-    terminates by limit - idx {
-    match idx >= limit {
+    requires index <= limit
+    terminates by limit - index {
+    match index >= limit {
         true -> false,
         false ->
-            match items[idx] == needle {
+            match items[index] == needle {
                 true -> true,
-                false -> contains_hash_step(items, limit, needle, idx + 1u64)
+                false -> contains_hash_step(items, limit, needle, index + 1u64)
             }
     }
 }
@@ -121,18 +121,18 @@ machine push_hidden_step(
     hidden_stack: @mutable [u64],
     additions: @[u64],
     base_len: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires base_len <= hidden_stack.length
     requires additions.length <= hidden_stack.length - base_len
-    requires idx <= additions.length
+    requires index <= additions.length
     ensures base_len <= hidden_stack.length && additions.length <= hidden_stack.length - base_len && result == base_len + additions.length
-    terminates by additions.length - idx {
-    match idx >= additions.length {
+    terminates by additions.length - index {
+    match index >= additions.length {
         true -> base_len + additions.length,
         false -> {
-            hidden_stack[base_len + idx] = additions[idx];
-            push_hidden_step(hidden_stack, additions, base_len, idx + 1u64)
+            hidden_stack[base_len + index] = additions[index];
+            push_hidden_step(hidden_stack, additions, base_len, index + 1u64)
         }
     }
 }

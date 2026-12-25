@@ -16,27 +16,27 @@ public data ScratchRegisterResult [copy] {
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none {
-    transition a.length != b.length {
+    transition left_slice.length != bytes.length {
         true -> false,
-        false -> cmp(a, b, 0u64)
+        false -> cmp(left_slice, bytes, 0u64)
     }
 
     machine cmp(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         byte_index: u64
     ) -> bool8
-        requires a.length == b.length, byte_index <= a.length
+        requires left_slice.length == bytes.length, byte_index <= left_slice.length
         reaches none
-        terminates by a.length - byte_index {
+        terminates by left_slice.length - byte_index {
         transition {
-            byte_index >= a.length -> true,
-            a[byte_index] != b[byte_index] -> false,
-            _ -> cmp(a, b, byte_index + 1u64)
+            byte_index >= left_slice.length -> true,
+            left_slice[byte_index] != bytes[byte_index] -> false,
+            _ -> cmp(left_slice, bytes, byte_index + 1u64)
         }
     }
 }
@@ -169,9 +169,9 @@ machine parse_small_reg_num(
                 true -> {
                     transition d0 >= 48u8 && d0 <= 57u8 {
                         true -> {
-                            let v: u64 = (d0 - 48u8) as u64;
-                            transition v <= max_val {
-                                true -> v,
+                            let value: u64 = (d0 - 48u8) as u64;
+                            transition value <= max_val {
+                                true -> value,
                                 false -> 999u64
                             }
                         },
@@ -186,9 +186,9 @@ machine parse_small_reg_num(
                             let d1: u8 = bytes[i1];
                             transition d0 >= 48u8 && d0 <= 57u8 && d1 >= 48u8 && d1 <= 57u8 {
                                 true -> {
-                                    let v: u64 = ((d0 - 48u8) as u64) * 10u64 + ((d1 - 48u8) as u64);
-                                    transition v <= max_val {
-                                        true -> v,
+                                    let entry_value: u64 = ((d0 - 48u8) as u64) * 10u64 + ((d1 - 48u8) as u64);
+                                    transition entry_value <= max_val {
+                                        true -> entry_value,
                                         false -> 999u64
                                     }
                                 },

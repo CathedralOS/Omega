@@ -29,13 +29,13 @@ public machine ous_agree_interpretations(
 }
 
 public machine ous_build_kv_slices(
-    src: @[|rc|::KvPair],
+    source: @[|rc|::KvPair],
     last_wins: bool8,
     out: @mutable [|rc|::KvPair],
     scratch: @mutable [|rc|::KvPair]
 ) -> |rc|::KvBuildResult
     ensures result.count <= out.length {
-    |rc|::build_kv_slices(src, last_wins, out, scratch)
+    |rc|::build_kv_slices(source, last_wins, out, scratch)
 }
 
 public machine ous_lookup_kv_slices(

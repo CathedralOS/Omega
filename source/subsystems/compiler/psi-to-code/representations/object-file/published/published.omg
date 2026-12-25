@@ -25,16 +25,16 @@ public machine po_fragment_instruction_span(
 
 // 3. entries.omg
 public machine po_bridge_call_relocation_eq(
-    a: |sec|::BridgeCallRelocation,
-    b: |sec|::BridgeCallRelocation
+    left: |sec|::BridgeCallRelocation,
+    right: |sec|::BridgeCallRelocation
 ) -> bool8 {
-    |ent|::bridge_call_relocation_eq(a, b)
+    |ent|::bridge_call_relocation_eq(left, right)
 }
 
 // 4. publication.omg
 public machine po_object_publication_same_issuance(
-    a: @|pubmod|::ObjectPublicationView,
-    b: @|pubmod|::ObjectPublicationView
+    left: @|pubmod|::ObjectPublicationView,
+    right: @|pubmod|::ObjectPublicationView
 ) -> bool8 {
-    |pubmod|::object_publication_same_issuance(a, b)
+    |pubmod|::object_publication_same_issuance(left, right)
 }

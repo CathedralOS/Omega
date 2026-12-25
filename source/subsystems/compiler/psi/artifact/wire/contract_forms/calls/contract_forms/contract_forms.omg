@@ -218,58 +218,58 @@ public machine canonicalize_clauses(
     }
 
     machine copy_clauses(
-        src: @[ClauseSpec],
-        dst: @mutable [ClauseSpec],
-        idx: u64
+        source: @[ClauseSpec],
+        destination: @mutable [ClauseSpec],
+        index: u64
     )
-        requires src.length <= dst.length
-        requires idx <= src.length
-        terminates by src.length - idx {
-        match idx >= src.length {
+        requires source.length <= destination.length
+        requires index <= source.length
+        terminates by source.length - index {
+        match index >= source.length {
             true -> {},
             false -> {
-                dst[idx] = src[idx];
-                copy_clauses(src, dst, idx + 1u64)
+                destination[index] = source[index];
+                copy_clauses(source, destination, index + 1u64)
             }
         }
     }
 
     machine sort_clauses(
-        buf: @mutable [ClauseSpec],
-        len: u64
+        buffer: @mutable [ClauseSpec],
+        byte_length: u64
     )
-        requires len <= buf.length {
-        transition len > 1u64 && !is_clauses_nondecreasing(@buf[..], len, 1u64) {
+        requires byte_length <= buffer.length {
+        transition byte_length > 1u64 && !is_clauses_nondecreasing(@buffer[..], byte_length, 1u64) {
             false -> {},
             true -> {
-                heapify_clauses(buf, len, len / 2u64);
-                extract_clauses(buf, len)
+                heapify_clauses(buffer, byte_length, byte_length / 2u64);
+                extract_clauses(buffer, byte_length)
             }
         }
 
         machine is_clauses_nondecreasing(
-            arr: @[ClauseSpec],
+            array: @[ClauseSpec],
             count: u64,
-            idx: u64
+            index: u64
         ) -> bool8
-            requires count <= arr.length && idx >= 1u64 && idx <= count
-            terminates by count - idx {
-            transition idx < count {
+            requires count <= array.length && index >= 1u64 && index <= count
+            terminates by count - index {
+            transition index < count {
                 false -> true,
                 true ->
-                    match arr[idx].order_key < arr[idx - 1u64].order_key {
+                    match array[index].order_key < array[index - 1u64].order_key {
                         true -> false,
-                        false -> is_clauses_nondecreasing(arr, count, idx + 1u64)
+                        false -> is_clauses_nondecreasing(array, count, index + 1u64)
                     }
             }
         }
 
         machine sift_down_clauses(
-            arr: @mutable [ClauseSpec],
+            array: @mutable [ClauseSpec],
             heap_len: u64,
             root: u64
         )
-            requires heap_len <= arr.length && root < heap_len
+            requires heap_len <= array.length && root < heap_len
             terminates by heap_len - root {
             let tail_count: u64 = heap_len - root;
             transition tail_count > root + 1u64 {
@@ -279,19 +279,19 @@ public machine canonicalize_clauses(
                     let best: u64 = match rem_after_left > 1u64 {
                         true -> {
                             let right: u64 = heap_len - (rem_after_left - 1u64);
-                            match arr[left].order_key < arr[right].order_key {
+                            match array[left].order_key < array[right].order_key {
                                 true -> right,
                                 false -> left
                             }
                         },
                         false -> left
                     };
-                    match best > root && heap_len - best < heap_len - root && arr[root].order_key < arr[best].order_key {
+                    match best > root && heap_len - best < heap_len - root && array[root].order_key < array[best].order_key {
                         true -> {
-                            let tmp: ClauseSpec = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            sift_down_clauses(arr, heap_len, best)
+                            let temporary: ClauseSpec = array[root];
+                            array[root] = array[best];
+                            array[best] = temporary;
+                            sift_down_clauses(array, heap_len, best)
                         },
                         false -> {}
                     }
@@ -301,84 +301,84 @@ public machine canonicalize_clauses(
         }
 
         machine heapify_clauses(
-            arr: @mutable [ClauseSpec],
+            array: @mutable [ClauseSpec],
             count: u64,
             remaining: u64
         )
-            requires count <= arr.length && remaining <= count
+            requires count <= array.length && remaining <= count
             terminates by remaining {
             transition remaining > 0u64 {
                 false -> {},
                 true -> {
                     let root: u64 = remaining - 1u64;
-                    sift_down_clauses(arr, count, root);
-                    heapify_clauses(arr, count, root)
+                    sift_down_clauses(array, count, root);
+                    heapify_clauses(array, count, root)
                 }
             }
         }
 
         machine extract_clauses(
-            arr: @mutable [ClauseSpec],
+            array: @mutable [ClauseSpec],
             heap_len: u64
         )
-            requires heap_len <= arr.length
+            requires heap_len <= array.length
             terminates by heap_len {
             transition heap_len > 1u64 {
                 false -> {},
                 true -> {
                     let last: u64 = heap_len - 1u64;
-                    let tmp: ClauseSpec = arr[0u64];
-                    arr[0u64] = arr[last];
-                    arr[last] = tmp;
-                    sift_down_clauses(arr, last, 0u64);
-                    extract_clauses(arr, last)
+                    let temporary: ClauseSpec = array[0u64];
+                    array[0u64] = array[last];
+                    array[last] = temporary;
+                    sift_down_clauses(array, last, 0u64);
+                    extract_clauses(array, last)
                 }
             }
         }
     }
 
     machine has_dup_clause(
-        buf: @[ClauseSpec],
-        len: u64,
-        idx: u64
+        buffer: @[ClauseSpec],
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires len <= buf.length
-        requires idx <= len
-        requires idx >= 1u64
-        terminates by len - idx {
-        match idx >= len {
+        requires byte_length <= buffer.length
+        requires index <= byte_length
+        requires index >= 1u64
+        terminates by byte_length - index {
+        match index >= byte_length {
             true -> false,
             false ->
-                match buf[idx - 1u64].order_key == buf[idx].order_key {
+                match buffer[index - 1u64].order_key == buffer[index].order_key {
                     true -> true,
-                    false -> has_dup_clause(buf, len, idx + 1u64)
+                    false -> has_dup_clause(buffer, byte_length, index + 1u64)
                 }
         }
     }
 
     machine dedup_clauses(
-        buf: @mutable [ClauseSpec],
-        len: u64,
+        buffer: @mutable [ClauseSpec],
+        byte_length: u64,
         read_idx: u64,
         write_idx: u64
     ) -> u64
-        requires len <= buf.length
-        requires len >= 1u64
-        requires read_idx <= len
+        requires byte_length <= buffer.length
+        requires byte_length >= 1u64
+        requires read_idx <= byte_length
         requires write_idx >= 1u64
         requires write_idx <= read_idx
         ensures result >= 1u64
-        ensures result <= len
-        terminates by len - read_idx {
-        match read_idx >= len {
+        ensures result <= byte_length
+        terminates by byte_length - read_idx {
+        match read_idx >= byte_length {
             true -> write_idx,
             false -> {
-                let cur: ClauseSpec = buf[read_idx];
-                match cur.order_key == buf[write_idx - 1u64].order_key {
-                    true -> dedup_clauses(buf, len, read_idx + 1u64, write_idx),
+                let current: ClauseSpec = buffer[read_idx];
+                match current.order_key == buffer[write_idx - 1u64].order_key {
+                    true -> dedup_clauses(buffer, byte_length, read_idx + 1u64, write_idx),
                     false -> {
-                        buf[write_idx] = cur;
-                        dedup_clauses(buf, len, read_idx + 1u64, write_idx + 1u64)
+                        buffer[write_idx] = current;
+                        dedup_clauses(buffer, byte_length, read_idx + 1u64, write_idx + 1u64)
                     }
                 }
             }
@@ -405,19 +405,19 @@ public machine normalize_conjunction(
                         count: 0u64
                     },
                 false -> {
-                    let res: ClauseListResult = canonicalize_clauses(scratch[..flat_len], REPEATED_MERGE, out);
-                    match res.status != ERR_OK {
-                        true -> res,
+                    let outcome: ClauseListResult = canonicalize_clauses(scratch[..flat_len], REPEATED_MERGE, out);
+                    match outcome.status != ERR_OK {
+                        true -> outcome,
                         false ->
-                            match res.count == 0u64 {
+                            match outcome.count == 0u64 {
                                 true -> ClauseListResult { status: ERR_OK, prop_kind: PROP_TRUTH, count: 0u64 },
                                 false ->
-                                    match res.count == 1u64 && out.length > 0u64 {
+                                    match outcome.count == 1u64 && out.length > 0u64 {
                                         true -> ClauseListResult { status: ERR_OK, prop_kind: out[0u64].kind, count: 1u64 },
                                         false -> ClauseListResult {
                                                 status: ERR_OK,
                                                 prop_kind: PROP_CONJUNCTION,
-                                                count: res.count
+                                                count: outcome.count
                                             }
                                     }
                             }
@@ -430,35 +430,35 @@ public machine normalize_conjunction(
     machine flatten(
         conjuncts: @[ClauseSpec],
         nested_pool: @[ClauseSpec],
-        dst: @mutable [ClauseSpec],
-        idx: u64,
+        destination: @mutable [ClauseSpec],
+        index: u64,
         out_len: u64
     ) -> u64
-        requires idx <= conjuncts.length
-        requires out_len <= dst.length
-        terminates by conjuncts.length - idx {
-        match idx >= conjuncts.length {
+        requires index <= conjuncts.length
+        requires out_len <= destination.length
+        terminates by conjuncts.length - index {
+        match index >= conjuncts.length {
             true -> out_len,
             false -> {
-                let c: ClauseSpec = conjuncts[idx];
-                match c.kind == PROP_CONJUNCTION {
+                let count: ClauseSpec = conjuncts[index];
+                match count.kind == PROP_CONJUNCTION {
                     true ->
-                        match c.sub_start > nested_pool.length || c.sub_len > nested_pool.length - c.sub_start {
-                            true -> dst.length +% 1u64,
+                        match count.sub_start > nested_pool.length || count.sub_len > nested_pool.length - count.sub_start {
+                            true -> destination.length +% 1u64,
                             false -> {
-                                let next_len: u64 = copy_nested(nested_pool, c.sub_start, c.sub_start + c.sub_len, dst, out_len);
-                                match next_len > dst.length {
+                                let next_len: u64 = copy_nested(nested_pool, count.sub_start, count.sub_start + count.sub_len, destination, out_len);
+                                match next_len > destination.length {
                                     true -> next_len,
-                                    false -> flatten(conjuncts, nested_pool, dst, idx + 1u64, next_len)
+                                    false -> flatten(conjuncts, nested_pool, destination, index + 1u64, next_len)
                                 }
                             }
                         },
                     false ->
-                        match out_len >= dst.length {
-                            true -> dst.length +% 1u64,
+                        match out_len >= destination.length {
+                            true -> destination.length +% 1u64,
                             false -> {
-                                dst[out_len] = c;
-                                flatten(conjuncts, nested_pool, dst, idx + 1u64, out_len + 1u64)
+                                destination[out_len] = count;
+                                flatten(conjuncts, nested_pool, destination, index + 1u64, out_len + 1u64)
                             }
                         }
                 }
@@ -468,23 +468,23 @@ public machine normalize_conjunction(
 
     machine copy_nested(
         pool: @[ClauseSpec],
-        idx: u64,
+        index: u64,
         end: u64,
-        dst: @mutable [ClauseSpec],
+        destination: @mutable [ClauseSpec],
         out_len: u64
     ) -> u64
-        requires idx <= end
+        requires index <= end
         requires end <= pool.length
-        requires out_len <= dst.length
-        terminates by end - idx {
-        match idx >= end {
+        requires out_len <= destination.length
+        terminates by end - index {
+        match index >= end {
             true -> out_len,
             false ->
-                match out_len >= dst.length {
-                    true -> dst.length +% 1u64,
+                match out_len >= destination.length {
+                    true -> destination.length +% 1u64,
                     false -> {
-                        dst[out_len] = pool[idx];
-                        copy_nested(pool, idx + 1u64, end, dst, out_len + 1u64)
+                        destination[out_len] = pool[index];
+                        copy_nested(pool, index + 1u64, end, destination, out_len + 1u64)
                     }
                 }
         }
@@ -499,19 +499,19 @@ public machine normalize_disjunction(
     match alternatives.length == 0u64 {
         true -> ClauseListResult { status: ERR_OK, prop_kind: PROP_FALSEHOOD, count: 0u64 },
         false -> {
-            let res: ClauseListResult = canonicalize_clauses(alternatives, REPEATED_MERGE, out);
-            match res.status != ERR_OK {
-                true -> res,
+            let outcome: ClauseListResult = canonicalize_clauses(alternatives, REPEATED_MERGE, out);
+            match outcome.status != ERR_OK {
+                true -> outcome,
                 false ->
-                    match res.count == 0u64 {
+                    match outcome.count == 0u64 {
                         true -> ClauseListResult { status: ERR_OK, prop_kind: PROP_FALSEHOOD, count: 0u64 },
                         false ->
-                            match res.count == 1u64 && out.length > 0u64 {
+                            match outcome.count == 1u64 && out.length > 0u64 {
                                 true -> ClauseListResult { status: ERR_OK, prop_kind: out[0u64].kind, count: 1u64 },
                                 false -> ClauseListResult {
                                         status: ERR_OK,
                                         prop_kind: PROP_DISJUNCTION,
-                                        count: res.count
+                                        count: outcome.count
                                     }
                             }
                     }
@@ -521,24 +521,24 @@ public machine normalize_disjunction(
 }
 
 machine route_alt_lt(
-    a: RouteAltSpec,
-    b: RouteAltSpec
+    left: RouteAltSpec,
+    right: RouteAltSpec
 ) -> bool8 {
-    match a.cause_id != b.cause_id {
-        true -> a.cause_id < b.cause_id,
+    match left.cause_id != right.cause_id {
+        true -> left.cause_id < right.cause_id,
         false ->
-            match a.guard_kind != b.guard_kind {
-                true -> a.guard_kind < b.guard_kind,
-                false -> a.pred_key < b.pred_key
+            match left.guard_kind != right.guard_kind {
+                true -> left.guard_kind < right.guard_kind,
+                false -> left.pred_key < right.pred_key
             }
     }
 }
 
 machine route_alt_eq(
-    a: RouteAltSpec,
-    b: RouteAltSpec
+    left: RouteAltSpec,
+    right: RouteAltSpec
 ) -> bool8 {
-    a.cause_id == b.cause_id && a.guard_kind == b.guard_kind && a.pred_key == b.pred_key
+    left.cause_id == right.cause_id && left.guard_kind == right.guard_kind && left.pred_key == right.pred_key
 }
 
 // 1:1 with `contract_forms::routes`: sorts & dedups `(cause, guard)` alternatives and groups
@@ -580,58 +580,58 @@ public machine canonicalize_routes(
     }
 
     machine copy_alts(
-        src: @[RouteAltSpec],
-        dst: @mutable [RouteAltSpec],
-        idx: u64
+        source: @[RouteAltSpec],
+        destination: @mutable [RouteAltSpec],
+        index: u64
     )
-        requires src.length <= dst.length
-        requires idx <= src.length
-        terminates by src.length - idx {
-        match idx >= src.length {
+        requires source.length <= destination.length
+        requires index <= source.length
+        terminates by source.length - index {
+        match index >= source.length {
             true -> {},
             false -> {
-                dst[idx] = src[idx];
-                copy_alts(src, dst, idx + 1u64)
+                destination[index] = source[index];
+                copy_alts(source, destination, index + 1u64)
             }
         }
     }
 
     machine sort_alts(
-        buf: @mutable [RouteAltSpec],
-        len: u64
+        buffer: @mutable [RouteAltSpec],
+        byte_length: u64
     )
-        requires len <= buf.length {
-        transition len > 1u64 && !is_alts_nondecreasing(@buf[..], len, 1u64) {
+        requires byte_length <= buffer.length {
+        transition byte_length > 1u64 && !is_alts_nondecreasing(@buffer[..], byte_length, 1u64) {
             false -> {},
             true -> {
-                heapify_alts(buf, len, len / 2u64);
-                extract_alts(buf, len)
+                heapify_alts(buffer, byte_length, byte_length / 2u64);
+                extract_alts(buffer, byte_length)
             }
         }
 
         machine is_alts_nondecreasing(
-            arr: @[RouteAltSpec],
+            array: @[RouteAltSpec],
             count: u64,
-            idx: u64
+            index: u64
         ) -> bool8
-            requires count <= arr.length && idx >= 1u64 && idx <= count
-            terminates by count - idx {
-            transition idx < count {
+            requires count <= array.length && index >= 1u64 && index <= count
+            terminates by count - index {
+            transition index < count {
                 false -> true,
                 true ->
-                    match route_alt_lt(arr[idx], arr[idx - 1u64]) {
+                    match route_alt_lt(array[index], array[index - 1u64]) {
                         true -> false,
-                        false -> is_alts_nondecreasing(arr, count, idx + 1u64)
+                        false -> is_alts_nondecreasing(array, count, index + 1u64)
                     }
             }
         }
 
         machine sift_down_alts(
-            arr: @mutable [RouteAltSpec],
+            array: @mutable [RouteAltSpec],
             heap_len: u64,
             root: u64
         )
-            requires heap_len <= arr.length && root < heap_len
+            requires heap_len <= array.length && root < heap_len
             terminates by heap_len - root {
             let tail_count: u64 = heap_len - root;
             transition tail_count > root + 1u64 {
@@ -641,19 +641,19 @@ public machine canonicalize_routes(
                     let best: u64 = match rem_after_left > 1u64 {
                         true -> {
                             let right: u64 = heap_len - (rem_after_left - 1u64);
-                            match route_alt_lt(arr[left], arr[right]) {
+                            match route_alt_lt(array[left], array[right]) {
                                 true -> right,
                                 false -> left
                             }
                         },
                         false -> left
                     };
-                    match best > root && heap_len - best < heap_len - root && route_alt_lt(arr[root], arr[best]) {
+                    match best > root && heap_len - best < heap_len - root && route_alt_lt(array[root], array[best]) {
                         true -> {
-                            let tmp: RouteAltSpec = arr[root];
-                            arr[root] = arr[best];
-                            arr[best] = tmp;
-                            sift_down_alts(arr, heap_len, best)
+                            let temporary: RouteAltSpec = array[root];
+                            array[root] = array[best];
+                            array[best] = temporary;
+                            sift_down_alts(array, heap_len, best)
                         },
                         false -> {}
                     }
@@ -663,65 +663,65 @@ public machine canonicalize_routes(
         }
 
         machine heapify_alts(
-            arr: @mutable [RouteAltSpec],
+            array: @mutable [RouteAltSpec],
             count: u64,
             remaining: u64
         )
-            requires count <= arr.length && remaining <= count
+            requires count <= array.length && remaining <= count
             terminates by remaining {
             transition remaining > 0u64 {
                 false -> {},
                 true -> {
                     let root: u64 = remaining - 1u64;
-                    sift_down_alts(arr, count, root);
-                    heapify_alts(arr, count, root)
+                    sift_down_alts(array, count, root);
+                    heapify_alts(array, count, root)
                 }
             }
         }
 
         machine extract_alts(
-            arr: @mutable [RouteAltSpec],
+            array: @mutable [RouteAltSpec],
             heap_len: u64
         )
-            requires heap_len <= arr.length
+            requires heap_len <= array.length
             terminates by heap_len {
             transition heap_len > 1u64 {
                 false -> {},
                 true -> {
                     let last: u64 = heap_len - 1u64;
-                    let tmp: RouteAltSpec = arr[0u64];
-                    arr[0u64] = arr[last];
-                    arr[last] = tmp;
-                    sift_down_alts(arr, last, 0u64);
-                    extract_alts(arr, last)
+                    let temporary: RouteAltSpec = array[0u64];
+                    array[0u64] = array[last];
+                    array[last] = temporary;
+                    sift_down_alts(array, last, 0u64);
+                    extract_alts(array, last)
                 }
             }
         }
     }
 
     machine dedup_alts(
-        buf: @mutable [RouteAltSpec],
-        len: u64,
+        buffer: @mutable [RouteAltSpec],
+        byte_length: u64,
         read_idx: u64,
         write_idx: u64
     ) -> u64
-        requires len <= buf.length
-        requires len >= 1u64
-        requires read_idx <= len
+        requires byte_length <= buffer.length
+        requires byte_length >= 1u64
+        requires read_idx <= byte_length
         requires write_idx >= 1u64
         requires write_idx <= read_idx
         ensures result >= 1u64
-        ensures result <= len
-        terminates by len - read_idx {
-        match read_idx >= len {
+        ensures result <= byte_length
+        terminates by byte_length - read_idx {
+        match read_idx >= byte_length {
             true -> write_idx,
             false -> {
-                let cur: RouteAltSpec = buf[read_idx];
-                match route_alt_eq(cur, buf[write_idx - 1u64]) {
-                    true -> dedup_alts(buf, len, read_idx + 1u64, write_idx),
+                let current: RouteAltSpec = buffer[read_idx];
+                match route_alt_eq(current, buffer[write_idx - 1u64]) {
+                    true -> dedup_alts(buffer, byte_length, read_idx + 1u64, write_idx),
                     false -> {
-                        buf[write_idx] = cur;
-                        dedup_alts(buf, len, read_idx + 1u64, write_idx + 1u64)
+                        buffer[write_idx] = current;
+                        dedup_alts(buffer, byte_length, read_idx + 1u64, write_idx + 1u64)
                     }
                 }
             }
@@ -730,42 +730,42 @@ public machine canonicalize_routes(
 
     machine group_buckets(
         alts: @[RouteAltSpec],
-        len: u64,
-        idx: u64,
+        byte_length: u64,
+        index: u64,
         buckets: @mutable [RouteBucketSpan],
         b_len: u64,
         guards: @mutable [RouteAltSpec],
         g_len: u64
     ) -> RouteResult
-        requires len <= alts.length
-        requires idx <= len
+        requires byte_length <= alts.length
+        requires index <= byte_length
         requires b_len <= buckets.length
         requires g_len <= guards.length
-        terminates by len - idx {
-        match idx >= len {
+        terminates by byte_length - index {
+        match index >= byte_length {
             true -> RouteResult { status: ERR_OK, bucket_count: b_len, guard_count: g_len },
             false -> {
-                let cur: RouteAltSpec = alts[idx];
-                match b_len > 0u64 && buckets[b_len - 1u64].cause_id == cur.cause_id {
+                let current: RouteAltSpec = alts[index];
+                match b_len > 0u64 && buckets[b_len - 1u64].cause_id == current.cause_id {
                     true -> {
                         let last: RouteBucketSpan = buckets[b_len - 1u64];
                         // Since GUARD_TRUTH == 0 sorts first within a cause, if the bucket's
                         // first guard is already GUARD_TRUTH, absorb all remaining guards for this cause.
                         match last.guard_start < guards.length && guards[last.guard_start].guard_kind == GUARD_TRUTH {
-                            true -> group_buckets(alts, len, idx + 1u64, buckets, b_len, guards, g_len),
+                            true -> group_buckets(alts, byte_length, index + 1u64, buckets, b_len, guards, g_len),
                             false ->
-                                match cur.guard_kind == GUARD_TRUTH {
+                                match current.guard_kind == GUARD_TRUTH {
                                     true -> {
                                         // Collapse bucket to single Truth guard.
                                         match last.guard_start < guards.length {
                                             true -> {
-                                                guards[last.guard_start] = cur;
+                                                guards[last.guard_start] = current;
                                                 buckets[b_len - 1u64] = RouteBucketSpan {
                                                     cause_id: last.cause_id,
                                                     guard_start: last.guard_start,
                                                     guard_len: 1u64
                                                 };
-                                                group_buckets(alts, len, idx + 1u64, buckets, b_len, guards, last.guard_start + 1u64)
+                                                group_buckets(alts, byte_length, index + 1u64, buckets, b_len, guards, last.guard_start + 1u64)
                                             },
                                             false -> RouteResult { status: ERR_CAPACITY, bucket_count: 0u64, guard_count: 0u64 }
                                         }
@@ -774,13 +774,13 @@ public machine canonicalize_routes(
                                         match g_len >= guards.length {
                                             true -> RouteResult { status: ERR_CAPACITY, bucket_count: 0u64, guard_count: 0u64 },
                                             false -> {
-                                                guards[g_len] = cur;
+                                                guards[g_len] = current;
                                                 buckets[b_len - 1u64] = RouteBucketSpan {
                                                     cause_id: last.cause_id,
                                                     guard_start: last.guard_start,
                                                     guard_len: last.guard_len +% 1u64
                                                 };
-                                                group_buckets(alts, len, idx + 1u64, buckets, b_len, guards, g_len + 1u64)
+                                                group_buckets(alts, byte_length, index + 1u64, buckets, b_len, guards, g_len + 1u64)
                                             }
                                         }
                                 }
@@ -790,9 +790,13 @@ public machine canonicalize_routes(
                         match b_len >= buckets.length || g_len >= guards.length {
                             true -> RouteResult { status: ERR_CAPACITY, bucket_count: 0u64, guard_count: 0u64 },
                             false -> {
-                                guards[g_len] = cur;
-                                buckets[b_len] = RouteBucketSpan { cause_id: cur.cause_id, guard_start: g_len, guard_len: 1u64 };
-                                group_buckets(alts, len, idx + 1u64, buckets, b_len + 1u64, guards, g_len + 1u64)
+                                guards[g_len] = current;
+                                buckets[b_len] = RouteBucketSpan {
+                                    cause_id: current.cause_id,
+                                    guard_start: g_len,
+                                    guard_len: 1u64
+                                };
+                                group_buckets(alts, byte_length, index + 1u64, buckets, b_len + 1u64, guards, g_len + 1u64)
                             }
                         }
                 }
@@ -917,38 +921,38 @@ public machine restate_formal_read(
 
     machine prefix_all_static(
         pool: @[ProjStep],
-        idx: u64,
+        index: u64,
         end: u64
     ) -> bool8
-        requires idx <= end
+        requires index <= end
         requires end <= pool.length
-        terminates by end - idx {
-        match idx >= end {
+        terminates by end - index {
+        match index >= end {
             true -> true,
             false ->
-                match pool[idx].kind != PROJ_STATIC_FIELD {
+                match pool[index].kind != PROJ_STATIC_FIELD {
                     true -> false,
-                    false -> prefix_all_static(pool, idx + 1u64, end)
+                    false -> prefix_all_static(pool, index + 1u64, end)
                 }
         }
     }
 
     machine copy_steps(
-        src: @[ProjStep],
-        idx: u64,
+        source: @[ProjStep],
+        index: u64,
         end: u64,
-        dst: @mutable [ProjStep],
+        destination: @mutable [ProjStep],
         dst_idx: u64
     )
-        requires idx <= end
-        requires end <= src.length
-        requires dst_idx <= dst.length
-        terminates by end - idx {
-        match idx >= end || dst_idx >= dst.length {
+        requires index <= end
+        requires end <= source.length
+        requires dst_idx <= destination.length
+        terminates by end - index {
+        match index >= end || dst_idx >= destination.length {
             true -> {},
             false -> {
-                dst[dst_idx] = src[idx];
-                copy_steps(src, idx + 1u64, end, dst, dst_idx + 1u64)
+                destination[dst_idx] = source[index];
+                copy_steps(source, index + 1u64, end, destination, dst_idx + 1u64)
             }
         }
     }

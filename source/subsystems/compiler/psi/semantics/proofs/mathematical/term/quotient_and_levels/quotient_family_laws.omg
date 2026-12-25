@@ -180,20 +180,20 @@ machine empty_application(
 }
 
 machine copy_extra_args(
-    src: @[u32],
-    dst: @mutable [u32],
+    source: @[u32],
+    destination: @mutable [u32],
     dst_offset: u64,
-    idx: u64
+    index: u64
 )
-    requires dst_offset <= dst.length
-    requires src.length <= dst.length - dst_offset
-    requires idx <= src.length
-    terminates by src.length - idx {
-    match idx == src.length {
+    requires dst_offset <= destination.length
+    requires source.length <= destination.length - dst_offset
+    requires index <= source.length
+    terminates by source.length - index {
+    match index == source.length {
         true -> {},
         false -> {
-            dst[dst_offset + idx] = src[idx];
-            copy_extra_args(src, dst, dst_offset, idx + 1u64)
+            destination[dst_offset + index] = source[index];
+            copy_extra_args(source, destination, dst_offset, index + 1u64)
         }
     }
 }

@@ -109,9 +109,9 @@ machine machine_entries_sift_down(
             };
             transition best > root && heap_len - best < heap_len - root && machine_entry_less(entries[root], entries[best]) {
                 true -> {
-                    let tmp: MachineIndexEntry = entries[root];
+                    let temporary: MachineIndexEntry = entries[root];
                     entries[root] = entries[best];
-                    entries[best] = tmp;
+                    entries[best] = temporary;
                     machine_entries_sift_down(entries, best, heap_len)
                 },
                 false -> {}
@@ -123,14 +123,14 @@ machine machine_entries_sift_down(
 
 machine machine_entries_heapify_loop(
     entries: @mutable [MachineIndexEntry],
-    idx: u64,
+    index: u64,
     entry_count: u64
 )
-    requires entry_count <= entries.length && idx <= entry_count
-    terminates by idx {
-    transition idx > 0u64 {
+    requires entry_count <= entries.length && index <= entry_count
+    terminates by index {
+    transition index > 0u64 {
         true -> {
-            let parent: u64 = idx - 1u64;
+            let parent: u64 = index - 1u64;
             machine_entries_sift_down(entries, parent, entry_count);
             machine_entries_heapify_loop(entries, parent, entry_count)
         },
@@ -147,9 +147,9 @@ machine machine_entries_extract_loop(
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: MachineIndexEntry = entries[0u64];
+            let temporary: MachineIndexEntry = entries[0u64];
             entries[0u64] = entries[last];
-            entries[last] = tmp;
+            entries[last] = temporary;
             machine_entries_sift_down(entries, 0u64, last);
             machine_entries_extract_loop(entries, last)
         },
@@ -271,43 +271,43 @@ public machine lookup_machine_function_in_slice(
 // =========================================================================
 
 machine set_bool_prefix(
-    buf: @mutable [bool8],
-    idx: u64,
+    buffer: @mutable [bool8],
+    index: u64,
     count: u64,
     value: bool8
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            buf[idx] = value;
-            set_bool_prefix(buf, idx + 1, count, value)
+            buffer[index] = value;
+            set_bool_prefix(buffer, index + 1, count, value)
         }
     }
 }
 
 machine clear_bool_prefix(
-    buf: @mutable [bool8],
-    idx: u64,
+    buffer: @mutable [bool8],
+    index: u64,
     count: u64
 )
-    requires count <= buf.length && idx <= count {
-    set_bool_prefix(buf, idx, count, false)
+    requires count <= buffer.length && index <= count {
+    set_bool_prefix(buffer, index, count, false)
 }
 
 machine clear_u64_prefix(
-    buf: @mutable [u64],
-    idx: u64,
+    buffer: @mutable [u64],
+    index: u64,
     count: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            buf[idx] = 0;
-            clear_u64_prefix(buf, idx + 1, count)
+            buffer[index] = 0;
+            clear_u64_prefix(buffer, index + 1, count)
         }
     }
 }
@@ -876,11 +876,11 @@ machine fill_unvisited_loop(
 }
 
 machine sat_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a <= 18446744073709551615 - b {
-        true -> a + b,
+    match left <= 18446744073709551615 - right {
+        true -> left + right,
         false -> 18446744073709551615
     }
 }

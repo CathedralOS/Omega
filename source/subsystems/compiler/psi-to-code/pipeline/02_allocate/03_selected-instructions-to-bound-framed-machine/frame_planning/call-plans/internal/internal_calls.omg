@@ -621,15 +621,15 @@ public machine validate_local_view_location(
                                             match acc_hit.found_count == 1u64 {
                                                 false -> err_view(IC_ERR_LOCAL_VIEW_ACCESS),
                                                 true -> {
-                                                    let acc: ViewMemoryAccessMeta = accesses[acc_hit.index];
-                                                    match acc.byte_offset == 0u64 && acc.byte_count == byte_size {
+                                                    let accumulator: ViewMemoryAccessMeta = accesses[acc_hit.index];
+                                                    match accumulator.byte_offset == 0u64 && accumulator.byte_count == byte_size {
                                                         false -> err_view(IC_ERR_LOCAL_VIEW_ACCESS),
                                                         true -> {
                                                             let inst_hit: ScalarRowHit = find_unique_frame_addr_inst(
                                                                 insts,
                                                                 inst_count,
                                                                 0u64,
-                                                                acc.instruction_id,
+                                                                accumulator.instruction_id,
                                                                 0u64,
                                                                 0u64
                                                             );
@@ -683,14 +683,18 @@ public machine validate_established_view_producer(
     match hit.found_count == 1u64 {
         false -> IC_ERR_VIEW_PRODUCER_MISMATCH,
         true -> {
-            let p: DescriptorProducerRow = producers[hit.index];
-            let shape_ok: bool8 = p.place == arg.place && p.structural_type == arg.root_structural_type;
-            let valid: bool8 = match p.kind == DESC_BYTE_SUBSLICE {
-                true -> shape_ok && p.is_nonlinear_multiplicity && p.qualifications_empty && p.projected_qualifications_empty && p.claims_empty,
+            let position: DescriptorProducerRow = producers[hit.index];
+            let shape_ok: bool8 = position.place == arg.place && position.structural_type == arg.root_structural_type;
+            let valid: bool8 = match position.kind == DESC_BYTE_SUBSLICE {
+                true ->
+                    shape_ok && position.is_nonlinear_multiplicity && position.qualifications_empty && position.projected_qualifications_empty
+                        && position.claims_empty,
                 false ->
-                    match p.kind == DESC_ELEMENT_VIEW {
-                        true -> shape_ok && p.is_nonlinear_multiplicity && p.qualifications_empty && p.projected_qualifications_valid && p.claims_empty,
-                        false -> p.kind == DESC_BYTE_LITERAL && shape_ok
+                    match position.kind == DESC_ELEMENT_VIEW {
+                        true ->
+                            shape_ok && position.is_nonlinear_multiplicity && position.qualifications_empty && position.projected_qualifications_valid
+                                && position.claims_empty,
+                        false -> position.kind == DESC_BYTE_LITERAL && shape_ok
                     }
             };
             match valid {

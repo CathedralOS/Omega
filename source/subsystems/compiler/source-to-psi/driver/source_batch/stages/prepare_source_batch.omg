@@ -1830,14 +1830,14 @@ machine commit_string_const_row(
     transition start > end || end > decoded_len {
         true -> true,
         false -> {
-            let len: u64 = end - start;
+            let byte_length: u64 = end - start;
             let first: u64 = prepared.aggregate_operand_count;
-            transition len > 4294967295u64 || first > prepared.aggregate_operands.length || len > prepared.aggregate_operands.length - first {
+            transition byte_length > 4294967295u64 || first > prepared.aggregate_operands.length || byte_length > prepared.aggregate_operands.length - first {
                 true -> false,
                 false -> {
-                    copy_string_const_bytes(decoded, start, first, 0u64, len, prepared);
-                    prepared.aggregate_operand_count = first + len;
-                    prepared.sym_const[sym_slot] = |pside|::const_row(cv.source_expression, cv.source_module, 0u32, first, len as u32);
+                    copy_string_const_bytes(decoded, start, first, 0u64, byte_length, prepared);
+                    prepared.aggregate_operand_count = first + byte_length;
+                    prepared.sym_const[sym_slot] = |pside|::const_row(cv.source_expression, cv.source_module, 0u32, first, byte_length as u32);
                     true
                 }
             }

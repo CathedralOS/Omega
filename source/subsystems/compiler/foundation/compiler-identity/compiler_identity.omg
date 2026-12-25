@@ -48,23 +48,23 @@ public data InputEntryProbe [copy] {
 }
 
 public machine compiler_identity_equals(
-    a: @CompilerIdentity,
-    b: @CompilerIdentity
+    left: @CompilerIdentity,
+    right: @CompilerIdentity
 ) -> bool8 {
-    cmp_bytes(@a.bytes, @b.bytes, 0u64)
+    cmp_bytes(@left.bytes, @right.bytes, 0u64)
 
     machine cmp_bytes(
-        x: @[u8; 32],
-        y: @[u8; 32],
+        first_value: @[u8; 32],
+        second_value: @[u8; 32],
         byte_index: u64
     ) -> bool8
         requires byte_index <= COMPILER_IDENTITY_BYTES
         terminates by COMPILER_IDENTITY_BYTES - byte_index {
         transition byte_index < COMPILER_IDENTITY_BYTES {
             true -> {
-                transition x[byte_index] != y[byte_index] {
+                transition first_value[byte_index] != second_value[byte_index] {
                     true -> false,
-                    false -> cmp_bytes(x, y, byte_index + 1u64)
+                    false -> cmp_bytes(first_value, second_value, byte_index + 1u64)
                 }
             },
             false -> true
@@ -78,16 +78,16 @@ public machine compiler_identity_is_zero(
     all_zero(@id.bytes, 0u64)
 
     machine all_zero(
-        x: @[u8; 32],
+        first_value: @[u8; 32],
         byte_index: u64
     ) -> bool8
         requires byte_index <= COMPILER_IDENTITY_BYTES
         terminates by COMPILER_IDENTITY_BYTES - byte_index {
         transition byte_index < COMPILER_IDENTITY_BYTES {
             true -> {
-                transition x[byte_index] != 0u8 {
+                transition first_value[byte_index] != 0u8 {
                     true -> false,
-                    false -> all_zero(x, byte_index + 1u64)
+                    false -> all_zero(first_value, byte_index + 1u64)
                 }
             },
             false -> true
@@ -98,25 +98,25 @@ public machine compiler_identity_is_zero(
 // Normalizes Windows path separators (`\`) to POSIX (`/`) in place across any
 // caller-owned relative path byte slice with no fixed path-length cap.
 public machine normalize_relative_path_separators_slice(
-    buf: @mutable [u8]
+    buffer: @mutable [u8]
 ) {
-    replace_slashes(buf, 0u64);
+    replace_slashes(buffer, 0u64);
 
     machine replace_slashes(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         byte_index: u64
     )
-        requires byte_index <= buf.length
-        terminates by buf.length - byte_index {
-        transition byte_index < buf.length {
+        requires byte_index <= buffer.length
+        terminates by buffer.length - byte_index {
+        transition byte_index < buffer.length {
             true -> {
-                match buf[byte_index] == 92u8 {
+                match buffer[byte_index] == 92u8 {
                     true -> {
-                        buf[byte_index] = 47u8;
+                        buffer[byte_index] = 47u8;
                     },
                     false -> {}
                 };
-                replace_slashes(buf, byte_index + 1u64)
+                replace_slashes(buffer, byte_index + 1u64)
             },
             false -> {}
         }

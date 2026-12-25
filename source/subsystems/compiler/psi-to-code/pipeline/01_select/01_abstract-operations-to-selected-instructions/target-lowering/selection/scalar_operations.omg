@@ -163,22 +163,22 @@ public machine int_type(
 }
 
 public machine int_type_eq(
-    a: IntType,
-    b: IntType
+    left: IntType,
+    right: IntType
 ) -> bool8 {
-    a.sign == b.sign && a.bits == b.bits
+    left.sign == right.sign && left.bits == right.bits
 }
 
 public machine int_val_u(
-    v: u64
+    value: u64
 ) -> IntVal {
-    IntVal { is_signed: false, unsigned_val: v, signed_val: 0i64 }
+    IntVal { is_signed: false, unsigned_val: value, signed_val: 0i64 }
 }
 
 public machine int_val_s(
-    v: i64
+    value: i64
 ) -> IntVal {
-    IntVal { is_signed: true, unsigned_val: 0u64, signed_val: v }
+    IntVal { is_signed: true, unsigned_val: 0u64, signed_val: value }
 }
 
 public machine empty_slot(
@@ -213,32 +213,32 @@ public machine int_type_is_computational(
 
 public machine int_type_admits(
     ty: IntType,
-    v: IntVal
+    value: IntVal
 ) -> bool8 {
     transition ty.bits >= 1u16 && ty.bits <= 64u16 && is_valid_sign(ty.sign) {
         true -> {
-            let b: u64 = ty.bits as u64;
+            let right: u64 = ty.bits as u64;
             transition ty.sign == SIGN_UNSIGNED {
                 true -> {
-                    transition !v.is_signed {
+                    transition !value.is_signed {
                         true -> {
-                            v.unsigned_val <= LOW_MASKS[b]
+                            value.unsigned_val <= LOW_MASKS[right]
                         },
                         _ -> false
                     }
                 },
                 _ -> {
-                    transition v.is_signed {
+                    transition value.is_signed {
                         true -> {
-                            transition b == 64u64 {
+                            transition right == 64u64 {
                                 true -> true,
                                 _ -> {
-                                    let raw_max: u64 = LOW_MASKS[b - 1u64];
+                                    let raw_max: u64 = LOW_MASKS[right - 1u64];
                                     transition raw_max <= 9223372036854775807u64 {
                                         true -> {
                                             let max_pos: i64 = raw_max as i64;
                                             let min_neg: i64 = (0i64 - max_pos) - 1i64;
-                                            v.signed_val >= min_neg && v.signed_val <= max_pos
+                                            value.signed_val >= min_neg && value.signed_val <= max_pos
                                         },
                                         _ -> false
                                     }
@@ -263,10 +263,10 @@ public machine int_can_widen_to(
 }
 
 public machine int_can_exact_cast_to(
-    src: IntType,
-    dst: IntType
+    source: IntType,
+    destination: IntType
 ) -> bool8 {
-    is_valid_fixed_int_type(src) && is_valid_fixed_int_type(dst)
+    is_valid_fixed_int_type(source) && is_valid_fixed_int_type(destination)
 }
 
 // IntType describes fixed integers. Rust handles address arithmetic separately.
@@ -310,29 +310,29 @@ public machine widen_int_val(
 // Reinterpret signed value in `[min..max]` for `bits <= 64` as its low `bits` raw bits.
 machine to_raw_bits(
     ty: IntType,
-    v: IntVal
+    value: IntVal
 ) -> u64 {
     transition ty.bits >= 1u16 && ty.bits <= 64u16 {
         true -> {
-            let b: u64 = ty.bits as u64;
-            let mask: u64 = LOW_MASKS[b];
-            transition !v.is_signed {
+            let right: u64 = ty.bits as u64;
+            let mask: u64 = LOW_MASKS[right];
+            transition !value.is_signed {
                 true -> {
-                    v.unsigned_val & mask
+                    value.unsigned_val & mask
                 },
                 _ -> {
-                    transition v.signed_val >= 0i64 {
+                    transition value.signed_val >= 0i64 {
                         true -> {
-                            (v.signed_val as u64) & mask
+                            (value.signed_val as u64) & mask
                         },
                         _ -> {
                             // Two's complement: `~((-v) - 1)` = `0 - mag` mod 2^b.
-                            transition v.signed_val == -9223372036854775807i64 - 1i64 {
+                            transition value.signed_val == -9223372036854775807i64 - 1i64 {
                                 true -> {
                                     0x8000_0000_0000_0000u64 & mask
                                 },
                                 _ -> {
-                                    let mag: u64 = (0i64 - v.signed_val) as u64;
+                                    let mag: u64 = (0i64 - value.signed_val) as u64;
                                     let comp: u64 = (0xffff_ffff_ffff_ffffu64 - mag) + 1u64;
                                     comp & mask
                                 }
@@ -353,21 +353,21 @@ machine from_raw_bits(
 ) -> IntVal {
     transition ty.bits >= 1u16 && ty.bits <= 64u16 {
         true -> {
-            let b: u64 = ty.bits as u64;
-            let m: u64 = raw & LOW_MASKS[b];
+            let right: u64 = ty.bits as u64;
+            let mask: u64 = raw & LOW_MASKS[right];
             transition ty.sign == SIGN_UNSIGNED {
-                true -> int_val_u(m),
+                true -> int_val_u(mask),
                 _ -> {
-                    let sign_bit: u64 = BIT64[b - 1u64];
-                    transition (m & sign_bit) == 0u64 {
+                    let sign_bit: u64 = BIT64[right - 1u64];
+                    transition (mask & sign_bit) == 0u64 {
                         true -> {
-                            transition m <= 9223372036854775807u64 {
-                                true -> int_val_s(m as i64),
+                            transition mask <= 9223372036854775807u64 {
+                                true -> int_val_s(mask as i64),
                                 _ -> int_val_s(0i64)
                             }
                         },
                         _ -> {
-                            let inv: u64 = ((0xffff_ffff_ffff_ffffu64 ^ m) & LOW_MASKS[b]);
+                            let inv: u64 = ((0xffff_ffff_ffff_ffffu64 ^ mask) & LOW_MASKS[right]);
                             transition inv <= 9223372036854775807u64 {
                                 true -> int_val_s((0i64 - (inv as i64)) - 1i64),
                                 _ -> int_val_s(0i64)
@@ -383,13 +383,13 @@ machine from_raw_bits(
 
 public machine fold_bitwise_not(
     ty: IntType,
-    v: IntVal
+    value: IntVal
 ) -> OptIntVal {
-    transition ty.bits >= 1u16 && ty.bits <= 64u16 && int_type_admits(ty, v) {
+    transition ty.bits >= 1u16 && ty.bits <= 64u16 && int_type_admits(ty, value) {
         true -> {
-            let raw: u64 = to_raw_bits(ty, v);
-            let res: u64 = (0xffff_ffff_ffff_ffffu64 ^ raw) & LOW_MASKS[ty.bits as u64];
-            OptIntVal { some: true, val: from_raw_bits(ty, res) }
+            let raw: u64 = to_raw_bits(ty, value);
+            let outcome: u64 = (0xffff_ffff_ffff_ffffu64 ^ raw) & LOW_MASKS[ty.bits as u64];
+            OptIntVal { some: true, val: from_raw_bits(ty, outcome) }
         },
         _ -> OptIntVal { some: false, val: int_val_u(0u64) }
     }
@@ -403,13 +403,22 @@ public machine fold_bitwise_binary(
 ) -> OptIntVal {
     transition ty.bits >= 1u16 && ty.bits <= 64u16 && int_type_admits(ty, left) && int_type_admits(ty, right) {
         true -> {
-            let l: u64 = to_raw_bits(ty, left);
-            let r: u64 = to_raw_bits(ty, right);
+            let length: u64 = to_raw_bits(ty, left);
+            let range_value: u64 = to_raw_bits(ty, right);
             let mask: u64 = LOW_MASKS[ty.bits as u64];
             transition {
-                op_kind == OP_BITWISE_AND -> OptIntVal { some: true, val: from_raw_bits(ty, (l & r) & mask) },
-                op_kind == OP_BITWISE_OR -> OptIntVal { some: true, val: from_raw_bits(ty, (l | r) & mask) },
-                op_kind == OP_BITWISE_XOR -> OptIntVal { some: true, val: from_raw_bits(ty, (l ^ r) & mask) },
+                op_kind == OP_BITWISE_AND -> OptIntVal {
+                        some: true,
+                        val: from_raw_bits(ty, (length & range_value) & mask)
+                    },
+                op_kind == OP_BITWISE_OR -> OptIntVal {
+                        some: true,
+                        val: from_raw_bits(ty, (length | range_value) & mask)
+                    },
+                op_kind == OP_BITWISE_XOR -> OptIntVal {
+                        some: true,
+                        val: from_raw_bits(ty, (length ^ range_value) & mask)
+                    },
                 _ -> OptIntVal { some: false, val: int_val_u(0u64) }
             }
         },
@@ -608,18 +617,18 @@ public machine byte_view_referent_size(
 // Mirrors `try_lower_integer_operation` + `lower_integer_binary` + `lower_shift`
 // over a caller-owned dense `values` slot table.
 public machine lower_integer_operation(
-    op: IntegerOpSpec,
+    operation: IntegerOpSpec,
     values: @mutable [ScalarSlot]
 ) -> LowerOpResult {
-    transition op.op_kind == OP_OTHER {
+    transition operation.op_kind == OP_OTHER {
         true -> LowerOpResult { error: SC_OK, handled: false },
         _ -> {
-            transition op.result_idx >= values.length {
+            transition operation.result_idx >= values.length {
                 true -> LowerOpResult { error: SC_ERR_TABLE_OUT_OF_RANGE, handled: false },
                 _ -> {
-                    transition values[op.result_idx].kind != VAL_ABSENT {
+                    transition values[operation.result_idx].kind != VAL_ABSENT {
                         true -> LowerOpResult { error: SC_ERR_DUPLICATE_VALUE, handled: false },
-                        _ -> dispatch_op(op, values)
+                        _ -> dispatch_op(operation, values)
                     }
                 }
             }
@@ -628,11 +637,11 @@ public machine lower_integer_operation(
 
     machine ok_write(
         vs: @mutable [ScalarSlot],
-        idx: u64,
+        index: u64,
         slot: ScalarSlot
     ) -> LowerOpResult
-        requires idx < vs.length {
-        vs[idx] = slot;
+        requires index < vs.length {
+        vs[index] = slot;
         LowerOpResult { error: SC_OK, handled: true }
     }
 
@@ -664,13 +673,13 @@ public machine lower_integer_operation(
                 transition spec.left_idx >= vs.length {
                     true -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
                     _ -> {
-                        let s: ScalarSlot = vs[spec.left_idx];
+                        let slot: ScalarSlot = vs[spec.left_idx];
                         transition {
-                            s.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
-                            !is_valid_fixed_int_type(spec.ty) || (s.kind != VAL_INT_IMM && s.kind != VAL_INT_RUNTIME) || !int_type_eq(s.ty, spec.ty) ->
+                            slot.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+                            !is_valid_fixed_int_type(spec.ty) || (slot.kind != VAL_INT_IMM && slot.kind != VAL_INT_RUNTIME) || !int_type_eq(slot.ty, spec.ty) ->
                                 LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
-                            s.kind == VAL_INT_IMM -> {
-                                let folded: OptIntVal = fold_bitwise_not(spec.ty, s.imm);
+                            slot.kind == VAL_INT_IMM -> {
+                                let folded: OptIntVal = fold_bitwise_not(spec.ty, slot.imm);
                                 transition folded.some {
                                     true ->
                                         ok_write(
@@ -793,10 +802,10 @@ public machine lower_integer_operation(
                 transition spec.left_idx >= vs.length {
                     true -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
                     _ -> {
-                        let s: ScalarSlot = vs[spec.left_idx];
+                        let slot_entry: ScalarSlot = vs[spec.left_idx];
                         transition {
-                            s.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
-                            (s.kind != VAL_INT_IMM && s.kind != VAL_INT_RUNTIME) || !int_type_eq(s.ty, spec.aux_ty) || !int_can_exact_cast_to(spec.aux_ty, spec.ty) ->
+                            slot_entry.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
+                            (slot_entry.kind != VAL_INT_IMM && slot_entry.kind != VAL_INT_RUNTIME) || !int_type_eq(slot_entry.ty, spec.aux_ty) || !int_can_exact_cast_to(spec.aux_ty, spec.ty) ->
                                 LowerOpResult { error: SC_ERR_TYPE_MISMATCH, handled: false },
                             // Exact casts always preserve their runtime proof obligation.
                             _ ->

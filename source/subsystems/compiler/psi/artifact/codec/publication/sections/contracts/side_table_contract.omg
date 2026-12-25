@@ -11,11 +11,11 @@ public machine commitment(
     suspends: bool8,
     blocks: bool8
 ) -> [u8; 32] {
-    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_resume(|fnv|::FNV1A_OFFSET_BASIS ^ id);
-    |fnv|::fnv1a_bytes(@mutable h, name);
-    |fnv|::fnv1a_byte(@mutable h, 58u8);
-    |fnv|::fnv1a_bytes(@mutable h, state);
-    |fnv|::fnv1a_u64(@mutable h, parameters);
+    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_resume(|fnv|::FNV1A_OFFSET_BASIS ^ id);
+    |fnv|::fnv1a_bytes(@mutable handle, name);
+    |fnv|::fnv1a_byte(@mutable handle, 58u8);
+    |fnv|::fnv1a_bytes(@mutable handle, state);
+    |fnv|::fnv1a_u64(@mutable handle, parameters);
     let wait: u8 = match suspends {
         true -> 1,
         false -> 0
@@ -24,13 +24,13 @@ public machine commitment(
         true -> 2,
         false -> 0
     };
-    |fnv|::fnv1a_byte(@mutable h, wait +| block);
+    |fnv|::fnv1a_byte(@mutable handle, wait +| block);
     mutable output: [u8; 32];
-    chunks(@mutable h, @mutable output, 0);
+    chunks(@mutable handle, @mutable output, 0);
     output
 
     machine chunks(
-        h: @mutable |fnv|::Fnv1a,
+        handle: @mutable |fnv|::Fnv1a,
         result: @mutable [u8; 32],
         index: u64
     )
@@ -38,9 +38,9 @@ public machine commitment(
         terminates by 4 - index {
         match index < 4 {
             true -> {
-                |fnv|::fnv1a_byte(h, index as u8);
-                _ = |bytes|::write_u64(@mutable result[..], index * 8, h.state);
-                chunks(h, result, index + 1)
+                |fnv|::fnv1a_byte(handle, index as u8);
+                _ = |bytes|::write_u64(@mutable result[..], index * 8, handle.state);
+                chunks(handle, result, index + 1)
             },
             false -> {}
         }

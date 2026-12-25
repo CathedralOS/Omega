@@ -64,22 +64,22 @@ public data EvaluationStorageLease [copy] {
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedU64 {
-    match b <= U64_MAX - a {
-        true -> CheckedU64 { ok: true, value: a + b },
+    match right <= U64_MAX - left {
+        true -> CheckedU64 { ok: true, value: left + right },
         _ -> CheckedU64 { ok: false, value: 0u64 }
     }
 }
 
 machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a >= b {
-        true -> a,
-        _ -> b
+    match left >= right {
+        true -> left,
+        _ -> right
     }
 }
 
@@ -311,15 +311,15 @@ public machine invocation_reserve_site(
     payload_bytes: u64,
     out_lease: @mutable EvaluationStorageLease
 ) -> AccountingResult {
-    let res: AccountingResult = increase_site(sponsor, inv, work_units, cells, payload_bytes);
-    match res.error == |c|::ACC_OK {
+    let outcome: AccountingResult = increase_site(sponsor, inv, work_units, cells, payload_bytes);
+    match outcome.error == |c|::ACC_OK {
         true -> {
             out_lease.invocation_id = inv.invocation_id;
             out_lease.cells = cells;
             out_lease.payload_bytes = payload_bytes;
-            res
+            outcome
         },
-        _ -> res
+        _ -> outcome
     }
 }
 
@@ -402,14 +402,14 @@ public machine lease_grow(
                                 resource: |c|::RES_LIVE_STORAGE
                             },
                         _ -> {
-                            let res: AccountingResult = increase_site(sponsor, inv, 0u64, cells, payload_bytes);
-                            match res.error == |c|::ACC_OK {
+                            let outcome: AccountingResult = increase_site(sponsor, inv, 0u64, cells, payload_bytes);
+                            match outcome.error == |c|::ACC_OK {
                                 true -> {
                                     lease.cells = new_c.value;
                                     lease.payload_bytes = new_b.value;
-                                    res
+                                    outcome
                                 },
-                                _ -> res
+                                _ -> outcome
                             }
                         }
                     }
@@ -475,27 +475,27 @@ public machine lease_truncate_cells(
 }
 
 public machine lease_absorb(
-    dst: @mutable EvaluationStorageLease,
-    src: @mutable EvaluationStorageLease
+    destination: @mutable EvaluationStorageLease,
+    source: @mutable EvaluationStorageLease
 ) -> AccountingResult {
-    match dst.invocation_id == src.invocation_id {
+    match destination.invocation_id == source.invocation_id {
         false -> AccountingResult {
                 error: |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH,
                 resource: |c|::RES_LIVE_STORAGE
             },
         _ -> {
-            let cells: CheckedU64 = checked_add_u64(dst.cells, src.cells);
-            let bytes: CheckedU64 = checked_add_u64(dst.payload_bytes, src.payload_bytes);
+            let cells: CheckedU64 = checked_add_u64(destination.cells, source.cells);
+            let bytes: CheckedU64 = checked_add_u64(destination.payload_bytes, source.payload_bytes);
             match cells.ok && bytes.ok {
                 false -> AccountingResult {
                         error: |c|::ACC_ERR_OVERFLOW,
                         resource: |c|::RES_LIVE_STORAGE
                     },
                 _ -> {
-                    dst.cells = cells.value;
-                    dst.payload_bytes = bytes.value;
-                    src.cells = 0u64;
-                    src.payload_bytes = 0u64;
+                    destination.cells = cells.value;
+                    destination.payload_bytes = bytes.value;
+                    source.cells = 0u64;
+                    source.payload_bytes = 0u64;
                     AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_LIVE_STORAGE }
                 }
             }
@@ -628,18 +628,18 @@ public machine sponsor_charge_pure_usage(
         sponsor: @mutable BuildEvaluationSponsor,
         usage: |c|::BuildEvaluationUsage
     ) -> UsageChargeResult {
-        let w: CheckedU64 = charged_total(sponsor.work_units, usage.work_units, sponsor.limits.work_budget);
-        let l: CheckedU64 = charged_total(sponsor.build_log_bytes, usage.build_log_bytes, sponsor.limits.maximum_build_log_bytes);
+        let width: CheckedU64 = charged_total(sponsor.work_units, usage.work_units, sponsor.limits.work_budget);
+        let length: CheckedU64 = charged_total(sponsor.build_log_bytes, usage.build_log_bytes, sponsor.limits.maximum_build_log_bytes);
         let rc: CheckedU64 = charged_total(sponsor.result_storage_cells, usage.result_storage_cells, sponsor.limits.maximum_result_storage_cells);
         let rb: CheckedU64 = charged_total(sponsor.result_payload_bytes, usage.result_payload_bytes, sponsor.limits.maximum_result_payload_bytes);
         let lc: CheckedU64 = charged_total(sponsor.live_storage_cells, usage.peak_live_storage_cells, sponsor.limits.maximum_live_storage_cells);
         let lb: CheckedU64 = charged_total(sponsor.live_payload_bytes, usage.peak_live_payload_bytes, sponsor.limits.maximum_live_payload_bytes);
-        let any_overflow: bool8 = (!w.ok && w.value == 0u64) || (!l.ok && l.value == 0u64) || (!rc.ok && rc.value == 0u64) || (!rb.ok && rb.value == 0u64)
-            || (!lc.ok && lc.value == 0u64) || (!lb.ok && lb.value == 0u64);
+        let any_overflow: bool8 = (!width.ok && width.value == 0u64) || (!length.ok && length.value == 0u64) || (!rc.ok && rc.value == 0u64) || (!rb.ok
+            && rb.value == 0u64) || (!lc.ok && lc.value == 0u64) || (!lb.ok && lb.value == 0u64);
         match any_overflow {
             true -> UsageChargeResult { error: CHARGE_ERR_OVERFLOW, usage: usage },
             _ ->
-                match w.ok && l.ok && rc.ok && rb.ok && lc.ok && lb.ok {
+                match width.ok && length.ok && rc.ok && rb.ok && lc.ok && lb.ok {
                     false -> UsageChargeResult { error: CHARGE_ERR_LIMIT_REACHED, usage: usage },
                     _ -> {
                         mutable updated: |c|::BuildEvaluationUsage = usage;
@@ -667,8 +667,8 @@ public machine sponsor_charge_pure_usage(
                         match |c|::usage_validate(@updated) != |c|::USAGE_OK {
                             true -> UsageChargeResult { error: CHARGE_ERR_INVALID_USAGE, usage: usage },
                             _ -> {
-                                sponsor.work_units = w.value;
-                                sponsor.build_log_bytes = l.value;
+                                sponsor.work_units = width.value;
+                                sponsor.build_log_bytes = length.value;
                                 sponsor.result_storage_cells = rc.value;
                                 sponsor.result_payload_bytes = rb.value;
                                 sponsor.peak_live_storage_cells = updated.session_peak_live_storage_cells;

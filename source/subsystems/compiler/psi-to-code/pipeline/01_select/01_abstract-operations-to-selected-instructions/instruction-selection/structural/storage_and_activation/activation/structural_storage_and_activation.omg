@@ -115,18 +115,18 @@ public machine plan_activation_division(
 machine contains_op_loop(
     existing_ops: @[u64],
     op_len: u64,
-    idx: u64,
+    index: u64,
     target_op: u64
 ) -> bool8
     requires op_len <= existing_ops.length
-    requires idx <= op_len
-    terminates by op_len - idx {
-    match idx >= op_len {
+    requires index <= op_len
+    terminates by op_len - index {
+    match index >= op_len {
         true -> false,
         false ->
-            match existing_ops[idx] == target_op {
+            match existing_ops[index] == target_op {
                 true -> true,
-                false -> contains_op_loop(existing_ops, op_len, idx + 1u64, target_op)
+                false -> contains_op_loop(existing_ops, op_len, index + 1u64, target_op)
             }
     }
 }

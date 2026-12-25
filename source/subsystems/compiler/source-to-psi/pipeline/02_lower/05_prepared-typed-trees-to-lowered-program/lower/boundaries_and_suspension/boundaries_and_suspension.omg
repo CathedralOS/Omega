@@ -30,12 +30,12 @@ public machine publish_crossings(
 }
 
 public machine validate_core_resident_op(
-    op: u8,
+    operation: u8,
     input: |boundaries|::CoreResidentValidationInput,
     destroy_nodes: @[|boundaries|::DestroyContextNode],
     destroy_children: @[u64]
 ) -> u64 {
-    |boundaries|::validate_core_resident_op(op, input, destroy_nodes, destroy_children)
+    |boundaries|::validate_core_resident_op(operation, input, destroy_nodes, destroy_children)
 }
 
 public machine resolve_pinned_field_mut_field(
@@ -59,13 +59,13 @@ public machine resolve_pinned_field_mut_field(
 }
 
 public machine validate_and_constrain_core_each(
-    op: u8,
+    operation: u8,
     primary_obligation: |boundaries|::EachObligationSpec,
     secondary_obligation: |boundaries|::EachObligationSpec,
     base_scalar_kind: u8,
     stride_scalar_kind: u8
 ) -> |boundaries|::CoreEachCheckResult {
-    |boundaries|::validate_and_constrain_core_each(op, primary_obligation, secondary_obligation, base_scalar_kind, stride_scalar_kind)
+    |boundaries|::validate_and_constrain_core_each(operation, primary_obligation, secondary_obligation, base_scalar_kind, stride_scalar_kind)
 }
 
 public machine canonicalize_constrained_arg_ref(

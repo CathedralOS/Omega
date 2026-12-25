@@ -162,8 +162,8 @@ public machine lookup_binder_role_at(
                             match row.decl_symbol == decl && row.start <= row.end {
                                 false -> BINDER_ROLE_DECLARATION,
                                 true -> {
-                                    let len: u64 = (row.end - row.start) as u64;
-                                    match position < len {
+                                    let byte_length: u64 = (row.end - row.start) as u64;
+                                    match position < byte_length {
                                         false -> BINDER_ROLE_DECLARATION,
                                         true -> {
                                             let role_idx: u64 = (row.start as u64) + position;
@@ -187,14 +187,14 @@ machine scan_lexical_req_loop(
     rows: @[LexicalReqRow],
     owner: u32,
     name_hash: u64,
-    idx: u64,
+    index: u64,
     own_first: u32,
     any_first: u32,
     any_ambig: bool8
 ) -> SinglePassReqLookup
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match idx < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match index < rows.length {
         false ->
             match own_first != SCOPE_SYM_INVALID {
                 true -> SinglePassReqLookup { status: REQ_UNIQUE, symbol: own_first },
@@ -209,25 +209,25 @@ machine scan_lexical_req_loop(
                     }
             },
         true -> {
-            let row: LexicalReqRow = rows[idx];
+            let row: LexicalReqRow = rows[index];
             match row.name_hash == name_hash && row.source_is_selected {
-                false -> scan_lexical_req_loop(rows, owner, name_hash, idx + 1u64, own_first, any_first, any_ambig),
+                false -> scan_lexical_req_loop(rows, owner, name_hash, index + 1u64, own_first, any_first, any_ambig),
                 true ->
                     match row.parent_trait == owner {
                         true ->
                             match own_first != SCOPE_SYM_INVALID {
                                 // Two own requirements with same name -> short-circuit immediately as Ambiguous!
                                 true -> SinglePassReqLookup { status: REQ_AMBIGUOUS, symbol: SCOPE_SYM_INVALID },
-                                false -> scan_lexical_req_loop(rows, owner, name_hash, idx + 1u64, row.member_symbol, any_first, any_ambig)
+                                false -> scan_lexical_req_loop(rows, owner, name_hash, index + 1u64, row.member_symbol, any_first, any_ambig)
                             },
                         false ->
                             match own_first != SCOPE_SYM_INVALID {
                                 // Already found an own requirement; inherited ones cannot change own uniqueness.
-                                true -> scan_lexical_req_loop(rows, owner, name_hash, idx + 1u64, own_first, any_first, any_ambig),
+                                true -> scan_lexical_req_loop(rows, owner, name_hash, index + 1u64, own_first, any_first, any_ambig),
                                 false ->
                                     match any_first != SCOPE_SYM_INVALID {
-                                        true -> scan_lexical_req_loop(rows, owner, name_hash, idx + 1u64, own_first, any_first, true),
-                                        false -> scan_lexical_req_loop(rows, owner, name_hash, idx + 1u64, own_first, row.member_symbol, false)
+                                        true -> scan_lexical_req_loop(rows, owner, name_hash, index + 1u64, own_first, any_first, true),
+                                        false -> scan_lexical_req_loop(rows, owner, name_hash, index + 1u64, own_first, row.member_symbol, false)
                                     }
                             }
                     }
@@ -250,48 +250,48 @@ public machine lookup_lexical_requirement_single_pass(
 }
 
 machine prefix_has_name(
-    buf: @[ScopeBinderRow],
+    buffer: @[ScopeBinderRow],
     prefix_len: u64,
     name_hash: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires prefix_len <= buf.length
-    requires idx <= prefix_len
-    terminates by prefix_len - idx {
-    match idx < prefix_len {
+    requires prefix_len <= buffer.length
+    requires index <= prefix_len
+    terminates by prefix_len - index {
+    match index < prefix_len {
         false -> false,
         true ->
-            match buf[idx].name_hash == name_hash {
+            match buffer[index].name_hash == name_hash {
                 true -> true,
-                false -> prefix_has_name(buf, prefix_len, name_hash, idx + 1u64)
+                false -> prefix_has_name(buffer, prefix_len, name_hash, index + 1u64)
             }
     }
 }
 
 machine extend_scope_loop(
-    buf: @mutable [ScopeBinderRow],
+    buffer: @mutable [ScopeBinderRow],
     prefix_len: u64,
     write_len: u64,
     inherited: @[ScopeBinderRow],
-    idx: u64
+    index: u64
 ) -> u64
     requires prefix_len <= write_len
-    requires write_len <= buf.length
-    requires idx <= inherited.length
-    ensures result <= buf.length
-    terminates by inherited.length - idx {
-    match idx < inherited.length {
+    requires write_len <= buffer.length
+    requires index <= inherited.length
+    ensures result <= buffer.length
+    terminates by inherited.length - index {
+    match index < inherited.length {
         false -> write_len,
         true -> {
-            let item: ScopeBinderRow = inherited[idx];
-            match prefix_has_name(buf, prefix_len, item.name_hash, 0u64) {
-                true -> extend_scope_loop(buf, prefix_len, write_len, inherited, idx + 1u64),
+            let item: ScopeBinderRow = inherited[index];
+            match prefix_has_name(buffer, prefix_len, item.name_hash, 0u64) {
+                true -> extend_scope_loop(buffer, prefix_len, write_len, inherited, index + 1u64),
                 false ->
-                    match write_len < buf.length {
+                    match write_len < buffer.length {
                         false -> write_len,
                         true -> {
-                            buf[write_len] = item;
-                            extend_scope_loop(buf, prefix_len, write_len + 1u64, inherited, idx + 1u64)
+                            buffer[write_len] = item;
+                            extend_scope_loop(buffer, prefix_len, write_len + 1u64, inherited, index + 1u64)
                         }
                     }
             }
@@ -302,13 +302,13 @@ machine extend_scope_loop(
 // Mirrors `scopes.rs::extend_declaration_type_scope`:
 // Appends non-shadowed inherited binders in place, checking only against the initial prefix.
 public machine extend_declaration_type_scope_in_place(
-    buf: @mutable [ScopeBinderRow],
+    buffer: @mutable [ScopeBinderRow],
     initial_len: u64,
     inherited: @[ScopeBinderRow]
 ) -> u64
-    requires initial_len <= buf.length
-    ensures result <= buf.length {
-    extend_scope_loop(buf, initial_len, initial_len, inherited, 0u64)
+    requires initial_len <= buffer.length
+    ensures result <= buffer.length {
+    extend_scope_loop(buffer, initial_len, initial_len, inherited, 0u64)
 }
 
 // Mirrors `scopes.rs::owned_conformance_realization`:

@@ -36,19 +36,19 @@ public data AdmittedEntry [copy] {
 }
 
 public machine same_entry(
-    a: AdmittedEntry,
-    b: AdmittedEntry
+    first: AdmittedEntry,
+    second: AdmittedEntry
 ) -> bool8 {
-    match a {
+    match first {
         AdmittedEntry::Declared { entry as left } ->
-            match b {
+            match second {
                 AdmittedEntry::Declared { entry as right } ->
                     left.policy_verdict == right.policy_verdict && left.application == right.application && left.declaration_hash == right.declaration_hash
                         && left.callable_hash == right.callable_hash,
                 _ -> false
             },
         AdmittedEntry::Published { entry as left } ->
-            match b {
+            match second {
                 AdmittedEntry::Published { entry as right } ->
                     terminal_id_eq(left.terminal, right.terminal) && left.target_profile == right.target_profile && left.contract_entry == right.contract_entry
                         && left.schema_declaration == right.schema_declaration && left.schema_application == right.schema_application && digest32_eq(
@@ -71,23 +71,23 @@ public machine entry_matches_profile(
 }
 
 public machine digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    scan(a, b, 0u64)
+    scan(left_slice, bytes, 0u64)
 
     machine scan(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        i: u64
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true -> {
-                transition a[i] != b[i] {
+                transition left_slice[index] != bytes[index] {
                     true -> false,
-                    _ -> scan(a, b, i + 1u64)
+                    _ -> scan(left_slice, bytes, index + 1u64)
                 }
             },
             false -> true
@@ -96,10 +96,10 @@ public machine digest32_eq(
 }
 
 public machine terminal_id_eq(
-    a: |fi|::TerminalPsiIdentity,
-    b: |fi|::TerminalPsiIdentity
+    left: |fi|::TerminalPsiIdentity,
+    right: |fi|::TerminalPsiIdentity
 ) -> bool8 {
-    |fi|::terminal_identity_equals(a, b)
+    |fi|::terminal_identity_equals(left, right)
 }
 
 public const EXTERNAL_PARAM_SCALAR: u8 = 1u8;
@@ -154,32 +154,32 @@ public machine copy_external_imports(
     };
 
     machine copy_entries(
-        dst: @mutable [ExternalImportEntry],
-        src: @[ExternalImportEntry],
+        destination: @mutable [ExternalImportEntry],
+        source: @[ExternalImportEntry],
         index: u64
     )
-        requires index <= src.length && src.length == dst.length
-        terminates by src.length - index {
-        transition index < src.length {
+        requires index <= source.length && source.length == destination.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[index] = src[index];
-                copy_entries(dst, src, index + 1u64)
+                destination[index] = source[index];
+                copy_entries(destination, source, index + 1u64)
             },
             false -> {}
         }
     }
 
     machine copy_names(
-        dst: @mutable [u8],
-        src: @[u8],
+        destination: @mutable [u8],
+        source: @[u8],
         index: u64
     )
-        requires index <= src.length && src.length == dst.length
-        terminates by src.length - index {
-        transition index < src.length {
+        requires index <= source.length && source.length == destination.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[index] = src[index];
-                copy_names(dst, src, index + 1u64)
+                destination[index] = source[index];
+                copy_names(destination, source, index + 1u64)
             },
             false -> {}
         }
@@ -210,17 +210,17 @@ public machine append_external_import_name(
     }
 
     machine copy_name(
-        dst: @mutable [u8],
-        src: @[u8],
+        destination: @mutable [u8],
+        source: @[u8],
         base: u64,
         index: u64
     )
-        requires index <= src.length && base <= dst.length && src.length <= dst.length - base
-        terminates by src.length - index {
-        transition index < src.length {
+        requires index <= source.length && base <= destination.length && source.length <= destination.length - base
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[base + index] = src[index];
-                copy_name(dst, src, base, index + 1u64)
+                destination[base + index] = source[index];
+                copy_name(destination, source, base, index + 1u64)
             },
             false -> {}
         }

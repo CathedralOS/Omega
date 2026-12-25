@@ -156,9 +156,9 @@ public data FloatVregRes [copy] {
 // =========================================================================
 
 public machine float_status_is_ok(
-    s: FloatStatus
+    state: FloatStatus
 ) -> bool8 {
-    match s {
+    match state {
         FloatStatus::Ok -> true,
         FloatStatus::ErrCustody -> false,
         FloatStatus::ErrCapacity -> false
@@ -166,17 +166,17 @@ public machine float_status_is_ok(
 }
 
 public machine float_format_eq(
-    a: FloatFormat,
-    b: FloatFormat
+    left: FloatFormat,
+    right: FloatFormat
 ) -> bool8 {
-    match a {
+    match left {
         FloatFormat::Binary32 ->
-            match b {
+            match right {
                 FloatFormat::Binary32 -> true,
                 FloatFormat::Binary64 -> false
             },
         FloatFormat::Binary64 ->
-            match b {
+            match right {
                 FloatFormat::Binary32 -> false,
                 FloatFormat::Binary64 -> true
             }
@@ -199,14 +199,14 @@ public machine aarch64_scalar_float_immediate_encoding(
                             match exp >= 1020u64 && exp <= 1027u64 {
                                 false -> FloatImmEnc { ok: false, is_zero: false, imm8: 0u8 },
                                 true -> {
-                                    let a: u64 = (bits >> 63u64) & 1u64;
-                                    let b: u64 = match exp < 1024u64 {
+                                    let left: u64 = (bits >> 63u64) & 1u64;
+                                    let right: u64 = match exp < 1024u64 {
                                         true -> 1u64,
                                         false -> 0u64
                                     };
                                     let cd: u64 = exp & 3u64;
                                     let efgh: u64 = (bits >> 48u64) & 15u64;
-                                    let imm: u64 = (a << 7u64) | (b << 6u64) | (cd << 4u64) | efgh;
+                                    let imm: u64 = (left << 7u64) | (right << 6u64) | (cd << 4u64) | efgh;
                                     FloatImmEnc { ok: true, is_zero: false, imm8: (imm & 255u64) as u8 }
                                 }
                             }
@@ -220,14 +220,14 @@ public machine aarch64_scalar_float_immediate_encoding(
                             match exp >= 124u64 && exp <= 131u64 {
                                 false -> FloatImmEnc { ok: false, is_zero: false, imm8: 0u8 },
                                 true -> {
-                                    let a: u64 = (bits >> 31u64) & 1u64;
-                                    let b: u64 = match exp < 128u64 {
+                                    let first: u64 = (bits >> 31u64) & 1u64;
+                                    let second: u64 = match exp < 128u64 {
                                         true -> 1u64,
                                         false -> 0u64
                                     };
                                     let cd: u64 = exp & 3u64;
                                     let efgh: u64 = (bits >> 19u64) & 15u64;
-                                    let imm: u64 = (a << 7u64) | (b << 6u64) | (cd << 4u64) | efgh;
+                                    let imm: u64 = (first << 7u64) | (second << 6u64) | (cd << 4u64) | efgh;
                                     FloatImmEnc { ok: true, is_zero: false, imm8: (imm & 255u64) as u8 }
                                 }
                             }
@@ -282,23 +282,23 @@ machine alloc_vreg(
     format: FloatFormat,
     is_bool: bool8
 ) -> FloatVregRes {
-    let cur: u64 = st.vreg_len;
-    match cur < vregs.length {
+    let current: u64 = st.vreg_len;
+    match current < vregs.length {
         false -> FloatVregRes {
                 status: FloatStatus::ErrCapacity,
                 has_vreg: false,
                 vreg: 0u64
             },
         true -> {
-            vregs[cur] = FloatVreg {
-                id: cur,
+            vregs[current] = FloatVreg {
+                id: current,
                 value_id: value_id,
                 reg_class: reg_class,
                 format: format,
                 is_bool: is_bool
             };
-            st.vreg_len = cur + 1u64;
-            FloatVregRes { status: FloatStatus::Ok, has_vreg: true, vreg: cur }
+            st.vreg_len = current + 1u64;
+            FloatVregRes { status: FloatStatus::Ok, has_vreg: true, vreg: current }
         }
     }
 }
@@ -318,11 +318,11 @@ machine push_inst(
     op1: u64,
     op2: u64
 ) -> FloatStatus {
-    let cur: u64 = st.inst_len;
-    match cur < insts.length {
+    let current: u64 = st.inst_len;
+    match current < insts.length {
         false -> FloatStatus::ErrCapacity,
         true -> {
-            insts[cur] = FloatInst {
+            insts[current] = FloatInst {
                 kind: kind,
                 key: key,
                 format: format,
@@ -335,7 +335,7 @@ machine push_inst(
                 op1: op1,
                 op2: op2
             };
-            st.inst_len = cur + 1u64;
+            st.inst_len = current + 1u64;
             FloatStatus::Ok
         }
     }
@@ -343,19 +343,19 @@ machine push_inst(
 
 machine find_live_entry_loop(
     entries: @mutable [|ifa|::LiveFloatEntry],
-    len: u64,
+    byte_length: u64,
     value_id: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= len && len <= entries.length
-    terminates by len - idx {
-    match idx >= len {
-        true -> len,
+    requires index <= byte_length && byte_length <= entries.length
+    terminates by byte_length - index {
+    match index >= byte_length {
+        true -> byte_length,
         false -> {
-            let e: |ifa|::LiveFloatEntry = entries[idx];
-            match e.value_id == value_id {
-                true -> idx,
-                false -> find_live_entry_loop(entries, len, value_id, idx + 1u64)
+            let entry: |ifa|::LiveFloatEntry = entries[index];
+            match entry.value_id == value_id {
+                true -> index,
+                false -> find_live_entry_loop(entries, byte_length, value_id, index + 1u64)
             }
         }
     }
@@ -363,19 +363,19 @@ machine find_live_entry_loop(
 
 machine find_f64_def_loop(
     defs: @mutable [FloatF64Def],
-    len: u64,
+    byte_length: u64,
     value_id: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= len && len <= defs.length
-    terminates by len - idx {
-    match idx >= len {
-        true -> len,
+    requires index <= byte_length && byte_length <= defs.length
+    terminates by byte_length - index {
+    match index >= byte_length {
+        true -> byte_length,
         false -> {
-            let d: FloatF64Def = defs[idx];
-            match d.value_id == value_id {
-                true -> idx,
-                false -> find_f64_def_loop(defs, len, value_id, idx + 1u64)
+            let depth: FloatF64Def = defs[index];
+            match depth.value_id == value_id {
+                true -> index,
+                false -> find_f64_def_loop(defs, byte_length, value_id, index + 1u64)
             }
         }
     }
@@ -383,19 +383,19 @@ machine find_f64_def_loop(
 
 machine find_gpr_def_loop(
     defs: @mutable [FloatGprDef],
-    len: u64,
+    byte_length: u64,
     value_id: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= len && len <= defs.length
-    terminates by len - idx {
-    match idx >= len {
-        true -> len,
+    requires index <= byte_length && byte_length <= defs.length
+    terminates by byte_length - index {
+    match index >= byte_length {
+        true -> byte_length,
         false -> {
-            let d: FloatGprDef = defs[idx];
-            match d.value_id == value_id {
-                true -> idx,
-                false -> find_gpr_def_loop(defs, len, value_id, idx + 1u64)
+            let depth: FloatGprDef = defs[index];
+            match depth.value_id == value_id {
+                true -> index,
+                false -> find_gpr_def_loop(defs, byte_length, value_id, index + 1u64)
             }
         }
     }
@@ -1055,20 +1055,20 @@ machine emit_float_semantic_fallback(
     match !st.has_semantic_float_key || cur_gpr > gpr_defs.length {
         true -> float_vreg_err(FloatStatus::ErrCustody),
         false -> {
-            let p0: u64 = find_gpr_def_loop(gpr_defs, cur_gpr, req.arg0_value_id, 0u64);
-            match p0 < cur_gpr {
+            let first_param: u64 = find_gpr_def_loop(gpr_defs, cur_gpr, req.arg0_value_id, 0u64);
+            match first_param < cur_gpr {
                 false -> float_vreg_err(FloatStatus::ErrCustody),
                 true -> {
-                    let d0: FloatGprDef = gpr_defs[p0];
-                    let p1: u64 = match req.arg_count == 2u64 {
+                    let d0: FloatGprDef = gpr_defs[first_param];
+                    let second_param: u64 = match req.arg_count == 2u64 {
                         true -> find_gpr_def_loop(gpr_defs, cur_gpr, req.arg1_value_id, 0u64),
                         false -> 0u64
                     };
                     let ok0: bool8 = !d0.is_bool && float_format_eq(d0.format, req.operand_format);
                     let ok1: bool8 = match {
                         req.arg_count != 2u64 -> true,
-                        !(p1 < cur_gpr) -> false,
-                        _ -> !gpr_defs[p1].is_bool && float_format_eq(gpr_defs[p1].format, req.operand_format)
+                        !(second_param < cur_gpr) -> false,
+                        _ -> !gpr_defs[second_param].is_bool && float_format_eq(gpr_defs[second_param].format, req.operand_format)
                     };
                     match ok0 && ok1 {
                         false -> float_vreg_err(FloatStatus::ErrCustody),
@@ -1077,8 +1077,8 @@ machine emit_float_semantic_fallback(
                             match float_status_is_ok(out_g.status) {
                                 false -> out_g,
                                 true -> {
-                                    let r1: u64 = match req.arg_count == 2u64 && p1 < cur_gpr {
-                                        true -> gpr_defs[p1].vreg,
+                                    let second_value: u64 = match req.arg_count == 2u64 && second_param < cur_gpr {
+                                        true -> gpr_defs[second_param].vreg,
                                         false -> out_g.vreg
                                     };
                                     let r2: u64 = match req.arg_count == 2u64 {
@@ -1101,7 +1101,7 @@ machine emit_float_semantic_fallback(
                                         0u64,
                                         op_cnt,
                                         d0.vreg,
-                                        r1,
+                                        second_value,
                                         r2
                                     );
                                     match float_status_is_ok(p_st) {
@@ -1136,7 +1136,7 @@ public machine emit_ieee_float_arithmetic(
                 false -> emit_float_semantic_fallback(req, st, insts, vregs, gpr_defs),
                 true -> {
                     let rk: NativeFloatRegKeys = st.reg_keys;
-                    let v0: FloatVregRes = ensure_vec_operand(
+                    let first_value: FloatVregRes = ensure_vec_operand(
                         req.arg0_value_id,
                         req.operand_format,
                         st,
@@ -1147,7 +1147,7 @@ public machine emit_ieee_float_arithmetic(
                         f64_defs,
                         gpr_defs
                     );
-                    let v1: FloatVregRes = match float_status_is_ok(v0.status) && req.arg_count == 2u64 {
+                    let second_value: FloatVregRes = match float_status_is_ok(first_value.status) && req.arg_count == 2u64 {
                         true -> ensure_vec_operand(req.arg1_value_id, req.operand_format, st, insts, vregs, live_entries, entry_entries, f64_defs, gpr_defs),
                         false -> FloatVregRes { status: FloatStatus::Ok, has_vreg: false, vreg: 0u64 }
                     };
@@ -1169,9 +1169,9 @@ public machine emit_ieee_float_arithmetic(
                         false -> FloatVregClass::Vec128
                     };
                     match {
-                        !float_status_is_ok(v0.status) -> v0,
-                        !float_status_is_ok(v1.status) -> v1,
-                        sup == |ifa|::SUPPORTED_COMPARE -> emit_float_compare_op(req, rk, v0.vreg, v1.vreg, st, insts, vregs),
+                        !float_status_is_ok(first_value.status) -> first_value,
+                        !float_status_is_ok(second_value.status) -> second_value,
+                        sup == |ifa|::SUPPORTED_COMPARE -> emit_float_compare_op(req, rk, first_value.vreg, second_value.vreg, st, insts, vregs),
                         req.is_vec_only ->
                             emit_float_vec_only_arith(
                                 req,
@@ -1181,15 +1181,29 @@ public machine emit_ieee_float_arithmetic(
                                 op_inst_key,
                                 op_cnt,
                                 arith_cls,
-                                v0.vreg,
-                                v1.vreg,
+                                first_value.vreg,
+                                second_value.vreg,
                                 st,
                                 insts,
                                 vregs,
                                 live_entries
                             ),
                         req.is_float64 ->
-                            emit_float_f64_arith(req, rk, is_bin, op_inst_kind, op_inst_key, op_cnt, v0.vreg, v1.vreg, st, insts, vregs, live_entries, f64_defs),
+                            emit_float_f64_arith(
+                                req,
+                                rk,
+                                is_bin,
+                                op_inst_kind,
+                                op_inst_key,
+                                op_cnt,
+                                first_value.vreg,
+                                second_value.vreg,
+                                st,
+                                insts,
+                                vregs,
+                                live_entries,
+                                f64_defs
+                            ),
                         _ ->
                             emit_float_gpr_arith(
                                 req,
@@ -1199,8 +1213,8 @@ public machine emit_ieee_float_arithmetic(
                                 op_inst_key,
                                 op_cnt,
                                 arith_cls,
-                                v0.vreg,
-                                v1.vreg,
+                                first_value.vreg,
+                                second_value.vreg,
                                 st,
                                 insts,
                                 vregs,

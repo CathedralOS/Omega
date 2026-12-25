@@ -106,20 +106,20 @@ public machine compute_call_closure(
     machine seed_roots(
         rs: @[u64],
         vis: @mutable [bool8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= rs.length
+        requires index <= rs.length
         reaches none
-        terminates by rs.length - idx {
-        match idx < rs.length {
+        terminates by rs.length - index {
+        match index < rs.length {
             false -> true,
             true -> {
-                let root: u64 = rs[idx];
+                let root: u64 = rs[index];
                 match root < vis.length {
                     false -> false,
                     true -> {
                         vis[root] = true;
-                        seed_roots(rs, vis, idx + 1u64)
+                        seed_roots(rs, vis, index + 1u64)
                     }
                 }
             }
@@ -129,37 +129,37 @@ public machine compute_call_closure(
     machine expand_one_pass(
         es: @[CallEdge],
         vis: @mutable [bool8],
-        idx: u64,
+        index: u64,
         changed: bool8
     ) -> u8
-        requires idx <= es.length
+        requires index <= es.length
         reaches none
-        terminates by es.length - idx {
-        match idx < es.length {
+        terminates by es.length - index {
+        match index < es.length {
             false ->
                 match changed {
                     true -> 1u8,
                     false -> 0u8
                 },
             true -> {
-                let edge: CallEdge = es[idx];
+                let edge: CallEdge = es[index];
                 match edge.caller < vis.length && vis[edge.caller] {
-                    false -> expand_one_pass(es, vis, idx + 1u64, changed),
+                    false -> expand_one_pass(es, vis, index + 1u64, changed),
                     true ->
                         match edge.kind == EDGE_SELECTED {
                             true -> 2u8,
                             false ->
                                 match edge.kind == EDGE_DECLARED_BOUNDARY {
-                                    true -> expand_one_pass(es, vis, idx + 1u64, changed),
+                                    true -> expand_one_pass(es, vis, index + 1u64, changed),
                                     false ->
                                         match edge.callee < vis.length {
                                             false -> 2u8,
                                             true ->
                                                 match vis[edge.callee] {
-                                                    true -> expand_one_pass(es, vis, idx + 1u64, changed),
+                                                    true -> expand_one_pass(es, vis, index + 1u64, changed),
                                                     false -> {
                                                         vis[edge.callee] = true;
-                                                        expand_one_pass(es, vis, idx + 1u64, true)
+                                                        expand_one_pass(es, vis, index + 1u64, true)
                                                     }
                                                 }
                                         }
@@ -195,19 +195,19 @@ public machine compute_call_closure(
 
     machine count_visited(
         vis: @[bool8],
-        idx: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires idx <= vis.length
-        requires acc <= idx
+        requires index <= vis.length
+        requires accumulator <= index
         reaches none
-        terminates by vis.length - idx {
-        match idx < vis.length {
-            false -> acc,
+        terminates by vis.length - index {
+        match index < vis.length {
+            false -> accumulator,
             true ->
-                match vis[idx] {
-                    true -> count_visited(vis, idx + 1u64, acc + 1u64),
-                    false -> count_visited(vis, idx + 1u64, acc)
+                match vis[index] {
+                    true -> count_visited(vis, index + 1u64, accumulator + 1u64),
+                    false -> count_visited(vis, index + 1u64, accumulator)
                 }
         }
     }
@@ -235,19 +235,19 @@ public machine service_display_name_is_unique(
     machine count_matching(
         ns: @[u32],
         target: u32,
-        idx: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires idx <= ns.length
-        requires acc <= idx
+        requires index <= ns.length
+        requires accumulator <= index
         reaches none
-        terminates by ns.length - idx {
-        match idx < ns.length {
-            false -> acc,
+        terminates by ns.length - index {
+        match index < ns.length {
+            false -> accumulator,
             true ->
-                match ns[idx] == target {
-                    true -> count_matching(ns, target, idx + 1u64, acc + 1u64),
-                    false -> count_matching(ns, target, idx + 1u64, acc)
+                match ns[index] == target {
+                    true -> count_matching(ns, target, index + 1u64, accumulator + 1u64),
+                    false -> count_matching(ns, target, index + 1u64, accumulator)
                 }
         }
     }
@@ -299,22 +299,26 @@ public machine prepare_provider_candidates(
         source: @[ProviderCandidateRow],
         external: @[u32],
         rows: @mutable [CandidateRef],
-        idx: u64
+        entry_index: u64
     )
-        requires idx <= source.length
+        requires entry_index <= source.length
         requires source.length <= rows.length
         reaches none
-        terminates by source.length - idx {
-        transition idx == source.length {
+        terminates by source.length - entry_index {
+        transition entry_index == source.length {
             true -> {},
             false -> {
-                let row: ProviderCandidateRow = source[idx];
+                let row: ProviderCandidateRow = source[entry_index];
                 let identity: u32 = match row.provider_identity != 0u32 && is_external(external, row.boundary, 0u64) {
                     true -> 0u32,
                     false -> row.provider_identity
                 };
-                rows[idx] = CandidateRef { source: origin, index: idx, provider_identity: identity };
-                copy_candidates(origin, source, external, rows, idx + 1u64)
+                rows[entry_index] = CandidateRef {
+                    source: origin,
+                    index: entry_index,
+                    provider_identity: identity
+                };
+                copy_candidates(origin, source, external, rows, entry_index + 1u64)
             }
         }
     }
@@ -370,17 +374,17 @@ public machine binder_renaming_distinct(
     machine find_index(
         rows: @[BinderEntry],
         target_machine: u32,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= rows.length
+        requires index <= rows.length
         reaches none
-        terminates by rows.length - idx {
-        match idx < rows.length {
+        terminates by rows.length - index {
+        match index < rows.length {
             false -> rows.length,
             true ->
-                match rows[idx].machine_id == target_machine {
-                    true -> idx,
-                    false -> find_index(rows, target_machine, idx + 1u64)
+                match rows[index].machine_id == target_machine {
+                    true -> index,
+                    false -> find_index(rows, target_machine, index + 1u64)
                 }
         }
     }

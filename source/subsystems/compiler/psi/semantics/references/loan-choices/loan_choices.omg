@@ -72,32 +72,32 @@ data ExpandResult [copy] {
 }
 
 machine clear_bools(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            buf[idx] = false;
-            clear_bools(buf, count, idx + 1u64)
+            buffer[index] = false;
+            clear_bools(buffer, count, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine clear_u64s(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            buf[idx] = 0u64;
-            clear_u64s(buf, count, idx + 1u64)
+            buffer[index] = 0u64;
+            clear_u64s(buffer, count, index + 1u64)
         },
         false -> {}
     }
@@ -130,14 +130,14 @@ public machine returned_family_valid_slice(
         first: ReturnedOrigin,
         alts: u64,
         seen: @mutable [bool8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires alts == candidates.length && seen.length >= alts && idx <= candidates.length
-        terminates by candidates.length - idx {
-        transition idx < candidates.length {
+        requires alts == candidates.length && seen.length >= alts && index <= candidates.length
+        terminates by candidates.length - index {
+        transition index < candidates.length {
             false -> true,
             true -> {
-                let origin: ReturnedOrigin = candidates[idx].origin;
+                let origin: ReturnedOrigin = candidates[index].origin;
                 let same_family: bool8 = origin.leaf_pos == first.leaf_pos && origin.leaf_loc == first.leaf_loc && origin.alternatives == first.alternatives;
                 let ord: u64 = origin.source as u64;
                 match !same_family || ord >= alts {
@@ -147,7 +147,7 @@ public machine returned_family_valid_slice(
                             true -> false,
                             false -> {
                                 seen[ord] = true;
-                                check_family_slice(candidates, first, alts, seen, idx + 1u64)
+                                check_family_slice(candidates, first, alts, seen, index + 1u64)
                             }
                         }
                 }
@@ -207,27 +207,27 @@ public machine arrivals_grounded_slice(
         node_kinds: @[u8],
         grounded: @mutable [bool8],
         worklist: @mutable [u64],
-        idx: u64,
+        index: u64,
         count: u64
     ) -> u64
         requires node_kinds.length >= node_count
         requires grounded.length >= node_count
         requires worklist.length >= node_count
-        requires idx <= node_count
-        requires count <= idx
+        requires index <= node_count
+        requires count <= index
         ensures result <= node_count
-        terminates by node_count - idx {
-        transition idx < node_count {
+        terminates by node_count - index {
+        transition index < node_count {
             false -> count,
             true -> {
-                let kind: u8 = node_kinds[idx];
+                let kind: u8 = node_kinds[index];
                 match kind == NODE_LOAN || kind == NODE_INCOMING {
                     true -> {
-                        grounded[idx] = true;
-                        worklist[count] = idx;
-                        seed_base_slice(node_count, node_kinds, grounded, worklist, idx + 1u64, count + 1u64)
+                        grounded[index] = true;
+                        worklist[count] = index;
+                        seed_base_slice(node_count, node_kinds, grounded, worklist, index + 1u64, count + 1u64)
                     },
-                    _ -> seed_base_slice(node_count, node_kinds, grounded, worklist, idx + 1u64, count)
+                    _ -> seed_base_slice(node_count, node_kinds, grounded, worklist, index + 1u64, count)
                 }
             }
         }
@@ -239,30 +239,30 @@ public machine arrivals_grounded_slice(
         arrival_to: @[u32],
         arrival_count: u64,
         rev_counts: @mutable [u64],
-        e: u64
+        entry: u64
     ) -> u64
         requires arrival_from.length >= arrival_count
         requires arrival_to.length >= arrival_count
         requires rev_counts.length >= node_count
-        requires e <= arrival_count
-        terminates by arrival_count - e {
-        transition e < arrival_count {
+        requires entry <= arrival_count
+        terminates by arrival_count - entry {
+        transition entry < arrival_count {
             false -> 0u64,
             true -> {
-                let src: u64 = arrival_from[e] as u64;
-                let dep: u64 = arrival_to[e] as u64;
-                let _: u64 = match src < node_count && dep < node_count {
+                let source: u64 = arrival_from[entry] as u64;
+                let dep: u64 = arrival_to[entry] as u64;
+                let _: u64 = match source < node_count && dep < node_count {
                     true ->
-                        match rev_counts[src] < arrival_count {
+                        match rev_counts[source] < arrival_count {
                             true -> {
-                                rev_counts[src] = rev_counts[src] + 1u64;
+                                rev_counts[source] = rev_counts[source] + 1u64;
                                 1u64
                             },
                             _ -> 0u64
                         },
                     _ -> 0u64
                 };
-                count_rev_slice(node_count, arrival_from, arrival_to, arrival_count, rev_counts, e + 1u64)
+                count_rev_slice(node_count, arrival_from, arrival_to, arrival_count, rev_counts, entry + 1u64)
             }
         }
     }
@@ -273,25 +273,25 @@ public machine arrivals_grounded_slice(
         rev_counts: @[u64],
         rev_offsets: @mutable [u64],
         write_pos: @mutable [u64],
-        n: u64,
+        count: u64,
         total: u64
     ) -> u64
         requires rev_counts.length >= node_count
         requires rev_offsets.length > node_count
         requires write_pos.length >= node_count
-        requires n <= node_count
+        requires count <= node_count
         requires total <= arrival_count
         ensures result <= arrival_count
-        terminates by node_count - n {
-        transition n < node_count {
+        terminates by node_count - count {
+        transition count < node_count {
             false -> total,
             true -> {
-                rev_offsets[n] = total;
-                write_pos[n] = total;
-                let c: u64 = rev_counts[n];
-                transition c > arrival_count - total {
-                    true -> prefix_offsets_slice(node_count, arrival_count, rev_counts, rev_offsets, write_pos, n + 1u64, total),
-                    false -> prefix_offsets_slice(node_count, arrival_count, rev_counts, rev_offsets, write_pos, n + 1u64, total + c)
+                rev_offsets[count] = total;
+                write_pos[count] = total;
+                let third: u64 = rev_counts[count];
+                transition third > arrival_count - total {
+                    true -> prefix_offsets_slice(node_count, arrival_count, rev_counts, rev_offsets, write_pos, count + 1u64, total),
+                    false -> prefix_offsets_slice(node_count, arrival_count, rev_counts, rev_offsets, write_pos, count + 1u64, total + third)
                 }
             }
         }
@@ -304,26 +304,26 @@ public machine arrivals_grounded_slice(
         arrival_count: u64,
         write_pos: @mutable [u64],
         rev_dependents: @mutable [u64],
-        e: u64
+        entry: u64
     ) -> u64
         requires arrival_from.length >= arrival_count
         requires arrival_to.length >= arrival_count
         requires write_pos.length >= node_count
         requires rev_dependents.length >= arrival_count
-        requires e <= arrival_count
-        terminates by arrival_count - e {
-        transition e < arrival_count {
+        requires entry <= arrival_count
+        terminates by arrival_count - entry {
+        transition entry < arrival_count {
             false -> 0u64,
             true -> {
-                let src: u64 = arrival_from[e] as u64;
-                let dep: u64 = arrival_to[e] as u64;
-                let _: u64 = match src < node_count && dep < node_count {
+                let source: u64 = arrival_from[entry] as u64;
+                let dep: u64 = arrival_to[entry] as u64;
+                let _: u64 = match source < node_count && dep < node_count {
                     true -> {
-                        let slot: u64 = write_pos[src];
+                        let slot: u64 = write_pos[source];
                         match slot < arrival_count {
                             true -> {
                                 rev_dependents[slot] = dep;
-                                write_pos[src] = slot + 1u64;
+                                write_pos[source] = slot + 1u64;
                                 1u64
                             },
                             _ -> 0u64
@@ -331,7 +331,7 @@ public machine arrivals_grounded_slice(
                     },
                     _ -> 0u64
                 };
-                fill_rev_slice(node_count, arrival_from, arrival_to, arrival_count, write_pos, rev_dependents, e + 1u64)
+                fill_rev_slice(node_count, arrival_from, arrival_to, arrival_count, write_pos, rev_dependents, entry + 1u64)
             }
         }
     }
@@ -511,53 +511,54 @@ public machine joined_loan_authority_check_slice(
         facts: @[LifetimeFact],
         at: u32,
         desc: u32,
-        idx: u64,
-        acc: ReachSummary
+        index: u64,
+        accumulator: ReachSummary
     ) -> ReachSummary
-        requires idx <= facts.length
-        terminates by facts.length - idx {
-        transition idx < facts.length {
-            false -> acc,
+        requires index <= facts.length
+        terminates by facts.length - index {
+        transition index < facts.length {
+            false -> accumulator,
             true -> {
-                let fact: LifetimeFact = facts[idx];
+                let fact: LifetimeFact = facts[index];
                 let next_acc: ReachSummary = match fact.pos == at && fact.loc == desc {
                     true ->
-                        match acc.count == 0u64 {
+                        match accumulator.count == 0u64 {
                             true -> ReachSummary {
                                     count: 1u64,
                                     first_live: fact.is_live,
                                     first_auth: fact.is_authorized,
                                     first_incoming: fact.is_incoming
                                 },
-                            _ -> ReachSummary {
+                            _ ->
+                                ReachSummary {
                                     count: 2u64,
-                                    first_live: acc.first_live,
-                                    first_auth: acc.first_auth,
-                                    first_incoming: acc.first_incoming
+                                    first_live: accumulator.first_live,
+                                    first_auth: accumulator.first_auth,
+                                    first_incoming: accumulator.first_incoming
                                 }
                         },
-                    _ -> acc
+                    _ -> accumulator
                 };
-                scan_reaching(facts, at, desc, idx + 1u64, next_acc)
+                scan_reaching(facts, at, desc, index + 1u64, next_acc)
             }
         }
     }
 
     machine fact_survives(
         facts: @[LifetimeFact],
-        pos: u32,
+        position: u32,
         loc: u32,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= facts.length
-        terminates by facts.length - idx {
-        transition idx < facts.length {
+        requires index <= facts.length
+        terminates by facts.length - index {
+        transition index < facts.length {
             false -> false,
             true -> {
-                let f: LifetimeFact = facts[idx];
-                match f.pos == pos && f.loc == loc {
+                let field_value: LifetimeFact = facts[index];
+                match field_value.pos == position && field_value.loc == loc {
                     true -> true,
-                    _ -> fact_survives(facts, pos, loc, idx + 1u64)
+                    _ -> fact_survives(facts, position, loc, index + 1u64)
                 }
             }
         }
@@ -569,18 +570,18 @@ public machine joined_loan_authority_check_slice(
         count: u64,
         from_pos: u32,
         edge_id: u32,
-        idx: u64
+        index: u64
     ) -> bool8
         requires handled_from.length >= count
         requires handled_edge.length >= count
-        requires idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires index <= count
+        terminates by count - index {
+        transition index < count {
             false -> false,
             true ->
-                match handled_from[idx] == from_pos && handled_edge[idx] == edge_id {
+                match handled_from[index] == from_pos && handled_edge[index] == edge_id {
                     true -> true,
-                    _ -> pred_seen_slice(handled_from, handled_edge, count, from_pos, edge_id, idx + 1u64)
+                    _ -> pred_seen_slice(handled_from, handled_edge, count, from_pos, edge_id, index + 1u64)
                 }
         }
     }
@@ -592,29 +593,29 @@ public machine joined_loan_authority_check_slice(
         to_pos: u32,
         edge_id: u32,
         dst_loc: u32,
-        idx: u64,
-        acc: MatchSummary
+        index: u64,
+        accumulator: MatchSummary
     ) -> MatchSummary
-        requires idx <= edges.length
-        terminates by edges.length - idx {
-        transition idx < edges.length {
-            false -> acc,
+        requires index <= edges.length
+        terminates by edges.length - index {
+        transition index < edges.length {
+            false -> accumulator,
             true -> {
-                let cand: TransportEdge = edges[idx];
+                let cand: TransportEdge = edges[index];
                 let next_acc: MatchSummary = match cand.from_pos == from_pos && cand.to_pos == to_pos && cand.edge_id == edge_id && cand.dst_loc == dst_loc
                         && fact_survives(facts, from_pos, cand.src_loc, 0u64) {
                     true ->
-                        match acc.count == 0u64 {
+                        match accumulator.count == 0u64 {
                             true -> MatchSummary { count: 1u64, src_loc: cand.src_loc },
                             _ ->
-                                match acc.src_loc == cand.src_loc {
-                                    true -> acc,
-                                    _ -> MatchSummary { count: 2u64, src_loc: acc.src_loc }
+                                match accumulator.src_loc == cand.src_loc {
+                                    true -> accumulator,
+                                    _ -> MatchSummary { count: 2u64, src_loc: accumulator.src_loc }
                                 }
                         },
-                    _ -> acc
+                    _ -> accumulator
                 };
-                find_matching_src(facts, edges, from_pos, to_pos, edge_id, dst_loc, idx + 1u64, next_acc)
+                find_matching_src(facts, edges, from_pos, to_pos, edge_id, dst_loc, index + 1u64, next_acc)
             }
         }
     }
@@ -623,21 +624,21 @@ public machine joined_loan_authority_check_slice(
         node_pos: @[u32],
         node_loc: @[u32],
         node_count: u64,
-        pos: u32,
+        position: u32,
         loc: u32,
-        idx: u64
+        index: u64
     ) -> u64
         requires node_pos.length >= node_count
         requires node_loc.length >= node_count
-        requires idx <= node_count
+        requires index <= node_count
         ensures result <= node_count
-        terminates by node_count - idx {
-        transition idx < node_count {
+        terminates by node_count - index {
+        transition index < node_count {
             false -> node_count,
             true ->
-                match node_pos[idx] == pos && node_loc[idx] == loc {
-                    true -> idx,
-                    _ -> find_node_slice(node_pos, node_loc, node_count, pos, loc, idx + 1u64)
+                match node_pos[index] == position && node_loc[index] == loc {
+                    true -> index,
+                    _ -> find_node_slice(node_pos, node_loc, node_count, position, loc, index + 1u64)
                 }
         }
     }
@@ -740,7 +741,7 @@ public machine joined_loan_authority_check_slice(
                                     _ -> {
                                         handled_from[handled_count] = edge.from_pos;
                                         handled_edge[handled_count] = edge.edge_id;
-                                        let m: MatchSummary = find_matching_src(
+                                        let mask: MatchSummary = find_matching_src(
                                             facts,
                                             edges,
                                             edge.from_pos,
@@ -750,7 +751,7 @@ public machine joined_loan_authority_check_slice(
                                             0u64,
                                             MatchSummary { count: 0u64, src_loc: 0u32 }
                                         );
-                                        match m.count != 1u64 || arrival_count >= max_edges {
+                                        match mask.count != 1u64 || arrival_count >= max_edges {
                                             true ->
                                                 ExpandResult {
                                                     ok: false,
@@ -759,7 +760,7 @@ public machine joined_loan_authority_check_slice(
                                                     arrival_count: arrival_count
                                                 },
                                             _ -> {
-                                                let found: u64 = find_node_slice(@node_pos[..], @node_loc[..], node_count, edge.from_pos, m.src_loc, 0u64);
+                                                let found: u64 = find_node_slice(@node_pos[..], @node_loc[..], node_count, edge.from_pos, mask.src_loc, 0u64);
                                                 match found < node_count {
                                                     true -> {
                                                         arrival_from[arrival_count] = found as u32;
@@ -796,7 +797,7 @@ public machine joined_loan_authority_check_slice(
                                                                 },
                                                             _ -> {
                                                                 node_pos[node_count] = edge.from_pos;
-                                                                node_loc[node_count] = m.src_loc;
+                                                                node_loc[node_count] = mask.src_loc;
                                                                 arrival_from[arrival_count] = node_count as u32;
                                                                 arrival_to[arrival_count] = cur_idx as u32;
                                                                 expand_predecessors_slice(

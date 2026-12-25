@@ -55,24 +55,24 @@ public machine runtime_nominal_owner_toolchain(
 }
 
 machine bytes32_eq(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8
     reaches none {
-    cmp(a, b, 0u64)
+    cmp(left_slice, bytes, 0u64)
 
     machine cmp(
-        a: [u8; 32],
-        b: [u8; 32],
-        i: u64
+        left_slice: [u8; 32],
+        bytes: [u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32u64
+        requires index <= 32u64
         reaches none
-        terminates by 32u64 - i {
+        terminates by 32u64 - index {
         transition {
-            i >= 32u64 -> true,
-            a[i] != b[i] -> false,
-            _ -> cmp(a, b, i + 1u64)
+            index >= 32u64 -> true,
+            left_slice[index] != bytes[index] -> false,
+            _ -> cmp(left_slice, bytes, index + 1u64)
         }
     }
 }
@@ -95,17 +95,17 @@ public machine text_span_eq(
         sa: u64,
         pb: @[u8],
         sb: u64,
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires i <= len && sa <= pa.length && sb <= pb.length
+        requires index <= byte_length && sa <= pa.length && sb <= pb.length
         reaches none
-        terminates by len - i {
-        transition i < len && sa < pa.length && sb < pb.length {
-            false -> (i >= len),
+        terminates by byte_length - index {
+        transition index < byte_length && sa < pa.length && sb < pb.length {
+            false -> (index >= byte_length),
             true ->
                 match pa[sa] == pb[sb] {
-                    true -> cmp(pa, sa + 1u64, pb, sb + 1u64, len, i + 1u64),
+                    true -> cmp(pa, sa + 1u64, pb, sb + 1u64, byte_length, index + 1u64),
                     false -> false
                 }
         }
@@ -122,36 +122,36 @@ public machine text_span_eq_slice(
 }
 
 public machine package_identity_eq(
-    a: |sp|::PackageKeyIdentity,
-    b: |sp|::PackageKeyIdentity
+    left: |sp|::PackageKeyIdentity,
+    right: |sp|::PackageKeyIdentity
 ) -> bool8
     reaches none {
-    bytes32_eq(a.digest, b.digest)
+    bytes32_eq(left.digest, right.digest)
 }
 
 public machine runtime_nominal_owner_eq(
-    a: RuntimeNominalOwner,
-    b: RuntimeNominalOwner
+    left: RuntimeNominalOwner,
+    right: RuntimeNominalOwner
 ) -> bool8
     reaches none {
-    match a.kind == b.kind {
+    match left.kind == right.kind {
         false -> false,
         true ->
-            match a.kind == OWNER_KIND_PACKAGE {
-                true -> package_identity_eq(a.package, b.package),
-                false -> bytes32_eq(a.toolchain_digest, b.toolchain_digest)
+            match left.kind == OWNER_KIND_PACKAGE {
+                true -> package_identity_eq(left.package, right.package),
+                false -> bytes32_eq(left.toolchain_digest, right.toolchain_digest)
             }
     }
 }
 
 public machine runtime_nominal_identity_eq(
     pool_a: @[u8],
-    a: RuntimeNominalIdentity,
+    left: RuntimeNominalIdentity,
     pool_b: @[u8],
-    b: RuntimeNominalIdentity
+    right: RuntimeNominalIdentity
 ) -> bool8
     reaches none {
-    runtime_nominal_owner_eq(a.owner, b.owner) && text_span_eq(pool_a, a.path, pool_b, b.path)
+    runtime_nominal_owner_eq(left.owner, right.owner) && text_span_eq(pool_a, left.path, pool_b, right.path)
 }
 
 // --- Dense SourceId-indexed toolchain digest cache --------------------------
@@ -307,15 +307,15 @@ public machine service_requirement_identity(
         pool: @[u8],
         reqs: @[RuntimeServiceRequirementDeclaration],
         callable: @[u8],
-        idx: u64,
+        index: u64,
         end: u64,
         matches: u64,
         matched_idx: u64
     ) -> NominalLookupResult
-        requires idx <= end && end <= reqs.length && matched_idx <= reqs.length
+        requires index <= end && end <= reqs.length && matched_idx <= reqs.length
         reaches none
-        terminates by end - idx {
-        transition idx < end {
+        terminates by end - index {
+        transition index < end {
             false ->
                 match matches == 1u64 && matched_idx < reqs.length {
                     true ->
@@ -332,16 +332,16 @@ public machine service_requirement_identity(
                         }
                 },
             true ->
-                match text_span_eq_slice(pool, reqs[idx].callable, callable) {
+                match text_span_eq_slice(pool, reqs[index].callable, callable) {
                     true ->
                         match matches >= 1u64 {
                             true -> NominalLookupResult {
                                     status: DECL_ERR_RUNTIME_PERMISSION_DECLARATION_INVALID,
                                     identity: empty_nominal_identity()
                                 },
-                            false -> scan(pool, reqs, callable, idx + 1u64, end, 1u64, idx)
+                            false -> scan(pool, reqs, callable, index + 1u64, end, 1u64, index)
                         },
-                    false -> scan(pool, reqs, callable, idx + 1u64, end, matches, matched_idx)
+                    false -> scan(pool, reqs, callable, index + 1u64, end, matches, matched_idx)
                 }
         }
     }
@@ -359,26 +359,26 @@ public machine verify_root_provider_grants(
     machine scan(
         grants: @[AuthoredRootGrantRecord],
         root: |sp|::PackageKeyIdentity,
-        idx: u64
+        index: u64
     ) -> RootGrantCheckResult
-        requires idx <= grants.length
+        requires index <= grants.length
         reaches none
-        terminates by grants.length - idx {
-        transition idx < grants.length {
+        terminates by grants.length - index {
+        transition index < grants.length {
             false -> RootGrantCheckResult {
                     status: DECL_OK,
                     failing_span: |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64))
                 },
             true -> {
-                let g: AuthoredRootGrantRecord = grants[idx];
-                let bad_selecting: bool8 = !g.has_selecting_package || !package_identity_eq(g.selecting_package, root);
-                let bad_subject: bool8 = g.has_subject_package && !package_identity_eq(g.subject_package, root);
+                let group: AuthoredRootGrantRecord = grants[index];
+                let bad_selecting: bool8 = !group.has_selecting_package || !package_identity_eq(group.selecting_package, root);
+                let bad_subject: bool8 = group.has_subject_package && !package_identity_eq(group.subject_package, root);
                 match bad_selecting || bad_subject {
                     true -> RootGrantCheckResult {
                             status: DECL_ERR_LOCKED_ROOT_GRANT_INVALID,
-                            failing_span: g.source_span
+                            failing_span: group.source_span
                         },
-                    false -> scan(grants, root, idx + 1u64)
+                    false -> scan(grants, root, index + 1u64)
                 }
             }
         }
@@ -403,14 +403,14 @@ public machine find_service_declaration(
         declaration_path: @[u8],
         package: |sp|::PackageKeyIdentity,
         is_exit: bool8,
-        idx: u64,
+        index: u64,
         matches: u64,
         matched_idx: u64
     ) -> ServiceLookupResult
-        requires idx <= services.length && matched_idx <= services.length
+        requires index <= services.length && matched_idx <= services.length
         reaches none
-        terminates by services.length - idx {
-        transition idx < services.length {
+        terminates by services.length - index {
+        transition index < services.length {
             false ->
                 match matches == 1u64 && matched_idx < services.length {
                     true -> ServiceLookupResult { status: DECL_OK, service_index: matched_idx },
@@ -420,7 +420,7 @@ public machine find_service_declaration(
                         }
                 },
             true -> {
-                let svc: RuntimeServiceDeclaration = services[idx];
+                let svc: RuntimeServiceDeclaration = services[index];
                 let owner_match: bool8 = match is_exit {
                     true -> svc.is_process_exit_service,
                     false -> svc.has_package && package_identity_eq(svc.package, package)
@@ -432,9 +432,9 @@ public machine find_service_declaration(
                                     status: DECL_ERR_RUNTIME_PERMISSION_DECLARATION_INVALID,
                                     service_index: 0u64
                                 },
-                            false -> scan(pool, services, declaration_path, package, is_exit, idx + 1u64, 1u64, idx)
+                            false -> scan(pool, services, declaration_path, package, is_exit, index + 1u64, 1u64, index)
                         },
-                    false -> scan(pool, services, declaration_path, package, is_exit, idx + 1u64, matches, matched_idx)
+                    false -> scan(pool, services, declaration_path, package, is_exit, index + 1u64, matches, matched_idx)
                 }
             }
         }

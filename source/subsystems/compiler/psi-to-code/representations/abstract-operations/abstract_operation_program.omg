@@ -313,16 +313,16 @@ public machine append_scalar_types(
     }
 
     machine copy_bytes(
-        src: @[u8],
-        dst: @mutable [u8],
+        source: @[u8],
+        destination: @mutable [u8],
         index: u64
     )
-        requires index <= src.length && src.length <= dst.length
-        terminates by src.length - index {
-        transition index < src.length {
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[index] = src[index];
-                copy_bytes(src, dst, index + 1u64)
+                destination[index] = source[index];
+                copy_bytes(source, destination, index + 1u64)
             },
             false -> {}
         }
@@ -497,14 +497,14 @@ public machine contains_arguments(
 public machine copy_call_arguments(
     source: @[u32],
     values: @mutable [u32],
-    i: u64
+    index: u64
 )
-    requires i <= source.length && source.length <= values.length
-    terminates by source.length - i {
-    transition i < source.length {
+    requires index <= source.length && source.length <= values.length
+    terminates by source.length - index {
+    transition index < source.length {
         true -> {
-            values[i] = source[i];
-            copy_call_arguments(source, values, i + 1)
+            values[index] = source[index];
+            copy_call_arguments(source, values, index + 1)
         },
         false -> {}
     }
@@ -654,7 +654,7 @@ public machine copy_integer_evidence(
     src_evidence_rows: @[IntegerEvidence],
     src_evidence_count: u64,
     src_op: u64,
-    dst: @mutable AdmittedNativeInputProgram,
+    destination: @mutable AdmittedNativeInputProgram,
     dst_evidence_indices: @mutable [u16],
     dst_evidence_rows: @mutable [IntegerEvidence],
     dst_op: u64
@@ -674,7 +674,7 @@ public machine copy_integer_evidence(
                         true -> {
                             let row_index: u64 = raw - 1u64;
                             transition row_index < src_evidence_rows.length {
-                                true -> set_integer_evidence(dst, dst_evidence_indices, dst_evidence_rows, dst_op, src_evidence_rows[row_index]),
+                                true -> set_integer_evidence(destination, dst_evidence_indices, dst_evidence_rows, dst_op, src_evidence_rows[row_index]),
                                 false -> false
                             }
                         }
@@ -790,13 +790,13 @@ public machine abstract_program_total_operations(
         source_blocks: @[AbstractBlockEntry],
         block_index: u64,
         limit: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         requires block_index <= limit && limit <= source_blocks.length
         terminates by limit - block_index {
         transition block_index < limit {
-            true -> sum_block_ops(source_blocks, block_index + 1u64, limit, acc +| (source_blocks[block_index].row.op_count as u64)),
-            false -> acc
+            true -> sum_block_ops(source_blocks, block_index + 1u64, limit, accumulator +| (source_blocks[block_index].row.op_count as u64)),
+            false -> accumulator
         }
     }
 }

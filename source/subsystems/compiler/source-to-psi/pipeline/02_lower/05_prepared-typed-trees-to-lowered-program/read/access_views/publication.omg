@@ -60,17 +60,17 @@ public data LifecycleProfileResult [copy] {
 public machine find_structural_linear_loop(
     decls: @[StructuralDeclRow],
     target_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= decls.length
-    terminates by decls.length - idx
+    requires index <= decls.length
+    terminates by decls.length - index
     ensures result <= decls.length {
-    match idx >= decls.length {
+    match index >= decls.length {
         true -> decls.length,
         false ->
-            match decls[idx].id == target_id {
-                true -> idx,
-                false -> find_structural_linear_loop(decls, target_id, idx + 1u64)
+            match decls[index].id == target_id {
+                true -> index,
+                false -> find_structural_linear_loop(decls, target_id, index + 1u64)
             }
     }
 }
@@ -106,27 +106,27 @@ public machine find_structural_type_index(
 public machine patch_accessor_leaves_loop(
     decls: @mutable [StructuralDeclRow],
     fields: @[ViewFieldSpec],
-    cur: u64,
+    current: u64,
     end: u64
 ) -> u64
-    requires cur <= end
+    requires current <= end
     requires end <= fields.length
-    terminates by end - cur {
-    match cur >= end {
+    terminates by end - current {
+    match current >= end {
         true -> PUB_OK,
         false -> {
-            let f: ViewFieldSpec = fields[cur];
-            let pos: u64 = find_structural_type_index(@decls[..], f.accessor_leaf_id);
-            match pos >= decls.length {
+            let field: ViewFieldSpec = fields[current];
+            let position: u64 = find_structural_type_index(@decls[..], field.accessor_leaf_id);
+            match position >= decls.length {
                 true -> PUB_FOREIGN,
                 false -> {
-                    match !decls[pos].is_record {
+                    match !decls[position].is_record {
                         true -> PUB_FOREIGN,
                         false -> {
-                            decls[pos].storage_kind = STORAGE_ACCESSOR;
-                            decls[pos].byte_size = f.leaf_byte_size;
-                            decls[pos].byte_alignment = 1u64;
-                            patch_accessor_leaves_loop(decls, fields, cur + 1u64, end)
+                            decls[position].storage_kind = STORAGE_ACCESSOR;
+                            decls[position].byte_size = field.leaf_byte_size;
+                            decls[position].byte_alignment = 1u64;
+                            patch_accessor_leaves_loop(decls, fields, current + 1u64, end)
                         }
                     }
                 }
@@ -139,30 +139,30 @@ public machine publish_access_view_storage_loop(
     decls: @mutable [StructuralDeclRow],
     views: @[ViewStorageSpec],
     fields: @[ViewFieldSpec],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= views.length
-    terminates by views.length - idx {
-    match idx >= views.length {
+    requires index <= views.length
+    terminates by views.length - index {
+    match index >= views.length {
         true -> PUB_OK,
         false -> {
-            let v: ViewStorageSpec = views[idx];
-            match !v.has_size || v.field_start > fields.length || v.field_len > fields.length - v.field_start {
+            let value: ViewStorageSpec = views[index];
+            match !value.has_size || value.field_start > fields.length || value.field_len > fields.length - value.field_start {
                 true -> PUB_FOREIGN,
                 false -> {
-                    let pos: u64 = find_structural_type_index(@decls[..], v.carrier_id);
-                    match pos >= decls.length {
+                    let position: u64 = find_structural_type_index(@decls[..], value.carrier_id);
+                    match position >= decls.length {
                         true -> PUB_FOREIGN,
                         false -> {
-                            match !decls[pos].is_record {
+                            match !decls[position].is_record {
                                 true -> PUB_FOREIGN,
                                 false -> {
-                                    decls[pos].storage_kind = STORAGE_ACCESS_VIEW;
-                                    decls[pos].byte_size = v.layout_size;
-                                    decls[pos].byte_alignment = v.layout_align;
-                                    let field_end: u64 = v.field_start + v.field_len;
-                                    match patch_accessor_leaves_loop(decls, fields, v.field_start, field_end) == PUB_OK {
-                                        true -> publish_access_view_storage_loop(decls, views, fields, idx + 1u64),
+                                    decls[position].storage_kind = STORAGE_ACCESS_VIEW;
+                                    decls[position].byte_size = value.layout_size;
+                                    decls[position].byte_alignment = value.layout_align;
+                                    let field_end: u64 = value.field_start + value.field_len;
+                                    match patch_accessor_leaves_loop(decls, fields, value.field_start, field_end) == PUB_OK {
+                                        true -> publish_access_view_storage_loop(decls, views, fields, index + 1u64),
                                         false -> PUB_FOREIGN
                                     }
                                 }
@@ -189,16 +189,16 @@ public machine publish_access_view_storage(
 public machine plan_carriers_contains_loop(
     plan_carriers: @[u64],
     carrier: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= plan_carriers.length
-    terminates by plan_carriers.length - idx {
-    match idx >= plan_carriers.length {
+    requires index <= plan_carriers.length
+    terminates by plan_carriers.length - index {
+    match index >= plan_carriers.length {
         true -> false,
         false ->
-            match plan_carriers[idx] == carrier {
+            match plan_carriers[index] == carrier {
                 true -> true,
-                false -> plan_carriers_contains_loop(plan_carriers, carrier, idx + 1u64)
+                false -> plan_carriers_contains_loop(plan_carriers, carrier, index + 1u64)
             }
     }
 }
@@ -207,17 +207,17 @@ public machine plan_carriers_contains_loop(
 public machine machine_has_borrowed_access_view_loop(
     params: @[MachineStructParam],
     plan_carriers: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= params.length
-    terminates by params.length - idx {
-    match idx >= params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    match index >= params.length {
         true -> false,
         false -> {
-            let p: MachineStructParam = params[idx];
-            match p.access != ACCESS_OWNED && plan_carriers_contains_loop(plan_carriers, p.structural_type, 0u64) {
+            let parameter: MachineStructParam = params[index];
+            match parameter.access != ACCESS_OWNED && plan_carriers_contains_loop(plan_carriers, parameter.structural_type, 0u64) {
                 true -> true,
-                false -> machine_has_borrowed_access_view_loop(params, plan_carriers, idx + 1u64)
+                false -> machine_has_borrowed_access_view_loop(params, plan_carriers, index + 1u64)
             }
         }
     }

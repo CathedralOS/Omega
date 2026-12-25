@@ -277,17 +277,17 @@ public machine find_structural_type_idx(
 machine find_published_machine_loop(
     machines: @[PublishedMachineEntry],
     target_id: u64,
-    pos: u64
+    position: u64
 ) -> FoundIndex
-    requires pos <= machines.length
+    requires position <= machines.length
     ensures result.found == false || result.index < machines.length
-    terminates by machines.length - pos {
-    match pos == machines.length {
+    terminates by machines.length - position {
+    match position == machines.length {
         true -> FoundIndex { found: false, index: 0u64 },
         false ->
-            match machines[pos].machine_id == target_id {
-                true -> FoundIndex { found: true, index: pos },
-                false -> find_published_machine_loop(machines, target_id, pos + 1u64)
+            match machines[position].machine_id == target_id {
+                true -> FoundIndex { found: true, index: position },
+                false -> find_published_machine_loop(machines, target_id, position + 1u64)
             }
     }
 }
@@ -312,23 +312,23 @@ public machine find_published_machine_idx(
 machine find_unique_source_record_loop(
     records: @[SourceRecordRow],
     target_type_id: u64,
-    pos: u64,
+    position: u64,
     found_count: u64,
     found_index: u64
 ) -> UniqueRecordScan
-    requires pos <= records.length
+    requires position <= records.length
     requires found_count <= 2u64
     requires found_count == 0u64 || found_index < records.length
     ensures result.count == 0u64 || result.index < records.length
-    terminates by records.length - pos {
-    match pos == records.length {
+    terminates by records.length - position {
+    match position == records.length {
         true -> UniqueRecordScan { count: found_count, index: found_index },
         false ->
-            match records[pos].record_type_id == target_type_id {
-                false -> find_unique_source_record_loop(records, target_type_id, pos + 1u64, found_count, found_index),
+            match records[position].record_type_id == target_type_id {
+                false -> find_unique_source_record_loop(records, target_type_id, position + 1u64, found_count, found_index),
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_source_record_loop(records, target_type_id, pos + 1u64, 1u64, pos),
+                        true -> find_unique_source_record_loop(records, target_type_id, position + 1u64, 1u64, position),
                         false -> UniqueRecordScan { count: 2u64, index: found_index }
                     }
             }
@@ -337,11 +337,11 @@ machine find_unique_source_record_loop(
 
 machine identity_hash_at(
     identity_hashes: @[u64],
-    idx: u64
+    entry_index: u64
 ) -> FoundIndex {
-    match idx < identity_hashes.length {
+    match entry_index < identity_hashes.length {
         false -> FoundIndex { found: false, index: 0u64 },
-        true -> FoundIndex { found: true, index: identity_hashes[idx] }
+        true -> FoundIndex { found: true, index: identity_hashes[entry_index] }
     }
 }
 

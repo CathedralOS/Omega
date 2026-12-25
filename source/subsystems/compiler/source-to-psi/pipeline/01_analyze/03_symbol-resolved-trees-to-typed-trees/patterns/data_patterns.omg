@@ -79,21 +79,21 @@ public data HeadCheckResult [copy] {
 
 machine bit_is_set(
     mask: u64,
-    pos: u64
+    position: u64
 ) -> bool8 {
-    match pos < 64u64 {
-        true -> ((mask >> pos) & 1u64) != 0u64,
+    match position < 64u64 {
+        true -> ((mask >> position) & 1u64) != 0u64,
         _ -> false
     }
 }
 
 machine bit_u64(
-    pos: u64
+    position: u64
 ) -> u64 {
-    match pos < 64u64 {
+    match position < 64u64 {
         false -> 0u64,
         _ -> {
-            let b: u64 = match pos & 7u64 {
+            let right: u64 = match position & 7u64 {
                 0u64 -> 1u64,
                 1u64 -> 2u64,
                 2u64 -> 4u64,
@@ -103,16 +103,16 @@ machine bit_u64(
                 6u64 -> 64u64,
                 _ -> 128u64
             };
-            let lane: u64 = pos >> 3u64;
+            let lane: u64 = position >> 3u64;
             match lane {
-                0u64 -> b,
-                1u64 -> b * 256u64,
-                2u64 -> b * 65536u64,
-                3u64 -> b * 16777216u64,
-                4u64 -> b * 4294967296u64,
-                5u64 -> b * 1099511627776u64,
-                6u64 -> b * 281474976710656u64,
-                _ -> b * 72057594037927936u64
+                0u64 -> right,
+                1u64 -> right * 256u64,
+                2u64 -> right * 65536u64,
+                3u64 -> right * 16777216u64,
+                4u64 -> right * 4294967296u64,
+                5u64 -> right * 1099511627776u64,
+                6u64 -> right * 281474976710656u64,
+                _ -> right * 72057594037927936u64
             }
         }
     }
@@ -120,9 +120,9 @@ machine bit_u64(
 
 machine bit_set_pos(
     mask: u64,
-    pos: u64
+    position: u64
 ) -> u64 {
-    mask | bit_u64(pos)
+    mask | bit_u64(position)
 }
 
 // Checks uniqueness of `target_symbol` in `defs` with early exit on duplicate (`defined_record`).
@@ -142,20 +142,20 @@ public machine check_defined_record(
     machine count_matching_defs(
         defs: @[DataDefSummary],
         target_symbol: u32,
-        idx: u64,
+        index: u64,
         found: u8
     ) -> u8
-        requires idx <= defs.length
-        terminates by defs.length - idx {
-        transition idx < defs.length {
+        requires index <= defs.length
+        terminates by defs.length - index {
+        transition index < defs.length {
             true ->
-                match defs[idx].symbol == target_symbol {
+                match defs[index].symbol == target_symbol {
                     true ->
                         match found >= 1u8 {
                             true -> 2u8,
-                            _ -> count_matching_defs(defs, target_symbol, idx + 1u64, 1u8)
+                            _ -> count_matching_defs(defs, target_symbol, index + 1u64, 1u8)
                         },
-                    _ -> count_matching_defs(defs, target_symbol, idx + 1u64, found)
+                    _ -> count_matching_defs(defs, target_symbol, index + 1u64, found)
                 },
             _ -> found
         }
@@ -164,22 +164,22 @@ public machine check_defined_record(
     machine scan_members(
         members: @[DeclaredField],
         start: u64,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> DefinedRecordCheck
-        requires start <= 4294967295u64 && len <= 4294967295u64 && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires start <= 4294967295u64 && byte_length <= 4294967295u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                let pos: u64 = start + idx;
-                match pos < members.length {
+                let position: u64 = start + index;
+                match position < members.length {
                     true -> {
-                        let m: DeclaredField = members[pos];
-                        match m.is_variant {
+                        let mask: DeclaredField = members[position];
+                        match mask.is_variant {
                             true -> DefinedRecordCheck { subject_kind: SUBJECT_SUM, field_count: 0u64 },
                             _ ->
-                                match m.exact_owner {
-                                    true -> scan_members(members, start, len, idx + 1u64),
+                                match mask.exact_owner {
+                                    true -> scan_members(members, start, byte_length, index + 1u64),
                                     _ -> DefinedRecordCheck { subject_kind: SUBJECT_UNKNOWN, field_count: 0u64 }
                                 }
                         }
@@ -187,7 +187,7 @@ public machine check_defined_record(
                     _ -> DefinedRecordCheck { subject_kind: SUBJECT_UNKNOWN, field_count: 0u64 }
                 }
             },
-            _ -> DefinedRecordCheck { subject_kind: SUBJECT_RECORD, field_count: len }
+            _ -> DefinedRecordCheck { subject_kind: SUBJECT_RECORD, field_count: byte_length }
         }
     }
 }
@@ -207,22 +207,22 @@ machine find_named_field(
     machine scan(
         fields: @[DeclaredField],
         name_id: u32,
-        idx: u64,
+        index: u64,
         count: u8,
         first_pos: u64,
         first_sym: u32
     ) -> NameLookup
-        requires idx <= fields.length
-        terminates by fields.length - idx {
-        transition idx < fields.length {
+        requires index <= fields.length
+        terminates by fields.length - index {
+        transition index < fields.length {
             true ->
-                match fields[idx].name_id == name_id {
+                match fields[index].name_id == name_id {
                     true ->
                         match count >= 1u8 {
                             true -> NameLookup { match_count: 2u8, position: first_pos, symbol: first_sym },
-                            _ -> scan(fields, name_id, idx + 1u64, 1u8, idx, fields[idx].symbol)
+                            _ -> scan(fields, name_id, index + 1u64, 1u8, index, fields[index].symbol)
                         },
-                    _ -> scan(fields, name_id, idx + 1u64, count, first_pos, first_sym)
+                    _ -> scan(fields, name_id, index + 1u64, count, first_pos, first_sym)
                 },
             _ -> NameLookup { match_count: count, position: first_pos, symbol: first_sym }
         }
@@ -241,18 +241,18 @@ machine classify_rows_shape(
 
     machine scan(
         rows: @[PatternRowInput],
-        idx: u64,
+        index: u64,
         names_only: bool8,
         positional: bool8
     ) -> RowShape
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                let sel: u8 = rows[idx].selector;
+                let sel: u8 = rows[index].selector;
                 let n_only: bool8 = names_only && sel == SEL_NAME;
-                let pos: bool8 = positional || sel == SEL_POSITION;
-                scan(rows, idx + 1u64, n_only, pos)
+                let position: bool8 = positional || sel == SEL_POSITION;
+                scan(rows, index + 1u64, n_only, position)
             },
             _ -> RowShape { names_only: names_only, positional: positional }
         }
@@ -272,19 +272,19 @@ machine append_waived_fields(
     machine walk(
         fields: @[DeclaredField],
         selected_mask: u64,
-        idx: u64,
+        index: u64,
         out: @mutable [ResolvedFieldRow],
         out_len: u64
     ) -> u64
-        requires idx <= fields.length && out_len <= out.length
+        requires index <= fields.length && out_len <= out.length
         ensures result <= out.length
-        terminates by fields.length - idx {
-        transition idx < fields.length {
+        terminates by fields.length - index {
+        transition index < fields.length {
             true -> {
-                let next_len: u64 = match !bit_is_set(selected_mask, idx) && out_len < out.length {
+                let next_len: u64 = match !bit_is_set(selected_mask, index) && out_len < out.length {
                     true -> {
                         out[out_len] = ResolvedFieldRow {
-                            field_symbol: fields[idx].symbol,
+                            field_symbol: fields[index].symbol,
                             action: ACTION_WAIVE,
                             written: false
                         };
@@ -292,7 +292,7 @@ machine append_waived_fields(
                     },
                     _ -> out_len
                 };
-                walk(fields, selected_mask, idx + 1u64, out, next_len)
+                walk(fields, selected_mask, index + 1u64, out, next_len)
             },
             _ -> out_len
         }
@@ -342,7 +342,7 @@ public machine resolve_record_field_rows(
         record_symbol: u32,
         fields: @[DeclaredField],
         rows: @[PatternRowInput],
-        idx: u64,
+        index: u64,
         selected_mask: u64,
         components: u64,
         has_rest: bool8,
@@ -350,16 +350,16 @@ public machine resolve_record_field_rows(
         out: @mutable [ResolvedFieldRow],
         out_len: u64
     ) -> FieldRowsResult
-        requires idx <= rows.length && out_len <= out.length
+        requires index <= rows.length && out_len <= out.length
         ensures result.row_count <= out.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                let row: PatternRowInput = rows[idx];
+                let row: PatternRowInput = rows[index];
                 match row.selector == SEL_POSITION {
                     true -> {
-                        let p: u64 = row.position as u64;
-                        match p >= fields.length {
+                        let pointer: u64 = row.position as u64;
+                        match pointer >= fields.length {
                             true ->
                                 FieldRowsResult {
                                     status: PAT_ERR_TOO_MANY_COMPONENTS,
@@ -368,11 +368,11 @@ public machine resolve_record_field_rows(
                                     selected_mask: selected_mask
                                 },
                             _ -> {
-                                let nmask: u64 = bit_set_pos(selected_mask, p);
+                                let nmask: u64 = bit_set_pos(selected_mask, pointer);
                                 let nlen: u64 = match out_len < out.length {
                                     true -> {
                                         out[out_len] = ResolvedFieldRow {
-                                            field_symbol: fields[p].symbol,
+                                            field_symbol: fields[pointer].symbol,
                                             action: row.action,
                                             written: true
                                         };
@@ -384,7 +384,7 @@ public machine resolve_record_field_rows(
                                     true -> components + 1u64,
                                     _ -> components
                                 };
-                                walk(record_symbol, fields, rows, idx + 1u64, nmask, ncomp, has_rest, positional, out, nlen)
+                                walk(record_symbol, fields, rows, index + 1u64, nmask, ncomp, has_rest, positional, out, nlen)
                             }
                         }
                     },
@@ -418,12 +418,12 @@ public machine resolve_record_field_rows(
                                                     },
                                                     _ -> out_len
                                                 };
-                                                walk(record_symbol, fields, rows, idx + 1u64, nmask, components, has_rest, positional, out, nlen)
+                                                walk(record_symbol, fields, rows, index + 1u64, nmask, components, has_rest, positional, out, nlen)
                                             }
                                         }
                                 }
                             },
-                            _ -> walk(record_symbol, fields, rows, idx + 1u64, selected_mask, components, true, positional, out, out_len)
+                            _ -> walk(record_symbol, fields, rows, index + 1u64, selected_mask, components, true, positional, out, out_len)
                         }
                 }
             },
@@ -473,18 +473,18 @@ public machine resolve_case_field_rows(
         variant_symbol: u32,
         payload_fields: @[DeclaredField],
         rows: @[PatternRowInput],
-        idx: u64,
+        index: u64,
         selected_mask: u64,
         has_rest: bool8,
         out: @mutable [ResolvedFieldRow],
         out_len: u64
     ) -> FieldRowsResult
-        requires idx <= rows.length && out_len <= out.length
+        requires index <= rows.length && out_len <= out.length
         ensures result.row_count <= out.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                let row: PatternRowInput = rows[idx];
+                let row: PatternRowInput = rows[index];
                 match row.selector == SEL_POSITION {
                     true ->
                         FieldRowsResult {
@@ -523,12 +523,12 @@ public machine resolve_case_field_rows(
                                                     },
                                                     _ -> out_len
                                                 };
-                                                walk(variant_symbol, payload_fields, rows, idx + 1u64, nmask, has_rest, out, nlen)
+                                                walk(variant_symbol, payload_fields, rows, index + 1u64, nmask, has_rest, out, nlen)
                                             }
                                         }
                                 }
                             },
-                            _ -> walk(variant_symbol, payload_fields, rows, idx + 1u64, selected_mask, true, out, out_len)
+                            _ -> walk(variant_symbol, payload_fields, rows, index + 1u64, selected_mask, true, out, out_len)
                         }
                 }
             },

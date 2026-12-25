@@ -4,23 +4,23 @@ use {compiler_foundation}/numerics/slice_ordering.omg;
 
 public machine is_nonempty_strictly_sorted(
     vals: @[u64],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= vals.length {
-    len > 0u64 && |slice_ordering|::u64_prefix_is_strictly_increasing(vals, len)
+    requires byte_length <= vals.length {
+    byte_length > 0u64 && |slice_ordering|::u64_prefix_is_strictly_increasing(vals, byte_length)
 }
 
 public machine find_substitution_source(
     sources: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64
 ) -> u64
-    requires len <= sources.length {
+    requires byte_length <= sources.length {
     // Guard both the 999u64 not-found sentinel bound and the binary-search strict-order precondition.
-    transition (len > 999u64 || !|slice_ordering|::u64_prefix_is_strictly_increasing(sources, len)) {
+    transition (byte_length > 999u64 || !|slice_ordering|::u64_prefix_is_strictly_increasing(sources, byte_length)) {
         true -> 999u64,
         false -> {
-            let found: |slice_ordering|::U64SearchResult = |slice_ordering|::binary_search_u64_index_prefix(sources, len, target);
+            let found: |slice_ordering|::U64SearchResult = |slice_ordering|::binary_search_u64_index_prefix(sources, byte_length, target);
             match found.found {
                 true -> found.index,
                 false -> 999u64
@@ -39,20 +39,20 @@ public data SubstitutionTarget [copy] {
 // Mirrors same_owner + completeness check (`!used.contains(&false)`).
 machine all_substitutions_valid_and_used_loop(
     targets: @[SubstitutionTarget],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     expected_owner: u64
 ) -> bool8
-    requires len <= targets.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= targets.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> true,
         false -> {
-            let t: SubstitutionTarget = targets[idx];
-            let ok: bool8 = t.used && t.projection_owner == expected_owner && t.version == 1u64;
+            let target: SubstitutionTarget = targets[index];
+            let ok: bool8 = target.used && target.projection_owner == expected_owner && target.version == 1u64;
             transition (ok) {
-                true -> all_substitutions_valid_and_used_loop(targets, len, idx + 1u64, expected_owner),
+                true -> all_substitutions_valid_and_used_loop(targets, byte_length, index + 1u64, expected_owner),
                 false -> false
             }
         }
@@ -61,11 +61,11 @@ machine all_substitutions_valid_and_used_loop(
 
 public machine substitutions_complete_for_owner(
     targets: @[SubstitutionTarget],
-    len: u64,
+    byte_length: u64,
     expected_owner: u64
 ) -> bool8
-    requires len <= targets.length {
-    len > 0u64 && all_substitutions_valid_and_used_loop(targets, len, 0u64, expected_owner)
+    requires byte_length <= targets.length {
+    byte_length > 0u64 && all_substitutions_valid_and_used_loop(targets, byte_length, 0u64, expected_owner)
 }
 
 // Mirrors validate_backing bijection check: sorted actuals must be non-empty,

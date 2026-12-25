@@ -385,13 +385,13 @@ public data DeadTailCheck [copy] {
 
 // Mirrors per-place cutoff admission in `build_dead_tail_cutoff`.
 public machine dead_tail_cutoff_admitted(
-    c: DeadTailCheck
+    count: DeadTailCheck
 ) -> bool8 {
-    let cycle_ok: bool8 = match !c.block_in_cycle {
+    let cycle_ok: bool8 = match !count.block_in_cycle {
         true -> true,
-        false -> !c.has_derivation && c.has_whole_def && (!c.has_non_def_touch || c.first_non_def_touch > c.first_whole_def)
+        false -> !count.has_derivation && count.has_whole_def && (!count.has_non_def_touch || count.first_non_def_touch > count.first_whole_def)
     };
-    !c.ineligible && !c.block_unsafe && cycle_ok && c.single_plain_fallthrough_next && c.next_predecessor_count == 1u64
+    !count.ineligible && !count.block_unsafe && cycle_ok && count.single_plain_fallthrough_next && count.next_predecessor_count == 1u64
 }
 
 public data DepPair [copy] {
@@ -551,8 +551,8 @@ public machine order_reference_ends(
     requires count <= out_order.length {
     match deps.length == 0u64 {
         true -> {
-            let n: u64 = emit_selected_ascending(count, selected, out_order, 0u64, 0u64);
-            OrderResult { status: ERR_OK, emitted_count: n }
+            let total_count: u64 = emit_selected_ascending(count, selected, out_order, 0u64, 0u64);
+            OrderResult { status: ERR_OK, emitted_count: total_count }
         },
         false -> {
             prune_parents_rounds(count, selected, deps, count);
@@ -569,23 +569,23 @@ machine emit_selected_ascending(
     count: u64,
     selected: @[bool8],
     out_order: @mutable [u64],
-    idx: u64,
+    index: u64,
     out_len: u64
 ) -> u64
     requires count <= selected.length
     requires count <= out_order.length
-    requires idx <= count
-    requires out_len <= idx
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    requires out_len <= index
+    terminates by count - index {
+    match index >= count {
         true -> out_len,
         false ->
-            match selected[idx] {
+            match selected[index] {
                 true -> {
-                    out_order[out_len] = idx;
-                    emit_selected_ascending(count, selected, out_order, idx + 1u64, out_len + 1u64)
+                    out_order[out_len] = index;
+                    emit_selected_ascending(count, selected, out_order, index + 1u64, out_len + 1u64)
                 },
-                false -> emit_selected_ascending(count, selected, out_order, idx + 1u64, out_len)
+                false -> emit_selected_ascending(count, selected, out_order, index + 1u64, out_len)
             }
     }
 }
@@ -594,22 +594,22 @@ machine prune_parents_step(
     count: u64,
     selected: @mutable [bool8],
     deps: @[DepPair],
-    idx: u64,
+    index: u64,
     removed: bool8
 ) -> bool8
     requires count <= selected.length
-    requires idx <= deps.length
-    terminates by deps.length - idx {
-    match idx >= deps.length {
+    requires index <= deps.length
+    terminates by deps.length - index {
+    match index >= deps.length {
         true -> removed,
         false -> {
-            let d: DepPair = deps[idx];
-            match d.parent_idx < count && selected[d.parent_idx] && (d.child_idx >= count || !selected[d.child_idx]) {
+            let depth: DepPair = deps[index];
+            match depth.parent_idx < count && selected[depth.parent_idx] && (depth.child_idx >= count || !selected[depth.child_idx]) {
                 true -> {
-                    selected[d.parent_idx] = false;
-                    prune_parents_step(count, selected, deps, idx + 1u64, true)
+                    selected[depth.parent_idx] = false;
+                    prune_parents_step(count, selected, deps, index + 1u64, true)
                 },
-                false -> prune_parents_step(count, selected, deps, idx + 1u64, removed)
+                false -> prune_parents_step(count, selected, deps, index + 1u64, removed)
             }
         }
     }
@@ -634,18 +634,18 @@ machine prune_parents_rounds(
 }
 
 machine clear_u64s(
-    buf: @mutable [u64],
-    len: u64,
-    idx: u64
+    buffer: @mutable [u64],
+    byte_length: u64,
+    index: u64
 )
-    requires len <= buf.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= buffer.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> {},
         false -> {
-            buf[idx] = 0u64;
-            clear_u64s(buf, len, idx + 1u64)
+            buffer[index] = 0u64;
+            clear_u64s(buffer, byte_length, index + 1u64)
         }
     }
 }
@@ -655,29 +655,29 @@ machine count_in_degrees_loop(
     selected: @[bool8],
     deps: @[DepPair],
     in_degree: @mutable [u64],
-    idx: u64
+    index: u64
 )
     requires count <= selected.length
     requires count <= in_degree.length
-    requires idx <= deps.length
-    terminates by deps.length - idx {
-    match idx >= deps.length {
+    requires index <= deps.length
+    terminates by deps.length - index {
+    match index >= deps.length {
         true -> {},
         false -> {
-            let d: DepPair = deps[idx];
-            match d.child_idx < count && d.parent_idx < count && selected[d.child_idx] && selected[d.parent_idx] {
+            let depth: DepPair = deps[index];
+            match depth.child_idx < count && depth.parent_idx < count && selected[depth.child_idx] && selected[depth.parent_idx] {
                 true -> {
-                    let cur_deg: u64 = in_degree[d.parent_idx];
+                    let cur_deg: u64 = in_degree[depth.parent_idx];
                     match cur_deg < 18446744073709551615u64 {
                         true -> {
-                            in_degree[d.parent_idx] = cur_deg + 1u64;
+                            in_degree[depth.parent_idx] = cur_deg + 1u64;
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            count_in_degrees_loop(count, selected, deps, in_degree, idx + 1u64)
+            count_in_degrees_loop(count, selected, deps, in_degree, index + 1u64)
         }
     }
 }
@@ -685,21 +685,21 @@ machine count_in_degrees_loop(
 machine count_selected_loop(
     count: u64,
     selected: @[bool8],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
     requires count <= selected.length
-    requires idx <= count
-    requires acc <= idx
-    terminates by count - idx {
-    match idx >= count {
-        true -> acc,
+    requires index <= count
+    requires accumulator <= index
+    terminates by count - index {
+    match index >= count {
+        true -> accumulator,
         false -> {
-            let next_acc: u64 = match selected[idx] {
-                true -> acc + 1u64,
-                false -> acc
+            let next_acc: u64 = match selected[index] {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            count_selected_loop(count, selected, idx + 1u64, next_acc)
+            count_selected_loop(count, selected, index + 1u64, next_acc)
         }
     }
 }
@@ -709,19 +709,19 @@ machine find_smallest_ready(
     selected: @[bool8],
     in_degree: @[u64],
     emitted: @[bool8],
-    idx: u64
+    index: u64
 ) -> SlotLookup
     requires count <= selected.length
     requires count <= in_degree.length
     requires count <= emitted.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    terminates by count - index {
+    match index >= count {
         true -> SlotLookup { found: false, slot: 0u64 },
         false ->
-            match selected[idx] && !emitted[idx] && in_degree[idx] == 0u64 {
-                true -> SlotLookup { found: true, slot: idx },
-                false -> find_smallest_ready(count, selected, in_degree, emitted, idx + 1u64)
+            match selected[index] && !emitted[index] && in_degree[index] == 0u64 {
+                true -> SlotLookup { found: true, slot: index },
+                false -> find_smallest_ready(count, selected, in_degree, emitted, index + 1u64)
             }
     }
 }
@@ -732,29 +732,29 @@ machine decrement_parents_loop(
     deps: @[DepPair],
     in_degree: @mutable [u64],
     child_idx: u64,
-    idx: u64
+    index: u64
 )
     requires count <= selected.length
     requires count <= in_degree.length
-    requires idx <= deps.length
-    terminates by deps.length - idx {
-    match idx >= deps.length {
+    requires index <= deps.length
+    terminates by deps.length - index {
+    match index >= deps.length {
         true -> {},
         false -> {
-            let d: DepPair = deps[idx];
-            match d.child_idx == child_idx && d.parent_idx < count && selected[d.parent_idx] {
+            let depth: DepPair = deps[index];
+            match depth.child_idx == child_idx && depth.parent_idx < count && selected[depth.parent_idx] {
                 true -> {
-                    let cur_deg: u64 = in_degree[d.parent_idx];
+                    let cur_deg: u64 = in_degree[depth.parent_idx];
                     match cur_deg > 0u64 {
                         true -> {
-                            in_degree[d.parent_idx] = cur_deg - 1u64;
+                            in_degree[depth.parent_idx] = cur_deg - 1u64;
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            decrement_parents_loop(count, selected, deps, in_degree, child_idx, idx + 1u64)
+            decrement_parents_loop(count, selected, deps, in_degree, child_idx, index + 1u64)
         }
     }
 }

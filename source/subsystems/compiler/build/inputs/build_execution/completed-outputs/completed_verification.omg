@@ -71,23 +71,23 @@ data SearchSlot [copy] {
 // Returns -1 if a < b, 0 if a == b, 1 if a > b, or 2 if either span is out of bounds.
 public machine cmp_byte_refs(
     pool: @[u8],
-    a: |cm|::ByteSliceRef,
-    b: |cm|::ByteSliceRef
+    left: |cm|::ByteSliceRef,
+    buffer: |cm|::ByteSliceRef
 ) -> i8 {
-    transition a.offset <= pool.length && b.offset <= pool.length {
+    transition left.offset <= pool.length && buffer.offset <= pool.length {
         false -> 2i8,
         true -> {
-            let a_avail: u64 = pool.length - a.offset;
-            let b_avail: u64 = pool.length - b.offset;
-            transition a.len <= a_avail && b.len <= b_avail {
+            let a_avail: u64 = pool.length - left.offset;
+            let b_avail: u64 = pool.length - buffer.offset;
+            transition left.len <= a_avail && buffer.len <= b_avail {
                 false -> 2i8,
                 true -> {
-                    let limit: u64 = match a.len < b.len {
-                        true -> a.len,
-                        false -> b.len
+                    let limit: u64 = match left.len < buffer.len {
+                        true -> left.len,
+                        false -> buffer.len
                     };
-                    transition limit <= pool.length - a.offset && limit <= pool.length - b.offset {
-                        true -> walk(pool, a.offset, b.offset, a.len, b.len, limit, 0u64),
+                    transition limit <= pool.length - left.offset && limit <= pool.length - buffer.offset {
+                        true -> walk(pool, left.offset, buffer.offset, left.len, buffer.len, limit, 0u64),
                         false -> 2i8
                     }
                 }
@@ -102,15 +102,15 @@ public machine cmp_byte_refs(
         a_len: u64,
         b_len: u64,
         limit: u64,
-        idx: u64
+        index: u64
     ) -> i8
         requires a_off <= pool.length
         requires b_off <= pool.length
         requires limit <= pool.length - a_off
         requires limit <= pool.length - b_off
-        requires idx <= limit
-        terminates by limit - idx {
-        transition idx == limit {
+        requires index <= limit
+        terminates by limit - index {
+        transition index == limit {
             true -> {
                 transition a_len < b_len {
                     true -> -1i8,
@@ -123,14 +123,14 @@ public machine cmp_byte_refs(
                 }
             },
             false -> {
-                let ca: u8 = pool[a_off + idx];
-                let cb: u8 = pool[b_off + idx];
+                let ca: u8 = pool[a_off + index];
+                let cb: u8 = pool[b_off + index];
                 transition ca < cb {
                     true -> -1i8,
                     false -> {
                         transition ca > cb {
                             true -> 1i8,
-                            false -> walk(pool, a_off, b_off, a_len, b_len, limit, idx + 1u64)
+                            false -> walk(pool, a_off, b_off, a_len, b_len, limit, index + 1u64)
                         }
                     }
                 }
@@ -143,17 +143,17 @@ public machine cmp_byte_refs(
 machine search_expected_rows(
     pool: @[u8],
     rows: @[ExpectedEntryRow],
-    len: u64,
+    byte_length: u64,
     key: |cm|::ByteSliceRef
 ) -> SearchSlot
-    requires len <= rows.length
-    ensures result.index <= len {
-    transition len == 0u64 {
+    requires byte_length <= rows.length
+    ensures result.index <= byte_length {
+    transition byte_length == 0u64 {
         true -> SearchSlot { found: false, index: 0u64 },
         false -> {
             let c0: i8 = cmp_byte_refs(pool, rows[0u64].key, key);
             transition c0 == 2i8 {
-                true -> SearchSlot { found: false, index: len },
+                true -> SearchSlot { found: false, index: byte_length },
                 false -> {
                     transition c0 == 0i8 {
                         true -> SearchSlot { found: true, index: 0u64 },
@@ -161,23 +161,23 @@ machine search_expected_rows(
                             transition c0 > 0i8 {
                                 true -> SearchSlot { found: false, index: 0u64 },
                                 false -> {
-                                    let last_idx: u64 = len - 1u64;
+                                    let last_idx: u64 = byte_length - 1u64;
                                     transition last_idx == 0u64 {
                                         true -> SearchSlot { found: false, index: 1u64 },
                                         false -> {
                                             let cl: i8 = cmp_byte_refs(pool, rows[last_idx].key, key);
                                             transition cl == 2i8 {
-                                                true -> SearchSlot { found: false, index: len },
+                                                true -> SearchSlot { found: false, index: byte_length },
                                                 false -> {
                                                     transition cl == 0i8 {
                                                         true -> SearchSlot { found: true, index: last_idx },
                                                         false -> {
                                                             transition cl < 0i8 {
-                                                                true -> SearchSlot { found: false, index: len },
+                                                                true -> SearchSlot { found: false, index: byte_length },
                                                                 false -> {
                                                                     transition last_idx == 1u64 {
                                                                         true -> SearchSlot { found: false, index: 1u64 },
-                                                                        false -> bsearch(pool, rows, len, key, 1u64, last_idx - 1u64)
+                                                                        false -> bsearch(pool, rows, byte_length, key, 1u64, last_idx - 1u64)
                                                                     }
                                                                 }
                                                             }
@@ -199,39 +199,39 @@ machine search_expected_rows(
     machine bsearch(
         pool: @[u8],
         rows: @[ExpectedEntryRow],
-        len: u64,
+        byte_length: u64,
         key: |cm|::ByteSliceRef,
         lo: u64,
         span: u64
     ) -> SearchSlot
-        requires len <= rows.length
-        requires lo <= len
-        requires span <= len - lo
-        ensures result.index <= len
+        requires byte_length <= rows.length
+        requires lo <= byte_length
+        requires span <= byte_length - lo
+        ensures result.index <= byte_length
         terminates by span {
         transition span == 0u64 {
             true -> SearchSlot { found: false, index: lo },
             false -> {
                 let half: u64 = span / 2u64;
-                transition half < span && half <= len - lo {
+                transition half < span && half <= byte_length - lo {
                     true -> {
                         let mid: u64 = lo + half;
-                        let c: i8 = cmp_byte_refs(pool, rows[mid].key, key);
-                        transition c == 2i8 {
-                            true -> SearchSlot { found: false, index: len },
+                        let count: i8 = cmp_byte_refs(pool, rows[mid].key, key);
+                        transition count == 2i8 {
+                            true -> SearchSlot { found: false, index: byte_length },
                             false -> {
-                                transition c == 0i8 {
+                                transition count == 0i8 {
                                     true -> SearchSlot { found: true, index: mid },
                                     false -> {
-                                        transition c < 0i8 {
+                                        transition count < 0i8 {
                                             true -> {
-                                                let rem: u64 = span - half;
-                                                transition rem >= 1u64 {
-                                                    true -> bsearch(pool, rows, len, key, mid + 1u64, rem - 1u64),
+                                                let remaining: u64 = span - half;
+                                                transition remaining >= 1u64 {
+                                                    true -> bsearch(pool, rows, byte_length, key, mid + 1u64, remaining - 1u64),
                                                     false -> SearchSlot { found: false, index: lo }
                                                 }
                                             },
-                                            false -> bsearch(pool, rows, len, key, lo, half)
+                                            false -> bsearch(pool, rows, byte_length, key, lo, half)
                                         }
                                     }
                                 }
@@ -247,22 +247,22 @@ machine search_expected_rows(
 
 machine shift_expected_right(
     out: @mutable [ExpectedEntryRow],
-    len: u64,
-    pos: u64,
-    cur: u64,
-    val: ExpectedEntryRow
+    byte_length: u64,
+    position: u64,
+    current: u64,
+    value: ExpectedEntryRow
 )
-    requires len < out.length
-    requires pos <= cur
-    requires cur <= len
-    terminates by cur - pos {
-    transition cur == pos {
+    requires byte_length < out.length
+    requires position <= current
+    requires current <= byte_length
+    terminates by current - position {
+    transition current == position {
         true -> {
-            out[pos] = val;
+            out[position] = value;
         },
         false -> {
-            out[cur] = out[cur - 1u64];
-            shift_expected_right(out, len, pos, cur - 1u64, val)
+            out[current] = out[current - 1u64];
+            shift_expected_right(out, byte_length, position, current - 1u64, value)
         }
     }
 }
@@ -282,17 +282,17 @@ machine key_seen_before_in_input(
     input: @[ExpectedEntryRow],
     limit: u64,
     target_key: |cm|::ByteSliceRef,
-    idx: u64
+    index: u64
 ) -> bool8
     requires limit <= input.length
-    requires idx <= limit
-    terminates by limit - idx {
-    transition idx == limit {
+    requires index <= limit
+    terminates by limit - index {
+    transition index == limit {
         true -> false,
         false -> {
-            transition cmp_byte_refs(pool, input[idx].key, target_key) == 0i8 {
+            transition cmp_byte_refs(pool, input[index].key, target_key) == 0i8 {
                 true -> true,
-                false -> key_seen_before_in_input(pool, input, limit, target_key, idx + 1u64)
+                false -> key_seen_before_in_input(pool, input, limit, target_key, index + 1u64)
             }
         }
     }
@@ -302,16 +302,16 @@ machine precheck_expected_input(
     pool: @[u8],
     input: @[ExpectedEntryRow],
     input_len: u64,
-    idx: u64,
+    index: u64,
     rem_cap: u64
 ) -> u8
     requires input_len <= input.length
-    requires idx <= input_len
-    terminates by input_len - idx {
-    transition idx == input_len {
+    requires index <= input_len
+    terminates by input_len - index {
+    transition index == input_len {
         true -> VERIFY_OK,
         false -> {
-            let row: ExpectedEntryRow = input[idx];
+            let row: ExpectedEntryRow = input[index];
             transition !ref_in_pool(row.key, pool.length) || !ref_in_pool(row.content, pool.length) {
                 true -> VERIFY_ERR_INVALID_SPAN,
                 false -> {
@@ -321,12 +321,12 @@ machine precheck_expected_input(
                             transition row.kind != |cm|::ENTRY_DIR && row.kind != |cm|::ENTRY_FILE {
                                 true -> VERIFY_ERR_WRONG_KIND,
                                 false -> {
-                                    transition key_seen_before_in_input(pool, input, idx, row.key, 0u64) {
-                                        true -> precheck_expected_input(pool, input, input_len, idx + 1u64, rem_cap),
+                                    transition key_seen_before_in_input(pool, input, index, row.key, 0u64) {
+                                        true -> precheck_expected_input(pool, input, input_len, index + 1u64, rem_cap),
                                         false -> {
                                             transition rem_cap == 0u64 {
                                                 true -> VERIFY_ERR_CAPACITY,
-                                                false -> precheck_expected_input(pool, input, input_len, idx + 1u64, rem_cap - 1u64)
+                                                false -> precheck_expected_input(pool, input, input_len, index + 1u64, rem_cap - 1u64)
                                             }
                                         }
                                     }
@@ -352,22 +352,22 @@ machine table_strictly_sorted(
         pool: @[u8],
         table: @[ExpectedEntryRow],
         table_len: u64,
-        idx: u64
+        index: u64
     ) -> bool8
         requires table_len <= table.length
-        requires idx <= table_len
-        terminates by table_len - idx {
-        transition idx == table_len {
+        requires index <= table_len
+        terminates by table_len - index {
+        transition index == table_len {
             true -> true,
             false -> {
-                transition !ref_in_pool(table[idx].key, pool.length) {
+                transition !ref_in_pool(table[index].key, pool.length) {
                     true -> false,
                     false -> {
-                        transition idx > 0u64 {
-                            false -> walk_sorted(pool, table, table_len, idx + 1u64),
+                        transition index > 0u64 {
+                            false -> walk_sorted(pool, table, table_len, index + 1u64),
                             true -> {
-                                transition cmp_byte_refs(pool, table[idx - 1u64].key, table[idx].key) == -1i8 {
-                                    true -> walk_sorted(pool, table, table_len, idx + 1u64),
+                                transition cmp_byte_refs(pool, table[index - 1u64].key, table[index].key) == -1i8 {
+                                    true -> walk_sorted(pool, table, table_len, index + 1u64),
                                     false -> false
                                 }
                             }
@@ -399,34 +399,34 @@ public machine build_expected_entry_table(
         input: @[ExpectedEntryRow],
         input_len: u64,
         out: @mutable [ExpectedEntryRow],
-        idx: u64,
-        len: u64
+        entry_index: u64,
+        byte_length: u64
     ) -> TableBuildResult
         requires input_len <= input.length
-        requires idx <= input_len
-        requires len <= out.length
-        terminates by input_len - idx {
-        transition idx == input_len {
-            true -> TableBuildResult { status: VERIFY_OK, len: len },
+        requires entry_index <= input_len
+        requires byte_length <= out.length
+        terminates by input_len - entry_index {
+        transition entry_index == input_len {
+            true -> TableBuildResult { status: VERIFY_OK, len: byte_length },
             false -> {
-                let row: ExpectedEntryRow = input[idx];
-                let hit: SearchSlot = search_expected_rows(pool, @out[..], len, row.key);
+                let row: ExpectedEntryRow = input[entry_index];
+                let hit: SearchSlot = search_expected_rows(pool, @out[..], byte_length, row.key);
                 transition hit.found {
                     true -> {
                         transition hit.index < out.length {
                             true -> {
                                 out[hit.index] = row;
-                                walk(pool, input, input_len, out, idx + 1u64, len)
+                                walk(pool, input, input_len, out, entry_index + 1u64, byte_length)
                             },
-                            false -> TableBuildResult { status: VERIFY_ERR_CAPACITY, len: len }
+                            false -> TableBuildResult { status: VERIFY_ERR_CAPACITY, len: byte_length }
                         }
                     },
                     false -> {
-                        transition len == out.length {
-                            true -> TableBuildResult { status: VERIFY_ERR_CAPACITY, len: len },
+                        transition byte_length == out.length {
+                            true -> TableBuildResult { status: VERIFY_ERR_CAPACITY, len: byte_length },
                             false -> {
-                                shift_expected_right(out, len, hit.index, len, row);
-                                walk(pool, input, input_len, out, idx + 1u64, len + 1u64)
+                                shift_expected_right(out, byte_length, hit.index, byte_length, row);
+                                walk(pool, input, input_len, out, entry_index + 1u64, byte_length + 1u64)
                             }
                         }
                     }
@@ -497,17 +497,17 @@ public machine first_missing_entry(
     machine walk(
         table: @[ExpectedEntryRow],
         table_len: u64,
-        idx: u64
+        entry_index: u64
     ) -> MissingEntryResult
         requires table_len <= table.length
-        requires idx <= table_len
-        terminates by table_len - idx {
-        transition idx == table_len {
+        requires entry_index <= table_len
+        terminates by table_len - entry_index {
+        transition entry_index == table_len {
             true -> MissingEntryResult { has_missing: false, index: 0u64 },
             false -> {
-                transition table[idx].present {
-                    true -> MissingEntryResult { has_missing: true, index: idx },
-                    false -> walk(table, table_len, idx + 1u64)
+                transition table[entry_index].present {
+                    true -> MissingEntryResult { has_missing: true, index: entry_index },
+                    false -> walk(table, table_len, entry_index + 1u64)
                 }
             }
         }
@@ -549,19 +549,19 @@ machine is_executable_mode(
 }
 
 machine bytes_equal_slices(
-    a: @[u8],
-    b: @[u8],
-    idx: u64
+    left_slice: @[u8],
+    bytes: @[u8],
+    index: u64
 ) -> bool8
-    requires a.length == b.length
-    requires idx <= a.length
-    terminates by a.length - idx {
-    transition idx == a.length {
+    requires left_slice.length == bytes.length
+    requires index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition index == left_slice.length {
         true -> true,
         false -> {
-            transition a[idx] != b[idx] {
+            transition left_slice[index] != bytes[index] {
                 true -> false,
-                false -> bytes_equal_slices(a, b, idx + 1u64)
+                false -> bytes_equal_slices(left_slice, bytes, index + 1u64)
             }
         }
     }

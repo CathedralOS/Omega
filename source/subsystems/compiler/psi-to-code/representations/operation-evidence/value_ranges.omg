@@ -2170,10 +2170,10 @@ public machine apply_parameter_order_constraints(
     loop_constraints(machine_id, ranges, constraints, out_orders, out_count, 0u64)
 
     machine order_for_op(
-        op: u8,
+        operation: u8,
         negated: bool8
     ) -> OptValueOrder {
-        let base_bits: u8 = match op {
+        let base_bits: u8 = match operation {
             0u8 -> VALUE_ORDER_LESS,
             1u8 -> VALUE_ORDER_LESS_OR_EQUAL,
             2u8 -> VALUE_ORDER_EQUAL,

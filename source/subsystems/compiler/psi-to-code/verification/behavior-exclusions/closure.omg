@@ -101,22 +101,22 @@ machine find_machine_index(
     machine scan(
         machines: @[MachineBehaviorNode],
         id: u64,
-        i: u64,
+        index: u64,
         found: bool8,
         found_index: u64
     ) -> u64
-        requires i <= machines.length
-        terminates by machines.length - i {
-        transition i < machines.length {
+        requires index <= machines.length
+        terminates by machines.length - index {
+        transition index < machines.length {
             true -> {
-                transition machines[i].machine_id == id {
+                transition machines[index].machine_id == id {
                     true -> {
                         transition found {
                             true -> machines.length,
-                            false -> scan(machines, id, i + 1u64, true, i)
+                            false -> scan(machines, id, index + 1u64, true, index)
                         }
                     },
-                    false -> scan(machines, id, i + 1u64, found, found_index)
+                    false -> scan(machines, id, index + 1u64, found, found_index)
                 }
             },
             false ->
@@ -142,22 +142,22 @@ machine find_boundary_index(
     machine scan(
         boundaries: @[BoundaryNode],
         id: u64,
-        i: u64,
+        index: u64,
         found: bool8,
         found_index: u64
     ) -> u64
-        requires i <= boundaries.length
-        terminates by boundaries.length - i {
-        transition i < boundaries.length {
+        requires index <= boundaries.length
+        terminates by boundaries.length - index {
+        transition index < boundaries.length {
             true -> {
-                transition boundaries[i].id == id {
+                transition boundaries[index].id == id {
                     true -> {
                         transition found {
                             true -> boundaries.length,
-                            false -> scan(boundaries, id, i + 1u64, true, i)
+                            false -> scan(boundaries, id, index + 1u64, true, index)
                         }
                     },
-                    false -> scan(boundaries, id, i + 1u64, found, found_index)
+                    false -> scan(boundaries, id, index + 1u64, found, found_index)
                 }
             },
             false ->
@@ -184,22 +184,22 @@ machine find_service_index_unique(
     machine scan(
         services: @[ServiceParentsNode],
         id: u64,
-        i: u64,
+        entry_index: u64,
         found: bool8,
         found_index: u64
     ) -> ServiceIndexResult
-        requires i <= services.length
-        terminates by services.length - i {
-        transition i < services.length {
+        requires entry_index <= services.length
+        terminates by services.length - entry_index {
+        transition entry_index < services.length {
             true -> {
-                transition services[i].service_id == id {
+                transition services[entry_index].service_id == id {
                     true -> {
                         transition found {
                             true -> ServiceIndexResult { found: false, ambiguous: true, index: services.length },
-                            false -> scan(services, id, i + 1u64, true, i)
+                            false -> scan(services, id, entry_index + 1u64, true, entry_index)
                         }
                     },
-                    false -> scan(services, id, i + 1u64, found, found_index)
+                    false -> scan(services, id, entry_index + 1u64, found, found_index)
                 }
             },
             false -> ServiceIndexResult { found: found, ambiguous: false, index: found_index }
@@ -213,13 +213,13 @@ data ServiceReachResult [copy] {
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
-    ensures result <= a && result <= b {
-    match a < b {
-        true -> a,
-        false -> b
+    ensures result <= left && result <= right {
+    match left < right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -256,19 +256,19 @@ machine service_reaches_excluded_into(
     }
 
     machine in_arr(
-        arr: @[u64],
-        n: u64,
-        val: u64,
-        i: u64
+        array: @[u64],
+        count: u64,
+        value: u64,
+        index: u64
     ) -> bool8
-        requires n <= arr.length
-        requires i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= array.length
+        requires index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                transition arr[i] == val {
+                transition array[index] == value {
                     true -> true,
-                    false -> in_arr(arr, n, val, i + 1u64)
+                    false -> in_arr(array, count, value, index + 1u64)
                 }
             },
             false -> false
@@ -278,21 +278,21 @@ machine service_reaches_excluded_into(
     machine push_parents(
         parent_edges: @[u64],
         start: u64,
-        len: u64,
-        i: u64,
+        byte_length: u64,
+        index: u64,
         stack: @mutable [u64],
         top: u64
     ) -> u64
         requires start <= parent_edges.length
-        requires len <= parent_edges.length - start
-        requires i <= len
+        requires byte_length <= parent_edges.length - start
+        requires index <= byte_length
         requires top <= stack.length
         ensures result <= stack.length
-        terminates by len - i {
-        transition i < len && top < stack.length {
+        terminates by byte_length - index {
+        transition index < byte_length && top < stack.length {
             true -> {
-                stack[top] = parent_edges[start + i];
-                push_parents(parent_edges, start, len, i + 1u64, stack, top + 1u64)
+                stack[top] = parent_edges[start + index];
+                push_parents(parent_edges, start, byte_length, index + 1u64, stack, top + 1u64)
             },
             false -> top
         }
@@ -306,36 +306,46 @@ machine service_reaches_excluded_into(
         v_count: u64,
         stack: @mutable [u64],
         top: u64,
-        rem: u64
+        remaining: u64
     ) -> ServiceReachResult
         requires v_count <= visited.length
         requires top <= stack.length
-        terminates by rem {
+        terminates by remaining {
         transition top == 0u64 {
             true -> ServiceReachResult { reached: false, overflowed: false },
             false -> {
-                transition rem == 0u64 {
+                transition remaining == 0u64 {
                     true -> ServiceReachResult { reached: false, overflowed: true },
                     false -> {
                         let next_top: u64 = top - 1u64;
-                        let cur: u64 = stack[next_top];
-                        transition in_arr(@visited[..], v_count, cur, 0u64) {
-                            true -> dfs(services, parent_edges, excluded_services, visited, v_count, stack, next_top, rem - 1u64),
+                        let current: u64 = stack[next_top];
+                        transition in_arr(@visited[..], v_count, current, 0u64) {
+                            true -> dfs(services, parent_edges, excluded_services, visited, v_count, stack, next_top, remaining - 1u64),
                             false -> {
-                                transition |ex|::excludes_service_slice(excluded_services, excluded_services.length, cur) {
+                                transition |ex|::excludes_service_slice(excluded_services, excluded_services.length, current) {
                                     true -> ServiceReachResult { reached: true, overflowed: false },
                                     false -> {
                                         transition v_count < visited.length {
                                             false -> ServiceReachResult { reached: false, overflowed: true },
                                             true -> {
-                                                visited[v_count] = cur;
+                                                visited[v_count] = current;
                                                 let new_v: u64 = v_count + 1u64;
-                                                let service_lookup: ServiceIndexResult = find_service_index_unique(services, cur);
+                                                let service_lookup: ServiceIndexResult = find_service_index_unique(services, current);
                                                 transition service_lookup.ambiguous {
                                                     true -> ServiceReachResult { reached: false, overflowed: true },
                                                     false -> {
                                                         transition !service_lookup.found || service_lookup.index >= services.length {
-                                                            true -> dfs(services, parent_edges, excluded_services, visited, new_v, stack, next_top, rem - 1u64),
+                                                            true ->
+                                                                dfs(
+                                                                    services,
+                                                                    parent_edges,
+                                                                    excluded_services,
+                                                                    visited,
+                                                                    new_v,
+                                                                    stack,
+                                                                    next_top,
+                                                                    remaining - 1u64
+                                                                ),
                                                             false -> {
                                                                 let node: ServiceParentsNode = services[service_lookup.index];
                                                                 let ps: u64 = node.parents_start;
@@ -353,7 +363,7 @@ machine service_reaches_excluded_into(
                                                                                     new_v,
                                                                                     stack,
                                                                                     pushed,
-                                                                                    rem - 1u64
+                                                                                    remaining - 1u64
                                                                                 )
                                                                             },
                                                                             false -> ServiceReachResult { reached: false, overflowed: true }
@@ -384,28 +394,39 @@ machine any_service_span_excluded_into(
     excluded_services: @[u64],
     span_items: @[u64],
     start: u64,
-    len: u64,
-    i: u64,
+    byte_length: u64,
+    index: u64,
     svc_visited: @mutable [u64],
     svc_stack: @mutable [u64]
 ) -> ServiceReachResult
     requires start <= span_items.length
-    requires len <= span_items.length - start
-    requires i <= len
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= span_items.length - start
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            let res: ServiceReachResult = service_reaches_excluded_into(
+            let outcome: ServiceReachResult = service_reaches_excluded_into(
                 services,
                 parent_edges,
                 excluded_services,
-                span_items[start + i],
+                span_items[start + index],
                 svc_visited,
                 svc_stack
             );
-            transition res.reached || res.overflowed {
-                true -> res,
-                false -> any_service_span_excluded_into(services, parent_edges, excluded_services, span_items, start, len, i + 1u64, svc_visited, svc_stack)
+            transition outcome.reached || outcome.overflowed {
+                true -> outcome,
+                false ->
+                    any_service_span_excluded_into(
+                        services,
+                        parent_edges,
+                        excluded_services,
+                        span_items,
+                        start,
+                        byte_length,
+                        index + 1u64,
+                        svc_visited,
+                        svc_stack
+                    )
             }
         },
         false -> ServiceReachResult { reached: false, overflowed: false }
@@ -513,17 +534,17 @@ public machine establish_behavior_exclusions_into(
         kind: u8,
         target: u64
     ) {
-        let g: u64 = report.gap_count;
-        match g == 0u64 {
+        let group: u64 = report.gap_count;
+        match group == 0u64 {
             true -> {
                 report.first_gap_kind = kind;
                 report.first_gap_target = target;
             },
             false -> {}
         };
-        match g < 18446744073709551615u64 {
+        match group < 18446744073709551615u64 {
             true -> {
-                report.gap_count = g + 1u64;
+                report.gap_count = group + 1u64;
             },
             false -> {}
         };
@@ -532,10 +553,10 @@ public machine establish_behavior_exclusions_into(
     machine record_prohibited(
         report: @mutable ClosureReport
     ) {
-        let p: u64 = report.prohibited_count;
-        match p < 18446744073709551615u64 {
+        let position: u64 = report.prohibited_count;
+        match position < 18446744073709551615u64 {
             true -> {
-                report.prohibited_count = p + 1u64;
+                report.prohibited_count = position + 1u64;
             },
             false -> {}
         };
@@ -543,18 +564,18 @@ public machine establish_behavior_exclusions_into(
 
     machine is_visited(
         visited: @[u64],
-        n: u64,
+        count: u64,
         id: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires n <= visited.length
-        requires i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= visited.length
+        requires index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                transition visited[i] == id {
+                transition visited[index] == id {
                     true -> true,
-                    false -> is_visited(visited, n, id, i + 1u64)
+                    false -> is_visited(visited, count, id, index + 1u64)
                 }
             },
             false -> false
@@ -574,11 +595,11 @@ public machine establish_behavior_exclusions_into(
         transition vc <= visited.length && is_visited(@visited[..], vc, callee, 0u64) {
             true -> {},
             false -> {
-                let idx: u64 = find_machine_index(machines, callee, 0u64);
-                transition idx >= machines.length {
+                let index: u64 = find_machine_index(machines, callee, 0u64);
+                transition index >= machines.length {
                     true -> record_gap(report, GAP_UNKNOWN_CALLEE, callee),
                     false -> {
-                        transition !machines[idx].has_unoptimized_behavior {
+                        transition !machines[index].has_unoptimized_behavior {
                             true -> record_gap(report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, callee),
                             false -> {
                                 let tail: u64 = $q_tail;
@@ -586,7 +607,7 @@ public machine establish_behavior_exclusions_into(
                                     true -> {
                                         transition mark_visited(visited, v_count, callee, report) {
                                             true -> {
-                                                queue[tail] = idx;
+                                                queue[tail] = index;
                                                 $q_tail = tail + 1u64;
                                             },
                                             false -> {}
@@ -606,8 +627,8 @@ public machine establish_behavior_exclusions_into(
         machines: @[MachineBehaviorNode],
         realization_pool: @[u64],
         start: u64,
-        len: u64,
-        i: u64,
+        byte_length: u64,
+        index: u64,
         visited: @mutable [u64],
         v_count: @mutable u64,
         queue: @mutable [u64],
@@ -615,13 +636,13 @@ public machine establish_behavior_exclusions_into(
         report: @mutable ClosureReport
     )
         requires start <= realization_pool.length
-        requires len <= realization_pool.length - start
-        requires i <= len
-        terminates by len - i {
-        transition i < len {
+        requires byte_length <= realization_pool.length - start
+        requires index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                enqueue_callee(machines, realization_pool[start + i], visited, v_count, queue, q_tail, report);
-                enqueue_realizations(machines, realization_pool, start, len, i + 1u64, visited, v_count, queue, q_tail, report)
+                enqueue_callee(machines, realization_pool[start + index], visited, v_count, queue, q_tail, report);
+                enqueue_realizations(machines, realization_pool, start, byte_length, index + 1u64, visited, v_count, queue, q_tail, report)
             },
             false -> {}
         }
@@ -633,7 +654,7 @@ public machine establish_behavior_exclusions_into(
         excluded_services: @[u64],
         service_pool: @[u64],
         start: u64,
-        len: u64,
+        byte_length: u64,
         svc_visited: @mutable [u64],
         svc_stack: @mutable [u64],
         report: @mutable ClosureReport
@@ -641,24 +662,24 @@ public machine establish_behavior_exclusions_into(
         transition excluded_services.length > 0u64 {
             false -> {},
             true -> {
-                transition start <= service_pool.length && len <= service_pool.length - start {
+                transition start <= service_pool.length && byte_length <= service_pool.length - start {
                     false -> record_gap(report, GAP_SCRATCH_CAPACITY, 0u64),
                     true -> {
-                        let res: ServiceReachResult = any_service_span_excluded_into(
+                        let outcome: ServiceReachResult = any_service_span_excluded_into(
                             services,
                             parent_edges,
                             excluded_services,
                             service_pool,
                             start,
-                            len,
+                            byte_length,
                             0u64,
                             svc_visited,
                             svc_stack
                         );
-                        transition res.reached {
+                        transition outcome.reached {
                             true -> record_prohibited(report),
                             false -> {
-                                transition res.overflowed {
+                                transition outcome.overflowed {
                                     true -> record_gap(report, GAP_SCRATCH_CAPACITY, 0u64),
                                     false -> {}
                                 }
@@ -671,18 +692,18 @@ public machine establish_behavior_exclusions_into(
     }
 
     machine maybe_record_trait_gap(
-        b: BoundaryNode,
+        right: BoundaryNode,
         boundary_id: u64,
         report: @mutable ClosureReport
     ) {
-        transition b.is_trait && !b.has_owning_service {
+        transition right.is_trait && !right.has_owning_service {
             true -> record_gap(report, GAP_UNKNOWN_BOUNDARY_SERVICE, boundary_id),
             false -> {}
         }
     }
 
     machine maybe_check_boundary_contract(
-        b: BoundaryNode,
+        right: BoundaryNode,
         services: @[ServiceParentsNode],
         parent_edges: @[u64],
         service_pool: @[u64],
@@ -692,23 +713,23 @@ public machine establish_behavior_exclusions_into(
         svc_stack: @mutable [u64],
         report: @mutable ClosureReport
     ) {
-        transition b.needs_contract {
+        transition right.needs_contract {
             true -> {
                 maybe_check_service_span(
                     services,
                     parent_edges,
                     excluded_services,
                     service_pool,
-                    b.ceiling_reach_start,
-                    b.ceiling_reach_len,
+                    right.ceiling_reach_start,
+                    right.ceiling_reach_len,
                     svc_visited,
                     svc_stack,
                     report
                 );
-                transition (b.crash_mask & 252u8) != 0u8 {
-                    true -> record_gap(report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, b.id),
+                transition (right.crash_mask & 252u8) != 0u8 {
+                    true -> record_gap(report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, right.id),
                     false -> {
-                        transition (crash_mask & b.crash_mask) != 0u8 {
+                        transition (crash_mask & right.crash_mask) != 0u8 {
                             true -> record_prohibited(report),
                             false -> {}
                         }
@@ -741,27 +762,27 @@ public machine establish_behavior_exclusions_into(
         transition bidx >= boundaries.length {
             true -> record_gap(report, GAP_UNKNOWN_BOUNDARY, boundary_id),
             false -> {
-                let b: BoundaryNode = boundaries[bidx];
-                maybe_record_trait_gap(b, boundary_id, report);
+                let right: BoundaryNode = boundaries[bidx];
+                maybe_record_trait_gap(right, boundary_id, report);
                 maybe_check_service_span(
                     services,
                     parent_edges,
                     excluded_services,
                     service_pool,
-                    b.fixed_reach_start,
-                    b.fixed_reach_len,
+                    right.fixed_reach_start,
+                    right.fixed_reach_len,
                     svc_visited,
                     svc_stack,
                     report
                 );
-                transition b.component_verified {
+                transition right.component_verified {
                     true -> {},
                     false -> {
-                        transition b.provider_error {
+                        transition right.provider_error {
                             true -> record_gap(report, GAP_PROVIDER_REALIZATION, boundary_id),
                             false -> {
                                 maybe_check_boundary_contract(
-                                    b,
+                                    right,
                                     services,
                                     parent_edges,
                                     service_pool,
@@ -771,8 +792,8 @@ public machine establish_behavior_exclusions_into(
                                     svc_stack,
                                     report
                                 );
-                                let rs: u64 = b.realizations_start;
-                                let rl: u64 = b.realizations_len;
+                                let rs: u64 = right.realizations_start;
+                                let rl: u64 = right.realizations_len;
                                 transition rs <= realization_pool.length && rl <= realization_pool.length - rs {
                                     true -> enqueue_realizations(machines, realization_pool, rs, rl, 0u64, visited, v_count, queue, q_tail, report),
                                     false -> record_gap(report, GAP_SCRATCH_CAPACITY, boundary_id)
@@ -787,7 +808,7 @@ public machine establish_behavior_exclusions_into(
 
     machine handle_one_op(
         machines: @[MachineBehaviorNode],
-        op: BehaviorOpNode,
+        operation: BehaviorOpNode,
         boundaries: @[BoundaryNode],
         services: @[ServiceParentsNode],
         parent_edges: @[u64],
@@ -803,10 +824,10 @@ public machine establish_behavior_exclusions_into(
         svc_stack: @mutable [u64],
         report: @mutable ClosureReport
     ) {
-        transition op.kind == BOP_INVOCATION || op.kind == BOP_NOMINAL_CLEANUP {
-            true -> enqueue_callee(machines, op.target_id, visited, v_count, queue, q_tail, report),
+        transition operation.kind == BOP_INVOCATION || operation.kind == BOP_NOMINAL_CLEANUP {
+            true -> enqueue_callee(machines, operation.target_id, visited, v_count, queue, q_tail, report),
             false -> {
-                transition op.kind == BOP_BOUNDARY_INVOCATION {
+                transition operation.kind == BOP_BOUNDARY_INVOCATION {
                     true ->
                         inspect_boundary_node(
                             machines,
@@ -815,7 +836,7 @@ public machine establish_behavior_exclusions_into(
                             parent_edges,
                             service_pool,
                             realization_pool,
-                            op.target_id,
+                            operation.target_id,
                             crash_mask,
                             excluded_services,
                             visited,
@@ -827,23 +848,23 @@ public machine establish_behavior_exclusions_into(
                             report
                         ),
                     false -> {
-                        transition op.kind == BOP_INSTRUCTION_SERVICE {
+                        transition operation.kind == BOP_INSTRUCTION_SERVICE {
                             true -> {
                                 transition excluded_services.length > 0u64 {
                                     true -> {
-                                        let res: ServiceReachResult = service_reaches_excluded_into(
+                                        let outcome: ServiceReachResult = service_reaches_excluded_into(
                                             services,
                                             parent_edges,
                                             excluded_services,
-                                            op.target_id,
+                                            operation.target_id,
                                             svc_visited,
                                             svc_stack
                                         );
-                                        transition res.reached {
+                                        transition outcome.reached {
                                             true -> record_prohibited(report),
                                             false -> {
-                                                transition res.overflowed {
-                                                    true -> record_gap(report, GAP_SCRATCH_CAPACITY, op.target_id),
+                                                transition outcome.overflowed {
+                                                    true -> record_gap(report, GAP_SCRATCH_CAPACITY, operation.target_id),
                                                     false -> {}
                                                 }
                                             }
@@ -853,11 +874,11 @@ public machine establish_behavior_exclusions_into(
                                 }
                             },
                             false -> {
-                                transition op.kind == BOP_CRASH && op.target_id <= 255u64 {
+                                transition operation.kind == BOP_CRASH && operation.target_id <= 255u64 {
                                     true -> {
-                                        let bit: u8 = |ex|::crash_cause_bit(op.target_id as u8);
+                                        let bit: u8 = |ex|::crash_cause_bit(operation.target_id as u8);
                                         transition bit == 0u8 {
-                                            true -> record_gap(report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, op.target_id),
+                                            true -> record_gap(report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, operation.target_id),
                                             false -> {
                                                 transition (crash_mask & bit) != 0u8 {
                                                     true -> record_prohibited(report),
@@ -866,7 +887,7 @@ public machine establish_behavior_exclusions_into(
                                             }
                                         }
                                     },
-                                    false -> record_gap(report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, op.target_id)
+                                    false -> record_gap(report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, operation.target_id)
                                 }
                             }
                         }
@@ -885,8 +906,8 @@ public machine establish_behavior_exclusions_into(
         service_pool: @[u64],
         realization_pool: @[u64],
         start: u64,
-        len: u64,
-        i: u64,
+        byte_length: u64,
+        index: u64,
         crash_mask: u8,
         excluded_services: @[u64],
         visited: @mutable [u64],
@@ -898,14 +919,14 @@ public machine establish_behavior_exclusions_into(
         report: @mutable ClosureReport
     )
         requires start <= ops.length
-        requires len <= ops.length - start
-        requires i <= len
-        terminates by len - i {
-        transition i < len {
+        requires byte_length <= ops.length - start
+        requires index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
                 handle_one_op(
                     machines,
-                    ops[start + i],
+                    ops[start + index],
                     boundaries,
                     services,
                     parent_edges,
@@ -930,8 +951,8 @@ public machine establish_behavior_exclusions_into(
                     service_pool,
                     realization_pool,
                     start,
-                    len,
-                    i + 1u64,
+                    byte_length,
+                    index + 1u64,
                     crash_mask,
                     excluded_services,
                     visited,
@@ -988,9 +1009,9 @@ public machine establish_behavior_exclusions_into(
     ) {
         transition midx < machines.length {
             true -> {
-                let m: MachineBehaviorNode = machines[midx];
-                let os: u64 = m.ops_start;
-                let ol: u64 = m.ops_len;
+                let machine_entry: MachineBehaviorNode = machines[midx];
+                let os: u64 = machine_entry.ops_start;
+                let ol: u64 = machine_entry.ops_len;
                 transition os <= ops.length && ol <= ops.length - os {
                     true ->
                         inspect_ops(
@@ -1014,7 +1035,7 @@ public machine establish_behavior_exclusions_into(
                             svc_stack,
                             report
                         ),
-                    false -> record_gap(report, GAP_SCRATCH_CAPACITY, m.machine_id)
+                    false -> record_gap(report, GAP_SCRATCH_CAPACITY, machine_entry.machine_id)
                 }
             },
             false -> record_gap(report, GAP_SCRATCH_CAPACITY, midx)
@@ -1112,16 +1133,16 @@ public machine establish_behavior_exclusions_into(
         transition vc <= visited.length && is_visited(@visited[..], vc, entry_id, 0u64) {
             true -> {},
             false -> {
-                let idx: u64 = find_machine_index(machines, entry_id, 0u64);
-                transition idx >= machines.length {
+                let index: u64 = find_machine_index(machines, entry_id, 0u64);
+                transition index >= machines.length {
                     true -> record_gap(report, GAP_UNKNOWN_ENTRY, entry_id),
                     false -> {
-                        transition !machines[idx].has_unoptimized_behavior {
+                        transition !machines[index].has_unoptimized_behavior {
                             true -> record_gap(report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, entry_id),
                             false -> {
                                 transition mark_visited(visited, v_count, entry_id, report) {
                                     true -> {
-                                        queue[0u64] = idx;
+                                        queue[0u64] = index;
                                         mutable q_tail: u64 = 1u64;
                                         drain_queue(
                                             machines,
@@ -1162,7 +1183,7 @@ public machine establish_behavior_exclusions_into(
         service_pool: @[u64],
         realization_pool: @[u64],
         entries: @[u64],
-        i: u64,
+        index: u64,
         crash_mask: u8,
         excluded_services: @[u64],
         visited: @mutable [u64],
@@ -1172,9 +1193,9 @@ public machine establish_behavior_exclusions_into(
         svc_stack: @mutable [u64],
         report: @mutable ClosureReport
     )
-        requires i <= entries.length && queue.length > 0u64
-        terminates by entries.length - i {
-        transition i < entries.length {
+        requires index <= entries.length && queue.length > 0u64
+        terminates by entries.length - index {
+        transition index < entries.length {
             true -> {
                 inspect_entry_id(
                     machines,
@@ -1184,7 +1205,7 @@ public machine establish_behavior_exclusions_into(
                     parent_edges,
                     service_pool,
                     realization_pool,
-                    entries[i],
+                    entries[index],
                     crash_mask,
                     excluded_services,
                     visited,
@@ -1203,7 +1224,7 @@ public machine establish_behavior_exclusions_into(
                     service_pool,
                     realization_pool,
                     entries,
-                    i + 1u64,
+                    index + 1u64,
                     crash_mask,
                     excluded_services,
                     visited,
@@ -1329,24 +1350,24 @@ public machine validate_semantic_scope_into(
     machine u64_slice_contains(
         items: @[u64],
         needle: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= items.length
-        terminates by items.length - idx {
-        transition idx < items.length {
+        requires index <= items.length
+        terminates by items.length - index {
+        transition index < items.length {
             true ->
-                match items[idx] == needle {
+                match items[index] == needle {
                     true -> true,
-                    false -> u64_slice_contains(items, needle, idx + 1u64)
+                    false -> u64_slice_contains(items, needle, index + 1u64)
                 },
             false -> false
         }
     }
 
     machine verdict_to_scope_err(
-        v: u8
+        value: u8
     ) -> u8 {
-        match v {
+        match value {
             0u8 -> SCOPE_OK,
             1u8 -> SCOPE_ERR_PROHIBITED,
             _ -> SCOPE_ERR_INSUFFICIENT_EVIDENCE
@@ -1356,24 +1377,24 @@ public machine validate_semantic_scope_into(
     machine collect_remaining(
         machines: @[MachineBehaviorNode],
         entry: u64,
-        i: u64,
+        index: u64,
         out: @mutable [u64],
         used: u64
     ) -> RemainingResult
-        requires i <= machines.length
+        requires index <= machines.length
         requires used <= out.length
         ensures result.count <= out.length
-        terminates by machines.length - i {
-        transition i < machines.length {
+        terminates by machines.length - index {
+        transition index < machines.length {
             true -> {
-                let mid: u64 = machines[i].machine_id;
+                let mid: u64 = machines[index].machine_id;
                 transition mid == entry {
-                    true -> collect_remaining(machines, entry, i + 1u64, out, used),
+                    true -> collect_remaining(machines, entry, index + 1u64, out, used),
                     false -> {
                         transition used < out.length {
                             true -> {
                                 out[used] = mid;
-                                collect_remaining(machines, entry, i + 1u64, out, used + 1u64)
+                                collect_remaining(machines, entry, index + 1u64, out, used + 1u64)
                             },
                             false -> RemainingResult { count: used, overflowed: true }
                         }

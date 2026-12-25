@@ -100,21 +100,21 @@ public data ProofSearchActivity [copy] {
 
 // Branchless 64-bit wrapping addition: `(a % 2^63 + b % 2^63) ^ ((a ^ b) & 2^63)`.
 machine wrap_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
     let half: u64 = 9223372036854775808u64;
-    let a_lo: u64 = a % half;
-    let b_lo: u64 = b % half;
-    (a_lo + b_lo) ^ ((a ^ b) & half)
+    let a_lo: u64 = left % half;
+    let b_lo: u64 = right % half;
+    (a_lo + b_lo) ^ ((left ^ right) & half)
 }
 
 // Deterministic 64-bit hash mixing (non-overflowing XOR + rotations/shifts).
 public machine mix_u64(
-    acc: u64,
-    v: u64
+    accumulator: u64,
+    value: u64
 ) -> u64 {
-    let h1: u64 = wrap_add_u64(acc ^ v, 11400714819323198485u64);
+    let h1: u64 = wrap_add_u64(accumulator ^ value, 11400714819323198485u64);
     let h2: u64 = h1 ^ (h1 >> 30u64);
     let h3: u64 = wrap_add_u64(h2, h2 >> 17u64);
     h3 ^ (h3 >> 27u64)
@@ -127,10 +127,10 @@ public machine leaf_is_hashable(
 }
 
 public machine leaf_equal(
-    a: ScalarLeaf,
-    b: ScalarLeaf
+    left: ScalarLeaf,
+    right: ScalarLeaf
 ) -> bool8 {
-    a.kind == b.kind && a.is_integer == b.is_integer && a.payload == b.payload && a.extra == b.extra
+    left.kind == right.kind && left.is_integer == right.is_integer && left.payload == right.payload && left.extra == right.extra
 }
 
 public machine hash_leaf(
@@ -149,27 +149,27 @@ public machine hash_leaf(
 }
 
 public machine exact_fact_hash_eligible(
-    p: PropNode
+    position: PropNode
 ) -> bool8 {
-    match p.kind == PROP_TRUTH || p.kind == PROP_FALSEHOOD {
+    match position.kind == PROP_TRUTH || position.kind == PROP_FALSEHOOD {
         true -> true,
         false ->
-            match p.kind == PROP_EQUAL || p.kind == PROP_LESS_THAN || p.kind == PROP_LESS_OR_EQUAL {
-                true -> leaf_is_hashable(p.left) && leaf_is_hashable(p.right),
+            match position.kind == PROP_EQUAL || position.kind == PROP_LESS_THAN || position.kind == PROP_LESS_OR_EQUAL {
+                true -> leaf_is_hashable(position.left) && leaf_is_hashable(position.right),
                 false -> false
             }
     }
 }
 
 public machine exact_fact_key(
-    p: PropNode
+    position: PropNode
 ) -> KeyOrdinal {
-    match exact_fact_hash_eligible(p) {
+    match exact_fact_hash_eligible(position) {
         false -> KeyOrdinal { has_key: false, key: 0u64, ordinal: 0u64 },
         true -> {
-            let h0: u64 = mix_u64(14695981039346656037u64, p.kind);
-            let h1: u64 = mix_u64(h0, hash_leaf(p.left));
-            let h2: u64 = mix_u64(h1, hash_leaf(p.right));
+            let h0: u64 = mix_u64(14695981039346656037u64, position.kind);
+            let h1: u64 = mix_u64(h0, hash_leaf(position.left));
+            let h2: u64 = mix_u64(h1, hash_leaf(position.right));
             KeyOrdinal { has_key: true, key: h2, ordinal: 0u64 }
         }
     }
@@ -177,16 +177,16 @@ public machine exact_fact_key(
 
 // Hash key for an implication conclusion: Equal hashes endpoints commutatively.
 public machine implication_conclusion_key(
-    p: PropNode
+    position: PropNode
 ) -> u64 {
-    let base: u64 = mix_u64(14695981039346656037u64, p.kind);
-    match exact_fact_hash_eligible(p) {
+    let base: u64 = mix_u64(14695981039346656037u64, position.kind);
+    match exact_fact_hash_eligible(position) {
         false -> mix_u64(base, 0u64),
         true ->
-            match p.kind == PROP_EQUAL {
+            match position.kind == PROP_EQUAL {
                 true -> {
-                    let kl: u64 = hash_leaf(p.left);
-                    let kr: u64 = hash_leaf(p.right);
+                    let kl: u64 = hash_leaf(position.left);
+                    let kr: u64 = hash_leaf(position.right);
                     let lo: u64 = match kl <= kr {
                         true -> kl,
                         false -> kr
@@ -199,7 +199,7 @@ public machine implication_conclusion_key(
                     mix_u64(h1, hi)
                 },
                 false -> {
-                    let ek: KeyOrdinal = exact_fact_key(p);
+                    let ek: KeyOrdinal = exact_fact_key(position);
                     mix_u64(base, ek.key)
                 }
             }
@@ -208,49 +208,49 @@ public machine implication_conclusion_key(
 
 // Compare two KeyOrdinals lexicographically by `(has_key, key, ordinal)`.
 machine key_ord_less(
-    a: KeyOrdinal,
-    b: KeyOrdinal
+    left: KeyOrdinal,
+    right: KeyOrdinal
 ) -> bool8 {
-    match a.has_key != b.has_key {
-        true -> !a.has_key,
+    match left.has_key != right.has_key {
+        true -> !left.has_key,
         false ->
-            match a.key != b.key {
-                true -> a.key < b.key,
-                false -> a.ordinal < b.ordinal
+            match left.key != right.key {
+                true -> left.key < right.key,
+                false -> left.ordinal < right.ordinal
             }
     }
 }
 
 machine key_only_less(
-    a: KeyOrdinal,
+    left: KeyOrdinal,
     has_key: bool8,
     key: u64
 ) -> bool8 {
-    match a.has_key != has_key {
-        true -> !a.has_key,
-        false -> a.key < key
+    match left.has_key != has_key {
+        true -> !left.has_key,
+        false -> left.key < key
     }
 }
 
 machine key_only_le(
-    a: KeyOrdinal,
+    left: KeyOrdinal,
     has_key: bool8,
     key: u64
 ) -> bool8 {
-    match a.has_key != has_key {
-        true -> !a.has_key,
-        false -> a.key <= key
+    match left.has_key != has_key {
+        true -> !left.has_key,
+        false -> left.key <= key
     }
 }
 
 // In-place O(N log N) heapsort for flat KeyOrdinal tables (deterministic strict total order
 // via `(has_key, key, ordinal)`, zero scratch allocation).
 machine sift_down_key_ords(
-    buf: @mutable [KeyOrdinal],
+    buffer: @mutable [KeyOrdinal],
     heap_count: u64,
     root_index: u64
 )
-    requires heap_count <= buf.length
+    requires heap_count <= buffer.length
     requires root_index < heap_count
     terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
@@ -259,14 +259,14 @@ machine sift_down_key_ords(
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_count - tail_count;
-            let largest_with_left: u64 = match key_ord_less(buf[root_index], buf[left_child]) {
+            let largest_with_left: u64 = match key_ord_less(buffer[root_index], buffer[left_child]) {
                 true -> left_child,
                 false -> root_index
             };
             let largest_index: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_count - (tail_count - 1u64);
-                    match key_ord_less(buf[largest_with_left], buf[right_child]) {
+                    match key_ord_less(buffer[largest_with_left], buffer[right_child]) {
                         true -> right_child,
                         false -> largest_with_left
                     }
@@ -275,10 +275,10 @@ machine sift_down_key_ords(
             };
             match largest_index != root_index && largest_index < heap_count && heap_count - largest_index < heap_count - root_index {
                 true -> {
-                    let saved_root: KeyOrdinal = buf[root_index];
-                    buf[root_index] = buf[largest_index];
-                    buf[largest_index] = saved_root;
-                    sift_down_key_ords(buf, heap_count, largest_index)
+                    let saved_root: KeyOrdinal = buffer[root_index];
+                    buffer[root_index] = buffer[largest_index];
+                    buffer[largest_index] = saved_root;
+                    sift_down_key_ords(buffer, heap_count, largest_index)
                 },
                 false -> {}
             }
@@ -287,52 +287,52 @@ machine sift_down_key_ords(
 }
 
 machine build_key_ords_heap(
-    buf: @mutable [KeyOrdinal],
+    buffer: @mutable [KeyOrdinal],
     heap_count: u64,
     next_root: u64
 )
-    requires heap_count <= buf.length
+    requires heap_count <= buffer.length
     requires next_root <= heap_count
     terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_key_ords(buf, heap_count, root_index);
-            build_key_ords_heap(buf, heap_count, root_index)
+            sift_down_key_ords(buffer, heap_count, root_index);
+            build_key_ords_heap(buffer, heap_count, root_index)
         }
     }
 }
 
 machine extract_key_ords_heap(
-    buf: @mutable [KeyOrdinal],
+    buffer: @mutable [KeyOrdinal],
     heap_count: u64
 )
-    requires heap_count <= buf.length
+    requires heap_count <= buffer.length
     terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
             let last_index: u64 = heap_count - 1u64;
-            let top_entry: KeyOrdinal = buf[0u64];
-            buf[0u64] = buf[last_index];
-            buf[last_index] = top_entry;
-            sift_down_key_ords(buf, last_index, 0u64);
-            extract_key_ords_heap(buf, last_index)
+            let top_entry: KeyOrdinal = buffer[0u64];
+            buffer[0u64] = buffer[last_index];
+            buffer[last_index] = top_entry;
+            sift_down_key_ords(buffer, last_index, 0u64);
+            extract_key_ords_heap(buffer, last_index)
         }
     }
 }
 
 machine sort_key_ords_heapsort(
-    buf: @mutable [KeyOrdinal],
-    len: u64
+    buffer: @mutable [KeyOrdinal],
+    byte_length: u64
 )
-    requires len <= buf.length {
-    match len <= 1u64 {
+    requires byte_length <= buffer.length {
+    match byte_length <= 1u64 {
         true -> {},
         false -> {
-            build_key_ords_heap(buf, len, len / 2u64);
-            extract_key_ords_heap(buf, len);
+            build_key_ords_heap(buffer, byte_length, byte_length / 2u64);
+            extract_key_ords_heap(buffer, byte_length);
         }
     }
 }
@@ -412,28 +412,28 @@ machine fill_implications(
     nodes: @[PropNode],
     fact_nodes: @[u64],
     fact_count: u64,
-    pos: u64,
+    position: u64,
     out: @mutable [KeyOrdinal],
     written: u64
 ) -> u64
     requires fact_count <= fact_nodes.length
-    requires pos <= fact_count
+    requires position <= fact_count
     requires written <= out.length
     ensures result <= out.length
-    terminates by fact_count - pos {
-    match pos < fact_count {
+    terminates by fact_count - position {
+    match position < fact_count {
         false -> written,
         true -> {
-            let nid: u64 = fact_nodes[pos];
+            let nid: u64 = fact_nodes[position];
             let next_w: u64 = match nid < nodes.length {
                 true -> {
-                    let p: PropNode = nodes[nid];
-                    match p.kind == PROP_IMPLICATION && p.conclusion_or_len < nodes.length {
+                    let pointer: PropNode = nodes[nid];
+                    match pointer.kind == PROP_IMPLICATION && pointer.conclusion_or_len < nodes.length {
                         true ->
                             match written < out.length {
                                 true -> {
-                                    let k: u64 = implication_conclusion_key(nodes[p.conclusion_or_len]);
-                                    out[written] = KeyOrdinal { has_key: true, key: k, ordinal: pos };
+                                    let step_index: u64 = implication_conclusion_key(nodes[pointer.conclusion_or_len]);
+                                    out[written] = KeyOrdinal { has_key: true, key: step_index, ordinal: position };
                                     written + 1u64
                                 },
                                 false -> written
@@ -443,7 +443,7 @@ machine fill_implications(
                 },
                 false -> written
             };
-            fill_implications(nodes, fact_nodes, fact_count, pos + 1u64, out, next_w)
+            fill_implications(nodes, fact_nodes, fact_count, position + 1u64, out, next_w)
         }
     }
 }
@@ -456,12 +456,12 @@ public machine build_implication_conclusions(
 ) -> u64
     requires fact_count <= fact_nodes.length
     ensures result <= out.length {
-    let n: u64 = fill_implications(nodes, fact_nodes, fact_count, 0u64, out, 0u64);
-    match n > 1u64 {
-        true -> sort_key_ords_heapsort(out, n),
+    let count: u64 = fill_implications(nodes, fact_nodes, fact_count, 0u64, out, 0u64);
+    match count > 1u64 {
+        true -> sort_key_ords_heapsort(out, count),
         false -> {}
     };
-    n
+    count
 }
 
 public machine implication_candidates(
@@ -475,17 +475,17 @@ public machine implication_candidates(
     match table_len == 0u64 {
         true -> RangeU64 { start: 0u64, end: 0u64 },
         false -> {
-            let k: u64 = implication_conclusion_key(goal);
-            let s: u64 = partition_lower(table, 0u64, table_len, table_len, true, k);
-            match s < table_len && table[s].has_key && table[s].key == k {
-                false -> RangeU64 { start: s, end: s },
+            let kind: u64 = implication_conclusion_key(goal);
+            let state: u64 = partition_lower(table, 0u64, table_len, table_len, true, kind);
+            match state < table_len && table[state].has_key && table[state].key == kind {
+                false -> RangeU64 { start: state, end: state },
                 true -> {
-                    let next: u64 = s + 1u64;
-                    match next < table_len && table[next].has_key && table[next].key == k {
-                        false -> RangeU64 { start: s, end: next },
+                    let next: u64 = state + 1u64;
+                    match next < table_len && table[next].has_key && table[next].key == kind {
+                        false -> RangeU64 { start: state, end: next },
                         true -> {
-                            let e: u64 = partition_upper(table, next, table_len, table_len, true, k);
-                            RangeU64 { start: s, end: e }
+                            let entry: u64 = partition_upper(table, next, table_len, table_len, true, kind);
+                            RangeU64 { start: state, end: entry }
                         }
                     }
                 }
@@ -499,26 +499,26 @@ machine fill_exact_facts(
     nodes: @[PropNode],
     fact_nodes: @[u64],
     fact_count: u64,
-    pos: u64,
+    position: u64,
     out: @mutable [KeyOrdinal]
 )
     requires fact_count <= fact_nodes.length
     requires fact_count <= out.length
-    requires pos <= fact_count
-    terminates by fact_count - pos {
-    match pos < fact_count {
+    requires position <= fact_count
+    terminates by fact_count - position {
+    match position < fact_count {
         false -> {},
         true -> {
-            let nid: u64 = fact_nodes[pos];
+            let nid: u64 = fact_nodes[position];
             let entry: KeyOrdinal = match nid < nodes.length {
                 true -> {
                     let ek: KeyOrdinal = exact_fact_key(nodes[nid]);
-                    KeyOrdinal { has_key: ek.has_key, key: ek.key, ordinal: pos }
+                    KeyOrdinal { has_key: ek.has_key, key: ek.key, ordinal: position }
                 },
-                false -> KeyOrdinal { has_key: false, key: 0u64, ordinal: pos }
+                false -> KeyOrdinal { has_key: false, key: 0u64, ordinal: position }
             };
-            out[pos] = entry;
-            fill_exact_facts(nodes, fact_nodes, fact_count, pos + 1u64, out)
+            out[position] = entry;
+            fill_exact_facts(nodes, fact_nodes, fact_count, position + 1u64, out)
         }
     }
 }
@@ -541,27 +541,28 @@ public machine build_exact_facts(
 }
 
 public machine prop_flat_equal(
-    a: PropNode,
-    b: PropNode
+    first: PropNode,
+    second: PropNode
 ) -> bool8 {
-    a.kind == b.kind && leaf_equal(a.left, b.left) && leaf_equal(a.right, b.right) && a.premise_or_start == b.premise_or_start && a.conclusion_or_len == b.conclusion_or_len
+    first.kind == second.kind && leaf_equal(first.left, second.left) && leaf_equal(first.right, second.right) && first.premise_or_start == second.premise_or_start
+        && first.conclusion_or_len == second.conclusion_or_len
 }
 
 machine scan_exact_bucket(
     table: @[KeyOrdinal],
-    pos: u64,
+    position: u64,
     end: u64,
     nodes: @[PropNode],
     fact_nodes: @[u64],
     goal: PropNode
 ) -> u64
     requires end <= table.length
-    requires pos <= end
-    terminates by end - pos {
-    match pos < end {
+    requires position <= end
+    terminates by end - position {
+    match position < end {
         false -> INVALID_U64,
         true -> {
-            let ord: u64 = table[pos].ordinal;
+            let ord: u64 = table[position].ordinal;
             let matched: bool8 = match ord < fact_nodes.length {
                 true -> {
                     let nid: u64 = fact_nodes[ord];
@@ -574,7 +575,7 @@ machine scan_exact_bucket(
             };
             match matched {
                 true -> ord,
-                false -> scan_exact_bucket(table, pos + 1u64, end, nodes, fact_nodes, goal)
+                false -> scan_exact_bucket(table, position + 1u64, end, nodes, fact_nodes, goal)
             }
         }
     }
@@ -592,17 +593,17 @@ public machine exact_fact_find(
         true -> INVALID_U64,
         false -> {
             let ek: KeyOrdinal = exact_fact_key(goal);
-            let s: u64 = partition_lower(table, 0u64, table_len, table_len, ek.has_key, ek.key);
-            match s < table_len && table[s].has_key == ek.has_key && table[s].key == ek.key {
+            let state: u64 = partition_lower(table, 0u64, table_len, table_len, ek.has_key, ek.key);
+            match state < table_len && table[state].has_key == ek.has_key && table[state].key == ek.key {
                 false -> INVALID_U64,
                 true -> {
-                    let next: u64 = s + 1u64;
+                    let next: u64 = state + 1u64;
                     match next < table_len && table[next].has_key == ek.has_key && table[next].key == ek.key {
-                        false -> scan_exact_bucket(table, s, next, nodes, fact_nodes, goal),
+                        false -> scan_exact_bucket(table, state, next, nodes, fact_nodes, goal),
                         true -> {
-                            let e: u64 = partition_upper(table, next, table_len, table_len, ek.has_key, ek.key);
-                            match s <= e {
-                                true -> scan_exact_bucket(table, s, e, nodes, fact_nodes, goal),
+                            let entry: u64 = partition_upper(table, next, table_len, table_len, ek.has_key, ek.key);
+                            match state <= entry {
+                                true -> scan_exact_bucket(table, state, entry, nodes, fact_nodes, goal),
                                 false -> INVALID_U64
                             }
                         }
@@ -615,22 +616,22 @@ public machine exact_fact_find(
 
 // Direct scalar bound recognition (`fact_tables::direct_scalar_bound_value`).
 public machine direct_scalar_bound_value(
-    p: PropNode
+    position: PropNode
 ) -> DirectBound {
-    match p.kind == PROP_EQUAL {
+    match position.kind == PROP_EQUAL {
         true ->
-            match p.left.kind == LEAF_VALUE && p.left.is_integer && p.right.kind == LEAF_INT_LIT {
+            match position.left.kind == LEAF_VALUE && position.left.is_integer && position.right.kind == LEAF_INT_LIT {
                 true -> DirectBound {
                         present: true,
-                        value_id: p.left.payload,
+                        value_id: position.left.payload,
                         has_lower: true,
                         has_upper: true
                     },
                 false ->
-                    match p.right.kind == LEAF_VALUE && p.right.is_integer && p.left.kind == LEAF_INT_LIT {
+                    match position.right.kind == LEAF_VALUE && position.right.is_integer && position.left.kind == LEAF_INT_LIT {
                         true -> DirectBound {
                                 present: true,
-                                value_id: p.right.payload,
+                                value_id: position.right.payload,
                                 has_lower: true,
                                 has_upper: true
                             },
@@ -643,20 +644,20 @@ public machine direct_scalar_bound_value(
                     }
             },
         false ->
-            match p.kind == PROP_LESS_OR_EQUAL || p.kind == PROP_LESS_THAN {
+            match position.kind == PROP_LESS_OR_EQUAL || position.kind == PROP_LESS_THAN {
                 true ->
-                    match p.left.kind == LEAF_VALUE && p.left.is_integer && p.right.kind == LEAF_INT_LIT {
+                    match position.left.kind == LEAF_VALUE && position.left.is_integer && position.right.kind == LEAF_INT_LIT {
                         true -> DirectBound {
                                 present: true,
-                                value_id: p.left.payload,
+                                value_id: position.left.payload,
                                 has_lower: false,
                                 has_upper: true
                             },
                         false ->
-                            match p.right.kind == LEAF_VALUE && p.right.is_integer && p.left.kind == LEAF_INT_LIT {
+                            match position.right.kind == LEAF_VALUE && position.right.is_integer && position.left.kind == LEAF_INT_LIT {
                                 true -> DirectBound {
                                         present: true,
-                                        value_id: p.right.payload,
+                                        value_id: position.right.payload,
                                         has_lower: true,
                                         has_upper: false
                                     },
@@ -681,24 +682,24 @@ public machine direct_scalar_bound_value(
 // Push conjunction children onto a flat stack for iterative traversal.
 machine push_children(
     children: @[u64],
-    pos: u64,
+    position: u64,
     end: u64,
     stack: @mutable [u64],
     sp: u64
 ) -> u64
     requires end <= children.length
-    requires pos <= end
+    requires position <= end
     requires sp <= stack.length
     ensures result <= stack.length
-    terminates by end - pos {
-    match pos < end {
+    terminates by end - position {
+    match position < end {
         false -> sp,
         true ->
             match sp < stack.length {
                 false -> sp,
                 true -> {
-                    stack[sp] = children[pos];
-                    push_children(children, pos + 1u64, end, stack, sp + 1u64)
+                    stack[sp] = children[position];
+                    push_children(children, position + 1u64, end, stack, sp + 1u64)
                 }
             }
     }
@@ -745,19 +746,20 @@ machine arm_bound_dir_loop(
                                 false -> {
                                     visited[cur_id] = true;
                                     let next_rem: u64 = rem_unvisited - 1u64;
-                                    let cur: PropNode = nodes[cur_id];
-                                    match cur.kind == PROP_CONJUNCTION {
+                                    let current: PropNode = nodes[cur_id];
+                                    match current.kind == PROP_CONJUNCTION {
                                         true -> {
-                                            let s: u64 = cur.premise_or_start;
-                                            let l: u64 = cur.conclusion_or_len;
-                                            let sp2: u64 = match s <= children.length {
-                                                true ->
-                                                    match l <= children.length - s {
-                                                        true -> push_children(children, s, s + l, stack, next_sp),
-                                                        false -> next_sp
-                                                    },
-                                                false -> next_sp
-                                            };
+                                            let state: u64 = current.premise_or_start;
+                                            let left_bound: u64 = current.conclusion_or_len;
+                                            let sp2: u64 = match
+                                            state <= children.length {
+                                                true -> match left_bound <= children.length -
+                                                state {
+                                                    true -> push_children(children, state, state + left_bound, stack, next_sp), false -> next_sp
+                                                }
+                                                , false -> next_sp
+                                            }
+                                            ;
                                             match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
                                                 true -> arm_bound_dir_loop(nodes, children, target, stack, sp2, has_lower, has_upper, visited, next_rem),
                                                 false ->
@@ -770,7 +772,7 @@ machine arm_bound_dir_loop(
                                             }
                                         },
                                         false -> {
-                                            let db: DirectBound = direct_scalar_bound_value(cur);
+                                            let db: DirectBound = direct_scalar_bound_value(current);
                                             let nl: bool8 = match db.present && db.value_id == target {
                                                 true -> has_lower || db.has_lower,
                                                 false -> has_lower
@@ -799,18 +801,18 @@ machine arm_bound_dir_loop(
 }
 
 machine clear_bool_slice(
-    buf: @mutable [bool8],
-    pos: u64,
-    len: u64
+    buffer: @mutable [bool8],
+    position: u64,
+    byte_length: u64
 )
-    requires len <= buf.length
-    requires pos <= len
-    terminates by len - pos {
-    match pos < len {
+    requires byte_length <= buffer.length
+    requires position <= byte_length
+    terminates by byte_length - position {
+    match position < byte_length {
         false -> {},
         true -> {
-            buf[pos] = false;
-            clear_bool_slice(buf, pos + 1u64, len)
+            buffer[position] = false;
+            clear_bool_slice(buffer, position + 1u64, byte_length)
         }
     }
 }
@@ -857,21 +859,21 @@ public machine arm_direct_bound_directions_with_scratch(
 }
 
 machine find_candidate_slot_u64(
-    buf: @[u64],
-    pos: u64,
-    len: u64,
-    val: u64
+    buffer: @[u64],
+    position: u64,
+    byte_length: u64,
+    value: u64
 ) -> u64
-    requires len <= buf.length
-    requires pos <= len
-    ensures result <= len
-    terminates by len - pos {
-    match pos < len {
-        false -> len,
+    requires byte_length <= buffer.length
+    requires position <= byte_length
+    ensures result <= byte_length
+    terminates by byte_length - position {
+    match position < byte_length {
+        false -> byte_length,
         true ->
-            match buf[pos] == val {
-                true -> pos,
-                false -> find_candidate_slot_u64(buf, pos + 1u64, len, val)
+            match buffer[position] == value {
+                true -> position,
+                false -> find_candidate_slot_u64(buffer, position + 1u64, byte_length, value)
             }
     }
 }
@@ -914,19 +916,20 @@ machine collect_arm0_candidates(
                                 false -> {
                                     visited[cur_id] = true;
                                     let next_rem: u64 = rem_unvisited - 1u64;
-                                    let cur: PropNode = nodes[cur_id];
-                                    match cur.kind == PROP_CONJUNCTION {
+                                    let current: PropNode = nodes[cur_id];
+                                    match current.kind == PROP_CONJUNCTION {
                                         true -> {
-                                            let s: u64 = cur.premise_or_start;
-                                            let l: u64 = cur.conclusion_or_len;
-                                            let sp2: u64 = match s <= children.length {
-                                                true ->
-                                                    match l <= children.length - s {
-                                                        true -> push_children(children, s, s + l, stack, next_sp),
-                                                        false -> next_sp
-                                                    },
-                                                false -> next_sp
-                                            };
+                                            let state: u64 = current.premise_or_start;
+                                            let left_bound: u64 = current.conclusion_or_len;
+                                            let sp2: u64 = match
+                                            state <= children.length {
+                                                true -> match left_bound <= children.length -
+                                                state {
+                                                    true -> push_children(children, state, state + left_bound, stack, next_sp), false -> next_sp
+                                                }
+                                                , false -> next_sp
+                                            }
+                                            ;
                                             match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
                                                 true ->
                                                     collect_arm0_candidates(
@@ -945,7 +948,7 @@ machine collect_arm0_candidates(
                                             }
                                         },
                                         false -> {
-                                            let db: DirectBound = direct_scalar_bound_value(cur);
+                                            let db: DirectBound = direct_scalar_bound_value(current);
                                             let next_cl: u64 = match db.present {
                                                 true -> {
                                                     let slot_index: u64 = find_candidate_slot_u64(cands, 0u64, cand_len, db.value_id);
@@ -1015,19 +1018,20 @@ machine scan_arm_candidates_loop(
                                 false -> {
                                     visited[cur_id] = true;
                                     let next_rem: u64 = rem_unvisited - 1u64;
-                                    let cur: PropNode = nodes[cur_id];
-                                    match cur.kind == PROP_CONJUNCTION {
+                                    let current: PropNode = nodes[cur_id];
+                                    match current.kind == PROP_CONJUNCTION {
                                         true -> {
-                                            let s: u64 = cur.premise_or_start;
-                                            let l: u64 = cur.conclusion_or_len;
-                                            let sp2: u64 = match s <= children.length {
-                                                true ->
-                                                    match l <= children.length - s {
-                                                        true -> push_children(children, s, s + l, stack, next_sp),
-                                                        false -> next_sp
-                                                    },
-                                                false -> next_sp
-                                            };
+                                            let state: u64 = current.premise_or_start;
+                                            let left_bound: u64 = current.conclusion_or_len;
+                                            let sp2: u64 = match
+                                            state <= children.length {
+                                                true -> match left_bound <= children.length -
+                                                state {
+                                                    true -> push_children(children, state, state + left_bound, stack, next_sp), false -> next_sp
+                                                }
+                                                , false -> next_sp
+                                            }
+                                            ;
                                             match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
                                                 true ->
                                                     scan_arm_candidates_loop(
@@ -1046,7 +1050,7 @@ machine scan_arm_candidates_loop(
                                             }
                                         },
                                         false -> {
-                                            let db: DirectBound = direct_scalar_bound_value(cur);
+                                            let db: DirectBound = direct_scalar_bound_value(current);
                                             match db.present {
                                                 true -> {
                                                     let slot_index: u64 = find_candidate_slot_u64(cands, 0u64, cand_len, db.value_id);
@@ -1169,18 +1173,18 @@ machine filter_remaining_arms_loop(
 machine copy_surviving_candidates(
     cands: @[u64],
     out: @mutable [u64],
-    pos: u64,
+    position: u64,
     limit: u64
 )
     requires limit <= cands.length
     requires limit <= out.length
-    requires pos <= limit
-    terminates by limit - pos {
-    match pos < limit {
+    requires position <= limit
+    terminates by limit - position {
+    match position < limit {
         false -> {},
         true -> {
-            out[pos] = cands[pos];
-            copy_surviving_candidates(cands, out, pos + 1u64, limit)
+            out[position] = cands[position];
+            copy_surviving_candidates(cands, out, position + 1u64, limit)
         }
     }
 }
@@ -1429,27 +1433,27 @@ public machine activity_continuation(
 }
 
 machine sat_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match b <= INVALID_U64 - a {
-        true -> a + b,
+    match right <= INVALID_U64 - left {
+        true -> left + right,
         false -> INVALID_U64
     }
 }
 
 public machine activity_merge(
-    dst: ProofSearchActivity,
+    destination: ProofSearchActivity,
     other: ProofSearchActivity
 ) -> ProofSearchActivity {
     ProofSearchActivity {
-        mode: dst.mode,
-        has_index_limit: dst.has_index_limit,
-        index_expansion_terms: dst.index_expansion_terms,
-        started: sat_add_u64(dst.started, other.started),
-        exhausted_steps: sat_add_u64(dst.exhausted_steps, other.exhausted_steps),
-        stack_depth: dst.stack_depth,
-        on_fresh_stack: dst.on_fresh_stack
+        mode: destination.mode,
+        has_index_limit: destination.has_index_limit,
+        index_expansion_terms: destination.index_expansion_terms,
+        started: sat_add_u64(destination.started, other.started),
+        exhausted_steps: sat_add_u64(destination.exhausted_steps, other.exhausted_steps),
+        stack_depth: destination.stack_depth,
+        on_fresh_stack: destination.on_fresh_stack
     }
 }
 
@@ -1459,24 +1463,24 @@ public data FinishContinuationResult [copy] {
 }
 
 public machine activity_finish_continuation(
-    dst: ProofSearchActivity,
+    destination: ProofSearchActivity,
     searched: ProofSearchActivity
 ) -> FinishContinuationResult {
-    let was_full: bool8 = dst.exhausted_steps < EXHAUSTED_SCOPE_ALLOWANCE;
-    let next_exhausted: u64 = match dst.exhausted_steps >= searched.exhausted_steps {
-        true -> dst.exhausted_steps,
+    let was_full: bool8 = destination.exhausted_steps < EXHAUSTED_SCOPE_ALLOWANCE;
+    let next_exhausted: u64 = match destination.exhausted_steps >= searched.exhausted_steps {
+        true -> destination.exhausted_steps,
         false -> searched.exhausted_steps
     };
     let is_full: bool8 = next_exhausted < EXHAUSTED_SCOPE_ALLOWANCE;
     FinishContinuationResult {
         activity: ProofSearchActivity {
-            mode: dst.mode,
-            has_index_limit: dst.has_index_limit,
-            index_expansion_terms: dst.index_expansion_terms,
-            started: dst.started,
+            mode: destination.mode,
+            has_index_limit: destination.has_index_limit,
+            index_expansion_terms: destination.index_expansion_terms,
+            started: destination.started,
             exhausted_steps: next_exhausted,
-            stack_depth: dst.stack_depth,
-            on_fresh_stack: dst.on_fresh_stack
+            stack_depth: destination.stack_depth,
+            on_fresh_stack: destination.on_fresh_stack
         },
         crossed_threshold: was_full != is_full
     }
@@ -1488,18 +1492,18 @@ public data ValueFactPair [copy] {
 }
 
 machine zero_bound_offsets(
-    i: u64,
+    index: u64,
     count: u64,
-    buf: @mutable [u64]
+    buffer: @mutable [u64]
 )
-    requires i <= count
-    requires count <= buf.length
-    terminates by count - i {
-    match i >= count {
+    requires index <= count
+    requires count <= buffer.length
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            buf[i] = 0u64;
-            zero_bound_offsets(i + 1u64, count, buf)
+            buffer[index] = 0u64;
+            zero_bound_offsets(index + 1u64, count, buffer)
         }
     }
 }
@@ -1561,20 +1565,20 @@ machine prefix_sum_bound_offsets(
 }
 
 machine copy_bound_cursors(
-    i: u64,
+    index: u64,
     count: u64,
-    src: @[u64],
-    dst: @mutable [u64]
+    source: @[u64],
+    destination: @mutable [u64]
 )
-    requires i <= count
-    requires count <= src.length
-    requires count <= dst.length
-    terminates by count - i {
-    match i >= count {
+    requires index <= count
+    requires count <= source.length
+    requires count <= destination.length
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            dst[i] = src[i];
-            copy_bound_cursors(i + 1u64, count, src, dst)
+            destination[index] = source[index];
+            copy_bound_cursors(index + 1u64, count, source, destination)
         }
     }
 }
@@ -1599,11 +1603,11 @@ machine scatter_value_fact_pairs(
             let pair: ValueFactPair = pairs[pair_index];
             let next_written: u64 = match pair.value_id < value_count && pair.value_id < write_cursors.length {
                 true -> {
-                    let pos: u64 = write_cursors[pair.value_id];
-                    match pos < by_value_facts.length && pos < 1048576u64 && written < 1048576u64 {
+                    let position: u64 = write_cursors[pair.value_id];
+                    match position < by_value_facts.length && position < 1048576u64 && written < 1048576u64 {
                         true -> {
-                            by_value_facts[pos] = pair.fact_index;
-                            write_cursors[pair.value_id] = pos + 1u64;
+                            by_value_facts[position] = pair.fact_index;
+                            write_cursors[pair.value_id] = position + 1u64;
                             written + 1u64
                         },
                         false -> written

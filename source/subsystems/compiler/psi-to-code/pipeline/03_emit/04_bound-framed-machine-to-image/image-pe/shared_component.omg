@@ -96,25 +96,25 @@ public machine assign_export_ordinals(
     }
 
     machine copy_explicit(
-        src: @[u16],
-        dst: @mutable [u16],
+        source: @[u16],
+        destination: @mutable [u16],
         ordinal_index: u64,
         max_explicit: u16
     ) -> CopyExplicitResult
-        requires ordinal_index <= src.length && src.length == dst.length
-        terminates by src.length - ordinal_index {
-        transition ordinal_index < src.length {
+        requires ordinal_index <= source.length && source.length == destination.length
+        terminates by source.length - ordinal_index {
+        transition ordinal_index < source.length {
             true -> {
-                let v: u16 = src[ordinal_index];
-                transition v != 0u16 && contains_ord_prefix(@dst[..], 0u64, ordinal_index, v) {
+                let value: u16 = source[ordinal_index];
+                transition value != 0u16 && contains_ord_prefix(@destination[..], 0u64, ordinal_index, value) {
                     true -> CopyExplicitResult { ok: false, max_explicit: 0u16 },
                     false -> {
-                        dst[ordinal_index] = v;
-                        let next_max: u16 = match v > max_explicit {
-                            true -> v,
+                        destination[ordinal_index] = value;
+                        let next_max: u16 = match value > max_explicit {
+                            true -> value,
                             false -> max_explicit
                         };
-                        copy_explicit(src, dst, ordinal_index + 1u64, next_max)
+                        copy_explicit(source, destination, ordinal_index + 1u64, next_max)
                     }
                 }
             },
@@ -208,8 +208,8 @@ public machine assign_export_ordinals(
         terminates by ords.length - ordinal_index {
         transition ordinal_index < ords.length {
             true -> {
-                let v: u16 = ords[ordinal_index];
-                transition v == 0u16 {
+                let value: u16 = ords[ordinal_index];
+                transition value == 0u16 {
                     true -> OrdinalAssignResult {
                             ok: false,
                             ordinal_base: 0u16,
@@ -217,12 +217,12 @@ public machine assign_export_ordinals(
                             function_slots: 0u64
                         },
                     false -> {
-                        let next_min: u16 = match v < min_v {
-                            true -> v,
+                        let next_min: u16 = match value < min_v {
+                            true -> value,
                             false -> min_v
                         };
-                        let next_max: u16 = match v > max_v {
-                            true -> v,
+                        let next_max: u16 = match value > max_v {
+                            true -> value,
                             false -> max_v
                         };
                         summarize(ords, ordinal_index + 1u64, next_min, next_max)
@@ -323,31 +323,31 @@ public machine plan_export_directory_layout(
 }
 
 machine write_u32_step(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     prev: |cb|::WriteResult,
     value: u32
 ) -> |cb|::WriteResult {
     match prev.ok {
         false -> prev,
-        true -> |cb|::write_u32(buf, prev.next_pos, value)
+        true -> |cb|::write_u32(buffer, prev.next_pos, value)
     }
 }
 
 machine write_u16_step(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     prev: |cb|::WriteResult,
     value: u16
 ) -> |cb|::WriteResult {
     match prev.ok {
         false -> prev,
-        true -> |cb|::write_u16(buf, prev.next_pos, value)
+        true -> |cb|::write_u16(buffer, prev.next_pos, value)
     }
 }
 
 // Writes the 40-byte `IMAGE_EXPORT_DIRECTORY` header.
 public machine write_export_directory_header(
-    buf: @mutable [u8],
-    pos: u64,
+    buffer: @mutable [u8],
+    position: u64,
     dll_name_rva: u32,
     ordinal_base: u32,
     function_count: u32,
@@ -356,17 +356,17 @@ public machine write_export_directory_header(
     names_rva: u32,
     ordinals_rva: u32
 ) -> |cb|::WriteResult {
-    let after_characteristics: |cb|::WriteResult = |cb|::write_u32(buf, pos, 0u32);
-    let after_timestamp: |cb|::WriteResult = write_u32_step(buf, after_characteristics, 0u32);
-    let after_major_version: |cb|::WriteResult = write_u16_step(buf, after_timestamp, 0u16);
-    let after_minor_version: |cb|::WriteResult = write_u16_step(buf, after_major_version, 0u16);
-    let after_dll_name: |cb|::WriteResult = write_u32_step(buf, after_minor_version, dll_name_rva);
-    let after_ordinal_base: |cb|::WriteResult = write_u32_step(buf, after_dll_name, ordinal_base);
-    let after_function_count: |cb|::WriteResult = write_u32_step(buf, after_ordinal_base, function_count);
-    let after_name_count: |cb|::WriteResult = write_u32_step(buf, after_function_count, name_count);
-    let after_functions_rva: |cb|::WriteResult = write_u32_step(buf, after_name_count, functions_rva);
-    let after_names_rva: |cb|::WriteResult = write_u32_step(buf, after_functions_rva, names_rva);
-    write_u32_step(buf, after_names_rva, ordinals_rva)
+    let after_characteristics: |cb|::WriteResult = |cb|::write_u32(buffer, position, 0u32);
+    let after_timestamp: |cb|::WriteResult = write_u32_step(buffer, after_characteristics, 0u32);
+    let after_major_version: |cb|::WriteResult = write_u16_step(buffer, after_timestamp, 0u16);
+    let after_minor_version: |cb|::WriteResult = write_u16_step(buffer, after_major_version, 0u16);
+    let after_dll_name: |cb|::WriteResult = write_u32_step(buffer, after_minor_version, dll_name_rva);
+    let after_ordinal_base: |cb|::WriteResult = write_u32_step(buffer, after_dll_name, ordinal_base);
+    let after_function_count: |cb|::WriteResult = write_u32_step(buffer, after_ordinal_base, function_count);
+    let after_name_count: |cb|::WriteResult = write_u32_step(buffer, after_function_count, name_count);
+    let after_functions_rva: |cb|::WriteResult = write_u32_step(buffer, after_name_count, functions_rva);
+    let after_names_rva: |cb|::WriteResult = write_u32_step(buffer, after_functions_rva, names_rva);
+    write_u32_step(buffer, after_names_rva, ordinals_rva)
 }
 
 // Export section kinds matching `FinalImageSection` for PE export admission.
@@ -413,17 +413,17 @@ public data EmitForeignExportResult [copy] {
 machine bytes_has_nul(
     data: @[u8],
     start: u64,
-    len: u64,
-    i: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires start <= data.length && len <= data.length - start && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires start <= data.length && byte_length <= data.length - start && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> false,
         true -> {
-            match data [start + i] == 0u8 {
+            match data [start + index] == 0u8 {
                 true -> true,
-                false -> bytes_has_nul(data, start, len, i + 1u64)
+                false -> bytes_has_nul(data, start, byte_length, index + 1u64)
             }
         }
     }
@@ -435,23 +435,23 @@ machine slice_bytes_strictly_lt(
     a_len: u64,
     b_off: u64,
     b_len: u64,
-    i: u64
+    index: u64
 ) -> bool8
     requires a_off <= pool.length && a_len <= pool.length - a_off
     requires b_off <= pool.length && b_len <= pool.length - b_off
-    requires i <= a_len && i <= b_len
-    terminates by a_len - i {
-    transition i < a_len && i < b_len {
+    requires index <= a_len && index <= b_len
+    terminates by a_len - index {
+    transition index < a_len && index < b_len {
         false -> a_len < b_len,
         true -> {
-            let ca: u8 = pool[a_off + i];
-            let cb_byte: u8 = pool[b_off + i];
+            let ca: u8 = pool[a_off + index];
+            let cb_byte: u8 = pool[b_off + index];
             match ca < cb_byte {
                 true -> true,
                 false -> {
                     match ca > cb_byte {
                         true -> false,
-                        false -> slice_bytes_strictly_lt(pool, a_off, a_len, b_off, b_len, i + 1u64)
+                        false -> slice_bytes_strictly_lt(pool, a_off, a_len, b_off, b_len, index + 1u64)
                     }
                 }
             }
@@ -460,54 +460,54 @@ machine slice_bytes_strictly_lt(
 }
 
 machine zero_buf_range(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     end: u64,
-    i: u64
+    index: u64
 )
-    requires end <= buf.length && i <= end
-    terminates by end - i {
-    transition end >= 8u64 && i <= end - 8u64 {
+    requires end <= buffer.length && index <= end
+    terminates by end - index {
+    transition end >= 8u64 && index <= end - 8u64 {
         true -> {
-            |byte_obs|::store_u64_le(buf, i, 0u64);
-            zero_buf_range(buf, end, i + 8u64)
+            |byte_obs|::store_u64_le(buffer, index, 0u64);
+            zero_buf_range(buffer, end, index + 8u64)
         },
         false ->
-            match i < end {
+            match index < end {
                 false -> {},
                 true -> {
-                    buf[i] = 0u8;
-                    zero_buf_range(buf, end, i + 1u64)
+                    buffer[index] = 0u8;
+                    zero_buf_range(buffer, end, index + 1u64)
                 }
             }
     }
 }
 
 machine copy_nul_terminated(
-    src: @[u8],
+    source: @[u8],
     src_off: u64,
-    len: u64,
-    dst: @mutable [u8],
+    byte_length: u64,
+    destination: @mutable [u8],
     dst_off: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires src_off <= src.length && len <= src.length - src_off && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires src_off <= source.length && byte_length <= source.length - src_off && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> {
-            transition dst_off < dst.length {
+            transition dst_off < destination.length {
                 false -> false,
                 true -> {
-                    dst[dst_off] = 0u8;
+                    destination[dst_off] = 0u8;
                     true
                 }
             }
         },
         true -> {
-            transition dst_off < dst.length {
+            transition dst_off < destination.length {
                 false -> false,
                 true -> {
-                    dst[dst_off] = src[src_off + i];
-                    copy_nul_terminated(src, src_off, len, dst, dst_off + 1u64, i + 1u64)
+                    destination[dst_off] = source[src_off + index];
+                    copy_nul_terminated(source, src_off, byte_length, destination, dst_off + 1u64, index + 1u64)
                 }
             }
         }
@@ -725,12 +725,12 @@ public machine emit_foreign_export_directory(
         exps: @[SharedExportSpec],
         expected_named_count: u64,
         out_exp: @mutable [u16],
-        idx: u64,
+        index: u64,
         named_seen: u64
     ) -> u8
-        requires out_exp.length == exps.length && idx <= exps.length && named_seen <= idx
-        terminates by exps.length - idx {
-        transition idx < exps.length {
+        requires out_exp.length == exps.length && index <= exps.length && named_seen <= index
+        terminates by exps.length - index {
+        transition index < exps.length {
             false -> {
                 match named_seen == expected_named_count {
                     true -> EXPORT_DIR_OK,
@@ -738,8 +738,8 @@ public machine emit_foreign_export_directory(
                 }
             },
             true -> {
-                let spec: SharedExportSpec = exps[idx];
-                out_exp[idx] = spec.explicit_ordinal;
+                let spec: SharedExportSpec = exps[index];
+                out_exp[index] = spec.explicit_ordinal;
                 let valid_section: bool8 = spec.section_kind == EXPORT_SECTION_TEXT || spec.section_kind == EXPORT_SECTION_DATA;
                 match !valid_section {
                     true -> EXPORT_DIR_ERR_INVALID_SECTION,
@@ -748,7 +748,7 @@ public machine emit_foreign_export_directory(
                             true -> {
                                 match spec.explicit_ordinal == 0u16 {
                                     true -> EXPORT_DIR_ERR_INVALID_NAME,
-                                    false -> validate_exports_and_fill_explicit(pool, exps, expected_named_count, out_exp, idx + 1u64, named_seen)
+                                    false -> validate_exports_and_fill_explicit(pool, exps, expected_named_count, out_exp, index + 1u64, named_seen)
                                 }
                             },
                             false -> {
@@ -758,7 +758,7 @@ public machine emit_foreign_export_directory(
                                         match bytes_has_nul(pool, spec.name_offset, spec.name_len, 0u64) {
                                             true -> EXPORT_DIR_ERR_INVALID_NAME,
                                             false ->
-                                                validate_exports_and_fill_explicit(pool, exps, expected_named_count, out_exp, idx + 1u64, named_seen + 1u64)
+                                                validate_exports_and_fill_explicit(pool, exps, expected_named_count, out_exp, index + 1u64, named_seen + 1u64)
                                         }
                                     }
                                 }
@@ -774,26 +774,26 @@ public machine emit_foreign_export_directory(
         pool: @[u8],
         exps: @[SharedExportSpec],
         order: @[u64],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= order.length
-        terminates by order.length - idx {
-        transition idx < order.length {
+        requires index <= order.length
+        terminates by order.length - index {
+        transition index < order.length {
             false -> EXPORT_DIR_OK,
             true -> {
-                let exp_idx: u64 = order[idx];
+                let exp_idx: u64 = order[index];
                 match exp_idx >= exps.length {
                     true -> EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES,
                     false -> {
-                        let cur: SharedExportSpec = exps[exp_idx];
-                        let cur_off: u64 = cur.name_offset;
-                        let cur_len: u64 = cur.name_len;
+                        let current: SharedExportSpec = exps[exp_idx];
+                        let cur_off: u64 = current.name_offset;
+                        let cur_len: u64 = current.name_len;
                         match {
                             cur_len == 0u64 || cur_off > pool.length -> EXPORT_DIR_ERR_INVALID_NAME,
                             cur_len > pool.length - cur_off -> EXPORT_DIR_ERR_INVALID_NAME,
-                            idx == 0u64 -> validate_named_order(pool, exps, order, idx + 1u64),
+                            index == 0u64 -> validate_named_order(pool, exps, order, index + 1u64),
                             _ -> {
-                                let prev_idx: u64 = order[idx - 1u64];
+                                let prev_idx: u64 = order[index - 1u64];
                                 match prev_idx >= exps.length {
                                     true -> EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES,
                                     false -> {
@@ -804,7 +804,7 @@ public machine emit_foreign_export_directory(
                                             prev_off > pool.length -> EXPORT_DIR_ERR_INVALID_NAME,
                                             prev_len > pool.length - prev_off -> EXPORT_DIR_ERR_INVALID_NAME,
                                             !slice_bytes_strictly_lt(pool, prev_off, prev_len, cur_off, cur_len, 0u64) -> EXPORT_DIR_ERR_UNSORTED_OR_DUP_NAMES,
-                                            _ -> validate_named_order(pool, exps, order, idx + 1u64)
+                                            _ -> validate_named_order(pool, exps, order, index + 1u64)
                                         }
                                     }
                                 }
@@ -821,31 +821,32 @@ public machine emit_foreign_export_directory(
         exps: @[SharedExportSpec],
         order: @[u64],
         out_offsets: @mutable [u64],
-        buf: @mutable [u8],
-        pos: u64,
-        idx: u64
+        buffer: @mutable [u8],
+        position: u64,
+        index: u64
     ) -> WriteStringsResult
-        requires out_offsets.length == order.length && idx <= order.length
-        terminates by order.length - idx {
-        transition idx < order.length {
-            false -> WriteStringsResult { ok: true, next_pos: pos },
+        requires out_offsets.length == order.length && index <= order.length
+        terminates by order.length - index {
+        transition index < order.length {
+            false -> WriteStringsResult { ok: true, next_pos: position },
             true -> {
-                let exp_idx: u64 = order[idx];
+                let exp_idx: u64 = order[index];
                 match exp_idx >= exps.length {
-                    true -> WriteStringsResult { ok: false, next_pos: pos },
+                    true -> WriteStringsResult { ok: false, next_pos: position },
                     false -> {
                         let spec: SharedExportSpec = exps[exp_idx];
                         let spec_off: u64 = spec.name_offset;
                         let spec_len: u64 = spec.name_len;
                         match {
-                            spec_off > pool.length || spec_len > 4294967295u64 || pos > 4294967295u64 -> WriteStringsResult { ok: false, next_pos: pos },
-                            spec_len > pool.length - spec_off -> WriteStringsResult { ok: false, next_pos: pos },
+                            spec_off > pool.length || spec_len > 4294967295u64 || position > 4294967295u64 ->
+                                WriteStringsResult { ok: false, next_pos: position },
+                            spec_len > pool.length - spec_off -> WriteStringsResult { ok: false, next_pos: position },
                             _ -> {
-                                out_offsets[idx] = pos;
-                                let copied: bool8 = copy_nul_terminated(pool, spec_off, spec_len, buf, pos, 0u64);
+                                out_offsets[index] = position;
+                                let copied: bool8 = copy_nul_terminated(pool, spec_off, spec_len, buffer, position, 0u64);
                                 match copied {
-                                    false -> WriteStringsResult { ok: false, next_pos: pos },
-                                    true -> write_named_strings(pool, exps, order, out_offsets, buf, pos + spec_len + 1u64, idx + 1u64)
+                                    false -> WriteStringsResult { ok: false, next_pos: position },
+                                    true -> write_named_strings(pool, exps, order, out_offsets, buffer, position + spec_len + 1u64, index + 1u64)
                                 }
                             }
                         }
@@ -860,18 +861,18 @@ public machine emit_foreign_export_directory(
         ords: @[u16],
         ordinal_base: u16,
         functions_at: u64,
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         patches: @mutable [DataExportPatch],
-        idx: u64,
+        index: u64,
         patch_count: u64
     ) -> WriteEatResult
-        requires ords.length == exps.length && idx <= exps.length && patch_count <= patches.length
-        terminates by exps.length - idx {
-        transition idx < exps.length {
+        requires ords.length == exps.length && index <= exps.length && patch_count <= patches.length
+        terminates by exps.length - index {
+        transition index < exps.length {
             false -> WriteEatResult { status: EXPORT_DIR_OK, patch_count: patch_count },
             true -> {
-                let spec: SharedExportSpec = exps[idx];
-                let ord: u16 = ords[idx];
+                let spec: SharedExportSpec = exps[index];
+                let ord: u16 = ords[index];
                 match {
                     ord < ordinal_base -> WriteEatResult { status: EXPORT_DIR_ERR_ORDINALS, patch_count: patch_count },
                     functions_at > 4294967295u64 -> WriteEatResult { status: EXPORT_DIR_ERR_LAYOUT, patch_count: patch_count },
@@ -890,13 +891,13 @@ public machine emit_foreign_export_directory(
                                     patch_count: patch_count
                                 },
                             spec.section_kind == EXPORT_SECTION_TEXT -> {
-                                let wr: |cb|::WriteResult = |cb|::write_u32(buf, eat_offset, |hdr|::TEXT_RVA + sym_off32);
+                                let wr: |cb|::WriteResult = |cb|::write_u32(buffer, eat_offset, |hdr|::TEXT_RVA + sym_off32);
                                 match wr.ok {
                                     false -> WriteEatResult {
                                             status: EXPORT_DIR_ERR_BUFFER_TOO_SMALL,
                                             patch_count: patch_count
                                         },
-                                    true -> write_eat_entries(exps, ords, ordinal_base, functions_at, buf, patches, idx + 1u64, patch_count)
+                                    true -> write_eat_entries(exps, ords, ordinal_base, functions_at, buffer, patches, index + 1u64, patch_count)
                                 }
                             },
                             spec.section_kind != EXPORT_SECTION_DATA -> WriteEatResult {
@@ -909,7 +910,7 @@ public machine emit_foreign_export_directory(
                                 },
                             _ -> {
                                 patches[patch_count] = DataExportPatch { eat_offset: eat_offset, symbol_offset: sym_off32 };
-                                write_eat_entries(exps, ords, ordinal_base, functions_at, buf, patches, idx + 1u64, patch_count + 1u64)
+                                write_eat_entries(exps, ords, ordinal_base, functions_at, buffer, patches, index + 1u64, patch_count + 1u64)
                             }
                         }
                     }
@@ -926,33 +927,43 @@ public machine emit_foreign_export_directory(
         dir_rva: u32,
         names_at: u64,
         ordinals_at: u64,
-        buf: @mutable [u8],
-        idx: u64
+        buffer: @mutable [u8],
+        index: u64
     ) -> u8
-        requires name_offsets.length == order.length && idx <= order.length
-        terminates by order.length - idx {
-        transition idx < order.length {
+        requires name_offsets.length == order.length && index <= order.length
+        terminates by order.length - index {
+        transition index < order.length {
             false -> EXPORT_DIR_OK,
             true -> {
-                let exp_idx: u64 = order[idx];
+                let exp_idx: u64 = order[index];
                 match exp_idx >= ords.length {
                     true -> EXPORT_DIR_ERR_ORDINALS,
                     false -> {
                         let ord: u16 = ords[exp_idx];
-                        let name_rva: |sec|::OptU32 = directory_rva_of(dir_rva, name_offsets[idx]);
+                        let name_rva: |sec|::OptU32 = directory_rva_of(dir_rva, name_offsets[index]);
                         match {
                             ord < ordinal_base -> EXPORT_DIR_ERR_ORDINALS,
                             !name_rva.some -> EXPORT_DIR_ERR_RVA_OVERFLOW,
-                            idx > 1000000u64 || names_at > 4294967295u64 || ordinals_at > 4294967295u64 -> EXPORT_DIR_ERR_LAYOUT,
+                            index > 1000000u64 || names_at > 4294967295u64 || ordinals_at > 4294967295u64 -> EXPORT_DIR_ERR_LAYOUT,
                             _ -> {
-                                let n_off_delta: u64 = idx + idx + idx + idx;
-                                let o_off_delta: u64 = idx + idx;
-                                let wr_n: |cb|::WriteResult = |cb|::write_u32(buf, names_at + n_off_delta, name_rva.value);
-                                let wr_o: |cb|::WriteResult = |cb|::write_u16(buf, ordinals_at + o_off_delta, ord - ordinal_base);
+                                let n_off_delta: u64 = index + index + index + index;
+                                let o_off_delta: u64 = index + index;
+                                let wr_n: |cb|::WriteResult = |cb|::write_u32(buffer, names_at + n_off_delta, name_rva.value);
+                                let wr_o: |cb|::WriteResult = |cb|::write_u16(buffer, ordinals_at + o_off_delta, ord - ordinal_base);
                                 match wr_n.ok && wr_o.ok {
                                     false -> EXPORT_DIR_ERR_BUFFER_TOO_SMALL,
                                     true ->
-                                        write_name_and_ordinal_tables(order, ords, name_offsets, ordinal_base, dir_rva, names_at, ordinals_at, buf, idx + 1u64)
+                                        write_name_and_ordinal_tables(
+                                            order,
+                                            ords,
+                                            name_offsets,
+                                            ordinal_base,
+                                            dir_rva,
+                                            names_at,
+                                            ordinals_at,
+                                            buffer,
+                                            index + 1u64
+                                        )
                                 }
                             }
                         }
@@ -994,16 +1005,16 @@ data ComponentEntriesResult [copy] {
 
 machine commitment_is_zero(
     digest: @[u8; 32],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= 32u64
-    terminates by 32u64 - i {
-    transition i < 32u64 {
+    requires index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         false -> true,
         true ->
-            match digest[i] != 0u8 {
+            match digest[index] != 0u8 {
                 true -> false,
-                false -> commitment_is_zero(digest, i + 1u64)
+                false -> commitment_is_zero(digest, index + 1u64)
             }
     }
 }
@@ -1011,21 +1022,21 @@ machine commitment_is_zero(
 machine commitment_strictly_lt(
     left: @[u8; 32],
     right: @[u8; 32],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= 32u64
-    terminates by 32u64 - i {
-    transition i < 32u64 {
+    requires index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         false -> false,
         true -> {
-            let a: u8 = left[i];
-            let b: u8 = right[i];
-            match a < b {
+            let first_byte: u8 = left[index];
+            let byte: u8 = right[index];
+            match first_byte < byte {
                 true -> true,
                 false ->
-                    match a > b {
+                    match first_byte > byte {
                         true -> false,
-                        false -> commitment_strictly_lt(left, right, i + 1u64)
+                        false -> commitment_strictly_lt(left, right, index + 1u64)
                     }
             }
         }
@@ -1035,16 +1046,16 @@ machine commitment_strictly_lt(
 machine commitment_eq(
     left: @[u8; 32],
     right: @[u8; 32],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= 32u64
-    terminates by 32u64 - i {
-    transition i < 32u64 {
+    requires index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         false -> true,
         true ->
-            match left[i] != right[i] {
+            match left[index] != right[index] {
                 true -> false,
-                false -> commitment_eq(left, right, i + 1u64)
+                false -> commitment_eq(left, right, index + 1u64)
             }
     }
 }
@@ -1175,31 +1186,27 @@ public machine emit_component_export_directory(
         pool: @[u8],
         exps: @[ComponentExportSpec],
         t_len: u64,
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= exps.length
-        terminates by exps.length - idx {
-        transition idx < exps.length {
+        requires index <= exps.length
+        terminates by exps.length - index {
+        transition index < exps.length {
             false -> EXPORT_DIR_OK,
             true -> {
-                let e: ComponentExportSpec = exps[idx];
-                let name_ok: bool8 = e.name_len > 0u64 && e.name_offset <= pool.length && e.name_len <= pool.length - e.name_offset && !bytes_has_nul(
-                    pool,
-                    e.name_offset,
-                    e.name_len,
-                    0u64
-                );
+                let entry: ComponentExportSpec = exps[index];
+                let name_ok: bool8 = entry.name_len > 0u64 && entry.name_offset <= pool.length && entry.name_len <= pool.length - entry.name_offset
+                    && !bytes_has_nul(pool, entry.name_offset, entry.name_len, 0u64);
                 transition !name_ok {
                     true -> EXPORT_DIR_ERR_INVALID_NAME,
                     false -> {
-                        transition commitment_is_zero(@e.slot_commitment, 0u64) {
+                        transition commitment_is_zero(@entry.slot_commitment, 0u64) {
                             true -> EXPORT_DIR_ERR_COMMITMENT,
                             false -> {
-                                let sym_ok: bool8 = e.symbol_valid && e.symbol_is_text_function && e.symbol_size > 0u64 && e.symbol_offset <= t_len
-                                    && e.symbol_size <= t_len - e.symbol_offset;
+                                let sym_ok: bool8 = entry.symbol_valid && entry.symbol_is_text_function && entry.symbol_size > 0u64 && entry.symbol_offset <= t_len
+                                    && entry.symbol_size <= t_len - entry.symbol_offset;
                                 transition !sym_ok {
                                     true -> EXPORT_DIR_ERR_SYMBOL,
-                                    false -> validate_component_exports(pool, exps, t_len, idx + 1u64)
+                                    false -> validate_component_exports(pool, exps, t_len, index + 1u64)
                                 }
                             }
                         }
@@ -1211,31 +1218,31 @@ public machine emit_component_export_directory(
 
     machine fill_identity_order(
         order: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires idx <= order.length
-        terminates by order.length - idx {
-        transition idx < order.length {
+        requires index <= order.length
+        terminates by order.length - index {
+        transition index < order.length {
             false -> {},
             true -> {
-                order[idx] = idx;
-                fill_identity_order(order, idx + 1u64)
+                order[index] = index;
+                fill_identity_order(order, index + 1u64)
             }
         }
     }
 
     machine commitments_strictly_ascending_raw(
         exps: @[ComponentExportSpec],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= exps.length
-        terminates by exps.length - idx {
-        transition idx < exps.length {
+        requires index >= 1u64 && index <= exps.length
+        terminates by exps.length - index {
+        transition index < exps.length {
             false -> true,
             true ->
-                match commitment_strictly_lt(@exps[idx - 1u64].slot_commitment, @exps[idx].slot_commitment, 0u64) {
+                match commitment_strictly_lt(@exps[index - 1u64].slot_commitment, @exps[index].slot_commitment, 0u64) {
                     false -> false,
-                    true -> commitments_strictly_ascending_raw(exps, idx + 1u64)
+                    true -> commitments_strictly_ascending_raw(exps, index + 1u64)
                 }
         }
     }
@@ -1342,22 +1349,22 @@ public machine emit_component_export_directory(
     machine sorted_commitments_distinct(
         exps: @[ComponentExportSpec],
         order: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires order.length == exps.length && idx >= 1u64 && idx <= order.length
-        terminates by order.length - idx {
-        transition idx < order.length {
+        requires order.length == exps.length && index >= 1u64 && index <= order.length
+        terminates by order.length - index {
+        transition index < order.length {
             false -> true,
             true -> {
-                let prev_idx: u64 = order[idx - 1u64];
-                let cur_idx: u64 = order[idx];
+                let prev_idx: u64 = order[index - 1u64];
+                let cur_idx: u64 = order[index];
                 transition prev_idx < exps.length && cur_idx < exps.length && !commitment_eq(
                         @exps[prev_idx].slot_commitment,
                         @exps[cur_idx].slot_commitment,
                         0u64
                     ) {
                     false -> false,
-                    true -> sorted_commitments_distinct(exps, order, idx + 1u64)
+                    true -> sorted_commitments_distinct(exps, order, index + 1u64)
                 }
             }
         }
@@ -1390,11 +1397,11 @@ public machine emit_component_export_directory(
         right_idx: u64
     ) -> bool8
         requires left_idx < exps.length && right_idx < exps.length {
-        let a: ComponentExportSpec = exps[left_idx];
-        let b: ComponentExportSpec = exps[right_idx];
-        transition a.name_offset <= pool.length && a.name_len <= pool.length - a.name_offset && b.name_offset <= pool.length && b.name_len <= pool.length - b.name_offset {
+        let left: ComponentExportSpec = exps[left_idx];
+        let right: ComponentExportSpec = exps[right_idx];
+        transition left.name_offset <= pool.length && left.name_len <= pool.length - left.name_offset && right.name_offset <= pool.length && right.name_len <= pool.length - right.name_offset {
             false -> false,
-            true -> slice_bytes_strictly_lt(pool, a.name_offset, a.name_len, b.name_offset, b.name_len, 0u64)
+            true -> slice_bytes_strictly_lt(pool, left.name_offset, left.name_len, right.name_offset, right.name_len, 0u64)
         }
     }
 
@@ -1506,18 +1513,18 @@ public machine emit_component_export_directory(
         pool: @[u8],
         exps: @[ComponentExportSpec],
         order: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires order.length == exps.length && idx >= 1u64 && idx <= order.length
-        terminates by order.length - idx {
-        transition idx < order.length {
+        requires order.length == exps.length && index >= 1u64 && index <= order.length
+        terminates by order.length - index {
+        transition index < order.length {
             false -> true,
             true -> {
-                let prev_idx: u64 = order[idx - 1u64];
-                let cur_idx: u64 = order[idx];
+                let prev_idx: u64 = order[index - 1u64];
+                let cur_idx: u64 = order[index];
                 transition prev_idx < exps.length && cur_idx < exps.length && export_name_lt(pool, exps, prev_idx, cur_idx) {
                     false -> false,
-                    true -> sorted_names_strictly_ascending(pool, exps, order, idx + 1u64)
+                    true -> sorted_names_strictly_ascending(pool, exps, order, index + 1u64)
                 }
             }
         }
@@ -1530,7 +1537,7 @@ public machine emit_component_export_directory(
         functions_at: u64,
         names_at: u64,
         ordinals_at: u64,
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         cur_pos: u64,
         sorted_idx: u64
     ) -> ComponentEntriesResult
@@ -1541,7 +1548,7 @@ public machine emit_component_export_directory(
             name_off > pool.length -> ComponentEntriesResult { status: EXPORT_DIR_ERR_INVALID_NAME, next_pos: 0u64 },
             name_len > pool.length - name_off -> ComponentEntriesResult { status: EXPORT_DIR_ERR_INVALID_NAME, next_pos: 0u64 },
             _ -> {
-                let name_ok: bool8 = copy_nul_terminated(pool, name_off, name_len, buf, cur_pos, 0u64);
+                let name_ok: bool8 = copy_nul_terminated(pool, name_off, name_len, buffer, cur_pos, 0u64);
                 let fn_rva: |sec|::OptU32 = directory_rva_of(|hdr|::TEXT_RVA, entry.symbol_offset);
                 let name_rva: |sec|::OptU32 = directory_rva_of(dir_rva, cur_pos);
                 match {
@@ -1554,9 +1561,9 @@ public machine emit_component_export_directory(
                     _ -> {
                         let delta4: u64 = sorted_idx + sorted_idx + sorted_idx + sorted_idx;
                         let delta2: u64 = sorted_idx + sorted_idx;
-                        let wr_f: |cb|::WriteResult = |cb|::write_u32(buf, functions_at + delta4, fn_rva.value);
-                        let wr_n: |cb|::WriteResult = |cb|::write_u32(buf, names_at + delta4, name_rva.value);
-                        let wr_o: |cb|::WriteResult = |cb|::write_u16(buf, ordinals_at + delta2, sorted_idx as u16);
+                        let wr_f: |cb|::WriteResult = |cb|::write_u32(buffer, functions_at + delta4, fn_rva.value);
+                        let wr_n: |cb|::WriteResult = |cb|::write_u32(buffer, names_at + delta4, name_rva.value);
+                        let wr_o: |cb|::WriteResult = |cb|::write_u16(buffer, ordinals_at + delta2, sorted_idx as u16);
                         match wr_f.ok && wr_n.ok && wr_o.ok {
                             false -> ComponentEntriesResult { status: EXPORT_DIR_ERR_BUFFER_TOO_SMALL, next_pos: 0u64 },
                             true -> ComponentEntriesResult { status: EXPORT_DIR_OK, next_pos: cur_pos + name_len + 1u64 }
@@ -1575,7 +1582,7 @@ public machine emit_component_export_directory(
         functions_at: u64,
         names_at: u64,
         ordinals_at: u64,
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         cur_pos: u64,
         sorted_idx: u64
     ) -> ComponentEntriesResult
@@ -1595,14 +1602,25 @@ public machine emit_component_export_directory(
                             functions_at,
                             names_at,
                             ordinals_at,
-                            buf,
+                            buffer,
                             cur_pos,
                             sorted_idx
                         );
                         match step.status != EXPORT_DIR_OK {
                             true -> step,
                             false ->
-                                write_component_entries(pool, exps, order, dir_rva, functions_at, names_at, ordinals_at, buf, step.next_pos, sorted_idx + 1u64)
+                                write_component_entries(
+                                    pool,
+                                    exps,
+                                    order,
+                                    dir_rva,
+                                    functions_at,
+                                    names_at,
+                                    ordinals_at,
+                                    buffer,
+                                    step.next_pos,
+                                    sorted_idx + 1u64
+                                )
                         }
                     }
                 }

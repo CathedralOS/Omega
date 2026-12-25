@@ -158,24 +158,24 @@ public data NativeCodeLayoutSpec [copy] {
 
 machine validate_packed_operands_loop(
     operands: @[PackedOperandSpec],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= operands.length
-    terminates by operands.length - idx {
-    match idx >= operands.length {
+    requires index <= operands.length
+    terminates by operands.length - index {
+    match index >= operands.length {
         true -> OK,
         false -> {
-            let op: PackedOperandSpec = operands[idx];
-            match op.root_known {
+            let operation: PackedOperandSpec = operands[index];
+            match operation.root_known {
                 false -> ERR_PACKED_OPERAND_UNKNOWN,
                 true ->
-                    match op.has_authority {
+                    match operation.has_authority {
                         false -> ERR_PACKED_OPERAND_AUTHORITY,
                         true -> {
-                            let ok: bool8 = op.access == ACCESS_SHARED_BORROW && op.lane_type_valid && op.projection_accessible;
+                            let ok: bool8 = operation.access == ACCESS_SHARED_BORROW && operation.lane_type_valid && operation.projection_accessible;
                             match ok {
                                 false -> ERR_PACKED_OPERAND_SHAPE,
-                                true -> validate_packed_operands_loop(operands, idx + 1u64)
+                                true -> validate_packed_operands_loop(operands, index + 1u64)
                             }
                         }
                     }
@@ -185,13 +185,13 @@ machine validate_packed_operands_loop(
 }
 
 public machine validate_packed_op(
-    res: PackedOpResultSpec,
+    outcome: PackedOpResultSpec,
     operands: @[PackedOperandSpec]
 ) -> u32 {
-    match res.has_structural_result {
+    match outcome.has_structural_result {
         false -> ERR_NO_STRUCTURAL_RESULT,
         true -> {
-            let res_ok: bool8 = res.unrestricted_plain && res.estab_empty && res.add_input_empty && res.result_lane_valid && res.is_op_result_home;
+            let res_ok: bool8 = outcome.unrestricted_plain && outcome.estab_empty && outcome.add_input_empty && outcome.result_lane_valid && outcome.is_op_result_home;
             match res_ok {
                 false -> ERR_PACKED_RESULT_SHAPE,
                 true -> validate_packed_operands_loop(operands, 0u64)
@@ -257,20 +257,20 @@ public machine validate_establish_scalar_array(
 machine all_proj_inactive_sibling(
     projs: @[ScalarCaseProjItem],
     active_case: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= projs.length
-    terminates by projs.length - idx {
-    match idx >= projs.length {
+    requires index <= projs.length
+    terminates by projs.length - index {
+    match index >= projs.length {
         true -> true,
         false -> {
-            let p: ScalarCaseProjItem = projs[idx];
-            match p.starts_with_case {
+            let position: ScalarCaseProjItem = projs[index];
+            match position.starts_with_case {
                 false -> false,
                 true ->
-                    match p.case_id == active_case {
+                    match position.case_id == active_case {
                         true -> false,
-                        false -> all_proj_inactive_sibling(projs, active_case, idx + 1u64)
+                        false -> all_proj_inactive_sibling(projs, active_case, index + 1u64)
                     }
             }
         }
@@ -280,20 +280,21 @@ machine all_proj_inactive_sibling(
 machine check_scalar_case_fields(
     decls: @[FieldDeclItem],
     inits: @[FieldInitItem],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= decls.length
+    requires index <= decls.length
     requires decls.length == inits.length
-    terminates by decls.length - idx {
-    match idx >= decls.length {
+    terminates by decls.length - index {
+    match index >= decls.length {
         true -> OK,
         false -> {
-            let d: FieldDeclItem = decls[idx];
-            let f: FieldInitItem = inits[idx];
-            let ok: bool8 = d.field_id == f.field_id && !d.is_erased_relevance && d.field_type_kind == FIELD_TYPE_SCALAR && d.requires_init_evidence == f.has_range_obligation;
+            let declaration: FieldDeclItem = decls[index];
+            let field: FieldInitItem = inits[index];
+            let ok: bool8 = declaration.field_id == field.field_id && !declaration.is_erased_relevance && declaration.field_type_kind == FIELD_TYPE_SCALAR
+                && declaration.requires_init_evidence == field.has_range_obligation;
             match ok {
                 false -> ERR_FIELD_BINDING_INVALID,
-                true -> check_scalar_case_fields(decls, inits, idx + 1u64)
+                true -> check_scalar_case_fields(decls, inits, index + 1u64)
             }
         }
     }
@@ -348,33 +349,33 @@ public machine validate_establish_scalar_case(
 
 machine claims_strictly_increasing(
     claims: @[ConstructorClaimItem],
-    idx: u64,
+    index: u64,
     prev: u64
 ) -> bool8
-    requires idx <= claims.length
-    terminates by claims.length - idx {
-    match idx >= claims.length {
+    requires index <= claims.length
+    terminates by claims.length - index {
+    match index >= claims.length {
         true -> true,
         false ->
-            match claims[idx].claim_id <= prev {
+            match claims[index].claim_id <= prev {
                 true -> false,
-                false -> claims_strictly_increasing(claims, idx + 1u64, claims[idx].claim_id)
+                false -> claims_strictly_increasing(claims, index + 1u64, claims[index].claim_id)
             }
     }
 }
 
 machine claims_all_static(
     claims: @[ConstructorClaimItem],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= claims.length
-    terminates by claims.length - idx {
-    match idx >= claims.length {
+    requires index <= claims.length
+    terminates by claims.length - index {
+    match index >= claims.length {
         true -> true,
         false ->
-            match claims[idx].static_owned_valid {
+            match claims[index].static_owned_valid {
                 false -> false,
-                true -> claims_all_static(claims, idx + 1u64)
+                true -> claims_all_static(claims, index + 1u64)
             }
     }
 }
@@ -382,32 +383,32 @@ machine claims_all_static(
 machine claim_disjoint_from_tail(
     claims: @[ConstructorClaimItem],
     key: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= claims.length
-    terminates by claims.length - idx {
-    match idx >= claims.length {
+    requires index <= claims.length
+    terminates by claims.length - index {
+    match index >= claims.length {
         true -> true,
         false ->
-            match claims[idx].storage_key == key {
+            match claims[index].storage_key == key {
                 true -> false,
-                false -> claim_disjoint_from_tail(claims, key, idx + 1u64)
+                false -> claim_disjoint_from_tail(claims, key, index + 1u64)
             }
     }
 }
 
 machine claims_all_disjoint(
     claims: @[ConstructorClaimItem],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= claims.length
-    terminates by claims.length - idx {
-    match idx >= claims.length {
+    requires index <= claims.length
+    terminates by claims.length - index {
+    match index >= claims.length {
         true -> true,
         false ->
-            match claim_disjoint_from_tail(claims, claims[idx].storage_key, idx + 1u64) {
+            match claim_disjoint_from_tail(claims, claims[index].storage_key, index + 1u64) {
                 false -> false,
-                true -> claims_all_disjoint(claims, idx + 1u64)
+                true -> claims_all_disjoint(claims, index + 1u64)
             }
     }
 }
@@ -509,10 +510,10 @@ machine validate_streaming_fields(
                 false -> ERR_FIELD_COUNT_MISMATCH
             },
         false -> {
-            let d: FieldDeclItem = decls[d_idx];
+            let declaration: FieldDeclItem = decls[d_idx];
             let skip: bool8 = match filter_erased_type {
-                true -> d.field_type_kind == FIELD_TYPE_ERASED,
-                false -> d.is_erased_relevance
+                true -> declaration.field_type_kind == FIELD_TYPE_ERASED,
+                false -> declaration.is_erased_relevance
             };
             match skip {
                 true -> validate_streaming_fields(decls, d_idx + 1u64, inits, i_idx, require_relevant, filter_erased_type),
@@ -520,15 +521,15 @@ machine validate_streaming_fields(
                     match i_idx >= inits.length {
                         true -> ERR_FIELD_COUNT_MISMATCH,
                         false -> {
-                            let f: FieldInitItem = inits[i_idx];
+                            let field: FieldInitItem = inits[i_idx];
                             let id_ok: bool8 = match require_relevant {
-                                true -> f.field_id == d.field_id && d.is_relevant,
-                                false -> f.field_id == d.field_id && !d.is_erased_relevance
+                                true -> field.field_id == declaration.field_id && declaration.is_relevant,
+                                false -> field.field_id == declaration.field_id && !declaration.is_erased_relevance
                             };
                             match id_ok {
                                 false -> ERR_FIELD_BINDING_INVALID,
                                 true -> {
-                                    let code: u32 = validate_constructor_field(f, d);
+                                    let code: u32 = validate_constructor_field(field, declaration);
                                     match code == OK {
                                         false -> code,
                                         true -> validate_streaming_fields(decls, d_idx + 1u64, inits, i_idx + 1u64, require_relevant, filter_erased_type)
@@ -769,19 +770,19 @@ machine check_array_elements_loop(
     elements: @[ArrayElementItem],
     result_home_id: u64,
     expected_element_type: u64,
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= elements.length
-    terminates by elements.length - idx {
-    match idx >= elements.length {
+    requires index <= elements.length
+    terminates by elements.length - index {
+    match index >= elements.length {
         true -> OK,
         false -> {
-            let e: ArrayElementItem = elements[idx];
-            let ok: bool8 = e.access == ACCESS_OWNED && e.home_id != result_home_id && e.source_known && e.resolved_type == expected_element_type
-                && e.projection_valid;
+            let entry: ArrayElementItem = elements[index];
+            let ok: bool8 = entry.access == ACCESS_OWNED && entry.home_id != result_home_id && entry.source_known && entry.resolved_type == expected_element_type
+                && entry.projection_valid;
             match ok {
                 false -> ERR_STRUCT_ARRAY_ELEMENT,
-                true -> check_array_elements_loop(elements, result_home_id, expected_element_type, idx + 1u64)
+                true -> check_array_elements_loop(elements, result_home_id, expected_element_type, index + 1u64)
             }
         }
     }

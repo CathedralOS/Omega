@@ -45,8 +45,8 @@ public data DigestResult [copy] {
 
 machine zero_digest(
 ) -> [u8; 32] {
-    mutable z: [u8; 32];
-    z
+    mutable third_value: [u8; 32];
+    third_value
 }
 
 public machine package_key_zero(
@@ -77,10 +77,10 @@ public machine package_key_is_valid(
 }
 
 public machine package_key_eq(
-    a: PackageKeyIdentity,
-    b: PackageKeyIdentity
+    first: PackageKeyIdentity,
+    second: PackageKeyIdentity
 ) -> bool8 {
-    cmp_loop(a.digest, b.digest, 0u64)
+    cmp_loop(first.digest, second.digest, 0u64)
 
     machine cmp_loop(
         left: [u8; 32],
@@ -102,10 +102,10 @@ public machine package_key_eq(
 
 // Returns -1 if a < b, 0 if a == b, 1 if a > b (lexicographic byte order).
 public machine package_key_cmp(
-    a: PackageKeyIdentity,
-    b: PackageKeyIdentity
+    first: PackageKeyIdentity,
+    second: PackageKeyIdentity
 ) -> i8 {
-    cmp_loop(a.digest, b.digest, 0u64)
+    cmp_loop(first.digest, second.digest, 0u64)
 
     machine cmp_loop(
         left: [u8; 32],
@@ -232,13 +232,13 @@ public machine validate_consumed_unit(
 
 machine write_field(
     out: @mutable [u8],
-    pos: u64,
-    src: @[u8]
+    position: u64,
+    source: @[u8]
 ) -> |cb|::WriteResult {
-    let r1: |cb|::WriteResult = |cb|::write_u64(out, pos, src.length);
-    match r1.ok {
-        true -> |cb|::write_bytes(out, r1.next_pos, src),
-        false -> r1
+    let second_value: |cb|::WriteResult = |cb|::write_u64(out, position, source.length);
+    match second_value.ok {
+        true -> |cb|::write_bytes(out, second_value.next_pos, source),
+        false -> second_value
     }
 }
 
@@ -262,15 +262,15 @@ public machine append_canonical_consumed_unit(
     match valid != UNIT_OK {
         true -> ConsumedUnitEncodeResult { status: valid, written: 0u64 },
         false -> {
-            let r0: |cb|::WriteResult = |cb|::write_byte(out, start_pos, kind);
-            match !r0.ok {
+            let first_value: |cb|::WriteResult = |cb|::write_byte(out, start_pos, kind);
+            match !first_value.ok {
                 true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
                 false -> {
-                    let r1: |cb|::WriteResult = write_opt_pkg(out, r0.next_pos, has_package, package);
-                    match !r1.ok {
+                    let second_value: |cb|::WriteResult = write_opt_pkg(out, first_value.next_pos, has_package, package);
+                    match !second_value.ok {
                         true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
                         false -> {
-                            let r2: |cb|::WriteResult = write_opt_ns(out, r1.next_pos, has_namespace, namespace);
+                            let r2: |cb|::WriteResult = write_opt_ns(out, second_value.next_pos, has_namespace, namespace);
                             match !r2.ok {
                                 true -> ConsumedUnitEncodeResult { status: UNIT_ERR_BUFFER_TOO_SMALL, written: 0u64 },
                                 false -> {
@@ -314,43 +314,43 @@ public machine append_canonical_consumed_unit(
 
     machine write_opt_pkg(
         out: @mutable [u8],
-        pos: u64,
+        position: u64,
         has_pkg: bool8,
         pkg: PackageKeyIdentity
     ) -> |cb|::WriteResult {
         match has_pkg {
             true -> {
-                let r1: |cb|::WriteResult = |cb|::write_byte(out, pos, 1u8);
-                match r1.ok {
-                    true -> write_field(out, r1.next_pos, @pkg.digest[..]),
-                    false -> r1
+                let second_value: |cb|::WriteResult = |cb|::write_byte(out, position, 1u8);
+                match second_value.ok {
+                    true -> write_field(out, second_value.next_pos, @pkg.digest[..]),
+                    false -> second_value
                 }
             },
-            false -> |cb|::write_byte(out, pos, 0u8)
+            false -> |cb|::write_byte(out, position, 0u8)
         }
     }
 
     machine write_opt_ns(
         out: @mutable [u8],
-        pos: u64,
+        position: u64,
         has_ns: bool8,
         ns: @[u8]
     ) -> |cb|::WriteResult {
         match has_ns {
             true -> {
-                let r1: |cb|::WriteResult = |cb|::write_byte(out, pos, 1u8);
-                match r1.ok {
-                    true -> write_field(out, r1.next_pos, ns),
-                    false -> r1
+                let second_value: |cb|::WriteResult = |cb|::write_byte(out, position, 1u8);
+                match second_value.ok {
+                    true -> write_field(out, second_value.next_pos, ns),
+                    false -> second_value
                 }
             },
-            false -> |cb|::write_byte(out, pos, 0u8)
+            false -> |cb|::write_byte(out, position, 0u8)
         }
     }
 
     machine write_comps(
         out: @mutable [u8],
-        pos: u64,
+        position: u64,
         pool: @[u8],
         starts: @[u64],
         lens: @[u64],
@@ -365,16 +365,16 @@ public machine append_canonical_consumed_unit(
                 match comp_start <= 1048576u64 && comp_len <= 1048576u64 && comp_start + comp_len <= pool.length {
                     true -> {
                         let comp_end: u64 = comp_start + comp_len;
-                        let wr: |cb|::WriteResult = write_field(out, pos, @pool[comp_start..comp_end]);
+                        let wr: |cb|::WriteResult = write_field(out, position, @pool[comp_start..comp_end]);
                         match wr.ok {
                             true -> write_comps(out, wr.next_pos, pool, starts, lens, component_index + 1u64),
                             false -> wr
                         }
                     },
-                    false -> |cb|::WriteResult { ok: false, next_pos: pos }
+                    false -> |cb|::WriteResult { ok: false, next_pos: position }
                 }
             },
-            false -> |cb|::WriteResult { ok: true, next_pos: pos }
+            false -> |cb|::WriteResult { ok: true, next_pos: position }
         }
     }
 }
@@ -407,19 +407,19 @@ public machine canonical_consumed_unit_len(
     machine sum_comp_lens(
         lens: @[u64],
         component_index: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
-        requires component_index <= lens.length && acc <= 4194304u64
+        requires component_index <= lens.length && accumulator <= 4194304u64
         terminates by lens.length - component_index {
         transition component_index < lens.length {
             true -> {
                 let comp_len: u64 = lens[component_index];
-                match comp_len > 0u64 && comp_len <= 1048576u64 && acc + 8u64 + comp_len <= 4194304u64 {
-                    true -> sum_comp_lens(lens, component_index + 1u64, acc + 8u64 + comp_len),
+                match comp_len > 0u64 && comp_len <= 1048576u64 && accumulator + 8u64 + comp_len <= 4194304u64 {
+                    true -> sum_comp_lens(lens, component_index + 1u64, accumulator + 8u64 + comp_len),
                     false -> 0u64
                 }
             },
-            false -> acc
+            false -> accumulator
         }
     }
 }
@@ -600,26 +600,26 @@ public machine toolchain_owned_identity_digest(
         starts: @[u64],
         lens: @[u64],
         component_index: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
-        requires component_index <= starts.length && starts.length == lens.length && acc <= 1048576u64
+        requires component_index <= starts.length && starts.length == lens.length && accumulator <= 1048576u64
         terminates by starts.length - component_index {
         transition component_index < starts.length {
             true -> {
                 let comp_start: u64 = starts[component_index];
                 let comp_len: u64 = lens[component_index];
-                match comp_start <= 1048576u64 && comp_len <= 65536u64 && comp_start + comp_len <= pool.length && acc + 8u64 + comp_len <= 1048576u64 {
+                match comp_start <= 1048576u64 && comp_len <= 65536u64 && comp_start + comp_len <= pool.length && accumulator + 8u64 + comp_len <= 1048576u64 {
                     true -> {
                         let comp_end: u64 = comp_start + comp_len;
                         match canonical_component_valid(@pool[comp_start..comp_end]) {
-                            true -> validate_and_sum_comps(pool, starts, lens, component_index + 1u64, acc + 8u64 + comp_len),
+                            true -> validate_and_sum_comps(pool, starts, lens, component_index + 1u64, accumulator + 8u64 + comp_len),
                             false -> 0u64
                         }
                     },
                     false -> 0u64
                 }
             },
-            false -> acc
+            false -> accumulator
         }
     }
 

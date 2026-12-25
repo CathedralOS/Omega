@@ -96,7 +96,7 @@ public machine result_scalar_type(
     result: BoundaryMachineResult
 ) -> u32 {
     match result {
-        BoundaryMachineResult::Scalar { scalar_type as s, domain_id as _d } -> s,
+        BoundaryMachineResult::Scalar { scalar_type as state, domain_id as _d } -> state,
         BoundaryMachineResult::Unit -> 0u32,
         BoundaryMachineResult::Structural { desc as _desc } -> 0u32
     }
@@ -116,7 +116,7 @@ public machine result_structural_type(
     result: BoundaryMachineResult
 ) -> u64 {
     match result {
-        BoundaryMachineResult::Structural { desc as d } -> d.structural_type,
+        BoundaryMachineResult::Structural { desc as depth } -> depth.structural_type,
         BoundaryMachineResult::Unit -> 0u64,
         BoundaryMachineResult::Scalar { scalar_type as _s, domain_id as _d } -> 0u64
     }
@@ -151,7 +151,7 @@ machine result_structural_desc(
     result: BoundaryMachineResult
 ) -> StructuralResultDescriptor {
     match result {
-        BoundaryMachineResult::Structural { desc as d } -> d,
+        BoundaryMachineResult::Structural { desc as depth } -> depth,
         BoundaryMachineResult::Unit ->
             StructuralResultDescriptor {
                 structural_type: 0u64,
@@ -389,31 +389,31 @@ public machine collect_reach_beyond_owning_supply(
 ) -> ReachCollection {
     let fixed: u64 = decl.fixed_reach_start;
     let ceiling: u64 = decl.published_ceiling_start;
-    let n: u64 = decl.fixed_reach_len;
-    let m: u64 = decl.published_ceiling_len;
+    let total_count: u64 = decl.fixed_reach_len;
+    let mask: u64 = decl.published_ceiling_len;
     transition {
-        fixed > services.length || n > services.length - fixed -> ReachCollection { .. },
-        ceiling > services.length || m > services.length - ceiling -> ReachCollection { .. },
-        n > 18446744073709551615u64 - m -> ReachCollection { .. },
+        fixed > services.length || total_count > services.length - fixed -> ReachCollection { .. },
+        ceiling > services.length || mask > services.length - ceiling -> ReachCollection { .. },
+        total_count > 18446744073709551615u64 - mask -> ReachCollection { .. },
         _ -> {
-            let a: @[u64] = @services[fixed..fixed + n];
-            let b: @[u64] = @services[ceiling..ceiling + m];
-            let needed: u64 = collect(a, b, decl, @mutable output[..0]);
+            let left_slice: @[u64] = @services[fixed..fixed + total_count];
+            let bytes: @[u64] = @services[ceiling..ceiling + mask];
+            let needed: u64 = collect(left_slice, bytes, decl, @mutable output[..0]);
             transition needed > output.length {
                 true -> ReachCollection { ok: false, count: needed },
-                false -> ReachCollection { ok: true, count: collect(a, b, decl, output) }
+                false -> ReachCollection { ok: true, count: collect(left_slice, bytes, decl, output) }
             }
         }
     }
 
     machine collect(
-        a: @[u64],
-        b: @[u64],
+        left_slice: @[u64],
+        bytes: @[u64],
         decl: BoundaryMachineDeclaration,
         output: @mutable [u64]
     ) -> u64 {
-        let used: u64 = append(a, 0, decl, output, 0);
-        append(b, 0, decl, output, used)
+        let used: u64 = append(left_slice, 0, decl, output, 0);
+        append(bytes, 0, decl, output, used)
     }
 
     machine append(

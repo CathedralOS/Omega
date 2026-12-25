@@ -180,25 +180,25 @@ machine is_issuance_route_loop(
     machine_symbol: u64,
     template_symbol: u64,
     routes: @[IssuanceRoute],
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= routes.length
-    terminates by routes.length - pos {
-    match pos >= routes.length {
+    requires position <= routes.length
+    terminates by routes.length - position {
+    match position >= routes.length {
         true -> false,
         false -> {
-            let r: IssuanceRoute = routes[pos];
-            let matched: bool8 = match r.kind == ROUTE_EXACT_MACHINE {
-                true -> r.origin_or_req == machine_symbol || r.origin_or_req == template_symbol,
+            let range_value: IssuanceRoute = routes[position];
+            let matched: bool8 = match range_value.kind == ROUTE_EXACT_MACHINE {
+                true -> range_value.origin_or_req == machine_symbol || range_value.origin_or_req == template_symbol,
                 false ->
-                    match r.kind == ROUTE_CHECKED_REQ {
-                        true -> r.declares_req,
-                        false -> r.declares_req || r.matches_supplied_or_witness
+                    match range_value.kind == ROUTE_CHECKED_REQ {
+                        true -> range_value.declares_req,
+                        false -> range_value.declares_req || range_value.matches_supplied_or_witness
                     }
             };
             match matched {
                 true -> true,
-                false -> is_issuance_route_loop(machine_symbol, template_symbol, routes, pos + 1u64)
+                false -> is_issuance_route_loop(machine_symbol, template_symbol, routes, position + 1u64)
             }
         }
     }
@@ -206,16 +206,16 @@ machine is_issuance_route_loop(
 
 machine has_boundary_route_loop(
     routes: @[IssuanceRoute],
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= routes.length
-    terminates by routes.length - pos {
-    match pos >= routes.length {
+    requires position <= routes.length
+    terminates by routes.length - position {
+    match position >= routes.length {
         true -> false,
         false ->
-            match routes[pos].kind == ROUTE_BOUNDARY_REQ {
+            match routes[position].kind == ROUTE_BOUNDARY_REQ {
                 true -> true,
-                false -> has_boundary_route_loop(routes, pos + 1u64)
+                false -> has_boundary_route_loop(routes, position + 1u64)
             }
     }
 }
@@ -283,16 +283,16 @@ public machine check_domain_removal(
 
 machine any_has_predicates_loop(
     added: @[DomainTheoryMeta],
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= added.length
-    terminates by added.length - pos {
-    match pos >= added.length {
+    requires position <= added.length
+    terminates by added.length - position {
+    match position >= added.length {
         true -> false,
         false ->
-            match added[pos].has_predicates {
+            match added[position].has_predicates {
                 true -> true,
-                false -> any_has_predicates_loop(added, pos + 1u64)
+                false -> any_has_predicates_loop(added, position + 1u64)
             }
     }
 }

@@ -131,12 +131,12 @@ public machine stack_overhead_bytes(
 }
 
 public machine state_effects_compose(
-    a: StateEffectsMask,
-    b: StateEffectsMask
+    left: StateEffectsMask,
+    right: StateEffectsMask
 ) -> StateEffectsMask {
     StateEffectsMask {
-        used_mask: a.used_mask | b.used_mask,
-        clobbered_mask: a.clobbered_mask | b.clobbered_mask
+        used_mask: left.used_mask | right.used_mask,
+        clobbered_mask: left.clobbered_mask | right.clobbered_mask
     }
 }
 
@@ -152,15 +152,15 @@ public machine state_effects_validate(
 machine clear_seen_flags(
     seen: @mutable [bool8],
     count: u64,
-    i: u64
+    index: u64
 )
-    requires count <= seen.length && i <= count
-    terminates by count - i {
-    transition i < count {
+    requires count <= seen.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            seen[i] = false;
-            clear_seen_flags(seen, count, i + 1u64)
+            seen[index] = false;
+            clear_seen_flags(seen, count, index + 1u64)
         }
     }
 }
@@ -193,14 +193,14 @@ machine valid_rows(
     machine placements(
         rows: @[|pi|::PlacementRef],
         count: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= rows.length
-        terminates by rows.length - i {
+        requires index <= rows.length
+        terminates by rows.length - index {
         transition {
-            i == rows.length -> true,
-            !valid_placement(rows[i], count) -> false,
-            _ -> placements(rows, count, i + 1)
+            index == rows.length -> true,
+            !valid_placement(rows[index], count) -> false,
+            _ -> placements(rows, count, index + 1)
         }
     }
 
@@ -208,119 +208,121 @@ machine valid_rows(
         rows: @[|pi|::CallbackMatRef],
         length: u64,
         count: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= rows.length
-        terminates by rows.length - i {
+        requires index <= rows.length
+        terminates by rows.length - index {
         transition {
-            i == rows.length -> true,
-            rows[i].parameter >= count -> false,
-            rows[i].place_kind == |pi|::NATIVE_PLACE_PARAM -> materializations(rows, length, count, i + 1),
-            rows[i].place_kind != |pi|::NATIVE_PLACE_FIELD || !within(rows[i].field_path, length) -> false,
-            _ -> materializations(rows, length, count, i + 1)
+            index == rows.length -> true,
+            rows[index].parameter >= count -> false,
+            rows[index].place_kind == |pi|::NATIVE_PLACE_PARAM -> materializations(rows, length, count, index + 1),
+            rows[index].place_kind != |pi|::NATIVE_PLACE_FIELD || !within(rows[index].field_path, length) -> false,
+            _ -> materializations(rows, length, count, index + 1)
         }
     }
 }
 
 machine same_control(
-    a: |cc|::EntryControl,
-    b: |cc|::EntryControl
+    left: |cc|::EntryControl,
+    right: |cc|::EntryControl
 ) -> bool8 {
-    a.kind == b.kind && (a.kind != |cc|::ENTRY_CTRL_SUPERVISOR_CALL || (|cc|::reg_eq(a.number_register, b.number_register) && a.immediate == b.immediate))
+    left.kind == right.kind && (left.kind != |cc|::ENTRY_CTRL_SUPERVISOR_CALL || (|cc|::reg_eq(left.number_register, right.number_register) && left.immediate == right.immediate))
 }
 
 machine same_clobbers(
-    a: @[|na|::MachineRegister],
-    b: @[|na|::MachineRegister],
-    i: u64
+    left_slice: @[|na|::MachineRegister],
+    bytes: @[|na|::MachineRegister],
+    index: u64
 ) -> bool8
-    requires i <= a.length
-    terminates by a.length - i {
+    requires index <= left_slice.length
+    terminates by left_slice.length - index {
     transition {
-        a.length != b.length -> false,
-        i == a.length -> true,
-        !|cc|::reg_eq(a[i], b[i]) -> false,
-        _ -> same_clobbers(a, b, i + 1)
+        left_slice.length != bytes.length -> false,
+        index == left_slice.length -> true,
+        !|cc|::reg_eq(left_slice[index], bytes[index]) -> false,
+        _ -> same_clobbers(left_slice, bytes, index + 1)
     }
 }
 
 machine same_callbacks(
-    a: @[|pi|::CallbackMatRef],
-    b: @[|pi|::CallbackMatRef],
+    left_slice: @[|pi|::CallbackMatRef],
+    bytes: @[|pi|::CallbackMatRef],
     fields: @[u64],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= a.length
-    terminates by a.length - i {
+    requires index <= left_slice.length
+    terminates by left_slice.length - index {
     transition {
-        a.length != b.length -> false,
-        i == a.length -> true,
-        a[i].binder != b[i].binder || a[i].place_kind != b[i].place_kind || a[i].parameter != b[i].parameter -> false,
-        a[i].place_kind == |pi|::NATIVE_PLACE_FIELD && (a[i].layout != b[i].layout || !same_path(a[i].field_path, b[i].field_path, fields)) -> false,
-        _ -> same_callbacks(a, b, fields, i + 1)
+        left_slice.length != bytes.length -> false,
+        index == left_slice.length -> true,
+        left_slice[index].binder != bytes[index].binder || left_slice[index].place_kind != bytes[index].place_kind || left_slice[index].parameter != bytes[index].parameter ->
+            false,
+        left_slice[index].place_kind == |pi|::NATIVE_PLACE_FIELD && (left_slice[index].layout != bytes[index].layout || !same_path(left_slice[index].field_path, bytes[index].field_path, fields)) ->
+            false,
+        _ -> same_callbacks(left_slice, bytes, fields, index + 1)
     }
 
     machine same_path(
-        a: |pi|::SliceRange,
-        b: |pi|::SliceRange,
+        left: |pi|::SliceRange,
+        right: |pi|::SliceRange,
         fields: @[u64]
     ) -> bool8 {
         transition {
-            a.start > a.end || a.end > fields.length || b.start > b.end || b.end > fields.length -> false,
-            _ -> same_slots(@fields[a.start..a.end], @fields[b.start..b.end], 0)
+            left.start > left.end || left.end > fields.length || right.start > right.end || right.end > fields.length -> false,
+            _ -> same_slots(@fields[left.start..left.end], @fields[right.start..right.end], 0)
         }
     }
 
     machine same_slots(
-        a: @[u64],
-        b: @[u64],
-        i: u64
+        left_slice: @[u64],
+        bytes: @[u64],
+        index: u64
     ) -> bool8
-        requires i <= a.length
-        terminates by a.length - i {
+        requires index <= left_slice.length
+        terminates by left_slice.length - index {
         transition {
-            a.length != b.length -> false,
-            i == a.length -> true,
-            a[i] != b[i] -> false,
-            _ -> same_slots(a, b, i + 1)
+            left_slice.length != bytes.length -> false,
+            index == left_slice.length -> true,
+            left_slice[index] != bytes[index] -> false,
+            _ -> same_slots(left_slice, bytes, index + 1)
         }
     }
 }
 
 machine same_transport(
-    a: |pi|::PlacementRef,
-    b: |pi|::PlacementRef,
+    first: |pi|::PlacementRef,
+    second: |pi|::PlacementRef,
     left: @[|cc|::ValueLocation],
     right: @[|cc|::ValueLocation]
 ) -> bool8 {
     transition {
-        a.locations.start > a.locations.end || a.locations.end > left.length -> false,
-        b.locations.start > b.locations.end || b.locations.end > right.length -> false,
+        first.locations.start > first.locations.end || first.locations.end > left.length -> false,
+        second.locations.start > second.locations.end || second.locations.end > right.length -> false,
         _ ->
             |cc|::placement_has_same_parameter_transport(
-                a.shape,
-                @left[a.locations.start..a.locations.end],
-                b.shape,
-                @right[b.locations.start..b.locations.end]
+                first.shape,
+                @left[first.locations.start..first.locations.end],
+                second.shape,
+                @right[second.locations.start..second.locations.end]
             )
     }
 }
 
 machine same_parameters(
-    a: @[|pi|::PlacementRef],
-    b: @[|pi|::PlacementRef],
+    left_slice: @[|pi|::PlacementRef],
+    bytes: @[|pi|::PlacementRef],
     left: @[|cc|::ValueLocation],
     right: @[|cc|::ValueLocation],
     ordinals: @[u32],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= ordinals.length
-    terminates by ordinals.length - i {
+    requires index <= ordinals.length
+    terminates by ordinals.length - index {
     transition {
-        i == ordinals.length -> true,
-        i >= a.length || (ordinals[i] as u64) >= b.length -> false,
-        !same_transport(a[i], b[ordinals[i] as u64], left, right) -> false,
-        _ -> same_parameters(a, b, left, right, ordinals, i + 1)
+        index == ordinals.length -> true,
+        index >= left_slice.length || (ordinals[index] as u64) >= bytes.length -> false,
+        !same_transport(left_slice[index], bytes[ordinals[index] as u64], left, right) -> false,
+        _ -> same_parameters(left_slice, bytes, left, right, ordinals, index + 1)
     }
 }
 
@@ -390,20 +392,20 @@ public machine plan_callable_entry(
         ordinals: @[u32],
         codecs: @[EntryScalarCodecOpt],
         seen: @mutable [bool8],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= ordinals.length
-        terminates by ordinals.length - i {
+        requires index <= ordinals.length
+        terminates by ordinals.length - index {
         transition {
-            i == ordinals.length -> ENTRY_REQ_OK,
-            (ordinals[i] as u64) >= ordinals.length -> ENTRY_REQ_ERR_NOT_PERMUTATION,
-            (ordinals[i] as u64) >= seen.length -> ENTRY_REQ_ERR_OVERFLOW,
-            seen[ordinals[i] as u64] -> ENTRY_REQ_ERR_NOT_PERMUTATION,
-            i >= codecs.length -> ENTRY_REQ_ERR_MISSING_CONVERSION,
-            !codecs[i].present -> ENTRY_REQ_ERR_UNSUPPORTED_CODEC,
+            index == ordinals.length -> ENTRY_REQ_OK,
+            (ordinals[index] as u64) >= ordinals.length -> ENTRY_REQ_ERR_NOT_PERMUTATION,
+            (ordinals[index] as u64) >= seen.length -> ENTRY_REQ_ERR_OVERFLOW,
+            seen[ordinals[index] as u64] -> ENTRY_REQ_ERR_NOT_PERMUTATION,
+            index >= codecs.length -> ENTRY_REQ_ERR_MISSING_CONVERSION,
+            !codecs[index].present -> ENTRY_REQ_ERR_UNSUPPORTED_CODEC,
             _ -> {
-                seen[ordinals[i] as u64] = true;
-                validate(ordinals, codecs, seen, i + 1)
+                seen[ordinals[index] as u64] = true;
+                validate(ordinals, codecs, seen, index + 1)
             }
         }
     }
@@ -412,32 +414,35 @@ public machine plan_callable_entry(
         ordinals: @[u32],
         codecs: @[EntryScalarCodecOpt],
         output: @mutable [NativeEntryParameter],
-        i: u64
+        index: u64
     )
-        requires i <= ordinals.length && ordinals.length <= codecs.length && ordinals.length <= output.length
-        terminates by ordinals.length - i {
-        transition i < ordinals.length {
+        requires index <= ordinals.length && ordinals.length <= codecs.length && ordinals.length <= output.length
+        terminates by ordinals.length - index {
+        transition index < ordinals.length {
             false -> {},
             true -> {
-                output[i] = NativeEntryParameter { inbound_ordinal: ordinals[i], scalar_codec: codecs[i].codec };
-                publish(ordinals, codecs, output, i + 1)
+                output[index] = NativeEntryParameter {
+                    inbound_ordinal: ordinals[index],
+                    scalar_codec: codecs[index].codec
+                };
+                publish(ordinals, codecs, output, index + 1)
             }
         }
     }
 }
 
 machine bytes_eq_loop(
-    a: @[u8],
-    b: @[u8],
-    i: u64
+    left_slice: @[u8],
+    bytes: @[u8],
+    index: u64
 ) -> bool8
-    requires a.length == b.length && i <= a.length
-    terminates by a.length - i {
-    match i < a.length {
+    requires left_slice.length == bytes.length && index <= left_slice.length
+    terminates by left_slice.length - index {
+    match index < left_slice.length {
         false -> true,
         _ ->
-            match a[i] == b[i] {
-                true -> bytes_eq_loop(a, b, i + 1u64),
+            match left_slice[index] == bytes[index] {
+                true -> bytes_eq_loop(left_slice, bytes, index + 1u64),
                 _ -> false
             }
     }
@@ -446,24 +451,24 @@ machine bytes_eq_loop(
 machine check_unique_body_fixup_loop(
     fixups: @[Fixup],
     expected_field: u64,
-    i: u64,
+    index: u64,
     seen: bool8
 ) -> bool8
-    requires i <= fixups.length
-    terminates by fixups.length - i {
-    match i < fixups.length {
+    requires index <= fixups.length
+    terminates by fixups.length - index {
+    match index < fixups.length {
         false -> seen,
         _ ->
-            match fixups[i].destination > DEST_BODY {
+            match fixups[index].destination > DEST_BODY {
                 true -> false,
                 _ ->
-                    match fixups[i].destination == DEST_BODY {
+                    match fixups[index].destination == DEST_BODY {
                         true ->
-                            match seen || fixups[i].field != expected_field {
+                            match seen || fixups[index].field != expected_field {
                                 true -> false,
-                                _ -> check_unique_body_fixup_loop(fixups, expected_field, i + 1u64, true)
+                                _ -> check_unique_body_fixup_loop(fixups, expected_field, index + 1u64, true)
                             },
-                        _ -> check_unique_body_fixup_loop(fixups, expected_field, i + 1u64, seen)
+                        _ -> check_unique_body_fixup_loop(fixups, expected_field, index + 1u64, seen)
                     }
             }
     }

@@ -108,21 +108,21 @@ public machine elf_build_gnu_hash_slices(
 
 public machine elf_encode_sysv_hash_slices(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     header: |dt|::ElfSysvHashHeader,
     buckets: @[u32],
     chains: @[u32]
 ) -> |cb|::WriteResult {
-    |dt|::encode_sysv_hash_slices(out, pos, header, buckets, chains)
+    |dt|::encode_sysv_hash_slices(out, position, header, buckets, chains)
 }
 
 public machine elf_encode_gnu_hash_slices(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     header: |dt|::ElfGnuHashHeader,
     chains: @[u32]
 ) -> |cb|::WriteResult {
-    |dt|::encode_gnu_hash_slices(out, pos, header, chains)
+    |dt|::encode_gnu_hash_slices(out, position, header, chains)
 }
 
 public machine elf_require_disjoint_fragments_with_scratch(

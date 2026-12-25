@@ -113,18 +113,18 @@ public machine plan_immediate_compare(
 }
 
 machine eval_cmp_64(
-    a: u64,
-    b: u64,
+    left: u64,
+    right: u64,
     predicate: u64,
     signed: bool8
 ) -> bool8 {
     match predicate == PRED_EQUAL {
-        true -> a == b,
+        true -> left == right,
         false ->
             match signed {
                 true -> {
-                    let sa: u64 = a ^ SIGN_BIT;
-                    let sb: u64 = b ^ SIGN_BIT;
+                    let sa: u64 = left ^ SIGN_BIT;
+                    let sb: u64 = right ^ SIGN_BIT;
                     match predicate == PRED_LESS_THAN {
                         true -> sa < sb,
                         false -> sa <= sb
@@ -132,8 +132,8 @@ machine eval_cmp_64(
                 },
                 false ->
                     match predicate == PRED_LESS_THAN {
-                        true -> a < b,
-                        false -> a <= b
+                        true -> left < right,
+                        false -> left <= right
                     }
             }
     }

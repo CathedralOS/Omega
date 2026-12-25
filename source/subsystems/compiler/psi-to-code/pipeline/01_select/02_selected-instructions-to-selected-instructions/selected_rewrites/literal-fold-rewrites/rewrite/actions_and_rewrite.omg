@@ -39,26 +39,26 @@ public data FoldUsageResult [copy] {
 }
 
 machine saturate_inc_u32(
-    v: u32
+    value: u32
 ) -> u32 {
-    transition v == 4294967295u32 {
-        true -> v,
+    transition value == 4294967295u32 {
+        true -> value,
         _ -> {
-            v + 1u32
+            value + 1u32
         }
     }
 }
 
 machine clear_summaries_loop(
     summaries: @mutable [RegUseSummary],
-    idx: u64
+    index: u64
 )
-    requires idx <= summaries.length
-    terminates by summaries.length - idx {
-    transition idx < summaries.length {
+    requires index <= summaries.length
+    terminates by summaries.length - index {
+    transition index < summaries.length {
         false -> {},
         true -> {
-            summaries[idx] = RegUseSummary {
+            summaries[index] = RegUseSummary {
                 defs: 0u32,
                 has_use: false,
                 use_block: 0u32,
@@ -67,7 +67,7 @@ machine clear_summaries_loop(
                 use_operand: 0u16,
                 disqualified: false
             };
-            clear_summaries_loop(summaries, idx + 1u64)
+            clear_summaries_loop(summaries, index + 1u64)
         }
     }
 }
@@ -82,33 +82,33 @@ machine accumulate_summaries_loop(
     transition op_index >= operands.length {
         true -> 0u8,
         _ -> {
-            let op: SummaryOperand = operands[op_index];
-            let reg_idx: u64 = op.vreg as u64;
+            let operation: SummaryOperand = operands[op_index];
+            let reg_idx: u64 = operation.vreg as u64;
             transition reg_idx >= summaries.length {
                 true -> accumulate_summaries_loop(operands, op_index + 1u64, summaries),
                 _ -> {
-                    let cur: RegUseSummary = summaries[reg_idx];
-                    transition op.access == |pp|::ACCESS_DEF {
+                    let current: RegUseSummary = summaries[reg_idx];
+                    transition operation.access == |pp|::ACCESS_DEF {
                         true -> {
-                            let next_defs: u32 = saturate_inc_u32(cur.defs);
+                            let next_defs: u32 = saturate_inc_u32(current.defs);
                             summaries[reg_idx].defs = next_defs;
-                            summaries[reg_idx].disqualified = cur.disqualified || next_defs > 1u32;
+                            summaries[reg_idx].disqualified = current.disqualified || next_defs > 1u32;
                             accumulate_summaries_loop(operands, op_index + 1u64, summaries)
                         },
                         _ -> {
-                            transition op.access == |pp|::ACCESS_USE {
+                            transition operation.access == |pp|::ACCESS_USE {
                                 true -> {
-                                    transition cur.has_use {
+                                    transition current.has_use {
                                         true -> {
                                             summaries[reg_idx].disqualified = true;
                                             accumulate_summaries_loop(operands, op_index + 1u64, summaries)
                                         },
                                         _ -> {
                                             summaries[reg_idx].has_use = true;
-                                            summaries[reg_idx].use_block = op.block_index;
-                                            summaries[reg_idx].use_in_body = op.in_block_body;
-                                            summaries[reg_idx].use_inst_index = op.inst_index;
-                                            summaries[reg_idx].use_operand = op.operand;
+                                            summaries[reg_idx].use_block = operation.block_index;
+                                            summaries[reg_idx].use_in_body = operation.in_block_body;
+                                            summaries[reg_idx].use_inst_index = operation.inst_index;
+                                            summaries[reg_idx].use_operand = operation.operand;
                                             accumulate_summaries_loop(operands, op_index + 1u64, summaries)
                                         }
                                     }
@@ -176,18 +176,19 @@ public machine sole_use(
     literal_index: u32,
     victim: u32
 ) -> SoleUseResult {
-    let idx: u64 = victim as u64;
-    transition idx >= summaries.length {
+    let index: u64 = victim as u64;
+    transition index >= summaries.length {
         true -> SoleUseResult { found: false, consumer_index: 0u32, operand: 0u16 },
         _ -> {
-            let s: RegUseSummary = summaries[idx];
-            let ok: bool8 = !s.disqualified && s.defs == 1u32 && s.has_use && s.use_block == block_index && s.use_in_body && s.use_inst_index > literal_index;
+            let state: RegUseSummary = summaries[index];
+            let ok: bool8 = !state.disqualified && state.defs == 1u32 && state.has_use && state.use_block == block_index && state.use_in_body
+                && state.use_inst_index > literal_index;
             transition !ok {
                 true -> SoleUseResult { found: false, consumer_index: 0u32, operand: 0u16 },
                 _ -> SoleUseResult {
                         found: true,
-                        consumer_index: s.use_inst_index,
-                        operand: s.use_operand
+                        consumer_index: state.use_inst_index,
+                        operand: state.use_operand
                     }
             }
         }
@@ -196,16 +197,16 @@ public machine sole_use(
 
 machine is_strictly_sorted_u32_loop(
     values: @[u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= values.length
-    terminates by values.length - idx {
-    transition idx < values.length {
+    requires index >= 1u64 && index <= values.length
+    terminates by values.length - index {
+    transition index < values.length {
         false -> true,
         true ->
-            match values[idx - 1u64] < values[idx] {
+            match values[index - 1u64] < values[index] {
                 false -> false,
-                true -> is_strictly_sorted_u32_loop(values, idx + 1u64)
+                true -> is_strictly_sorted_u32_loop(values, index + 1u64)
             }
     }
 }
@@ -259,12 +260,12 @@ public machine lower_id_validated_sorted(
     id: u32,
     removed_sorted: @[u32]
 ) -> LowerIdResult {
-    let pos: u64 = partition_point_u32(removed_sorted, id);
-    let hit_removed: bool8 = pos < removed_sorted.length && removed_sorted[pos] == id;
-    transition hit_removed || pos >(id as u64) {
+    let position: u64 = partition_point_u32(removed_sorted, id);
+    let hit_removed: bool8 = position < removed_sorted.length && removed_sorted[position] == id;
+    transition hit_removed || position >(id as u64) {
         true -> LowerIdResult { ok: false, value: 0u32 },
         _ -> {
-            let shift: u32 = pos as u32;
+            let shift: u32 = position as u32;
             LowerIdResult { ok: true, value: id - shift }
         }
     }
@@ -287,11 +288,11 @@ public machine shift_settlement_index(
     transition !is_strictly_sorted_u32(removed_positions_sorted) {
         true -> LowerIdResult { ok: false, value: 0u32 },
         _ -> {
-            let pos: u64 = partition_point_u32(removed_positions_sorted, instruction_index);
-            transition pos >(instruction_index as u64) {
+            let position: u64 = partition_point_u32(removed_positions_sorted, instruction_index);
+            transition position >(instruction_index as u64) {
                 true -> LowerIdResult { ok: false, value: 0u32 },
                 _ -> {
-                    let shift: u32 = pos as u32;
+                    let shift: u32 = position as u32;
                     LowerIdResult { ok: true, value: instruction_index - shift }
                 }
             }
@@ -360,19 +361,19 @@ public machine compute_function_fold_steps(
 machine redensify_spill_vregs_loop(
     spill_vregs: @mutable [u32],
     removed_vregs_sorted: @[u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= spill_vregs.length
-    terminates by spill_vregs.length - idx {
-    transition idx >= spill_vregs.length {
+    requires index <= spill_vregs.length
+    terminates by spill_vregs.length - index {
+    transition index >= spill_vregs.length {
         true -> true,
         _ -> {
-            let lowered: LowerIdResult = lower_id_validated_sorted(spill_vregs[idx], removed_vregs_sorted);
+            let lowered: LowerIdResult = lower_id_validated_sorted(spill_vregs[index], removed_vregs_sorted);
             transition !lowered.ok {
                 true -> false,
                 _ -> {
-                    spill_vregs[idx] = lowered.value;
-                    redensify_spill_vregs_loop(spill_vregs, removed_vregs_sorted, idx + 1u64)
+                    spill_vregs[index] = lowered.value;
+                    redensify_spill_vregs_loop(spill_vregs, removed_vregs_sorted, index + 1u64)
                 }
             }
         }

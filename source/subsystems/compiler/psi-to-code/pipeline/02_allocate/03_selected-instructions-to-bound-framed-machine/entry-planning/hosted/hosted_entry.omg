@@ -206,14 +206,14 @@ machine runtime_order_step(
     match cursor < end {
         false -> RuntimeOrderResult { status: STATUS_OK, len: end },
         true -> {
-            let pos: u64 = storage[cursor].runtime_position as u64;
-            match pos < end && pos < slots.length {
+            let position: u64 = storage[cursor].runtime_position as u64;
+            match position < end && position < slots.length {
                 false -> RuntimeOrderResult { status: STATUS_RECEIVER_OUT_OF_TELESCOPE, len: 0u64 },
                 true -> {
-                    match slots[pos] != SENTINEL_SLOT {
+                    match slots[position] != SENTINEL_SLOT {
                         true -> RuntimeOrderResult { status: STATUS_RECEIVER_REPEATS_PARAM, len: 0u64 },
                         false -> {
-                            slots[pos] = cursor;
+                            slots[position] = cursor;
                             runtime_order_step(storage, cursor + 1u64, end, slots)
                         }
                     }
@@ -253,20 +253,20 @@ machine plan_loader(
     // the raw PE entry ends only this thread; exit after the body cleans up (#16042).
     match target == |tp|::PROFILE_WINDOWS_X64 || target == |tp|::PROFILE_WINDOWS_ARM64 {
         true -> {
-            let r0: EmitStepResult = match target == |tp|::PROFILE_WINDOWS_X64 {
+            let first_value: EmitStepResult = match target == |tp|::PROFILE_WINDOWS_X64 {
                 true -> push_op(ops, op_count, |recipe|::HostedEntryOperation::X86Stack { bytes: 40u32, release: false }),
                 false -> push_a64_fixed(ops, op_count, |recipe|::A64_TMPL_SAVE_LOADER_FRAME)
             };
-            match r0.status == STATUS_OK {
-                false -> r0,
+            match first_value.status == STATUS_OK {
+                false -> first_value,
                 true -> {
-                    let r1: EmitStepResult = push_call(ops, r0.op_count, |recipe|::EntrySymbol::Body);
-                    match r1.status == STATUS_OK {
-                        false -> r1,
+                    let second_value: EmitStepResult = push_call(ops, first_value.op_count, |recipe|::EntrySymbol::Body);
+                    match second_value.status == STATUS_OK {
+                        false -> second_value,
                         true -> {
                             let r2: EmitStepResult = match target == |tp|::PROFILE_WINDOWS_X64 {
-                                true -> push_x86_fixed(ops, r1.op_count, |recipe|::X86_TMPL_WINDOWS_EXIT_STATUS_ZERO),
-                                false -> push_a64_fixed(ops, r1.op_count, |recipe|::A64_TMPL_WINDOWS_EXIT_STATUS_ZERO)
+                                true -> push_x86_fixed(ops, second_value.op_count, |recipe|::X86_TMPL_WINDOWS_EXIT_STATUS_ZERO),
+                                false -> push_a64_fixed(ops, second_value.op_count, |recipe|::A64_TMPL_WINDOWS_EXIT_STATUS_ZERO)
                             };
                             match r2.status == STATUS_OK {
                                 false -> r2,
@@ -281,26 +281,26 @@ machine plan_loader(
             match arch == |tp|::ARCH_AARCH64 {
                 true -> {
                     let ret: bool8 = returns_to_loader(target);
-                    let r0: EmitStepResult = match ret {
+                    let low_word: EmitStepResult = match ret {
                         true -> push_a64_fixed(ops, op_count, |recipe|::A64_TMPL_SAVE_LOADER_FRAME),
                         false -> EmitStepResult { status: STATUS_OK, op_count: op_count }
                     };
-                    match r0.status == STATUS_OK {
-                        false -> r0,
+                    match low_word.status == STATUS_OK {
+                        false -> low_word,
                         true -> {
-                            let r1: EmitStepResult = push_call(ops, r0.op_count, |recipe|::EntrySymbol::Body);
-                            match r1.status == STATUS_OK {
-                                false -> r1,
+                            let high_word: EmitStepResult = push_call(ops, low_word.op_count, |recipe|::EntrySymbol::Body);
+                            match high_word.status == STATUS_OK {
+                                false -> high_word,
                                 true -> {
                                     match ret {
                                         true -> {
-                                            let r2: EmitStepResult = push_a64_fixed(ops, r1.op_count, |recipe|::A64_TMPL_RESTORE_LOADER_FRAME);
+                                            let r2: EmitStepResult = push_a64_fixed(ops, high_word.op_count, |recipe|::A64_TMPL_RESTORE_LOADER_FRAME);
                                             match r2.status == STATUS_OK {
                                                 false -> r2,
                                                 true -> push_a64_fixed(ops, r2.op_count, |recipe|::A64_TMPL_RETURN_ZERO)
                                             }
                                         },
-                                        false -> push_a64_fixed(ops, r1.op_count, |recipe|::A64_TMPL_LINUX_EXIT_ZERO)
+                                        false -> push_a64_fixed(ops, high_word.op_count, |recipe|::A64_TMPL_LINUX_EXIT_ZERO)
                                     }
                                 }
                             }
@@ -312,20 +312,20 @@ machine plan_loader(
                         true -> 8u32,
                         false -> 0u32
                     };
-                    let r0: EmitStepResult = match bytes != 0u32 {
+                    let left_value: EmitStepResult = match bytes != 0u32 {
                         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
                         true -> push_op(ops, op_count, |recipe|::HostedEntryOperation::X86Stack { bytes: bytes, release: false })
                     };
-                    match r0.status == STATUS_OK {
-                        false -> r0,
+                    match left_value.status == STATUS_OK {
+                        false -> left_value,
                         true -> {
-                            let r1: EmitStepResult = push_call(ops, r0.op_count, |recipe|::EntrySymbol::Body);
-                            match r1.status == STATUS_OK {
-                                false -> r1,
+                            let right_value: EmitStepResult = push_call(ops, left_value.op_count, |recipe|::EntrySymbol::Body);
+                            match right_value.status == STATUS_OK {
+                                false -> right_value,
                                 true -> {
                                     let r2: EmitStepResult = match bytes != 0u32 {
-                                        false -> r1,
-                                        true -> push_op(ops, r1.op_count, |recipe|::HostedEntryOperation::X86Stack { bytes: bytes, release: true })
+                                        false -> right_value,
+                                        true -> push_op(ops, right_value.op_count, |recipe|::HostedEntryOperation::X86Stack { bytes: bytes, release: true })
                                     };
                                     match r2.status == STATUS_OK {
                                         false -> r2,
@@ -360,11 +360,11 @@ machine emit_init_rows_step(
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
-            let len: u64 = storage[cursor].extent.contents_bytes;
-            match len <= MAX_U32_U64 {
+            let byte_length: u64 = storage[cursor].extent.contents_bytes;
+            match byte_length <= MAX_U32_U64 {
                 false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
                 true -> {
-                    let r: EmitStepResult = push_op(
+                    let range_value: EmitStepResult = push_op(
                         ops,
                         op_count,
                         match is_a64 {
@@ -372,19 +372,19 @@ machine emit_init_rows_step(
                                 |recipe|::HostedEntryOperation::A64Initialize {
                                     destination: |recipe|::EntrySymbol::PrivateRam { index: cursor },
                                     start: storage[cursor].contents_start,
-                                    length: len
+                                    length: byte_length
                                 },
                             false ->
                                 |recipe|::HostedEntryOperation::X86Initialize {
                                     destination: |recipe|::EntrySymbol::PrivateRam { index: cursor },
                                     start: storage[cursor].contents_start,
-                                    length: len
+                                    length: byte_length
                                 }
                         }
                     );
-                    match r.status == STATUS_OK {
-                        false -> r,
-                        true -> emit_init_rows_step(storage, cursor + 1u64, end, is_a64, ops, r.op_count)
+                    match range_value.status == STATUS_OK {
+                        false -> range_value,
+                        true -> emit_init_rows_step(storage, cursor + 1u64, end, is_a64, ops, range_value.op_count)
                     }
                 }
             }
@@ -405,10 +405,10 @@ machine emit_a64_order_step(
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
-            let r: EmitStepResult = push_a64_addr(ops, op_count, cursor, |recipe|::EntrySymbol::PrivateRam { index: slots[cursor] });
-            match r.status == STATUS_OK {
-                false -> r,
-                true -> emit_a64_order_step(slots, cursor + 1u64, end, ops, r.op_count)
+            let range_value: EmitStepResult = push_a64_addr(ops, op_count, cursor, |recipe|::EntrySymbol::PrivateRam { index: slots[cursor] });
+            match range_value.status == STATUS_OK {
+                false -> range_value,
+                true -> emit_a64_order_step(slots, cursor + 1u64, end, ops, range_value.op_count)
             }
         }
     }
@@ -424,16 +424,16 @@ machine emit_a64_obs_write(
     match length <= MAX_U32_U64 {
         false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
         true -> {
-            let val: u32 = length as u32;
-            let r0: EmitStepResult = push_a64_fixed(ops, op_count, |recipe|::A64_TMPL_LOAD_FD);
-            match r0.status == STATUS_OK {
-                false -> r0,
+            let value: u32 = length as u32;
+            let first_value: EmitStepResult = push_a64_fixed(ops, op_count, |recipe|::A64_TMPL_LOAD_FD);
+            match first_value.status == STATUS_OK {
+                false -> first_value,
                 true -> {
-                    let r1: EmitStepResult = push_a64_addr(ops, r0.op_count, 1u64, destination);
-                    match r1.status == STATUS_OK {
-                        false -> r1,
+                    let second_value: EmitStepResult = push_a64_addr(ops, first_value.op_count, 1u64, destination);
+                    match second_value.status == STATUS_OK {
+                        false -> second_value,
                         true -> {
-                            let r2: EmitStepResult = push_a64_count(ops, r1.op_count, 2u64, val);
+                            let r2: EmitStepResult = push_a64_count(ops, second_value.op_count, 2u64, value);
                             match r2.status == STATUS_OK {
                                 false -> r2,
                                 true -> {
@@ -445,7 +445,7 @@ machine emit_a64_obs_write(
                                     match r3.status == STATUS_OK {
                                         false -> r3,
                                         true -> {
-                                            let r4: EmitStepResult = push_a64_count(ops, r3.op_count, 9u64, val);
+                                            let r4: EmitStepResult = push_a64_count(ops, r3.op_count, 9u64, value);
                                             match r4.status == STATUS_OK {
                                                 false -> r4,
                                                 true -> {
@@ -492,7 +492,7 @@ machine emit_a64_obs_step(
             match hdr_len <= MAX_U32_U64 {
                 false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
                 true -> {
-                    let r0: EmitStepResult = push_op(
+                    let first_value: EmitStepResult = push_op(
                         ops,
                         op_count,
                         |recipe|::HostedEntryOperation::A64Initialize {
@@ -501,25 +501,25 @@ machine emit_a64_obs_step(
                             length: hdr_len
                         }
                     );
-                    match r0.status == STATUS_OK {
-                        false -> r0,
+                    match first_value.status == STATUS_OK {
+                        false -> first_value,
                         true -> {
-                            let r1: EmitStepResult = emit_a64_obs_write(
+                            let second_value: EmitStepResult = emit_a64_obs_write(
                                 |recipe|::EntrySymbol::ObservationHeader { index: cursor },
                                 hdr_len,
                                 darwin,
                                 ops,
-                                r0.op_count
+                                first_value.op_count
                             );
-                            match r1.status == STATUS_OK {
-                                false -> r1,
+                            match second_value.status == STATUS_OK {
+                                false -> second_value,
                                 true -> {
                                     let r2: EmitStepResult = emit_a64_obs_write(
                                         |recipe|::EntrySymbol::PrivateRam { index: cursor },
                                         storage[cursor].extent.contents_bytes,
                                         darwin,
                                         ops,
-                                        r1.op_count
+                                        second_value.op_count
                                     );
                                     match r2.status == STATUS_OK {
                                         false -> r2,
@@ -547,15 +547,15 @@ machine plan_aarch64(
     match !darwin && target != |tp|::PROFILE_LINUX_ARM64 && storage_count > 0u64 {
         true -> EmitStepResult { status: STATUS_UNSUPPORTED_A64_RECEIVER, op_count: op_count },
         false -> {
-            let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, |recipe|::EntrySymbol::Scratch);
-            match r0.status == STATUS_OK {
-                false -> r0,
+            let first_value: EmitStepResult = push_a64_addr(ops, op_count, 9u64, |recipe|::EntrySymbol::Scratch);
+            match first_value.status == STATUS_OK {
+                false -> first_value,
                 true -> {
-                    let r1: EmitStepResult = push_a64_fixed(ops, r0.op_count, |recipe|::A64_TMPL_SAVE_STACK_LINK);
-                    match r1.status == STATUS_OK {
-                        false -> r1,
+                    let second_value: EmitStepResult = push_a64_fixed(ops, first_value.op_count, |recipe|::A64_TMPL_SAVE_STACK_LINK);
+                    match second_value.status == STATUS_OK {
+                        false -> second_value,
                         true -> {
-                            let r2: EmitStepResult = push_a64_addr(ops, r1.op_count, 10u64, |recipe|::EntrySymbol::StackTop);
+                            let r2: EmitStepResult = push_a64_addr(ops, second_value.op_count, 10u64, |recipe|::EntrySymbol::StackTop);
                             match r2.status == STATUS_OK {
                                 false -> r2,
                                 true -> {
@@ -655,7 +655,7 @@ machine emit_linux_x64_order_step(
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
-            let r: EmitStepResult = push_x86_ref(
+            let range_value: EmitStepResult = push_x86_ref(
                 ops,
                 op_count,
                 |recipe|::X86_REF_ADDRESS,
@@ -663,9 +663,9 @@ machine emit_linux_x64_order_step(
                 |recipe|::EntrySymbol::PrivateRam { index: slots[cursor] },
                 0i64
             );
-            match r.status == STATUS_OK {
-                false -> r,
-                true -> emit_linux_x64_order_step(slots, cursor + 1u64, end, ops, r.op_count)
+            match range_value.status == STATUS_OK {
+                false -> range_value,
+                true -> emit_linux_x64_order_step(slots, cursor + 1u64, end, ops, range_value.op_count)
             }
         }
     }
@@ -681,15 +681,19 @@ machine emit_linux_x64_obs_write(
         false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
         true -> {
             let bytes: u32 = length as u32;
-            let r0: EmitStepResult = push_x86_fixed(ops, op_count, |recipe|::X86_TMPL_LINUX_WRITE_START);
-            match r0.status == STATUS_OK {
-                false -> r0,
+            let first_value: EmitStepResult = push_x86_fixed(ops, op_count, |recipe|::X86_TMPL_LINUX_WRITE_START);
+            match first_value.status == STATUS_OK {
+                false -> first_value,
                 true -> {
-                    let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, |recipe|::X86_REF_ADDRESS, REG_X86_RSI, destination, 0i64);
-                    match r1.status == STATUS_OK {
-                        false -> r1,
+                    let second_value: EmitStepResult = push_x86_ref(ops, first_value.op_count, |recipe|::X86_REF_ADDRESS, REG_X86_RSI, destination, 0i64);
+                    match second_value.status == STATUS_OK {
+                        false -> second_value,
                         true -> {
-                            let r2: EmitStepResult = push_op(ops, r1.op_count, |recipe|::HostedEntryOperation::X86WriteLength { bytes: bytes, windows: false });
+                            let r2: EmitStepResult = push_op(
+                                ops,
+                                second_value.op_count,
+                                |recipe|::HostedEntryOperation::X86WriteLength { bytes: bytes, windows: false }
+                            );
                             match r2.status == STATUS_OK {
                                 false -> r2,
                                 true -> {
@@ -729,7 +733,7 @@ machine emit_linux_x64_obs_step(
             match hdr_len <= MAX_U32_U64 {
                 false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
                 true -> {
-                    let r0: EmitStepResult = push_op(
+                    let first_value: EmitStepResult = push_op(
                         ops,
                         op_count,
                         |recipe|::HostedEntryOperation::X86Initialize {
@@ -738,23 +742,23 @@ machine emit_linux_x64_obs_step(
                             length: hdr_len
                         }
                     );
-                    match r0.status == STATUS_OK {
-                        false -> r0,
+                    match first_value.status == STATUS_OK {
+                        false -> first_value,
                         true -> {
-                            let r1: EmitStepResult = emit_linux_x64_obs_write(
+                            let second_value: EmitStepResult = emit_linux_x64_obs_write(
                                 |recipe|::EntrySymbol::ObservationHeader { index: cursor },
                                 hdr_len,
                                 ops,
-                                r0.op_count
+                                first_value.op_count
                             );
-                            match r1.status == STATUS_OK {
-                                false -> r1,
+                            match second_value.status == STATUS_OK {
+                                false -> second_value,
                                 true -> {
                                     let r2: EmitStepResult = emit_linux_x64_obs_write(
                                         |recipe|::EntrySymbol::PrivateRam { index: cursor },
                                         storage[cursor].extent.contents_bytes,
                                         ops,
-                                        r1.op_count
+                                        second_value.op_count
                                     );
                                     match r2.status == STATUS_OK {
                                         false -> r2,
@@ -777,15 +781,22 @@ machine plan_linux(
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_x86_ref(ops, op_count, |recipe|::X86_REF_STORE_RSP, 0u64, |recipe|::EntrySymbol::Scratch, 0i64);
-    match r0.status == STATUS_OK {
-        false -> r0,
+    let first_value: EmitStepResult = push_x86_ref(ops, op_count, |recipe|::X86_REF_STORE_RSP, 0u64, |recipe|::EntrySymbol::Scratch, 0i64);
+    match first_value.status == STATUS_OK {
+        false -> first_value,
         true -> {
-            let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, |recipe|::X86_REF_ADDRESS, REG_X86_RSP, |recipe|::EntrySymbol::StackTop, 0i64);
-            match r1.status == STATUS_OK {
-                false -> r1,
+            let second_value: EmitStepResult = push_x86_ref(
+                ops,
+                first_value.op_count,
+                |recipe|::X86_REF_ADDRESS,
+                REG_X86_RSP,
+                |recipe|::EntrySymbol::StackTop,
+                0i64
+            );
+            match second_value.status == STATUS_OK {
+                false -> second_value,
                 true -> {
-                    let r2: EmitStepResult = emit_init_rows_step(storage, 0u64, storage_count, false, ops, r1.op_count);
+                    let r2: EmitStepResult = emit_init_rows_step(storage, 0u64, storage_count, false, ops, second_value.op_count);
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
@@ -830,20 +841,20 @@ machine emit_win_a64_obs_write(
     match length <= MAX_U32_U64 {
         false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
         true -> {
-            let val: u32 = length as u32;
-            let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, |recipe|::EntrySymbol::Scratch);
-            match r0.status == STATUS_OK {
-                false -> r0,
+            let value: u32 = length as u32;
+            let first_value: EmitStepResult = push_a64_addr(ops, op_count, 9u64, |recipe|::EntrySymbol::Scratch);
+            match first_value.status == STATUS_OK {
+                false -> first_value,
                 true -> {
-                    let r1: EmitStepResult = push_a64_fixed(ops, r0.op_count, |recipe|::A64_TMPL_WINDOWS_LOAD_HANDLE);
-                    match r1.status == STATUS_OK {
-                        false -> r1,
+                    let second_value: EmitStepResult = push_a64_fixed(ops, first_value.op_count, |recipe|::A64_TMPL_WINDOWS_LOAD_HANDLE);
+                    match second_value.status == STATUS_OK {
+                        false -> second_value,
                         true -> {
-                            let r2: EmitStepResult = push_a64_addr(ops, r1.op_count, 1u64, destination);
+                            let r2: EmitStepResult = push_a64_addr(ops, second_value.op_count, 1u64, destination);
                             match r2.status == STATUS_OK {
                                 false -> r2,
                                 true -> {
-                                    let r3: EmitStepResult = push_a64_count(ops, r2.op_count, 2u64, val);
+                                    let r3: EmitStepResult = push_a64_count(ops, r2.op_count, 2u64, value);
                                     match r3.status == STATUS_OK {
                                         false -> r3,
                                         true -> {
@@ -863,7 +874,7 @@ machine emit_win_a64_obs_write(
                                                                     match r7.status == STATUS_OK {
                                                                         false -> r7,
                                                                         true -> {
-                                                                            let r8: EmitStepResult = push_a64_count(ops, r7.op_count, 10u64, val);
+                                                                            let r8: EmitStepResult = push_a64_count(ops, r7.op_count, 10u64, value);
                                                                             match r8.status == STATUS_OK {
                                                                                 false -> r8,
                                                                                 true -> {
@@ -915,7 +926,7 @@ machine emit_win_a64_obs_step(
             match hdr_len <= MAX_U32_U64 {
                 false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
                 true -> {
-                    let r0: EmitStepResult = push_op(
+                    let first_value: EmitStepResult = push_op(
                         ops,
                         op_count,
                         |recipe|::HostedEntryOperation::A64Initialize {
@@ -924,23 +935,23 @@ machine emit_win_a64_obs_step(
                             length: hdr_len
                         }
                     );
-                    match r0.status == STATUS_OK {
-                        false -> r0,
+                    match first_value.status == STATUS_OK {
+                        false -> first_value,
                         true -> {
-                            let r1: EmitStepResult = emit_win_a64_obs_write(
+                            let second_value: EmitStepResult = emit_win_a64_obs_write(
                                 |recipe|::EntrySymbol::ObservationHeader { index: cursor },
                                 hdr_len,
                                 ops,
-                                r0.op_count
+                                first_value.op_count
                             );
-                            match r1.status == STATUS_OK {
-                                false -> r1,
+                            match second_value.status == STATUS_OK {
+                                false -> second_value,
                                 true -> {
                                     let r2: EmitStepResult = emit_win_a64_obs_write(
                                         |recipe|::EntrySymbol::PrivateRam { index: cursor },
                                         storage[cursor].extent.contents_bytes,
                                         ops,
-                                        r1.op_count
+                                        second_value.op_count
                                     );
                                     match r2.status == STATUS_OK {
                                         false -> r2,
@@ -961,15 +972,15 @@ machine emit_win_a64_close_one(
     ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult {
-    let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, |recipe|::EntrySymbol::Scratch);
-    match r0.status == STATUS_OK {
-        false -> r0,
+    let first_value: EmitStepResult = push_a64_addr(ops, op_count, 9u64, |recipe|::EntrySymbol::Scratch);
+    match first_value.status == STATUS_OK {
+        false -> first_value,
         true -> {
-            let r1: EmitStepResult = push_a64_fixed(ops, r0.op_count, |recipe|::A64_TMPL_WINDOWS_LOAD_HANDLE);
-            match r1.status == STATUS_OK {
-                false -> r1,
+            let second_value: EmitStepResult = push_a64_fixed(ops, first_value.op_count, |recipe|::A64_TMPL_WINDOWS_LOAD_HANDLE);
+            match second_value.status == STATUS_OK {
+                false -> second_value,
                 true -> {
-                    let r2: EmitStepResult = push_call(ops, r1.op_count, |recipe|::EntrySymbol::Import { index: import_index });
+                    let r2: EmitStepResult = push_call(ops, second_value.op_count, |recipe|::EntrySymbol::Import { index: import_index });
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
@@ -993,15 +1004,15 @@ machine plan_windows_aarch64(
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_a64_fixed(ops, op_count, |recipe|::A64_TMPL_SAVE_LOADER_FRAME);
-    match r0.status == STATUS_OK {
-        false -> r0,
+    let first_value: EmitStepResult = push_a64_fixed(ops, op_count, |recipe|::A64_TMPL_SAVE_LOADER_FRAME);
+    match first_value.status == STATUS_OK {
+        false -> first_value,
         true -> {
-            let r1: EmitStepResult = push_a64_addr(ops, r0.op_count, 9u64, |recipe|::EntrySymbol::Scratch);
-            match r1.status == STATUS_OK {
-                false -> r1,
+            let second_value: EmitStepResult = push_a64_addr(ops, first_value.op_count, 9u64, |recipe|::EntrySymbol::Scratch);
+            match second_value.status == STATUS_OK {
+                false -> second_value,
                 true -> {
-                    let r2: EmitStepResult = push_a64_fixed(ops, r1.op_count, |recipe|::A64_TMPL_WINDOWS_SAVE_LOADER_STACK);
+                    let r2: EmitStepResult = push_a64_fixed(ops, second_value.op_count, |recipe|::A64_TMPL_WINDOWS_SAVE_LOADER_STACK);
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
@@ -1080,15 +1091,15 @@ machine plan_windows_aarch64_body(
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_a64_fixed(ops, op_count, |recipe|::A64_TMPL_WINDOWS_CHECK_FILE_HANDLE);
-    match r0.status == STATUS_OK {
-        false -> r0,
+    let first_value: EmitStepResult = push_a64_fixed(ops, op_count, |recipe|::A64_TMPL_WINDOWS_CHECK_FILE_HANDLE);
+    match first_value.status == STATUS_OK {
+        false -> first_value,
         true -> {
-            let r1: EmitStepResult = push_failure(ops, r0.op_count, |recipe|::FAIL_ZERO);
-            match r1.status == STATUS_OK {
-                false -> r1,
+            let second_value: EmitStepResult = push_failure(ops, first_value.op_count, |recipe|::FAIL_ZERO);
+            match second_value.status == STATUS_OK {
+                false -> second_value,
                 true -> {
-                    let r2: EmitStepResult = push_a64_addr(ops, r1.op_count, 9u64, |recipe|::EntrySymbol::Scratch);
+                    let r2: EmitStepResult = push_a64_addr(ops, second_value.op_count, 9u64, |recipe|::EntrySymbol::Scratch);
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
@@ -1148,15 +1159,15 @@ machine plan_windows_aarch64_tail(
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_call(ops, op_count, |recipe|::EntrySymbol::Body);
-    match r0.status == STATUS_OK {
-        false -> r0,
+    let first_value: EmitStepResult = push_call(ops, op_count, |recipe|::EntrySymbol::Body);
+    match first_value.status == STATUS_OK {
+        false -> first_value,
         true -> {
-            let r1: EmitStepResult = push_a64_addr(ops, r0.op_count, 9u64, |recipe|::EntrySymbol::Scratch);
-            match r1.status == STATUS_OK {
-                false -> r1,
+            let second_value: EmitStepResult = push_a64_addr(ops, first_value.op_count, 9u64, |recipe|::EntrySymbol::Scratch);
+            match second_value.status == STATUS_OK {
+                false -> second_value,
                 true -> {
-                    let r2: EmitStepResult = push_a64_fixed(ops, r1.op_count, |recipe|::A64_TMPL_WINDOWS_RESTORE_OBSERVER_STACK);
+                    let r2: EmitStepResult = push_a64_fixed(ops, second_value.op_count, |recipe|::A64_TMPL_WINDOWS_RESTORE_OBSERVER_STACK);
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
@@ -1248,7 +1259,7 @@ machine emit_win_x64_order_step(
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
-            let r0: EmitStepResult = push_x86_ref(
+            let first_value: EmitStepResult = push_x86_ref(
                 ops,
                 op_count,
                 |recipe|::X86_REF_ADDRESS,
@@ -1256,16 +1267,16 @@ machine emit_win_x64_order_step(
                 |recipe|::EntrySymbol::PrivateRam { index: slots[cursor] },
                 0i64
             );
-            match r0.status == STATUS_OK {
-                false -> r0,
+            match first_value.status == STATUS_OK {
+                false -> first_value,
                 true -> {
-                    let r1: EmitStepResult = match cursor == 4u64 {
-                        true -> push_x86_fixed(ops, r0.op_count, |recipe|::X86_TMPL_FIFTH_POINTER),
-                        false -> r0
+                    let second_value: EmitStepResult = match cursor == 4u64 {
+                        true -> push_x86_fixed(ops, first_value.op_count, |recipe|::X86_TMPL_FIFTH_POINTER),
+                        false -> first_value
                     };
-                    match r1.status == STATUS_OK {
-                        false -> r1,
-                        true -> emit_win_x64_order_step(slots, cursor + 1u64, end, ops, r1.op_count)
+                    match second_value.status == STATUS_OK {
+                        false -> second_value,
+                        true -> emit_win_x64_order_step(slots, cursor + 1u64, end, ops, second_value.op_count)
                     }
                 }
             }
@@ -1283,15 +1294,19 @@ machine emit_win_x64_obs_write(
         false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
         true -> {
             let bytes: u32 = length as u32;
-            let r0: EmitStepResult = push_x86_ref(ops, op_count, |recipe|::X86_REF_LOAD_RCX, 0u64, |recipe|::EntrySymbol::Scratch, 8i64);
-            match r0.status == STATUS_OK {
-                false -> r0,
+            let first_value: EmitStepResult = push_x86_ref(ops, op_count, |recipe|::X86_REF_LOAD_RCX, 0u64, |recipe|::EntrySymbol::Scratch, 8i64);
+            match first_value.status == STATUS_OK {
+                false -> first_value,
                 true -> {
-                    let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, |recipe|::X86_REF_ADDRESS, REG_X86_RDX, destination, 0i64);
-                    match r1.status == STATUS_OK {
-                        false -> r1,
+                    let second_value: EmitStepResult = push_x86_ref(ops, first_value.op_count, |recipe|::X86_REF_ADDRESS, REG_X86_RDX, destination, 0i64);
+                    match second_value.status == STATUS_OK {
+                        false -> second_value,
                         true -> {
-                            let r2: EmitStepResult = push_op(ops, r1.op_count, |recipe|::HostedEntryOperation::X86WriteLength { bytes: bytes, windows: true });
+                            let r2: EmitStepResult = push_op(
+                                ops,
+                                second_value.op_count,
+                                |recipe|::HostedEntryOperation::X86WriteLength { bytes: bytes, windows: true }
+                            );
                             match r2.status == STATUS_OK {
                                 false -> r2,
                                 true -> {
@@ -1355,7 +1370,7 @@ machine emit_win_x64_obs_step(
             match hdr_len <= MAX_U32_U64 {
                 false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
                 true -> {
-                    let r0: EmitStepResult = push_op(
+                    let first_value: EmitStepResult = push_op(
                         ops,
                         op_count,
                         |recipe|::HostedEntryOperation::X86Initialize {
@@ -1364,23 +1379,23 @@ machine emit_win_x64_obs_step(
                             length: hdr_len
                         }
                     );
-                    match r0.status == STATUS_OK {
-                        false -> r0,
+                    match first_value.status == STATUS_OK {
+                        false -> first_value,
                         true -> {
-                            let r1: EmitStepResult = emit_win_x64_obs_write(
+                            let second_value: EmitStepResult = emit_win_x64_obs_write(
                                 |recipe|::EntrySymbol::ObservationHeader { index: cursor },
                                 hdr_len,
                                 ops,
-                                r0.op_count
+                                first_value.op_count
                             );
-                            match r1.status == STATUS_OK {
-                                false -> r1,
+                            match second_value.status == STATUS_OK {
+                                false -> second_value,
                                 true -> {
                                     let r2: EmitStepResult = emit_win_x64_obs_write(
                                         |recipe|::EntrySymbol::PrivateRam { index: cursor },
                                         storage[cursor].extent.contents_bytes,
                                         ops,
-                                        r1.op_count
+                                        second_value.op_count
                                     );
                                     match r2.status == STATUS_OK {
                                         false -> r2,
@@ -1401,15 +1416,15 @@ machine emit_win_x64_close_one(
     ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult {
-    let r0: EmitStepResult = push_x86_ref(ops, op_count, |recipe|::X86_REF_LOAD_RCX, 0u64, |recipe|::EntrySymbol::Scratch, 8i64);
-    match r0.status == STATUS_OK {
-        false -> r0,
+    let first_value: EmitStepResult = push_x86_ref(ops, op_count, |recipe|::X86_REF_LOAD_RCX, 0u64, |recipe|::EntrySymbol::Scratch, 8i64);
+    match first_value.status == STATUS_OK {
+        false -> first_value,
         true -> {
-            let r1: EmitStepResult = push_call(ops, r0.op_count, |recipe|::EntrySymbol::Import { index: import_index });
-            match r1.status == STATUS_OK {
-                false -> r1,
+            let second_value: EmitStepResult = push_call(ops, first_value.op_count, |recipe|::EntrySymbol::Import { index: import_index });
+            match second_value.status == STATUS_OK {
+                false -> second_value,
                 true -> {
-                    let r2: EmitStepResult = push_x86_fixed(ops, r1.op_count, |recipe|::X86_TMPL_TEST_EAX);
+                    let r2: EmitStepResult = push_x86_fixed(ops, second_value.op_count, |recipe|::X86_TMPL_TEST_EAX);
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> push_failure(ops, r2.op_count, |recipe|::FAIL_ZERO)
@@ -1436,15 +1451,15 @@ machine plan_windows_x64(
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_x86_ref(ops, op_count, |recipe|::X86_REF_STORE_RSP, 0u64, |recipe|::EntrySymbol::Scratch, 0i64);
-    match r0.status == STATUS_OK {
-        false -> r0,
+    let first_value: EmitStepResult = push_x86_ref(ops, op_count, |recipe|::X86_REF_STORE_RSP, 0u64, |recipe|::EntrySymbol::Scratch, 0i64);
+    match first_value.status == STATUS_OK {
+        false -> first_value,
         true -> {
-            let r1: EmitStepResult = push_x86_fixed(ops, r0.op_count, |recipe|::X86_TMPL_ALIGN_STACK);
-            match r1.status == STATUS_OK {
-                false -> r1,
+            let second_value: EmitStepResult = push_x86_fixed(ops, first_value.op_count, |recipe|::X86_TMPL_ALIGN_STACK);
+            match second_value.status == STATUS_OK {
+                false -> second_value,
                 true -> {
-                    let r2: EmitStepResult = push_x86_fixed(ops, r1.op_count, |recipe|::X86_TMPL_OBSERVER_FRAME);
+                    let r2: EmitStepResult = push_x86_fixed(ops, second_value.op_count, |recipe|::X86_TMPL_OBSERVER_FRAME);
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
@@ -1502,15 +1517,15 @@ machine plan_windows_x64_open(
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_x86_fixed(ops, op_count, |recipe|::X86_TMPL_OPEN_FILE_ARGUMENTS);
-    match r0.status == STATUS_OK {
-        false -> r0,
+    let first_value: EmitStepResult = push_x86_fixed(ops, op_count, |recipe|::X86_TMPL_OPEN_FILE_ARGUMENTS);
+    match first_value.status == STATUS_OK {
+        false -> first_value,
         true -> {
-            let r1: EmitStepResult = push_x86_stack_const(ops, r0.op_count, 32u64, WIN_OBS_OPEN_EXISTING);
-            match r1.status == STATUS_OK {
-                false -> r1,
+            let second_value: EmitStepResult = push_x86_stack_const(ops, first_value.op_count, 32u64, WIN_OBS_OPEN_EXISTING);
+            match second_value.status == STATUS_OK {
+                false -> second_value,
                 true -> {
-                    let r2: EmitStepResult = push_x86_stack_const(ops, r1.op_count, 40u64, 0u32);
+                    let r2: EmitStepResult = push_x86_stack_const(ops, second_value.op_count, 40u64, 0u32);
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
@@ -1565,15 +1580,15 @@ machine plan_windows_x64_body(
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_x86_ref(ops, op_count, |recipe|::X86_REF_ADDRESS, REG_X86_RSP, |recipe|::EntrySymbol::StackTop, 0i64);
-    match r0.status == STATUS_OK {
-        false -> r0,
+    let first_value: EmitStepResult = push_x86_ref(ops, op_count, |recipe|::X86_REF_ADDRESS, REG_X86_RSP, |recipe|::EntrySymbol::StackTop, 0i64);
+    match first_value.status == STATUS_OK {
+        false -> first_value,
         true -> {
-            let r1: EmitStepResult = push_op(ops, r0.op_count, |recipe|::HostedEntryOperation::X86Stack { bytes: 64u32, release: false });
-            match r1.status == STATUS_OK {
-                false -> r1,
+            let second_value: EmitStepResult = push_op(ops, first_value.op_count, |recipe|::HostedEntryOperation::X86Stack { bytes: 64u32, release: false });
+            match second_value.status == STATUS_OK {
+                false -> second_value,
                 true -> {
-                    let r2: EmitStepResult = emit_init_rows_step(storage, 0u64, storage_count, false, ops, r1.op_count);
+                    let r2: EmitStepResult = emit_init_rows_step(storage, 0u64, storage_count, false, ops, second_value.op_count);
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
@@ -1604,15 +1619,15 @@ machine plan_windows_x64_tail(
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_call(ops, op_count, |recipe|::EntrySymbol::Body);
-    match r0.status == STATUS_OK {
-        false -> r0,
+    let first_value: EmitStepResult = push_call(ops, op_count, |recipe|::EntrySymbol::Body);
+    match first_value.status == STATUS_OK {
+        false -> first_value,
         true -> {
-            let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, |recipe|::X86_REF_LOAD_RSP, 0u64, |recipe|::EntrySymbol::Scratch, 0i64);
-            match r1.status == STATUS_OK {
-                false -> r1,
+            let second_value: EmitStepResult = push_x86_ref(ops, first_value.op_count, |recipe|::X86_REF_LOAD_RSP, 0u64, |recipe|::EntrySymbol::Scratch, 0i64);
+            match second_value.status == STATUS_OK {
+                false -> second_value,
                 true -> {
-                    let r2: EmitStepResult = push_x86_fixed(ops, r1.op_count, |recipe|::X86_TMPL_OBSERVER_STACK);
+                    let r2: EmitStepResult = push_x86_fixed(ops, second_value.op_count, |recipe|::X86_TMPL_OBSERVER_STACK);
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
@@ -2050,14 +2065,14 @@ machine a64_template_effect(
 }
 
 public machine merge_effects(
-    a: StateEffectsMask,
-    b: StateEffectsMask
+    left: StateEffectsMask,
+    right: StateEffectsMask
 ) -> StateEffectsMask {
     StateEffectsMask {
-        reads_mask: a.reads_mask | b.reads_mask,
-        writes_mask: a.writes_mask | b.writes_mask,
-        used_state: a.used_state | b.used_state,
-        clobbered_state: a.clobbered_state | b.clobbered_state
+        reads_mask: left.reads_mask | right.reads_mask,
+        writes_mask: left.writes_mask | right.writes_mask,
+        used_state: left.used_state | right.used_state,
+        clobbered_state: left.clobbered_state | right.clobbered_state
     }
 }
 
@@ -2129,13 +2144,13 @@ machine op_effect(
                 clobbered_state: 0u16
             },
         |recipe|::HostedEntryOperation::X86WriteLength { bytes, windows } -> {
-            let reg: u64 = match windows {
+            let register: u64 = match windows {
                 true -> REG_X86_R8,
                 false -> REG_X86_RDX
             };
             StateEffectsMask {
                 reads_mask: 0u64,
-                writes_mask: reg_bit(reg),
+                writes_mask: reg_bit(register),
                 used_state: 0u16,
                 clobbered_state: 0u16
             }
@@ -2235,15 +2250,15 @@ machine accumulate_effects_step(
     ops: @[|recipe|::HostedEntryOperation],
     cursor: u64,
     end: u64,
-    acc: StateEffectsMask
+    accumulator: StateEffectsMask
 ) -> StateEffectsMask
     requires end <= ops.length
     requires cursor <= end
     terminates by end - cursor {
     match cursor < end {
-        false -> acc,
+        false -> accumulator,
         true -> {
-            let next: StateEffectsMask = merge_effects(acc, op_effect(arch, ops[cursor]));
+            let next: StateEffectsMask = merge_effects(accumulator, op_effect(arch, ops[cursor]));
             accumulate_effects_step(arch, ops, cursor + 1u64, end, next)
         }
     }
@@ -2263,17 +2278,24 @@ machine plan_owned_stack_x64(
     ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult {
-    let r0: EmitStepResult = push_x86_ref(ops, op_count, |recipe|::X86_REF_STORE_RSP, 0u64, |recipe|::EntrySymbol::Scratch, 0i64);
-    match r0.status == STATUS_OK {
-        false -> r0,
+    let first_value: EmitStepResult = push_x86_ref(ops, op_count, |recipe|::X86_REF_STORE_RSP, 0u64, |recipe|::EntrySymbol::Scratch, 0i64);
+    match first_value.status == STATUS_OK {
+        false -> first_value,
         true -> {
-            let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, |recipe|::X86_REF_ADDRESS, REG_X86_RSP, |recipe|::EntrySymbol::StackTop, 0i64);
-            match r1.status == STATUS_OK {
-                false -> r1,
+            let second_value: EmitStepResult = push_x86_ref(
+                ops,
+                first_value.op_count,
+                |recipe|::X86_REF_ADDRESS,
+                REG_X86_RSP,
+                |recipe|::EntrySymbol::StackTop,
+                0i64
+            );
+            match second_value.status == STATUS_OK {
+                false -> second_value,
                 true -> {
                     let r2: EmitStepResult = match target == |tp|::PROFILE_WINDOWS_X64 {
-                        false -> r1,
-                        true -> push_op(ops, r1.op_count, |recipe|::HostedEntryOperation::X86Stack { bytes: 32u32, release: false })
+                        false -> second_value,
+                        true -> push_op(ops, second_value.op_count, |recipe|::HostedEntryOperation::X86Stack { bytes: 32u32, release: false })
                     };
                     match r2.status == STATUS_OK {
                         false -> r2,

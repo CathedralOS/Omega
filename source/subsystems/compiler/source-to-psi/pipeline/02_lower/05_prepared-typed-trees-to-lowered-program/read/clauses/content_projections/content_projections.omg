@@ -163,17 +163,17 @@ machine u64_slice_contains_loop(
     items: @[u64],
     limit: u64,
     needle: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires limit <= items.length
-    requires idx <= limit
-    terminates by limit - idx {
-    match idx < limit {
+    requires index <= limit
+    terminates by limit - index {
+    match index < limit {
         false -> false,
         true ->
-            match items[idx] == needle {
+            match items[index] == needle {
                 true -> true,
-                false -> u64_slice_contains_loop(items, limit, needle, idx + 1u64)
+                false -> u64_slice_contains_loop(items, limit, needle, index + 1u64)
             }
     }
 }
@@ -182,20 +182,20 @@ machine check_lifetime_args_loop(
     machine_lifetimes: @[u64],
     owner_lifetimes: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= owner_lifetimes.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true -> {
-            let arg: u64 = owner_lifetimes[idx];
+            let arg: u64 = owner_lifetimes[index];
             let bound: bool8 = u64_slice_contains_loop(machine_lifetimes, machine_lifetimes.length, arg, 0u64);
-            let dup: bool8 = u64_slice_contains_loop(owner_lifetimes, idx, arg, 0u64);
+            let dup: bool8 = u64_slice_contains_loop(owner_lifetimes, index, arg, 0u64);
             match bound && !dup {
                 false -> false,
-                true -> check_lifetime_args_loop(machine_lifetimes, owner_lifetimes, count, idx + 1u64)
+                true -> check_lifetime_args_loop(machine_lifetimes, owner_lifetimes, count, index + 1u64)
             }
         }
     }
@@ -305,28 +305,28 @@ public machine check_contract_projection(
 machine find_body_field_loop(
     fields: @[BodyFieldEntry],
     target_name: u64,
-    idx: u64,
+    index: u64,
     found_count: u64,
     found_expr: u64
 ) -> BodyFieldLookup
-    requires idx <= fields.length
-    requires found_count <= idx
-    terminates by fields.length - idx {
-    match idx < fields.length {
+    requires index <= fields.length
+    requires found_count <= index
+    terminates by fields.length - index {
+    match index < fields.length {
         false ->
             match found_count == 1u64 {
                 true -> BodyFieldLookup { status: CP_OK, expr_id: found_expr },
                 false -> BodyFieldLookup { status: CP_ERR_FOREIGN_IDENTITY, expr_id: 0u64 }
             },
         true -> {
-            let entry: BodyFieldEntry = fields[idx];
+            let entry: BodyFieldEntry = fields[index];
             let matches_entry: bool8 = entry.written_name == target_name && entry.field_resolved && entry.declared_name == target_name;
             match matches_entry {
-                false -> find_body_field_loop(fields, target_name, idx + 1u64, found_count, found_expr),
+                false -> find_body_field_loop(fields, target_name, index + 1u64, found_count, found_expr),
                 true ->
                     match found_count >= 1u64 {
                         true -> BodyFieldLookup { status: CP_ERR_FOREIGN_IDENTITY, expr_id: 0u64 },
-                        false -> find_body_field_loop(fields, target_name, idx + 1u64, found_count + 1u64, entry.expr_id)
+                        false -> find_body_field_loop(fields, target_name, index + 1u64, found_count + 1u64, entry.expr_id)
                     }
             }
         }

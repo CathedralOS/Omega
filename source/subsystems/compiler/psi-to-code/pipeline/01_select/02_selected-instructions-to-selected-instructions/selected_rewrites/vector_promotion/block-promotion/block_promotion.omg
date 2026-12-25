@@ -319,11 +319,11 @@ machine scan_dst_consumed_symbolically(
                                     0u64
                                 )) {
                                 true -> {
-                                    let dst: u32 = inst.op1_vreg;
-                                    transition (flag_at(multi_def_vregs, dst) || flag_at(escapes_block_vregs, dst)) {
+                                    let destination: u32 = inst.op1_vreg;
+                                    transition (flag_at(multi_def_vregs, destination) || flag_at(escapes_block_vregs, destination)) {
                                         true -> false,
                                         false -> {
-                                            let already: bool8 = tracked_contains(tracked_scratch, tracked_len, dst, 0u64);
+                                            let already: bool8 = tracked_contains(tracked_scratch, tracked_len, destination, 0u64);
                                             transition already {
                                                 true ->
                                                     scan_dst_consumed_symbolically(
@@ -344,7 +344,7 @@ machine scan_dst_consumed_symbolically(
                                                     transition (tracked_len < tracked_scratch.length) {
                                                         false -> false,
                                                         true -> {
-                                                            tracked_scratch[tracked_len] = dst;
+                                                            tracked_scratch[tracked_len] = destination;
                                                             scan_dst_consumed_symbolically(
                                                                 rest_insts,
                                                                 inst_index + 1u64,

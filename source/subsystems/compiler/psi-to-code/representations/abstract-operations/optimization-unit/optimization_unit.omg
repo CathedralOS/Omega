@@ -85,10 +85,10 @@ public machine ou_encode_memory_ordering(
 }
 
 public machine ou_bytes32_eq(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    |ou_pg|::bytes32_eq(a, b)
+    |ou_pg|::bytes32_eq(left_slice, bytes)
 }
 
 public machine ou_encode_integer_type(

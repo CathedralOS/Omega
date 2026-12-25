@@ -71,23 +71,23 @@ public machine empty_outcome(
 }
 
 machine sat_add(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
-    match a > max_u64 - b {
+    match left > max_u64 - right {
         true -> max_u64,
-        false -> a + b
+        false -> left + right
     }
 }
 
 machine sat_mul4(
-    x: u64
+    first_value: u64
 ) -> u64 {
     let limit: u64 = 4611686018427387903u64;
-    match x > limit {
+    match first_value > limit {
         true -> 18446744073709551615u64,
-        false -> x * 4u64
+        false -> first_value * 4u64
     }
 }
 
@@ -124,18 +124,18 @@ public machine make_job(
 // LPT comparator: descending (priority, obligations_count, knowledge_count),
 // ascending machine_id tiebreaker.
 public machine job_comes_before(
-    a: BatchJob,
-    b: BatchJob
+    left: BatchJob,
+    right: BatchJob
 ) -> bool8 {
-    match a.priority != b.priority {
-        true -> a.priority > b.priority,
+    match left.priority != right.priority {
+        true -> left.priority > right.priority,
         false ->
-            match a.obligations_count != b.obligations_count {
-                true -> a.obligations_count > b.obligations_count,
+            match left.obligations_count != right.obligations_count {
+                true -> left.obligations_count > right.obligations_count,
                 false ->
-                    match a.knowledge_count != b.knowledge_count {
-                        true -> a.knowledge_count > b.knowledge_count,
-                        false -> a.machine_id < b.machine_id
+                    match left.knowledge_count != right.knowledge_count {
+                        true -> left.knowledge_count > right.knowledge_count,
+                        false -> left.machine_id < right.machine_id
                     }
             }
     }
@@ -144,19 +144,19 @@ public machine job_comes_before(
 machine jobs_already_lpt_loop(
     jobs: @[BatchJob],
     limit: u64,
-    pos: u64
+    position: u64
 ) -> bool8
     requires limit < jobs.length
-    requires pos <= limit
-    terminates by limit - pos {
-    match pos >= limit {
+    requires position <= limit
+    terminates by limit - position {
+    match position >= limit {
         true -> true,
         false -> {
-            let cur: BatchJob = jobs[pos];
-            let nxt: BatchJob = jobs[pos + 1u64];
-            match job_comes_before(nxt, cur) {
+            let current: BatchJob = jobs[position];
+            let nxt: BatchJob = jobs[position + 1u64];
+            match job_comes_before(nxt, current) {
                 true -> false,
-                false -> jobs_already_lpt_loop(jobs, limit, pos + 1u64)
+                false -> jobs_already_lpt_loop(jobs, limit, position + 1u64)
             }
         }
     }
@@ -274,18 +274,18 @@ machine find_failure_code(
     specs: @[FailureSpec],
     spec_count: u64,
     machine_id: u64,
-    pos: u64
+    position: u64
 ) -> u64
     requires spec_count <= specs.length
-    requires pos <= spec_count
-    terminates by spec_count - pos {
-    match pos >= spec_count {
+    requires position <= spec_count
+    terminates by spec_count - position {
+    match position >= spec_count {
         true -> 0u64,
         false -> {
-            let spec: FailureSpec = specs[pos];
+            let spec: FailureSpec = specs[position];
             match spec.machine_id == machine_id {
                 true -> spec.refusal_code,
-                false -> find_failure_code(specs, spec_count, machine_id, pos + 1u64)
+                false -> find_failure_code(specs, spec_count, machine_id, position + 1u64)
             }
         }
     }
@@ -344,7 +344,7 @@ machine execute_scheduled_loop(
     count: u64,
     specs: @[FailureSpec],
     spec_count: u64,
-    pos: u64,
+    position: u64,
     first_failure: u64,
     outcomes: @mutable [BatchOutcome]
 ) -> u64
@@ -352,16 +352,16 @@ machine execute_scheduled_loop(
     requires count <=
     outcomes.length
     requires spec_count <= specs.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos >= count {
+    requires position <= count
+    terminates by count - position {
+    match position >= count {
         true -> first_failure,
         false -> {
-            let job: BatchJob = scheduled[pos];
+            let job: BatchJob = scheduled[position];
             let outcome: BatchOutcome = execute_one_job(job, specs, spec_count, first_failure);
-            outcomes[pos] = outcome;
+            outcomes[position] = outcome;
             let next_fail: u64 = update_first_failure(first_failure, outcome);
-            execute_scheduled_loop(scheduled, count, specs, spec_count, pos + 1u64, next_fail, outcomes)
+            execute_scheduled_loop(scheduled, count, specs, spec_count, position + 1u64, next_fail, outcomes)
         }
     }
 }
@@ -385,16 +385,16 @@ public machine execute_scheduled_batch(
 machine clear_seen_loop(
     seen: @mutable [u8],
     count: u64,
-    pos: u64
+    position: u64
 ) -> u64
     requires count <= seen.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos >= count {
+    requires position <= count
+    terminates by count - position {
+    match position >= count {
         true -> count,
         false -> {
-            seen[pos] = 0u8;
-            clear_seen_loop(seen, count, pos + 1u64)
+            seen[position] = 0u8;
+            clear_seen_loop(seen, count, position + 1u64)
         }
     }
 }
@@ -402,7 +402,7 @@ machine clear_seen_loop(
 machine scatter_dense_loop(
     outcomes: @[BatchOutcome],
     count: u64,
-    pos: u64,
+    position: u64,
     seen: @mutable [u8],
     ordered: @mutable [BatchOutcome]
 ) -> bool8
@@ -410,12 +410,12 @@ machine scatter_dense_loop(
     outcomes.length
     requires count <= seen.length
     requires count <= ordered.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos >= count {
+    requires position <= count
+    terminates by count - position {
+    match position >= count {
         true -> true,
         false -> {
-            let item: BatchOutcome = outcomes[pos];
+            let item: BatchOutcome = outcomes[position];
             match item.machine_id >= 1u64 {
                 false -> false,
                 true -> {
@@ -428,7 +428,7 @@ machine scatter_dense_loop(
                                 false -> {
                                     seen[slot] = 1u8;
                                     ordered[slot] = item;
-                                    scatter_dense_loop(outcomes, count, pos + 1u64, seen, ordered)
+                                    scatter_dense_loop(outcomes, count, position + 1u64, seen, ordered)
                                 }
                             }
                     }
@@ -458,17 +458,17 @@ public machine restore_identity_order_dense(
 machine sum_activity_loop(
     ordered: @[BatchOutcome],
     count: u64,
-    pos: u64,
-    acc: u64
+    position: u64,
+    accumulator: u64
 ) -> u64
     requires count <= ordered.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos >= count {
-        true -> acc,
+    requires position <= count
+    terminates by count - position {
+    match position >= count {
+        true -> accumulator,
         false -> {
-            let next_acc: u64 = sat_add(acc, ordered[pos].activity_count);
-            sum_activity_loop(ordered, count, pos + 1u64, next_acc)
+            let next_acc: u64 = sat_add(accumulator, ordered[position].activity_count);
+            sum_activity_loop(ordered, count, position + 1u64, next_acc)
         }
     }
 }
@@ -476,20 +476,20 @@ machine sum_activity_loop(
 machine count_canceled_loop(
     ordered: @[BatchOutcome],
     count: u64,
-    pos: u64,
-    acc: u64
+    position: u64,
+    accumulator: u64
 ) -> u64
     requires count <= ordered.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos >= count {
-        true -> acc,
+    requires position <= count
+    terminates by count - position {
+    match position >= count {
+        true -> accumulator,
         false -> {
-            let is_canceled: u64 = match ordered[pos].status == STATUS_CANCELED {
+            let is_canceled: u64 = match ordered[position].status == STATUS_CANCELED {
                 true -> 1u64,
                 false -> 0u64
             };
-            count_canceled_loop(ordered, count, pos + 1u64, sat_add(acc, is_canceled))
+            count_canceled_loop(ordered, count, position + 1u64, sat_add(accumulator, is_canceled))
         }
     }
 }
@@ -497,15 +497,15 @@ machine count_canceled_loop(
 machine select_verdict_loop(
     ordered: @[BatchOutcome],
     count: u64,
-    pos: u64,
+    position: u64,
     total_activity: u64,
     canceled_count: u64,
     accepted_count: u64
 ) -> BatchSummary
     requires count <= ordered.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos >= count {
+    requires position <= count
+    terminates by count - position {
+    match position >= count {
         true ->
             BatchSummary {
                 status: SUMMARY_OK,
@@ -516,7 +516,7 @@ machine select_verdict_loop(
                 canceled_count: canceled_count
             },
         false -> {
-            let item: BatchOutcome = ordered[pos];
+            let item: BatchOutcome = ordered[position];
             match item.status == STATUS_REFUSED {
                 true ->
                     BatchSummary {
@@ -540,7 +540,7 @@ machine select_verdict_loop(
                             },
                         false ->
                             match item.status == STATUS_ACCEPTED {
-                                true -> select_verdict_loop(ordered, count, pos + 1u64, total_activity, canceled_count, sat_add(accepted_count, 1u64)),
+                                true -> select_verdict_loop(ordered, count, position + 1u64, total_activity, canceled_count, sat_add(accepted_count, 1u64)),
                                 false ->
                                     BatchSummary {
                                         status: SUMMARY_REFUSED,

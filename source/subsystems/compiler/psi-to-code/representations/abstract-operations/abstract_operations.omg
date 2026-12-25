@@ -243,12 +243,12 @@ public machine select_verified_private_entry_roots(
 
 // Wires direct `atomic_coherence` and `quotients`.
 public machine sort_dedup_atomic_writes(
-    buf: @mutable [|ac|::ReachingWrite],
+    buffer: @mutable [|ac|::ReachingWrite],
     count: u64
 ) -> u64
-    requires count <= buf.length
-    ensures result <= count && result <= buf.length {
-    |ac|::sort_dedup_writes(buf, count)
+    requires count <= buffer.length
+    ensures result <= count && result <= buffer.length {
+    |ac|::sort_dedup_writes(buffer, count)
 }
 
 public machine compute_atomic_reaching_writes_with_scratch(
@@ -340,9 +340,9 @@ public machine ao_is_integer(
 }
 
 public machine ao_boundary_result_is_unit(
-    res: |calls|::AbstractBoundaryResult
+    outcome: |calls|::AbstractBoundaryResult
 ) -> bool8 {
-    |calls|::boundary_result_is_unit(res)
+    |calls|::boundary_result_is_unit(outcome)
 }
 
 public machine ao_find_id_row_dense(

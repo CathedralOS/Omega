@@ -35,10 +35,10 @@ machine same_count(
     left: u32,
     right: u32
 ) -> bool8 {
-    let a: u32 = |bounds|::measured_collection(program, left);
-    let b: u32 = |bounds|::measured_collection(program, right);
+    let first: u32 = |bounds|::measured_collection(program, left);
+    let second: u32 = |bounds|::measured_collection(program, right);
     transition {
-        a != 0 || b != 0 -> a != 0 && b != 0 && same_collection_length(program, history, a, b),
+        first != 0 || second != 0 -> first != 0 && second != 0 && same_collection_length(program, history, first, second),
         _ -> |projection|::same_path(program, history, left, right, 0, program.insts.length)
     }
 }
@@ -84,22 +84,22 @@ machine at_most(
         value: u32,
         left: u32,
         right: u32,
-        op: u8,
+        operation: u8,
         want_true: bool8,
         search: @mutable Search
     ) -> bool8 {
-        let order: |bounds|::Order = |bounds|::order(op, want_true, true);
+        let order: |bounds|::Order = |bounds|::order(operation, want_true, true);
         let next: u32 = match {
             !count(program, left) || !count(program, right) -> 0u32,
             !order.greater && (order.less || order.equal) && same_count(program, history, value, left) -> right,
             !order.less && (order.greater || order.equal) && same_count(program, history, value, right) -> left,
             _ -> 0u32
         };
-        let n: u64 = search.count;
-        match next != 0u32 && n < search.pending.length && !seen(program, history, low, search, next, 0u64) {
+        let total_count: u64 = search.count;
+        match next != 0u32 && total_count < search.pending.length && !seen(program, history, low, search, next, 0u64) {
             true -> {
-                search.pending[n] = next;
-                search.count = n + 1u64;
+                search.pending[total_count] = next;
+                search.count = total_count + 1u64;
                 true
             },
             false -> false
@@ -125,11 +125,11 @@ machine at_most(
                 let top: u64 = work_count - 1u64;
                 let init: u32 = |bounds|::unique_immutable_init(program, ids[top]);
                 let want_true: bool8 = dirs[top];
-                let idx: u64 = init as u64;
-                transition idx == 0u64 || idx > program.insts.length {
+                let index: u64 = init as u64;
+                transition index == 0u64 || index > program.insts.length {
                     true -> extend_compound(program, history, low, value, ids, dirs, top, fuel - 1u64, search),
                     false -> {
-                        let row: |ir|::LoweredInst = program.insts[idx - 1u64];
+                        let row: |ir|::LoweredInst = program.insts[index - 1u64];
                         transition {
                             row.op == |ir|::OP_LOG_NOT -> {
                                 ids[top] = row.arg_a;

@@ -35,8 +35,8 @@ public machine resolve_formal_operand(
 }
 
 public machine applied_op_eq(
-    a: |op|::AppliedOpRecord,
-    b: |op|::AppliedOpRecord
+    left: |op|::AppliedOpRecord,
+    right: |op|::AppliedOpRecord
 ) -> bool8 {
-    |op|::applied_op_eq(a, b)
+    |op|::applied_op_eq(left, right)
 }

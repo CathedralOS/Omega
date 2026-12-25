@@ -70,24 +70,24 @@ public machine outcome_valid(
 }
 
 public machine outcome_rejected(
-    c: u64
+    count: u64
 ) -> ValidationOutcome {
-    ValidationOutcome { ok: false, code: c }
+    ValidationOutcome { ok: false, code: count }
 }
 
 machine find_op_by_id_loop(
     ops: @[|origins|::ProducingOp],
     op_id: u64,
-    idx: u64
+    index: u64
 ) -> |origins|::MaybeU64
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    transition (idx >= ops.length) {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    transition (index >= ops.length) {
         true -> |origins|::none_u64(),
         false -> {
-            transition (ops[idx].op_id == op_id) {
-                true -> |origins|::some_u64(idx),
-                false -> find_op_by_id_loop(ops, op_id, idx + 1u64)
+            transition (ops[index].op_id == op_id) {
+                true -> |origins|::some_u64(index),
+                false -> find_op_by_id_loop(ops, op_id, index + 1u64)
             }
         }
     }
@@ -97,13 +97,13 @@ machine find_unique_copy_adaptation_loop(
     adaptations: @[QuotientAdaptationRow],
     machine_id: u64,
     copy_op_id: u64,
-    idx: u64,
+    index: u64,
     found: |origins|::MaybeU64,
     count: u64
 ) -> |origins|::MaybeU64
-    requires idx <= adaptations.length
-    terminates by adaptations.length - idx {
-    transition (idx >= adaptations.length) {
+    requires index <= adaptations.length
+    terminates by adaptations.length - index {
+    transition (index >= adaptations.length) {
         true -> {
             transition (count == 1u64) {
                 true -> found,
@@ -111,15 +111,15 @@ machine find_unique_copy_adaptation_loop(
             }
         },
         false -> {
-            let row: QuotientAdaptationRow = adaptations[idx];
+            let row: QuotientAdaptationRow = adaptations[index];
             transition (row.machine_id == machine_id && row.copy_op_id == copy_op_id) {
                 true -> {
                     transition (count == 0u64) {
-                        true -> find_unique_copy_adaptation_loop(adaptations, machine_id, copy_op_id, idx + 1u64, |origins|::some_u64(idx), 1u64),
+                        true -> find_unique_copy_adaptation_loop(adaptations, machine_id, copy_op_id, index + 1u64, |origins|::some_u64(index), 1u64),
                         false -> |origins|::none_u64()
                     }
                 },
-                false -> find_unique_copy_adaptation_loop(adaptations, machine_id, copy_op_id, idx + 1u64, found, count)
+                false -> find_unique_copy_adaptation_loop(adaptations, machine_id, copy_op_id, index + 1u64, found, count)
             }
         }
     }
@@ -164,9 +164,9 @@ public machine quotient_copy_adaptation(
                                         },
                                         1u64 -> {
                                             let op_i: u64 = row.license_operation;
-                                            let pos: u64 = row.license_position;
+                                            let position: u64 = row.license_position;
                                             transition (src_ty.value == rep.quotient_type && copy_op.result_structural_type == rep.carrier_type
-                                                    && op_i < operations.length && pos < call_args.length && pos < input_relations.length) {
+                                                    && op_i < operations.length && position < call_args.length && position < input_relations.length) {
                                                 false -> |origins|::none_u64(),
                                                 true -> {
                                                     let owner: QuotientOperationRow = operations[op_i];
@@ -175,8 +175,8 @@ public machine quotient_copy_adaptation(
                                                         false -> |origins|::none_u64(),
                                                         true -> {
                                                             let call: |origins|::ProducingOp = ops[call_opt.value];
-                                                            let arg: CallStructuralArg = call_args[pos];
-                                                            let rel: PositionalRelation = input_relations[pos];
+                                                            let arg: CallStructuralArg = call_args[position];
+                                                            let rel: PositionalRelation = input_relations[position];
                                                             transition (owner.public_machine == machine_id && call.kind == 5u64 && call.callee_machine == owner.representative_machine
                                                                     && arg.place == copy_op.result_place && arg.path_empty && rel.kind == 0u64
                                                                     && rel.formation == rep.formation) {
@@ -232,25 +232,25 @@ data UniqueLookup [copy] {
 machine find_input_adaptation_loop(
     adaptations: @[QuotientAdaptationRow],
     op_idx: u64,
-    pos: u64,
-    idx: u64,
+    position: u64,
+    entry_index: u64,
     found_idx: u64,
     count: u64
 ) -> UniqueLookup
-    requires idx <= adaptations.length
-    terminates by adaptations.length - idx {
-    transition (idx >= adaptations.length) {
+    requires entry_index <= adaptations.length
+    terminates by adaptations.length - entry_index {
+    transition (entry_index >= adaptations.length) {
         true -> UniqueLookup { count: count, index: found_idx },
         false -> {
-            let r: QuotientAdaptationRow = adaptations[idx];
-            transition (r.license_kind == 1u64 && r.license_operation == op_idx && r.license_position == pos) {
+            let row: QuotientAdaptationRow = adaptations[entry_index];
+            transition (row.license_kind == 1u64 && row.license_operation == op_idx && row.license_position == position) {
                 true -> {
                     transition (count == 0u64) {
-                        true -> find_input_adaptation_loop(adaptations, op_idx, pos, idx + 1u64, idx, 1u64),
+                        true -> find_input_adaptation_loop(adaptations, op_idx, position, entry_index + 1u64, entry_index, 1u64),
                         false -> UniqueLookup { count: 2u64, index: found_idx }
                     }
                 },
-                false -> find_input_adaptation_loop(adaptations, op_idx, pos, idx + 1u64, found_idx, count)
+                false -> find_input_adaptation_loop(adaptations, op_idx, position, entry_index + 1u64, found_idx, count)
             }
         }
     }
@@ -259,24 +259,24 @@ machine find_input_adaptation_loop(
 machine find_result_adaptation_loop(
     adaptations: @[QuotientAdaptationRow],
     op_idx: u64,
-    idx: u64,
+    entry_index: u64,
     found_idx: u64,
     count: u64
 ) -> UniqueLookup
-    requires idx <= adaptations.length
-    terminates by adaptations.length - idx {
-    transition (idx >= adaptations.length) {
+    requires entry_index <= adaptations.length
+    terminates by adaptations.length - entry_index {
+    transition (entry_index >= adaptations.length) {
         true -> UniqueLookup { count: count, index: found_idx },
         false -> {
-            let r: QuotientAdaptationRow = adaptations[idx];
-            transition (r.license_kind == 2u64 && r.license_operation == op_idx) {
+            let row: QuotientAdaptationRow = adaptations[entry_index];
+            transition (row.license_kind == 2u64 && row.license_operation == op_idx) {
                 true -> {
                     transition (count == 0u64) {
-                        true -> find_result_adaptation_loop(adaptations, op_idx, idx + 1u64, idx, 1u64),
+                        true -> find_result_adaptation_loop(adaptations, op_idx, entry_index + 1u64, entry_index, 1u64),
                         false -> UniqueLookup { count: 2u64, index: found_idx }
                     }
                 },
-                false -> find_result_adaptation_loop(adaptations, op_idx, idx + 1u64, found_idx, count)
+                false -> find_result_adaptation_loop(adaptations, op_idx, entry_index + 1u64, found_idx, count)
             }
         }
     }
@@ -286,20 +286,20 @@ machine escapes_through_ops_loop(
     ops: @[|origins|::ProducingOp],
     call_op_id: u64,
     place: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    transition (idx >= ops.length) {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    transition (index >= ops.length) {
         true -> false,
         false -> {
-            let op: |origins|::ProducingOp = ops[idx];
-            transition (op.op_id == call_op_id) {
-                true -> escapes_through_ops_loop(ops, call_op_id, place, idx + 1u64),
+            let operation: |origins|::ProducingOp = ops[index];
+            transition (operation.op_id == call_op_id) {
+                true -> escapes_through_ops_loop(ops, call_op_id, place, index + 1u64),
                 false -> {
-                    transition (op.uses_place_a == place || op.uses_place_b == place) {
+                    transition (operation.uses_place_a == place || operation.uses_place_b == place) {
                         true -> true,
-                        false -> escapes_through_ops_loop(ops, call_op_id, place, idx + 1u64)
+                        false -> escapes_through_ops_loop(ops, call_op_id, place, index + 1u64)
                     }
                 }
             }
@@ -310,16 +310,16 @@ machine escapes_through_ops_loop(
 machine escapes_through_terms_loop(
     terms: @[BlockTerminatorRow],
     place: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= terms.length
-    terminates by terms.length - idx {
-    transition (idx >= terms.length) {
+    requires index <= terms.length
+    terminates by terms.length - index {
+    transition (index >= terms.length) {
         true -> false,
         false -> {
-            transition (terms[idx].uses_place_a == place || terms[idx].uses_place_b == place) {
+            transition (terms[index].uses_place_a == place || terms[index].uses_place_b == place) {
                 true -> true,
-                false -> escapes_through_terms_loop(terms, place, idx + 1u64)
+                false -> escapes_through_terms_loop(terms, place, index + 1u64)
             }
         }
     }
@@ -336,22 +336,22 @@ machine validate_inputs_loop(
     input_relations: @[PositionalRelation],
     representations: @[QuotientRepresentationRow],
     adaptations: @[QuotientAdaptationRow],
-    pos: u64
+    position: u64
 ) -> ValidationOutcome
-    requires pos <= call_args.length
+    requires position <= call_args.length
     requires call_args.length == rep_params.length
     requires call_args.length == input_relations.length
-    terminates by call_args.length - pos {
-    transition (pos >= call_args.length) {
+    terminates by call_args.length - position {
+    transition (position >= call_args.length) {
         true -> outcome_valid(),
         false -> {
-            let actual: CallStructuralArg = call_args[pos];
-            let formal: |origins|::StructuralParam = rep_params[pos];
+            let actual: CallStructuralArg = call_args[position];
+            let formal: |origins|::StructuralParam = rep_params[position];
             let mode_ok: bool8 = actual.path_empty && actual.access_owned == formal.access_owned && formal.unrestricted && formal.clean;
             transition (mode_ok) {
                 false -> outcome_rejected(4u64),
                 true -> {
-                    let rel: PositionalRelation = input_relations[pos];
+                    let rel: PositionalRelation = input_relations[position];
                     transition (rel.kind == 0u64) {
                         false -> {
                             let ty: |origins|::MaybeU64 = |origins|::quotient_place_type(public_params, public_ops, actual.place);
@@ -369,12 +369,12 @@ machine validate_inputs_loop(
                                         input_relations,
                                         representations,
                                         adaptations,
-                                        pos + 1u64
+                                        position + 1u64
                                     )
                             }
                         },
                         true -> {
-                            let lu: UniqueLookup = find_input_adaptation_loop(adaptations, op_idx, pos, 0u64, 0u64, 0u64);
+                            let lu: UniqueLookup = find_input_adaptation_loop(adaptations, op_idx, position, 0u64, 0u64, 0u64);
                             transition (lu.count == 0u64) {
                                 true -> outcome_rejected(10u64),
                                 false -> {
@@ -423,7 +423,7 @@ machine validate_inputs_loop(
                                                                                                 input_relations,
                                                                                                 representations,
                                                                                                 adaptations,
-                                                                                                pos + 1u64
+                                                                                                position + 1u64
                                                                                             )
                                                                                     }
                                                                                 }
@@ -516,19 +516,19 @@ machine validate_returns_loop(
     representations: @[QuotientRepresentationRow],
     adaptations: @[QuotientAdaptationRow],
     slots: @mutable [|origins|::OriginSlot],
-    idx: u64,
+    index: u64,
     saw_return: bool8
 ) -> ValidationOutcome
-    requires idx <= public_terms.length
-    terminates by public_terms.length - idx {
+    requires index <= public_terms.length
+    terminates by public_terms.length - index {
     transition {
-        idx == public_terms.length ->
+        index == public_terms.length ->
             match saw_return {
                 true -> outcome_valid(),
                 false -> outcome_rejected(26)
             },
         _ -> {
-            let term: BlockTerminatorRow = public_terms[idx];
+            let term: BlockTerminatorRow = public_terms[index];
             let check: ValidationOutcome = check_return(
                 op_idx,
                 row,
@@ -559,7 +559,7 @@ machine validate_returns_loop(
                         representations,
                         adaptations,
                         slots,
-                        idx + 1,
+                        index + 1,
                         saw_return || term.tag != 0
                     )
             }
@@ -644,18 +644,18 @@ public machine validate_quotient_operation(
 
 machine has_duplicate_call_pair_inner(
     operations: @[QuotientOperationRow],
-    idx: u64,
+    index: u64,
     prior: u64
 ) -> bool8
-    requires idx < operations.length
-    requires prior <= idx
-    terminates by idx - prior {
-    transition (prior >= idx) {
+    requires index < operations.length
+    requires prior <= index
+    terminates by index - prior {
+    transition (prior >= index) {
         true -> false,
         false -> {
-            transition (operations[prior].public_machine == operations[idx].public_machine && operations[prior].call_op_id == operations[idx].call_op_id) {
+            transition (operations[prior].public_machine == operations[index].public_machine && operations[prior].call_op_id == operations[index].call_op_id) {
                 true -> true,
-                false -> has_duplicate_call_pair_inner(operations, idx, prior + 1u64)
+                false -> has_duplicate_call_pair_inner(operations, index, prior + 1u64)
             }
         }
     }
@@ -663,16 +663,16 @@ machine has_duplicate_call_pair_inner(
 
 machine has_duplicate_call_pair_loop(
     operations: @[QuotientOperationRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= operations.length
-    terminates by operations.length - idx {
-    transition (idx >= operations.length) {
+    requires index <= operations.length
+    terminates by operations.length - index {
+    transition (index >= operations.length) {
         true -> false,
         false -> {
-            transition (has_duplicate_call_pair_inner(operations, idx, 0u64)) {
+            transition (has_duplicate_call_pair_inner(operations, index, 0u64)) {
                 true -> true,
-                false -> has_duplicate_call_pair_loop(operations, idx + 1u64)
+                false -> has_duplicate_call_pair_loop(operations, index + 1u64)
             }
         }
     }
@@ -706,19 +706,19 @@ machine hash_call_pair_slot(
 
 machine call_pair_probe_insert_unique(
     operations: @[QuotientOperationRow],
-    idx: u64,
+    index: u64,
     slots: @mutable [u16],
     mask: u64
 ) -> bool8
-    requires idx < operations.length && operations.length <= CALL_PAIR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
-    let machine_id: u64 = operations[idx].public_machine;
-    let op_id: u64 = operations[idx].call_op_id;
+    requires index < operations.length && operations.length <= CALL_PAIR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let machine_id: u64 = operations[index].public_machine;
+    let op_id: u64 = operations[index].call_op_id;
     let start_slot: u64 = hash_call_pair_slot(machine_id, op_id, mask);
-    step(operations, idx, machine_id, op_id, slots, mask, start_slot, 0u64)
+    step(operations, index, machine_id, op_id, slots, mask, start_slot, 0u64)
 
     machine step(
         operations: @[QuotientOperationRow],
-        idx: u64,
+        index: u64,
         machine_id: u64,
         op_id: u64,
         slots: @mutable [u16],
@@ -726,8 +726,8 @@ machine call_pair_probe_insert_unique(
         slot_index: u64,
         probe_count: u64
     ) -> bool8
-        requires idx < operations.length
-            && idx < CALL_PAIR_PROBE_WIDE_CAP
+        requires index < operations.length
+            && index < CALL_PAIR_PROBE_WIDE_CAP
             && slots.length > 0u64
             && mask == slots.length - 1u64
             && slot_index < slots.length
@@ -738,14 +738,14 @@ machine call_pair_probe_insert_unique(
                 let encoded: u16 = slots[slot_index];
                 match encoded > 0u16 {
                     false -> {
-                        slots[slot_index] = (idx as u16) + 1u16;
+                        slots[slot_index] = (index as u16) + 1u16;
                         false
                     },
                     true -> {
                         let stored_index: u64 = (encoded - 1u16) as u64;
-                        match stored_index < idx && operations[stored_index].public_machine == machine_id && operations[stored_index].call_op_id == op_id {
+                        match stored_index < index && operations[stored_index].public_machine == machine_id && operations[stored_index].call_op_id == op_id {
                             true -> true,
-                            false -> step(operations, idx, machine_id, op_id, slots, mask, (slot_index + 1u64) & mask, probe_count + 1u64)
+                            false -> step(operations, index, machine_id, op_id, slots, mask, (slot_index + 1u64) & mask, probe_count + 1u64)
                         }
                     }
                 }
@@ -757,17 +757,17 @@ machine call_pair_probe_insert_unique(
 
 machine call_pair_probe_check_all(
     operations: @[QuotientOperationRow],
-    idx: u64,
+    index: u64,
     slots: @mutable [u16],
     mask: u64
 ) -> bool8
-    requires idx <= operations.length && operations.length <= CALL_PAIR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
-    terminates by operations.length - idx {
-    transition idx < operations.length {
+    requires index <= operations.length && operations.length <= CALL_PAIR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by operations.length - index {
+    transition index < operations.length {
         true ->
-            match call_pair_probe_insert_unique(operations, idx, slots, mask) {
+            match call_pair_probe_insert_unique(operations, index, slots, mask) {
                 true -> true,
-                false -> call_pair_probe_check_all(operations, idx + 1u64, slots, mask)
+                false -> call_pair_probe_check_all(operations, index + 1u64, slots, mask)
             },
         false -> false
     }
@@ -800,21 +800,21 @@ public machine has_duplicate_quotient_call_correspondence(
 machine param_source_clean_loop(
     params: @[|origins|::StructuralParam],
     source_place: u64,
-    idx: u64
+    index: u64
 ) -> |origins|::MaybeU64
-    requires idx <= params.length
-    terminates by params.length - idx {
-    transition (idx >= params.length) {
+    requires index <= params.length
+    terminates by params.length - index {
+    transition (index >= params.length) {
         true -> |origins|::none_u64(),
         false -> {
-            transition (params[idx].place == source_place) {
+            transition (params[index].place == source_place) {
                 true -> {
-                    transition (params[idx].unrestricted && params[idx].clean) {
+                    transition (params[index].unrestricted && params[index].clean) {
                         true -> |origins|::some_u64(1u64),
                         false -> |origins|::some_u64(0u64)
                     }
                 },
-                false -> param_source_clean_loop(params, source_place, idx + 1u64)
+                false -> param_source_clean_loop(params, source_place, index + 1u64)
             }
         }
     }
@@ -823,18 +823,18 @@ machine param_source_clean_loop(
 machine op_source_clean_loop(
     ops: @[|origins|::ProducingOp],
     source_place: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    transition (idx >= ops.length) {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    transition (index >= ops.length) {
         true -> false,
         false -> {
-            transition (ops[idx].has_structural_result && ops[idx].result_place == source_place) {
+            transition (ops[index].has_structural_result && ops[index].result_place == source_place) {
                 true -> {
-                    ops[idx].result_unrestricted && ops[idx].result_clean
+                    ops[index].result_unrestricted && ops[index].result_clean
                 },
-                false -> op_source_clean_loop(ops, source_place, idx + 1u64)
+                false -> op_source_clean_loop(ops, source_place, index + 1u64)
             }
         }
     }

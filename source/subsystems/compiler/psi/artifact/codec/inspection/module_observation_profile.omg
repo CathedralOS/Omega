@@ -84,10 +84,10 @@ machine fail_profile(
 }
 
 machine scalar_type_eq(
-    a: |places|::ScalarTypeWire,
-    b: |places|::ScalarTypeWire
+    left: |places|::ScalarTypeWire,
+    right: |places|::ScalarTypeWire
 ) -> bool8 {
-    a.tag == b.tag && a.sub_tag == b.sub_tag && a.width_bits == b.width_bits && a.contract_id == b.contract_id
+    left.tag == right.tag && left.sub_tag == right.sub_tag && left.width_bits == right.width_bits && left.contract_id == right.contract_id
 }
 
 machine is_fixed_integer_wire(
@@ -116,65 +116,65 @@ machine is_i32_wire(
 machine find_machine_index(
     machines: @[|catalog|::MachineEntryRow],
     machine_id: u64,
-    idx: u64
+    entry_index: u64
 ) -> LookupIndex
-    requires idx <= machines.length
-    terminates by machines.length - idx {
+    requires entry_index <= machines.length
+    terminates by machines.length - entry_index {
     transition {
-        idx == 0u64 && machine_id > 0u64 && machine_id <= machines.length && machines[machine_id - 1u64].body.machine_id == machine_id ->
+        entry_index == 0u64 && machine_id > 0u64 && machine_id <= machines.length && machines[machine_id - 1u64].body.machine_id == machine_id ->
             LookupIndex { found: true, index: machine_id - 1u64 },
-        idx >= machines.length -> LookupIndex { found: false, index: 0u64 },
-        machines[idx].body.machine_id == machine_id -> LookupIndex { found: true, index: idx },
-        _ -> find_machine_index(machines, machine_id, idx + 1u64)
+        entry_index >= machines.length -> LookupIndex { found: false, index: 0u64 },
+        machines[entry_index].body.machine_id == machine_id -> LookupIndex { found: true, index: entry_index },
+        _ -> find_machine_index(machines, machine_id, entry_index + 1u64)
     }
 }
 
 machine find_boundary_index(
     boundaries: @[|access_calling|::BoundaryMachineRow],
     boundary_id: u64,
-    idx: u64
+    entry_index: u64
 ) -> LookupIndex
-    requires idx <= boundaries.length
-    terminates by boundaries.length - idx {
+    requires entry_index <= boundaries.length
+    terminates by boundaries.length - entry_index {
     transition {
-        idx == 0u64 && boundary_id > 0u64 && boundary_id <= boundaries.length && boundaries[boundary_id - 1u64].boundary_id == boundary_id ->
+        entry_index == 0u64 && boundary_id > 0u64 && boundary_id <= boundaries.length && boundaries[boundary_id - 1u64].boundary_id == boundary_id ->
             LookupIndex { found: true, index: boundary_id - 1u64 },
-        idx >= boundaries.length -> LookupIndex { found: false, index: 0u64 },
-        boundaries[idx].boundary_id == boundary_id -> LookupIndex { found: true, index: idx },
-        _ -> find_boundary_index(boundaries, boundary_id, idx + 1u64)
+        entry_index >= boundaries.length -> LookupIndex { found: false, index: 0u64 },
+        boundaries[entry_index].boundary_id == boundary_id -> LookupIndex { found: true, index: entry_index },
+        _ -> find_boundary_index(boundaries, boundary_id, entry_index + 1u64)
     }
 }
 
 machine find_service_index(
     services: @[|service_reach|::ServiceDeclarationRow],
     service_id: u64,
-    idx: u64
+    entry_index: u64
 ) -> LookupIndex
-    requires idx <= services.length
-    terminates by services.length - idx {
+    requires entry_index <= services.length
+    terminates by services.length - entry_index {
     transition {
-        idx == 0u64 && service_id > 0u64 && service_id <= services.length && services[service_id - 1u64].service_id == service_id ->
+        entry_index == 0u64 && service_id > 0u64 && service_id <= services.length && services[service_id - 1u64].service_id == service_id ->
             LookupIndex { found: true, index: service_id - 1u64 },
-        idx >= services.length -> LookupIndex { found: false, index: 0u64 },
-        services[idx].service_id == service_id -> LookupIndex { found: true, index: idx },
-        _ -> find_service_index(services, service_id, idx + 1u64)
+        entry_index >= services.length -> LookupIndex { found: false, index: 0u64 },
+        services[entry_index].service_id == service_id -> LookupIndex { found: true, index: entry_index },
+        _ -> find_service_index(services, service_id, entry_index + 1u64)
     }
 }
 
 machine lookup_value_type_loop(
     ws: @ObservationProfileWorkspace,
     value_id: u64,
-    idx: u64
+    index: u64
 ) -> ScalarLookup
-    requires idx <= ws.val_count && ws.val_count <= MAX_MACHINE_VALUES
-    terminates by ws.val_count - idx {
+    requires index <= ws.val_count && ws.val_count <= MAX_MACHINE_VALUES
+    terminates by ws.val_count - index {
     let zero_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
-    transition idx < ws.val_count {
+    transition index < ws.val_count {
         false -> ScalarLookup { found: false, ty: zero_ty },
         true ->
-            match ws.val_ids[idx] == value_id {
-                true -> ScalarLookup { found: true, ty: ws.val_types[idx] },
-                false -> lookup_value_type_loop(ws, value_id, idx + 1u64)
+            match ws.val_ids[index] == value_id {
+                true -> ScalarLookup { found: true, ty: ws.val_types[index] },
+                false -> lookup_value_type_loop(ws, value_id, index + 1u64)
             }
     }
 }
@@ -182,11 +182,11 @@ machine lookup_value_type_loop(
 machine lookup_value_type(
     ws: @ObservationProfileWorkspace,
     value_id: u64,
-    idx: u64
+    index: u64
 ) -> ScalarLookup {
     let zero_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
-    transition idx <= ws.val_count && ws.val_count <= MAX_MACHINE_VALUES {
-        true -> lookup_value_type_loop(ws, value_id, idx),
+    transition index <= ws.val_count && ws.val_count <= MAX_MACHINE_VALUES {
+        true -> lookup_value_type_loop(ws, value_id, index),
         false -> ScalarLookup { found: false, ty: zero_ty }
     }
 }
@@ -220,14 +220,14 @@ machine write_public_identity(
     identity_count: u64,
     identity_index: u32,
     writer: @mutable |wire|::WireWriter,
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> u8 {
     let slot: |prefix|::IdentitySlot = |mi|::identity_slot(identities, identity_count, identity_index);
     transition slot.start < slot.end && slot.end <= semantic.length {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
             let text: @[u8] = @semantic[slot.start..slot.end];
-            match |wire|::write_string(writer, dst, text) == |codec|::CODEC_OK {
+            match |wire|::write_string(writer, destination, text) == |codec|::CODEC_OK {
                 true -> PROFILE_OK,
                 false -> PROFILE_ERR_CAPACITY
             }
@@ -242,16 +242,16 @@ machine write_public_identity(
 machine encode_scalar_schema_wire(
     ty: |places|::ScalarTypeWire,
     writer: @mutable |wire|::WireWriter,
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> u8 {
     transition is_observable_scalar_wire(ty) {
         false -> PROFILE_ERR_INVALID_SCHEMA,
         true -> {
-            let s0: u8 = |wire|::write_u8(writer, dst, 1u8);
+            let s0: u8 = |wire|::write_u8(writer, destination, 1u8);
             match s0 != |codec|::CODEC_OK {
                 true -> PROFILE_ERR_CAPACITY,
                 false ->
-                    match |places|::encode_scalar_type_wire(writer, dst, ty) == |codec|::CODEC_OK {
+                    match |places|::encode_scalar_type_wire(writer, destination, ty) == |codec|::CODEC_OK {
                         true -> PROFILE_OK,
                         false -> PROFILE_ERR_CAPACITY
                     }
@@ -264,7 +264,7 @@ machine copy_strictly_increasing_quals(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     writer: @mutable |wire|::WireWriter,
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     remaining: u64,
     has_prev: bool8,
     prev: u64
@@ -278,9 +278,9 @@ machine copy_strictly_increasing_quals(
                 dom.status != |codec|::CODEC_OK -> PROFILE_ERR_MALFORMED_MODULE,
                 has_prev && dom.value <= prev -> PROFILE_ERR_INVALID_SCHEMA,
                 _ ->
-                    match |wire|::write_id(writer, dst, dom.value) == |codec|::CODEC_OK {
+                    match |wire|::write_id(writer, destination, dom.value) == |codec|::CODEC_OK {
                         false -> PROFILE_ERR_CAPACITY,
-                        true -> copy_strictly_increasing_quals(reader, semantic, writer, dst, remaining - 1u64, true, dom.value)
+                        true -> copy_strictly_increasing_quals(reader, semantic, writer, destination, remaining - 1u64, true, dom.value)
                     }
             }
         }
@@ -294,33 +294,33 @@ machine encode_structural_schema_from_wire(
     quals_reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     writer: @mutable |wire|::WireWriter,
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> u8 {
     let q_count: |wire|::ReadU64Result = |wire|::read_bounded_count(quals_reader, semantic, 8u64);
     transition q_count.status == |codec|::CODEC_OK && q_count.value <= MAX_U32_AS_U64 {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
-            let s0: u8 = |wire|::write_u8(writer, dst, 1u8);
+            let s0: u8 = |wire|::write_u8(writer, destination, 1u8);
             let s1: u8 = match s0 == |codec|::CODEC_OK {
-                true -> |wire|::write_id(writer, dst, structural_type),
+                true -> |wire|::write_id(writer, destination, structural_type),
                 false -> s0
             };
             let s2: u8 = match s1 == |codec|::CODEC_OK {
-                true -> |wire|::write_u8(writer, dst, multiplicity),
+                true -> |wire|::write_u8(writer, destination, multiplicity),
                 false -> s1
             };
             let s3: u8 = match s2 == |codec|::CODEC_OK {
-                true -> |wire|::write_u8(writer, dst, access),
+                true -> |wire|::write_u8(writer, destination, access),
                 false -> s2
             };
             let s4: u8 = match s3 == |codec|::CODEC_OK {
-                true -> |wire|::write_u32(writer, dst, q_count.value as u32),
+                true -> |wire|::write_u32(writer, destination, q_count.value as u32),
                 false -> s3
             };
             match s4 != |codec|::CODEC_OK {
                 true -> PROFILE_ERR_CAPACITY,
                 false -> {
-                    let q_status: u8 = copy_strictly_increasing_quals(quals_reader, semantic, writer, dst, q_count.value, false, 0u64);
+                    let q_status: u8 = copy_strictly_increasing_quals(quals_reader, semantic, writer, destination, q_count.value, false, 0u64);
                     match q_status != PROFILE_OK {
                         true -> q_status,
                         false -> {
@@ -330,7 +330,7 @@ machine encode_structural_schema_from_wire(
                                 proj_count.status != |codec|::CODEC_OK -> PROFILE_ERR_MALFORMED_MODULE,
                                 proj_count.value != 0u32 -> PROFILE_ERR_INVALID_SCHEMA,
                                 _ ->
-                                    match |wire|::write_u32(writer, dst, 0u32) == |codec|::CODEC_OK {
+                                    match |wire|::write_u32(writer, destination, 0u32) == |codec|::CODEC_OK {
                                         true -> PROFILE_OK,
                                         false -> PROFILE_ERR_CAPACITY
                                     }
@@ -347,32 +347,40 @@ machine encode_one_structural_param(
     struct_reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     writer: @mutable |wire|::WireWriter,
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> u8 {
     let place: |wire|::ReadU64Result = |wire|::read_id(struct_reader, semantic);
-    let pos: |wire|::ReadU32Result = match place.status == |codec|::CODEC_OK {
+    let position: |wire|::ReadU32Result = match place.status == |codec|::CODEC_OK {
         true -> |wire|::read_u32(struct_reader, semantic),
         false -> |wire|::ReadU32Result { status: place.status, value: 0u32 }
     };
-    let sty: |wire|::ReadU64Result = match pos.status == |codec|::CODEC_OK {
+    let sty: |wire|::ReadU64Result = match position.status == |codec|::CODEC_OK {
         true -> |wire|::read_id(struct_reader, semantic),
-        false -> |wire|::ReadU64Result { status: pos.status, value: 0u64 }
+        false -> |wire|::ReadU64Result { status: position.status, value: 0u64 }
     };
     let mult: |wire|::ReadU8Result = match sty.status == |codec|::CODEC_OK {
         true -> |wire|::read_u8(struct_reader, semantic),
         false -> |wire|::ReadU8Result { status: sty.status, value: 0u8 }
     };
-    let acc: |wire|::ReadU8Result = match mult.status == |codec|::CODEC_OK {
+    let accumulator: |wire|::ReadU8Result = match mult.status == |codec|::CODEC_OK {
         true -> |wire|::read_u8(struct_reader, semantic),
         false -> |wire|::ReadU8Result { status: mult.status, value: 0u8 }
     };
-    match acc.status != |codec|::CODEC_OK {
+    match accumulator.status != |codec|::CODEC_OK {
         true -> PROFILE_ERR_MALFORMED_MODULE,
         false -> {
-            match |wire|::write_u8(writer, dst, 2u8) != |codec|::CODEC_OK {
+            match |wire|::write_u8(writer, destination, 2u8) != |codec|::CODEC_OK {
                 true -> PROFILE_ERR_CAPACITY,
                 false -> {
-                    let s_status: u8 = encode_structural_schema_from_wire(sty.value, mult.value, acc.value, struct_reader, semantic, writer, dst);
+                    let s_status: u8 = encode_structural_schema_from_wire(
+                        sty.value,
+                        mult.value,
+                        accumulator.value,
+                        struct_reader,
+                        semantic,
+                        writer,
+                        destination
+                    );
                     match s_status != PROFILE_OK {
                         true -> s_status,
                         false -> {
@@ -402,7 +410,7 @@ machine encode_inputs_loop(
     scalar_reader: @mutable |wire|::WireReader,
     struct_reader: @mutable |wire|::WireReader,
     writer: @mutable |wire|::WireWriter,
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     remaining_order: u64,
     remaining_scalars: u64,
     remaining_structs: u64
@@ -435,10 +443,10 @@ machine encode_inputs_loop(
                             match scalar_res.status != |codec|::CODEC_OK {
                                 true -> PROFILE_ERR_MALFORMED_MODULE,
                                 false -> {
-                                    match |wire|::write_u8(writer, dst, 1u8) != |codec|::CODEC_OK {
+                                    match |wire|::write_u8(writer, destination, 1u8) != |codec|::CODEC_OK {
                                         true -> PROFILE_ERR_CAPACITY,
                                         false -> {
-                                            let enc_status: u8 = encode_scalar_schema_wire(scalar_res.value, writer, dst);
+                                            let enc_status: u8 = encode_scalar_schema_wire(scalar_res.value, writer, destination);
                                             match enc_status != PROFILE_OK {
                                                 true -> enc_status,
                                                 false ->
@@ -449,7 +457,7 @@ machine encode_inputs_loop(
                                                         scalar_reader,
                                                         struct_reader,
                                                         writer,
-                                                        dst,
+                                                        destination,
                                                         remaining_order - 1u64,
                                                         remaining_scalars - 1u64,
                                                         remaining_structs
@@ -466,7 +474,7 @@ machine encode_inputs_loop(
                     transition remaining_structs > 0u64 {
                         false -> PROFILE_ERR_MALFORMED_MODULE,
                         true -> {
-                            let st_status: u8 = encode_one_structural_param(struct_reader, semantic, writer, dst);
+                            let st_status: u8 = encode_one_structural_param(struct_reader, semantic, writer, destination);
                             match st_status != PROFILE_OK {
                                 true -> st_status,
                                 false ->
@@ -477,7 +485,7 @@ machine encode_inputs_loop(
                                         scalar_reader,
                                         struct_reader,
                                         writer,
-                                        dst,
+                                        destination,
                                         remaining_order - 1u64,
                                         remaining_scalars,
                                         remaining_structs - 1u64
@@ -499,7 +507,7 @@ machine encode_inputs_from_offsets(
     scalar_start: u64,
     struct_start: u64,
     writer: @mutable |wire|::WireWriter,
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> u8 {
     mutable order_r: |wire|::WireReader = |wire|::WireReader { offset: order_start };
     mutable scalar_r: |wire|::WireReader = |wire|::WireReader { offset: scalar_start };
@@ -511,7 +519,7 @@ machine encode_inputs_from_offsets(
             && order_count.value <= MAX_U32_AS_U64 {
         false -> PROFILE_ERR_MALFORMED_MODULE,
         true -> {
-            match |wire|::write_u32(writer, dst, order_count.value as u32) != |codec|::CODEC_OK {
+            match |wire|::write_u32(writer, destination, order_count.value as u32) != |codec|::CODEC_OK {
                 true -> PROFILE_ERR_CAPACITY,
                 false ->
                     encode_inputs_loop(
@@ -521,7 +529,7 @@ machine encode_inputs_from_offsets(
                         @mutable scalar_r,
                         @mutable struct_r,
                         writer,
-                        dst,
+                        destination,
                         order_count.value,
                         scalar_count.value,
                         struct_count.value
@@ -536,27 +544,27 @@ machine encode_result_from_offset(
     is_machine_result: bool8,
     result_start: u64,
     writer: @mutable |wire|::WireWriter,
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> u8 {
-    mutable r: |wire|::WireReader = |wire|::WireReader { offset: result_start };
-    let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable r, semantic);
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: result_start };
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
     transition {
         tag.status != |codec|::CODEC_OK -> PROFILE_ERR_MALFORMED_MODULE,
         tag.value == |tags|::CALL_RESULT_UNIT ->
-            match |wire|::write_u8(writer, dst, 1u8) == |codec|::CODEC_OK {
+            match |wire|::write_u8(writer, destination, 1u8) == |codec|::CODEC_OK {
                 true -> PROFILE_OK,
                 false -> PROFILE_ERR_CAPACITY
             },
         tag.value == |tags|::CALL_RESULT_SCALAR -> {
             let ty_res: |places|::ReadScalarTypeResult = match is_machine_result {
                 true -> {
-                    let declaration: |callable_contract|::ScalarDeclaration = |callable_contract|::decode_value_declaration(@mutable r, semantic);
+                    let declaration: |callable_contract|::ScalarDeclaration = |callable_contract|::decode_value_declaration(@mutable reader, semantic);
                     |places|::ReadScalarTypeResult { status: declaration.status, value: declaration.scalar_type }
                 },
                 false -> {
-                    let st: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable r, semantic);
+                    let st: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, semantic);
                     let q_status: u8 = match st.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u64(@mutable r, semantic).status,
+                        true -> |wire|::read_u64(@mutable reader, semantic).status,
                         false -> st.status
                     };
                     |places|::ReadScalarTypeResult { status: q_status, value: st.value }
@@ -565,31 +573,31 @@ machine encode_result_from_offset(
             match ty_res.status != |codec|::CODEC_OK {
                 true -> PROFILE_ERR_MALFORMED_MODULE,
                 false ->
-                    match |wire|::write_u8(writer, dst, 2u8) != |codec|::CODEC_OK {
+                    match |wire|::write_u8(writer, destination, 2u8) != |codec|::CODEC_OK {
                         true -> PROFILE_ERR_CAPACITY,
-                        false -> encode_scalar_schema_wire(ty_res.value, writer, dst)
+                        false -> encode_scalar_schema_wire(ty_res.value, writer, destination)
                     }
             }
         },
         tag.value == |tags|::CALL_RESULT_STRUCTURAL -> {
             let place_status: u8 = match is_machine_result {
-                true -> |wire|::read_id(@mutable r, semantic).status,
+                true -> |wire|::read_id(@mutable reader, semantic).status,
                 false -> |codec|::CODEC_OK
             };
             let sty: |wire|::ReadU64Result = match place_status == |codec|::CODEC_OK {
-                true -> |wire|::read_id(@mutable r, semantic),
+                true -> |wire|::read_id(@mutable reader, semantic),
                 false -> |wire|::ReadU64Result { status: place_status, value: 0u64 }
             };
             let mult: |wire|::ReadU8Result = match sty.status == |codec|::CODEC_OK {
-                true -> |wire|::read_u8(@mutable r, semantic),
+                true -> |wire|::read_u8(@mutable reader, semantic),
                 false -> |wire|::ReadU8Result { status: sty.status, value: 0u8 }
             };
             match mult.status != |codec|::CODEC_OK {
                 true -> PROFILE_ERR_MALFORMED_MODULE,
                 false ->
-                    match |wire|::write_u8(writer, dst, 3u8) != |codec|::CODEC_OK {
+                    match |wire|::write_u8(writer, destination, 3u8) != |codec|::CODEC_OK {
                         true -> PROFILE_ERR_CAPACITY,
-                        false -> encode_structural_schema_from_wire(sty.value, mult.value, |tags|::ACCESS_OWNED, @mutable r, semantic, writer, dst)
+                        false -> encode_structural_schema_from_wire(sty.value, mult.value, |tags|::ACCESS_OWNED, @mutable reader, semantic, writer, destination)
                     }
             }
         },
@@ -1619,19 +1627,19 @@ machine scan_machines_loop(
     boundaries: @[|access_calling|::BoundaryMachineRow],
     services: @[|service_reach|::ServiceDeclarationRow],
     ws: @mutable ObservationProfileWorkspace,
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= machines.length
-    terminates by machines.length - idx {
-    transition idx < machines.length {
+    requires index <= machines.length
+    terminates by machines.length - index {
+    transition index < machines.length {
         false -> PROFILE_OK,
         true -> {
-            let m: |catalog|::MachineEntryRow = machines[idx];
-            let collect_status: u8 = collect_machine_scalar_values(semantic, @m, ws);
+            let machine_entry: |catalog|::MachineEntryRow = machines[index];
+            let collect_status: u8 = collect_machine_scalar_values(semantic, @machine_entry, ws);
             match collect_status != PROFILE_OK {
                 true -> collect_status,
                 false -> {
-                    mutable blk_r: |wire|::WireReader = |wire|::WireReader { offset: m.body.blocks_start };
+                    mutable blk_r: |wire|::WireReader = |wire|::WireReader { offset: machine_entry.body.blocks_start };
                     let block_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable blk_r, semantic, 30u64);
                     match block_count.status != |codec|::CODEC_OK {
                         true -> PROFILE_ERR_MALFORMED_MODULE,
@@ -1643,14 +1651,14 @@ machine scan_machines_loop(
                                 identity_count,
                                 boundaries,
                                 services,
-                                m.body.machine_id,
-                                m.body.entry_block,
+                                machine_entry.body.machine_id,
+                                machine_entry.body.entry_block,
                                 ws,
                                 block_count.value
                             );
                             match emit_status != PROFILE_OK {
                                 true -> emit_status,
-                                false -> scan_machines_loop(semantic, identities, identity_count, machines, boundaries, services, ws, idx + 1u64)
+                                false -> scan_machines_loop(semantic, identities, identity_count, machines, boundaries, services, ws, index + 1u64)
                             }
                         }
                     }
@@ -1662,13 +1670,13 @@ machine scan_machines_loop(
 
 machine append_group(
     writer: @mutable |wire|::WireWriter,
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     count: u32,
     group_bytes: @[u8]
 ) -> u8 {
-    let s0: u8 = |wire|::write_u32(writer, dst, count);
+    let s0: u8 = |wire|::write_u32(writer, destination, count);
     let s1: u8 = match s0 == |codec|::CODEC_OK {
-        true -> |wire|::write_bytes(writer, dst, group_bytes),
+        true -> |wire|::write_bytes(writer, destination, group_bytes),
         false -> s0
     };
     match s1 == |codec|::CODEC_OK {
@@ -1812,23 +1820,23 @@ public machine derive_and_encode_observation_profile(
 }
 
 machine bytes_equal_loop(
-    a: @[u8],
-    b: @[u8],
-    idx: u64
+    left_slice: @[u8],
+    bytes: @[u8],
+    index: u64
 ) -> bool8
-    requires a.length == b.length
-    requires idx <= a.length
-    terminates by a.length - idx {
+    requires left_slice.length == bytes.length
+    requires index <= left_slice.length
+    terminates by left_slice.length - index {
     transition {
-        a.length >= 8u64 && idx <= a.length - 8u64 ->
-            match |byte_obs|::load_u64_le(a, idx) == |byte_obs|::load_u64_le(b, idx) {
+        left_slice.length >= 8u64 && index <= left_slice.length - 8u64 ->
+            match |byte_obs|::load_u64_le(left_slice, index) == |byte_obs|::load_u64_le(bytes, index) {
                 false -> false,
-                true -> bytes_equal_loop(a, b, idx + 8u64)
+                true -> bytes_equal_loop(left_slice, bytes, index + 8u64)
             },
-        idx < a.length ->
-            match a[idx] == b[idx] {
+        index < left_slice.length ->
+            match left_slice[index] == bytes[index] {
                 false -> false,
-                true -> bytes_equal_loop(a, b, idx + 1u64)
+                true -> bytes_equal_loop(left_slice, bytes, index + 1u64)
             },
         _ -> true
     }

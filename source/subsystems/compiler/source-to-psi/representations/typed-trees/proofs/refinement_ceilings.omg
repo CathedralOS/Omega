@@ -52,17 +52,17 @@ machine rc_lower_bound_slice(
 
 machine rc_shift_right_slice(
     keys: @mutable [u32],
-    pos: u64,
-    cur: u64
+    position: u64,
+    current: u64
 )
-    requires pos <= cur && cur < keys.length
+    requires position <= current && current < keys.length
     reaches none
-    terminates by cur - pos {
-    transition cur > pos {
+    terminates by current - position {
+    transition current > position {
         false -> {},
         true -> {
-            keys[cur] = keys[cur - 1u64];
-            rc_shift_right_slice(keys, pos, cur - 1u64)
+            keys[current] = keys[current - 1u64];
+            rc_shift_right_slice(keys, position, current - 1u64)
         }
     }
 }
@@ -76,11 +76,11 @@ public machine rc_set_insert_slice(
     key: u32
 ) -> u8
     reaches none {
-    let n: u64 = $count;
-    match n <= keys.length {
+    let total_count: u64 = $count;
+    match total_count <= keys.length {
         false -> RC_ERR_OVERFLOW,
         true ->
-            match n == 0u64 {
+            match total_count == 0u64 {
                 true ->
                     match keys.length == 0u64 {
                         true -> RC_ERR_OVERFLOW,
@@ -91,30 +91,30 @@ public machine rc_set_insert_slice(
                         }
                     },
                 false -> {
-                    let last: u32 = keys[n - 1u64];
+                    let last: u32 = keys[total_count - 1u64];
                     match last == key {
                         true -> RC_OK,
                         false ->
                             match last < key {
                                 true ->
-                                    match n < keys.length {
+                                    match total_count < keys.length {
                                         true -> {
-                                            keys[n] = key;
-                                            $count = n + 1u64;
+                                            keys[total_count] = key;
+                                            $count = total_count + 1u64;
                                             RC_OK
                                         },
                                         false -> RC_ERR_OVERFLOW
                                     },
                                 false -> {
-                                    let pos: u64 = rc_lower_bound_slice(@keys[..], 0u64, n, key);
-                                    match pos < n && keys[pos] == key {
+                                    let position: u64 = rc_lower_bound_slice(@keys[..], 0u64, total_count, key);
+                                    match position < total_count && keys[position] == key {
                                         true -> RC_OK,
                                         false ->
-                                            match n < keys.length && pos <= n {
+                                            match total_count < keys.length && position <= total_count {
                                                 true -> {
-                                                    rc_shift_right_slice(keys, pos, n);
-                                                    keys[pos] = key;
-                                                    $count = n + 1u64;
+                                                    rc_shift_right_slice(keys, position, total_count);
+                                                    keys[position] = key;
+                                                    $count = total_count + 1u64;
                                                     RC_OK
                                                 },
                                                 false -> RC_ERR_OVERFLOW
@@ -283,17 +283,17 @@ public machine rc_collect_service_keys_slice(
         out_keys: @mutable [u32],
         out_count: @mutable u64,
         event_index: u64,
-        len: u64,
+        byte_length: u64,
         sorted_len: u64
     ) -> u8
-        requires event_index <= events.length && sorted_len <= len && len <= out_keys.length
+        requires event_index <= events.length && sorted_len <= byte_length && byte_length <= out_keys.length
         reaches none
         terminates by events.length - event_index {
         transition event_index < events.length {
             false -> {
-                let unique_len: u64 = match sorted_len == len {
-                    true -> len,
-                    false -> rc_compact_u32_slice(out_keys, len)
+                let unique_len: u64 = match sorted_len == byte_length {
+                    true -> byte_length,
+                    false -> rc_compact_u32_slice(out_keys, byte_length)
                 };
                 $out_count = unique_len;
                 RC_OK
@@ -301,26 +301,26 @@ public machine rc_collect_service_keys_slice(
             true -> {
                 let ev: ServiceKeyEvent = events[event_index];
                 match ev.is_boundary {
-                    false -> collect_loop(events, out_keys, out_count, event_index + 1u64, len, sorted_len),
+                    false -> collect_loop(events, out_keys, out_count, event_index + 1u64, byte_length, sorted_len),
                     true ->
                         match ev.identity_id == RC_INVALID_ID {
                             true -> RC_ERR_LOST_IDENTITY,
                             false ->
-                                match len < out_keys.length {
+                                match byte_length < out_keys.length {
                                     true -> {
-                                        out_keys[len] = ev.identity_id;
-                                        collect_loop(events, out_keys, out_count, event_index + 1u64, len + 1u64, sorted_len)
+                                        out_keys[byte_length] = ev.identity_id;
+                                        collect_loop(events, out_keys, out_count, event_index + 1u64, byte_length + 1u64, sorted_len)
                                     },
                                     false ->
                                         match out_keys.length == 0u64 {
                                             true -> RC_ERR_OVERFLOW,
                                             false -> {
-                                                let compacted: u64 = match sorted_len == len {
-                                                    true -> len,
-                                                    false -> rc_compact_u32_slice(out_keys, len)
+                                                let compacted: u64 = match sorted_len == byte_length {
+                                                    true -> byte_length,
+                                                    false -> rc_compact_u32_slice(out_keys, byte_length)
                                                 };
-                                                let pos: u64 = rc_lower_bound_slice(@out_keys[..], 0u64, compacted, ev.identity_id);
-                                                match pos < compacted && out_keys[pos] == ev.identity_id {
+                                                let position: u64 = rc_lower_bound_slice(@out_keys[..], 0u64, compacted, ev.identity_id);
+                                                match position < compacted && out_keys[position] == ev.identity_id {
                                                     true -> collect_loop(events, out_keys, out_count, event_index + 1u64, compacted, compacted),
                                                     false ->
                                                         match compacted < out_keys.length {

@@ -40,19 +40,19 @@ public machine write(
         routes: @[Bucket],
         reader: @mutable |wire|::WireReader,
         predicates: @[u8],
-        i: u64,
+        index: u64,
         previous: u8
     ) -> u8
-        requires i <= routes.length
-        terminates by routes.length - i {
-        transition i < routes.length {
+        requires index <= routes.length
+        terminates by routes.length - index {
+        transition index < routes.length {
             false ->
                 match reader.offset == predicates.length {
                     true -> |codec|::CODEC_OK,
                     false -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER
                 },
             true -> {
-                let bucket: Bucket = routes[i];
+                let bucket: Bucket = routes[index];
                 let cause: |wire|::ReadU8Result = |tags|::decode_crash_cause_tag(bucket.cause);
                 transition {
                     cause.status != |codec|::CODEC_OK -> cause.status,
@@ -65,7 +65,7 @@ public machine write(
                         };
                         transition status == |codec|::CODEC_OK {
                             false -> status,
-                            true -> emit(writer, out, routes, reader, predicates, i + 1, cause.value)
+                            true -> emit(writer, out, routes, reader, predicates, index + 1, cause.value)
                         }
                     }
                 }
@@ -291,10 +291,10 @@ machine ordered(
         left.tag != right.tag -> rank(left.tag) < rank(right.tag),
         left.start >= left.end || right.start >= right.end || left.end > bytes.length || right.end > bytes.length -> false,
         left.tag == 3 -> {
-            mutable a: |wire|::WireReader = |wire|::WireReader { offset: left.start + 1 };
-            mutable b: |wire|::WireReader = |wire|::WireReader { offset: right.start + 1 };
-            let first: |wire|::ReadU64Result = |wire|::read_id(@mutable a, bytes);
-            let second: |wire|::ReadU64Result = |wire|::read_id(@mutable b, bytes);
+            mutable left_value: |wire|::WireReader = |wire|::WireReader { offset: left.start + 1 };
+            mutable right_value: |wire|::WireReader = |wire|::WireReader { offset: right.start + 1 };
+            let first: |wire|::ReadU64Result = |wire|::read_id(@mutable left_value, bytes);
+            let second: |wire|::ReadU64Result = |wire|::read_id(@mutable right_value, bytes);
             first.status == |codec|::CODEC_OK && second.status == |codec|::CODEC_OK && first.value < second.value
         },
         // Compound propositions additionally require semantic operand

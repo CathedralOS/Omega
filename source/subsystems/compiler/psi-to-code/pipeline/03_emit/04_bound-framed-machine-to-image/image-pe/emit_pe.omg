@@ -43,32 +43,32 @@ public data PeEmitResult [copy] {
 }
 
 machine zero_range(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     start: u64,
     end: u64
 )
-    requires start <= end && end <= dst.length
+    requires start <= end && end <= destination.length
     reaches none {
-    loop (dst, start, end)
+    loop (destination, start, end)
 
     machine loop(
-        dst: @mutable [u8],
-        i: u64,
+        destination: @mutable [u8],
+        index: u64,
         end: u64
     )
-        requires i <= end && end <= dst.length
+        requires index <= end && end <= destination.length
         reaches none
-        terminates by end - i {
-        transition end >= 8u64 && i <= end - 8u64 {
+        terminates by end - index {
+        transition end >= 8u64 && index <= end - 8u64 {
             true -> {
-                |byte_obs|::store_u64_le(dst, i, 0u64);
-                loop (dst, i + 8u64, end)
+                |byte_obs|::store_u64_le(destination, index, 0u64);
+                loop (destination, index + 8u64, end)
             },
             false ->
-                match i < end {
+                match index < end {
                     true -> {
-                        dst[i] = 0u8;
-                        loop (dst, i + 1u64, end)
+                        destination[index] = 0u8;
+                        loop (destination, index + 1u64, end)
                     },
                     false -> {}
                 }
@@ -77,33 +77,33 @@ machine zero_range(
 }
 
 machine copy_at(
-    src: @[u8],
-    dst: @mutable [u8],
-    pos: u64
+    source: @[u8],
+    destination: @mutable [u8],
+    position: u64
 )
-    requires src.length <= dst.length && pos <= dst.length - src.length
+    requires source.length <= destination.length && position <= destination.length - source.length
     reaches none {
-    loop (src, dst, pos, 0u64)
+    loop (source, destination, position, 0u64)
 
     machine loop(
-        src: @[u8],
-        dst: @mutable [u8],
+        source: @[u8],
+        destination: @mutable [u8],
         dst_pos: u64,
-        i: u64
+        index: u64
     )
-        requires i <= src.length && dst_pos <= dst.length
+        requires index <= source.length && dst_pos <= destination.length
         reaches none
-        terminates by src.length - i {
-        transition src.length >= 8u64 && i <= src.length - 8u64 && dst.length >= 8u64 && dst_pos <= dst.length - 8u64 {
+        terminates by source.length - index {
+        transition source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && dst_pos <= destination.length - 8u64 {
             true -> {
-                |byte_obs|::store_u64_le(dst, dst_pos, |byte_obs|::load_u64_le(src, i));
-                loop (src, dst, dst_pos + 8u64, i + 8u64)
+                |byte_obs|::store_u64_le(destination, dst_pos, |byte_obs|::load_u64_le(source, index));
+                loop (source, destination, dst_pos + 8u64, index + 8u64)
             },
             false ->
-                match i < src.length && dst_pos < dst.length {
+                match index < source.length && dst_pos < destination.length {
                     true -> {
-                        dst[dst_pos] = src[i];
-                        loop (src, dst, dst_pos + 1u64, i + 1u64)
+                        destination[dst_pos] = source[index];
+                        loop (source, destination, dst_pos + 1u64, index + 1u64)
                     },
                     false -> {}
                 }
@@ -112,7 +112,7 @@ machine copy_at(
 }
 
 machine fail_emit(
-    p: |sec|::PeSectionsPlan,
+    position: |sec|::PeSectionsPlan,
     output_too_small: bool8
 ) -> PeEmitResult
     ensures result.bytes_written == 0u64
@@ -121,7 +121,7 @@ machine fail_emit(
         ok: false,
         output_too_small: output_too_small,
         bytes_written: 0u64,
-        plan: p,
+        plan: position,
         layout: |sec|::FinalImageLayout { text_address: 0u64, data_address: 0u64, bss_address: 0u64 },
         entry_rva: 0u32
     }
@@ -371,17 +371,17 @@ public machine apply_data_export_patches(
     }
 
     machine put_u32_le_at(
-        buf: @mutable [u8],
-        off: u64,
+        buffer: @mutable [u8],
+        offset: u64,
         value: u32
     )
-        requires buf.length >= 4u64 && off <= buf.length - 4u64
+        requires buffer.length >= 4u64 && offset <= buffer.length - 4u64
         reaches none {
         let encoded: [u8; 4] = |cb|::u32_to_le_bytes(value);
-        buf[off] = encoded[0];
-        buf[off + 1u64] = encoded[1];
-        buf[off + 2u64] = encoded[2];
-        buf[off + 3u64] = encoded[3];
+        buffer[offset] = encoded[0];
+        buffer[offset + 1u64] = encoded[1];
+        buffer[offset + 2u64] = encoded[2];
+        buffer[offset + 3u64] = encoded[3];
     }
 }
 
@@ -702,9 +702,9 @@ public machine append_pe_coff_symtab(
                         false -> {
                             let w_sym: |cb|::WriteResult = |cb|::write_bytes(out, base_size, symtab);
                             let w_str: |cb|::WriteResult = |cb|::write_bytes(out, str_off, strtab);
-                            let p0: |cb|::WriteResult = |cb|::write_u32(out, sym_ptr_off, base_size as u32);
-                            let p1: |cb|::WriteResult = |cb|::write_u32(out, sym_cnt_off, nsyms as u32);
-                            match w_sym.ok && w_str.ok && p0.ok && p1.ok {
+                            let first_param: |cb|::WriteResult = |cb|::write_u32(out, sym_ptr_off, base_size as u32);
+                            let second_param: |cb|::WriteResult = |cb|::write_u32(out, sym_cnt_off, nsyms as u32);
+                            match w_sym.ok && w_str.ok && first_param.ok && second_param.ok {
                                 true -> str_off + strtab.length,
                                 false -> base_size
                             }

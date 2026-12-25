@@ -194,31 +194,31 @@ machine check_match_arms_loop(
     arms: @[MatchArmDesc],
     arm_count: u64,
     case_count: u64,
-    idx: u64,
+    index: u64,
     covered: @mutable [bool8]
 ) -> u64
-    requires idx <= arms.length
-    terminates by arms.length - idx {
-    match idx < arm_count && idx < arms.length {
+    requires index <= arms.length
+    terminates by arms.length - index {
+    match index < arm_count && index < arms.length {
         true -> {
-            let a: MatchArmDesc = arms[idx];
-            match !a.single_pattern || a.has_guard || !a.unconditional_or_value {
+            let left: MatchArmDesc = arms[index];
+            match !left.single_pattern || left.has_guard || !left.unconditional_or_value {
                 true -> nm_err_bad_arm_pattern(),
                 false ->
-                    match a.case_index >= case_count || a.case_index >= covered.length {
+                    match left.case_index >= case_count || left.case_index >= covered.length {
                         true -> nm_err_bad_arm_pattern(),
                         false ->
-                            match covered[a.case_index] {
+                            match covered[left.case_index] {
                                 true -> nm_err_dup_arm(),
                                 false ->
-                                    match !a.all_listed_in_payload {
+                                    match !left.all_listed_in_payload {
                                         true -> nm_err_foreign_field(),
                                         false ->
-                                            match !a.all_payload_once_or_rest {
+                                            match !left.all_payload_once_or_rest {
                                                 true -> nm_err_field_once(),
                                                 false -> {
-                                                    covered[a.case_index] = true;
-                                                    check_match_arms_loop(arms, arm_count, case_count, idx + 1u64, covered)
+                                                    covered[left.case_index] = true;
+                                                    check_match_arms_loop(arms, arm_count, case_count, index + 1u64, covered)
                                                 }
                                             }
                                     }
@@ -231,18 +231,18 @@ machine check_match_arms_loop(
 }
 
 machine zero_bool_prefix(
-    buf: @mutable [bool8],
-    idx: u64,
+    buffer: @mutable [bool8],
+    index: u64,
     limit: u64
 )
-    requires idx <= limit
-    requires limit <= buf.length
-    terminates by limit - idx {
-    transition idx == limit {
+    requires index <= limit
+    requires limit <= buffer.length
+    terminates by limit - index {
+    transition index == limit {
         true -> {},
         false -> {
-            buf[idx] = false;
-            zero_bool_prefix(buf, idx + 1u64, limit)
+            buffer[index] = false;
+            zero_bool_prefix(buffer, index + 1u64, limit)
         }
     }
 }
@@ -250,17 +250,17 @@ machine zero_bool_prefix(
 machine all_cases_covered_loop(
     covered: @[bool8],
     case_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= covered.length
-    terminates by covered.length - idx {
-    match idx < case_count && idx < covered.length {
+    requires index <= covered.length
+    terminates by covered.length - index {
+    match index < case_count && index < covered.length {
         true ->
-            match !covered[idx] {
+            match !covered[index] {
                 true -> false,
-                false -> all_cases_covered_loop(covered, case_count, idx + 1u64)
+                false -> all_cases_covered_loop(covered, case_count, index + 1u64)
             },
-        false -> idx >= case_count
+        false -> index >= case_count
     }
 }
 

@@ -148,32 +148,32 @@ machine collect_entry_reads_step(
     join_block_id: u64,
     ops: @[JoinOpSummary],
     out: @mutable [EntryRead],
-    idx: u64,
+    index: u64,
     written: u64
 ) -> u64
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    match idx < ops.length {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    match index < ops.length {
         false -> written,
         true -> {
-            let op: JoinOpSummary = ops[idx];
-            match op.changes_storage {
+            let operation: JoinOpSummary = ops[index];
+            match operation.changes_storage {
                 true -> written,
                 false -> {
-                    let eligible: bool8 = op.is_primitive_scalar_read && op.has_scalar_result && op.result_scalar_type.kind != |base|::SCALAR_CALLABLE
-                        && op.has_read_source && !(op.source_root_kind == |base|::ROOT_BLOCK_PARAMETER && op.source_root_block == join_block_id)
-                        && !op.source_has_runtime_index;
+                    let eligible: bool8 = operation.is_primitive_scalar_read && operation.has_scalar_result && operation.result_scalar_type.kind != |base|::SCALAR_CALLABLE
+                        && operation.has_read_source && !(operation.source_root_kind == |base|::ROOT_BLOCK_PARAMETER && operation.source_root_block == join_block_id)
+                        && !operation.source_has_runtime_index;
                     match eligible && written < out.length {
                         true -> {
                             out[written] = EntryRead {
-                                value_id: op.result_value_id,
-                                scalar_type: op.result_scalar_type,
-                                position: idx,
-                                source_root: op.source_root
+                                value_id: operation.result_value_id,
+                                scalar_type: operation.result_scalar_type,
+                                position: index,
+                                source_root: operation.source_root
                             };
-                            collect_entry_reads_step(join_block_id, ops, out, idx + 1u64, written + 1u64)
+                            collect_entry_reads_step(join_block_id, ops, out, index + 1u64, written + 1u64)
                         },
-                        false -> collect_entry_reads_step(join_block_id, ops, out, idx + 1u64, written)
+                        false -> collect_entry_reads_step(join_block_id, ops, out, index + 1u64, written)
                     }
                 }
             }
@@ -192,16 +192,16 @@ public machine edge_cleanup_writes(
 machine edge_cleanup_writes_step(
     cleanup_writes: @[CleanupWrite],
     edge_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= cleanup_writes.length
-    terminates by cleanup_writes.length - idx {
-    match idx < cleanup_writes.length {
+    requires index <= cleanup_writes.length
+    terminates by cleanup_writes.length - index {
+    match index < cleanup_writes.length {
         false -> false,
         true ->
-            match cleanup_writes[idx].edge_id == edge_id {
+            match cleanup_writes[index].edge_id == edge_id {
                 true -> true,
-                false -> edge_cleanup_writes_step(cleanup_writes, edge_id, idx + 1u64)
+                false -> edge_cleanup_writes_step(cleanup_writes, edge_id, index + 1u64)
             }
     }
 }
@@ -227,16 +227,16 @@ public machine preserves_entry_storage(
 
 machine no_op_changes_storage(
     ops: @[JoinOpSummary],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    match idx < ops.length {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    match index < ops.length {
         false -> true,
         true ->
-            match ops[idx].changes_storage {
+            match ops[index].changes_storage {
                 true -> false,
-                false -> no_op_changes_storage(ops, idx + 1u64)
+                false -> no_op_changes_storage(ops, index + 1u64)
             }
     }
 }
@@ -251,16 +251,16 @@ public machine apply_value_renaming(
 machine apply_value_renaming_step(
     renaming: @[ValueRename],
     value_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= renaming.length
-    terminates by renaming.length - idx {
-    match idx < renaming.length {
+    requires index <= renaming.length
+    terminates by renaming.length - index {
+    match index < renaming.length {
         false -> value_id,
         true ->
-            match renaming[idx].from_id == value_id {
-                true -> renaming[idx].to_id,
-                false -> apply_value_renaming_step(renaming, value_id, idx + 1u64)
+            match renaming[index].from_id == value_id {
+                true -> renaming[index].to_id,
+                false -> apply_value_renaming_step(renaming, value_id, index + 1u64)
             }
     }
 }
@@ -307,16 +307,16 @@ public machine at_join_resolve_value(
 machine find_entry_read(
     entry_reads: @[EntryRead],
     value_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= entry_reads.length
-    terminates by entry_reads.length - idx {
-    match idx < entry_reads.length {
+    requires index <= entry_reads.length
+    terminates by entry_reads.length - index {
+    match index < entry_reads.length {
         false -> |base|::NOT_FOUND,
         true ->
-            match entry_reads[idx].value_id == value_id {
-                true -> idx,
-                false -> find_entry_read(entry_reads, value_id, idx + 1u64)
+            match entry_reads[index].value_id == value_id {
+                true -> index,
+                false -> find_entry_read(entry_reads, value_id, index + 1u64)
             }
     }
 }
@@ -351,19 +351,19 @@ machine rebind_snapshot_rev(
     match remaining == 0u64 {
         true -> path.length,
         false -> {
-            let idx: u64 = remaining - 1u64;
-            let seg: |base|::PathSegment = path[idx];
+            let index: u64 = remaining - 1u64;
+            let seg: |base|::PathSegment = path[index];
             let payload: u64 = match seg.kind == |base|::SEG_RUNTIME_INDEX {
                 true -> apply_value_renaming(renaming, seg.payload),
                 false -> seg.payload
             };
-            out[idx] = IncomingSegmentRebind {
+            out[index] = IncomingSegmentRebind {
                 kind: seg.kind,
                 payload: payload,
                 crosses_referent: seen_referent
             };
             let next_seen: bool8 = seen_referent || seg.kind == |base|::SEG_REFERENT;
-            rebind_snapshot_rev(path, renaming, out, idx, next_seen)
+            rebind_snapshot_rev(path, renaming, out, index, next_seen)
         }
     }
 }
@@ -379,16 +379,16 @@ public machine find_formal_by_place(
 machine find_formal_by_place_step(
     formals: @[StructuralFormal],
     place_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= formals.length
-    terminates by formals.length - idx {
-    match idx < formals.length {
+    requires index <= formals.length
+    terminates by formals.length - index {
+    match index < formals.length {
         false -> |base|::NOT_FOUND,
         true ->
-            match formals[idx].place_id == place_id {
-                true -> idx,
-                false -> find_formal_by_place_step(formals, place_id, idx + 1u64)
+            match formals[index].place_id == place_id {
+                true -> index,
+                false -> find_formal_by_place_step(formals, place_id, index + 1u64)
             }
     }
 }
@@ -398,13 +398,13 @@ public machine at_call_readable_actual_position(
     actual_count: u64,
     formal_place: u64
 ) -> u64 {
-    let idx: u64 = find_formal_by_place(formals, formal_place);
-    match idx < formals.length {
+    let index: u64 = find_formal_by_place(formals, formal_place);
+    match index < formals.length {
         false -> |base|::NOT_FOUND,
         true -> {
-            let f: StructuralFormal = formals[idx];
-            match structural_access_covers(f.access, |base|::ACCESS_SHARED) && f.position < actual_count {
-                true -> f.position,
+            let field_value: StructuralFormal = formals[index];
+            match structural_access_covers(field_value.access, |base|::ACCESS_SHARED) && field_value.position < actual_count {
+                true -> field_value.position,
                 false -> |base|::NOT_FOUND
             }
         }
@@ -501,11 +501,11 @@ public machine theorem_subjects_value_dispatch(
     match value_id == 0u64 {
         true -> TheoremDispatchOutcome { action: THEOREM_SUBJ_REFUSED, target_place: 0u64 },
         false -> {
-            let pos: u64 = value_id - 1u64;
-            match pos < subjects.length {
+            let position: u64 = value_id - 1u64;
+            match position < subjects.length {
                 false -> TheoremDispatchOutcome { action: THEOREM_SUBJ_REFUSED, target_place: 0u64 },
                 true -> {
-                    let subj: TheoremSubjectEntry = subjects[pos];
+                    let subj: TheoremSubjectEntry = subjects[position];
                     match |base|::scalar_types_equal(subj.scalar_type, expected_type) {
                         false -> TheoremDispatchOutcome { action: THEOREM_SUBJ_REFUSED, target_place: 0u64 },
                         true ->
@@ -543,16 +543,16 @@ public machine theorem_subjects_sum_lookup(
 machine theorem_subjects_sum_lookup_step(
     sums: @[SumSubjectPair],
     contract_place: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= sums.length
-    terminates by sums.length - idx {
-    match idx < sums.length {
+    requires index <= sums.length
+    terminates by sums.length - index {
+    match index < sums.length {
         false -> |base|::NOT_FOUND,
         true ->
-            match sums[idx].contract_place == contract_place {
-                true -> sums[idx].actual_place,
-                false -> theorem_subjects_sum_lookup_step(sums, contract_place, idx + 1u64)
+            match sums[index].contract_place == contract_place {
+                true -> sums[index].actual_place,
+                false -> theorem_subjects_sum_lookup_step(sums, contract_place, index + 1u64)
             }
     }
 }

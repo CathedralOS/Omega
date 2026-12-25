@@ -54,16 +54,16 @@ public data RemapEntry [copy] {
 
 machine any_valid_symbol(
     symbols: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= symbols.length
-    terminates by symbols.length - idx {
-    match idx < symbols.length {
+    requires index <= symbols.length
+    terminates by symbols.length - index {
+    match index < symbols.length {
         false -> false,
         true ->
-            match symbols[idx] != 0u64 {
+            match symbols[index] != 0u64 {
                 true -> true,
-                false -> any_valid_symbol(symbols, idx + 1u64)
+                false -> any_valid_symbol(symbols, index + 1u64)
             }
     }
 }
@@ -113,22 +113,22 @@ public machine admit_static_requirement(
 
 machine contains_retained_view(
     views: @[RetainedView],
-    len: u64,
+    byte_length: u64,
     owner: u64,
     sig_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= views.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= views.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> false,
         true -> {
-            let v: RetainedView = views[idx];
+            let value: RetainedView = views[index];
             // Compare scalar owner handle first to short-circuit deep signature comparison.
-            match v.owner == owner && v.sig_id == sig_id {
+            match value.owner == owner && value.sig_id == sig_id {
                 true -> true,
-                false -> contains_retained_view(views, len, owner, sig_id, idx + 1u64)
+                false -> contains_retained_view(views, byte_length, owner, sig_id, index + 1u64)
             }
         }
     }
@@ -158,39 +158,39 @@ public machine retain_signature_view_insert(
 
 machine rigid_has_symbol(
     rigid: @[RigidBinder],
-    len: u64,
+    byte_length: u64,
     symbol: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= rigid.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= rigid.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> false,
         true ->
-            match rigid[idx].symbol == symbol {
+            match rigid[index].symbol == symbol {
                 true -> true,
-                false -> rigid_has_symbol(rigid, len, symbol, idx + 1u64)
+                false -> rigid_has_symbol(rigid, byte_length, symbol, index + 1u64)
             }
     }
 }
 
 machine rigid_has_same_origin_name(
     rigid: @[RigidBinder],
-    len: u64,
+    byte_length: u64,
     name_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= rigid.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= rigid.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> false,
         true -> {
-            let r: RigidBinder = rigid[idx];
-            match r.symbol != 0u64 && r.name_id == name_id && r.same_authored_origin {
+            let range_value: RigidBinder = rigid[index];
+            match range_value.symbol != 0u64 && range_value.name_id == name_id && range_value.same_authored_origin {
                 true -> true,
-                false -> rigid_has_same_origin_name(rigid, len, name_id, idx + 1u64)
+                false -> rigid_has_same_origin_name(rigid, byte_length, name_id, index + 1u64)
             }
         }
     }
@@ -199,16 +199,16 @@ machine rigid_has_same_origin_name(
 machine bound_has_symbol(
     bound_symbols: @[u64],
     symbol: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= bound_symbols.length
-    terminates by bound_symbols.length - idx {
-    match idx < bound_symbols.length {
+    requires index <= bound_symbols.length
+    terminates by bound_symbols.length - index {
+    match index < bound_symbols.length {
         false -> false,
         true ->
-            match bound_symbols[idx] == symbol {
+            match bound_symbols[index] == symbol {
                 true -> true,
-                false -> bound_has_symbol(bound_symbols, symbol, idx + 1u64)
+                false -> bound_has_symbol(bound_symbols, symbol, index + 1u64)
             }
     }
 }
@@ -221,30 +221,31 @@ machine enclosing_const_loop(
     bound_symbols: @[u64],
     rigid: @mutable [RigidBinder],
     rigid_len: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= const_scope.length
+    requires index <= const_scope.length
     requires rigid_len <= rigid.length
     ensures result <= rigid.length
-    terminates by const_scope.length - idx {
-    match idx < const_scope.length {
+    terminates by const_scope.length - index {
+    match index < const_scope.length {
         false -> rigid_len,
         true -> {
-            let c: ConstScopeEntry = const_scope[idx];
+            let count: ConstScopeEntry = const_scope[index];
             // Check cheap parent match first before evaluating named_by_binder or scanning rigid/bound.
-            let parent_match: bool8 = c.parent == view_owner || (has_enclosing_conf && c.parent == enclosing_conf);
-            match parent_match && c.named_by_binder {
-                false -> enclosing_const_loop(const_scope, view_owner, has_enclosing_conf, enclosing_conf, bound_symbols, rigid, rigid_len, idx + 1u64),
+            let parent_match: bool8 = count.parent == view_owner || (has_enclosing_conf && count.parent == enclosing_conf);
+            match parent_match && count.named_by_binder {
+                false -> enclosing_const_loop(const_scope, view_owner, has_enclosing_conf, enclosing_conf, bound_symbols, rigid, rigid_len, index + 1u64),
                 true -> {
-                    let dup_rigid: bool8 = rigid_has_symbol(@rigid[..], rigid_len, c.symbol, 0u64);
-                    let dup_origin: bool8 = c.parent == view_owner && rigid_has_same_origin_name(@rigid[..], rigid_len, c.name_id, 0u64);
-                    let dup_bound: bool8 = bound_has_symbol(bound_symbols, c.symbol, 0u64);
+                    let dup_rigid: bool8 = rigid_has_symbol(@rigid[..], rigid_len, count.symbol, 0u64);
+                    let dup_origin: bool8 = count.parent == view_owner && rigid_has_same_origin_name(@rigid[..], rigid_len, count.name_id, 0u64);
+                    let dup_bound: bool8 = bound_has_symbol(bound_symbols, count.symbol, 0u64);
                     match !dup_rigid && !dup_origin && !dup_bound && rigid_len < rigid.length {
-                        false -> enclosing_const_loop(const_scope, view_owner, has_enclosing_conf, enclosing_conf, bound_symbols, rigid, rigid_len, idx + 1u64),
+                        false ->
+                            enclosing_const_loop(const_scope, view_owner, has_enclosing_conf, enclosing_conf, bound_symbols, rigid, rigid_len, index + 1u64),
                         true -> {
                             rigid[rigid_len] = RigidBinder {
-                                symbol: c.symbol,
-                                name_id: c.name_id,
+                                symbol: count.symbol,
+                                name_id: count.name_id,
                                 same_authored_origin: false
                             };
                             enclosing_const_loop(
@@ -255,7 +256,7 @@ machine enclosing_const_loop(
                                 bound_symbols,
                                 rigid,
                                 rigid_len + 1u64,
-                                idx + 1u64
+                                index + 1u64
                             )
                         }
                     }
@@ -304,10 +305,10 @@ public machine collect_enclosing_const_binders(
 machine lookup_remap(
     remap: @[RemapEntry],
     id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= remap.length {
-    match idx == 0u64 && remap.length > 0u64 {
+    requires index <= remap.length {
+    match index == 0u64 && remap.length > 0u64 {
         true ->
             match id > 0u64 && id - 1u64 < remap.length && remap[id - 1u64].from_id == id {
                 true -> remap[id - 1u64].to_id,
@@ -329,22 +330,22 @@ machine lookup_remap(
                         }
                     }
             },
-        false -> scan(remap, id, idx)
+        false -> scan(remap, id, index)
     }
 
     machine scan(
         rows: @[RemapEntry],
         wanted: u64,
-        pos: u64
+        position: u64
     ) -> u64
-        requires pos <= rows.length
-        terminates by rows.length - pos {
-        match pos < rows.length {
+        requires position <= rows.length
+        terminates by rows.length - position {
+        match position < rows.length {
             false -> wanted,
             true ->
-                match rows[pos].from_id == wanted {
-                    true -> rows[pos].to_id,
-                    false -> scan(rows, wanted, pos + 1u64)
+                match rows[position].from_id == wanted {
+                    true -> rows[position].to_id,
+                    false -> scan(rows, wanted, position + 1u64)
                 }
         }
     }
@@ -353,15 +354,15 @@ machine lookup_remap(
 machine remap_ids_loop(
     ids: @mutable [u64],
     remap: @[RemapEntry],
-    idx: u64
+    index: u64
 )
-    requires idx <= ids.length
-    terminates by ids.length - idx {
-    match idx < ids.length {
+    requires index <= ids.length
+    terminates by ids.length - index {
+    match index < ids.length {
         false -> {},
         true -> {
-            ids[idx] = lookup_remap(remap, ids[idx], 0u64);
-            remap_ids_loop(ids, remap, idx + 1u64)
+            ids[index] = lookup_remap(remap, ids[index], 0u64);
+            remap_ids_loop(ids, remap, index + 1u64)
         }
     }
 }

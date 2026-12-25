@@ -27,15 +27,15 @@ public machine compute_chunk_liveness(
     chunks: @mutable [ChunkWord],
     pending: @mutable [Pending]
 ) -> bool8 {
-    let n: u64 = blocks.length;
+    let count: u64 = blocks.length;
     let ok: bool8 = match {
-        !analysis.valid || analysis.reachable > n || analysis.reachable > order.length || n != pending.length -> false,
-        n == 0u64 || stride == 0u64 -> chunks.length == 0u64,
-        n > NONE / stride || chunks.length != n *% stride -> false,
-        targets.length >(NONE - n) / 64u64 -> false,
+        !analysis.valid || analysis.reachable > count || analysis.reachable > order.length || count != pending.length -> false,
+        count == 0u64 || stride == 0u64 -> chunks.length == 0u64,
+        count > NONE / stride || chunks.length != count *% stride -> false,
+        targets.length >(NONE - count) / 64u64 -> false,
         _ -> {
             fill(chunks, 0u64, 0u64);
-            columns(blocks, targets, incoming, order, analysis.reachable, stride, chunks, pending, 0u64, n +% (targets.length *% 64u64))
+            columns(blocks, targets, incoming, order, analysis.reachable, stride, chunks, pending, 0u64, count +% (targets.length *% 64u64))
         }
     };
     transition ok {
@@ -50,14 +50,14 @@ public machine compute_chunk_liveness(
 machine fill(
     chunks: @mutable [ChunkWord],
     value: u64,
-    i: u64
+    entry_index: u64
 )
-    requires i <= chunks.length
-    terminates by chunks.length - i {
-    transition i < chunks.length {
+    requires entry_index <= chunks.length
+    terminates by chunks.length - entry_index {
+    transition entry_index < chunks.length {
         true -> {
-            chunks[i].live = value;
-            fill(chunks, value, i + 1u64)
+            chunks[entry_index].live = value;
+            fill(chunks, value, entry_index + 1u64)
         },
         false -> {}
     }
@@ -96,15 +96,15 @@ machine columns(
 
 machine reset_queue(
     pending: @mutable [Pending],
-    i: u64
+    entry_index: u64
 )
-    requires i <= pending.length
-    terminates by pending.length - i {
-    transition i < pending.length {
+    requires entry_index <= pending.length
+    terminates by pending.length - entry_index {
+    transition entry_index < pending.length {
         false -> {},
         true -> {
-            pending[i].queued = false;
-            reset_queue(pending, i + 1u64)
+            pending[entry_index].queued = false;
+            reset_queue(pending, entry_index + 1u64)
         }
     }
 }
@@ -113,20 +113,20 @@ machine reset_queue(
 machine seed(
     pending: @mutable [Pending],
     order: @[u64],
-    i: u64,
+    entry_index: u64,
     head: u64
 ) -> u64
-    requires i <= order.length
-    terminates by order.length - i {
-    transition i < order.length {
+    requires entry_index <= order.length
+    terminates by order.length - entry_index {
+    transition entry_index < order.length {
         false -> head,
         true -> {
-            let node: u64 = order[i];
+            let node: u64 = order[entry_index];
             transition {
                 node >= pending.length || pending[node].queued -> NONE,
                 _ -> {
                     pending[node] = Pending { queued: true, next: head };
-                    seed(pending, order, i + 1u64, node)
+                    seed(pending, order, entry_index + 1u64, node)
                 }
             }
         }
@@ -154,19 +154,19 @@ machine read_successors(
     stride: u64,
     word: u64,
     chunks: @[ChunkWord],
-    i: u64,
+    entry_index: u64,
     end: u64,
     bits: u64
 ) -> Reads
-    requires i <= end && end <= targets.length
-    terminates by end - i {
-    transition i < end {
+    requires entry_index <= end && end <= targets.length
+    terminates by end - entry_index {
+    transition entry_index < end {
         false -> Reads { valid: true, bits: bits },
         true -> {
-            let slot: u64 = index(targets[i], stride, word);
+            let slot: u64 = index(targets[entry_index], stride, word);
             transition slot < chunks.length {
                 false -> Reads { .. },
-                true -> read_successors(targets, stride, word, chunks, i + 1u64, end, bits | chunks[slot].live)
+                true -> read_successors(targets, stride, word, chunks, entry_index + 1u64, end, bits | chunks[slot].live)
             }
         }
     }
@@ -177,22 +177,22 @@ machine enqueue(
     incoming: @[u64],
     pending: @mutable [Pending],
     head: u64,
-    i: u64,
+    entry_index: u64,
     end: u64
 ) -> u64
     requires
-    blocks.length == pending.length && i <= end && end <= incoming.length
-    terminates by end - i {
-    transition i < end {
+    blocks.length == pending.length && entry_index <= end && end <= incoming.length
+    terminates by end - entry_index {
+    transition entry_index < end {
         false -> head,
         true -> {
-            let p: u64 = incoming[i];
+            let position: u64 = incoming[entry_index];
             transition {
-                p >= blocks.length -> blocks.length,
-                blocks[p].tin == 0u64 || pending[p].queued -> enqueue(blocks, incoming, pending, head, i + 1u64, end),
+                position >= blocks.length -> blocks.length,
+                blocks[position].tin == 0u64 || pending[position].queued -> enqueue(blocks, incoming, pending, head, entry_index + 1u64, end),
                 _ -> {
-                    pending[p] = Pending { queued: true, next: head };
-                    enqueue(blocks, incoming, pending, p, i + 1u64, end)
+                    pending[position] = Pending { queued: true, next: head };
+                    enqueue(blocks, incoming, pending, position, entry_index + 1u64, end)
                 }
             }
         }

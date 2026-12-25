@@ -319,28 +319,28 @@ public machine validate_backedge_bindings(
 
     machine scan(
         bindings: @[BackedgeBinding],
-        idx: u64,
+        index: u64,
         iv_vreg: u32,
         has_iv_inc: bool8,
         iv_inc_vreg: u32,
         updated: bool8
     ) -> bool8
-        requires idx <= bindings.length
-        terminates by bindings.length - idx {
-        transition (idx < bindings.length) {
+        requires index <= bindings.length
+        terminates by bindings.length - index {
+        transition (index < bindings.length) {
             false -> updated,
             true -> {
-                let b: BackedgeBinding = bindings[idx];
-                match b.parameter_vreg == iv_vreg {
+                let right: BackedgeBinding = bindings[index];
+                match right.parameter_vreg == iv_vreg {
                     true ->
-                        match has_iv_inc && b.argument_vreg == iv_inc_vreg && !updated {
-                            true -> scan(bindings, idx + 1u64, iv_vreg, has_iv_inc, iv_inc_vreg, true),
+                        match has_iv_inc && right.argument_vreg == iv_inc_vreg && !updated {
+                            true -> scan(bindings, index + 1u64, iv_vreg, has_iv_inc, iv_inc_vreg, true),
                             false -> false
                         },
                     false ->
-                        match b.parameter_vreg != b.argument_vreg {
+                        match right.parameter_vreg != right.argument_vreg {
                             true -> false,
-                            false -> scan(bindings, idx + 1u64, iv_vreg, has_iv_inc, iv_inc_vreg, updated)
+                            false -> scan(bindings, index + 1u64, iv_vreg, has_iv_inc, iv_inc_vreg, updated)
                         }
                 }
             }
@@ -394,16 +394,16 @@ public machine plan_vector_loop_transform(
         bases: @[BasePointerSource],
         count: u64,
         target: BasePointerSource,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires count <= bases.length && idx <= count
-        terminates by count - idx {
-        transition (idx < count) {
+        requires count <= bases.length && index <= count
+        terminates by count - index {
+        transition (index < count) {
             false -> false,
             true ->
-                match base_equal(bases[idx], target) {
+                match base_equal(bases[index], target) {
                     true -> true,
-                    false -> base_list_contains(bases, count, target, idx + 1u64)
+                    false -> base_list_contains(bases, count, target, index + 1u64)
                 }
         }
     }

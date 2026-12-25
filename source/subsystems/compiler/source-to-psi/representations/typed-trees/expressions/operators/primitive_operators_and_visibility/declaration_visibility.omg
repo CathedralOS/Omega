@@ -64,11 +64,11 @@ machine owning_machine_retained_loop(
     match current == INVALID_SYM || remaining == 0u64 {
         true -> true,
         false -> {
-            let idx: u64 = current as u64;
-            match idx < symbols.length {
+            let index: u64 = current as u64;
+            match index < symbols.length {
                 false -> true,
                 true -> {
-                    let entry: SymbolEntry = symbols[idx];
+                    let entry: SymbolEntry = symbols[index];
                     match entry.kind == KIND_MACHINE {
                         true -> entry.machine_retained,
                         false -> owning_machine_retained_loop(symbols, entry.parent, remaining - 1u64)
@@ -90,27 +90,27 @@ machine consistent_visibility_loop(
     headers: @[RetainedHeader],
     target_symbol: u32,
     target_kind: u8,
-    idx: u64,
+    index: u64,
     seen: u8
 ) -> u8
-    requires idx <= headers.length
-    terminates by headers.length - idx {
-    match idx == headers.length {
+    requires index <= headers.length
+    terminates by headers.length - index {
+    match index == headers.length {
         true -> seen,
         false -> {
-            let row: RetainedHeader = headers[idx];
+            let row: RetainedHeader = headers[index];
             match row.symbol == target_symbol && row.kind == target_kind {
-                false -> consistent_visibility_loop(headers, target_symbol, target_kind, idx + 1u64, seen),
+                false -> consistent_visibility_loop(headers, target_symbol, target_kind, index + 1u64, seen),
                 true -> {
                     let row_vis: u8 = match row.is_public {
                         true -> VIS_PUBLIC,
                         false -> VIS_PRIVATE
                     };
                     match seen == VIS_NONE {
-                        true -> consistent_visibility_loop(headers, target_symbol, target_kind, idx + 1u64, row_vis),
+                        true -> consistent_visibility_loop(headers, target_symbol, target_kind, index + 1u64, row_vis),
                         false ->
                             match seen == row_vis {
-                                true -> consistent_visibility_loop(headers, target_symbol, target_kind, idx + 1u64, seen),
+                                true -> consistent_visibility_loop(headers, target_symbol, target_kind, index + 1u64, seen),
                                 false -> VIS_NONE
                             }
                     }
@@ -123,17 +123,17 @@ machine consistent_visibility_loop(
 machine has_retained_measure_loop(
     headers: @[RetainedHeader],
     target_symbol: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= headers.length
-    terminates by headers.length - idx {
-    match idx == headers.length {
+    requires index <= headers.length
+    terminates by headers.length - index {
+    match index == headers.length {
         true -> false,
         false -> {
-            let row: RetainedHeader = headers[idx];
+            let row: RetainedHeader = headers[index];
             match row.symbol == target_symbol && row.kind == KIND_MEASURE {
                 true -> true,
-                false -> has_retained_measure_loop(headers, target_symbol, idx + 1u64)
+                false -> has_retained_measure_loop(headers, target_symbol, index + 1u64)
             }
         }
     }
@@ -148,11 +148,11 @@ machine climb_transparent_parents_loop(
     match current == INVALID_SYM || remaining == 0u64 {
         true -> current,
         false -> {
-            let idx: u64 = current as u64;
-            match idx < symbols.length {
+            let index: u64 = current as u64;
+            match index < symbols.length {
                 false -> INVALID_SYM,
                 true -> {
-                    let entry: SymbolEntry = symbols[idx];
+                    let entry: SymbolEntry = symbols[index];
                     match is_transparent_param_parent(entry.kind) {
                         true -> climb_transparent_parents_loop(symbols, entry.parent, remaining - 1u64),
                         false -> current
@@ -173,11 +173,11 @@ machine declaration_visibility_loop(
     match current == INVALID_SYM || remaining == 0u64 {
         true -> VIS_NONE,
         false -> {
-            let idx: u64 = current as u64;
-            match idx < symbols.length {
+            let index: u64 = current as u64;
+            match index < symbols.length {
                 false -> VIS_NONE,
                 true -> {
-                    let entry: SymbolEntry = symbols[idx];
+                    let entry: SymbolEntry = symbols[index];
                     match entry.kind == KIND_FIELD || entry.kind == KIND_VARIANT || entry.kind == KIND_STATE {
                         true -> {
                             let parent: u32 = climb_transparent_parents_loop(symbols, entry.parent, remaining - 1u64);
@@ -213,19 +213,19 @@ public machine declaration_visibility(
 
 machine visited_contains_u32_loop(
     visited: @[u32],
-    len: u64,
+    byte_length: u64,
     target: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= visited.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx == len {
+    requires byte_length <= visited.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index == byte_length {
         true -> false,
         false ->
-            match visited[idx] == target {
+            match visited[index] == target {
                 true -> true,
-                false -> visited_contains_u32_loop(visited, len, target, idx + 1u64)
+                false -> visited_contains_u32_loop(visited, byte_length, target, index + 1u64)
             }
     }
 }
@@ -235,11 +235,11 @@ machine authored_machine_visibility(
     headers: @[RetainedHeader],
     machine_sym: u32
 ) -> u8 {
-    let idx: u64 = machine_sym as u64;
-    match machine_sym == INVALID_SYM || idx >= symbols.length {
+    let index: u64 = machine_sym as u64;
+    match machine_sym == INVALID_SYM || index >= symbols.length {
         true -> VIS_NONE,
         false -> {
-            let owner: u32 = symbols[idx].declaration_owner;
+            let owner: u32 = symbols[index].declaration_owner;
             let owner_idx: u64 = owner as u64;
             match owner != INVALID_SYM && owner_idx < symbols.length && symbols[owner_idx].kind == KIND_CONFORMANCE {
                 true -> declaration_visibility(symbols, headers, owner),
@@ -262,11 +262,11 @@ machine authored_chain_loop(
     match declaration == INVALID_SYM || remaining == 0u64 {
         true -> VIS_NONE,
         false -> {
-            let idx: u64 = declaration as u64;
-            match idx >= symbols.length || visited_contains_u32_loop(@visited[..], v_len, declaration, 0u64) {
+            let index: u64 = declaration as u64;
+            match index >= symbols.length || visited_contains_u32_loop(@visited[..], v_len, declaration, 0u64) {
                 true -> VIS_NONE,
                 false -> {
-                    let template: u32 = symbols[idx].instantiation_template;
+                    let template: u32 = symbols[index].instantiation_template;
                     match template == INVALID_SYM || template == declaration {
                         true -> authored_machine_visibility(symbols, headers, declaration),
                         false -> {
@@ -298,11 +298,11 @@ public machine authored_selection_visibility(
     symbol: u32,
     visited: @mutable [u32]
 ) -> u8 {
-    let idx: u64 = symbol as u64;
-    match symbol == INVALID_SYM || idx >= symbols.length {
+    let index: u64 = symbol as u64;
+    match symbol == INVALID_SYM || index >= symbols.length {
         true -> VIS_NONE,
         false -> {
-            let entry: SymbolEntry = symbols[idx];
+            let entry: SymbolEntry = symbols[index];
             let decl: u32 = match entry.kind == KIND_STATE {
                 true -> entry.parent,
                 false -> symbol

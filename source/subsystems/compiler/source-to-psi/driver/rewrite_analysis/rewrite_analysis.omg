@@ -28,42 +28,42 @@ public data RemapResult [copy] {
 machine remap_span_loop(
     span: ByteSpan,
     edits: @[EditDelta],
-    idx: u64,
+    index: u64,
     cur_start: u64,
     cur_end: u64
 ) -> RemapResult
-    requires idx <= edits.length
+    requires index <= edits.length
     reaches none
-    terminates by edits.length - idx {
-    transition (idx < edits.length) {
+    terminates by edits.length - index {
+    transition (index < edits.length) {
         false -> RemapResult { ok: true, span: ByteSpan { start: cur_start, end: cur_end } },
         true -> {
-            let e: EditDelta = edits[idx];
-            transition (e.old_start <= e.old_end) {
+            let entry: EditDelta = edits[index];
+            transition (entry.old_start <= entry.old_end) {
                 false -> RemapResult { ok: false, span: span },
                 true -> {
-                    let old_len: u64 = e.old_end - e.old_start;
-                    transition (e.old_end <= span.start) {
+                    let old_len: u64 = entry.old_end - entry.old_start;
+                    transition (entry.old_end <= span.start) {
                         true -> {
-                            transition (e.new_len >= old_len) {
+                            transition (entry.new_len >= old_len) {
                                 true -> {
-                                    let add: u64 = e.new_len - old_len;
+                                    let add: u64 = entry.new_len - old_len;
                                     transition (cur_start <= 1000000000u64 && cur_end <= 1000000000u64 && add <= 1000000000u64) {
                                         false -> RemapResult { ok: false, span: span },
-                                        true -> remap_span_loop(span, edits, idx + 1u64, cur_start + add, cur_end + add)
+                                        true -> remap_span_loop(span, edits, index + 1u64, cur_start + add, cur_end + add)
                                     }
                                 },
                                 false -> {
-                                    let sub: u64 = old_len - e.new_len;
+                                    let sub: u64 = old_len - entry.new_len;
                                     transition (cur_start >= sub && cur_end >= sub) {
                                         false -> RemapResult { ok: false, span: span },
-                                        true -> remap_span_loop(span, edits, idx + 1u64, cur_start - sub, cur_end - sub)
+                                        true -> remap_span_loop(span, edits, index + 1u64, cur_start - sub, cur_end - sub)
                                     }
                                 }
                             }
                         },
                         false -> {
-                            transition (e.old_start >= span.end) {
+                            transition (entry.old_start >= span.end) {
                                 true -> RemapResult { ok: true, span: ByteSpan { start: cur_start, end: cur_end } },
                                 false -> RemapResult { ok: false, span: span }
                             }
@@ -99,13 +99,13 @@ public data CallMarkerStripDecision [copy] {
 }
 
 public machine decide_call_marker_strip(
-    acc: CallSiteAccum
+    accumulator: CallSiteAccum
 ) -> CallMarkerStripDecision {
-    transition (acc.in_generic_template && (!acc.checked_in_generic_form)) {
+    transition (accumulator.in_generic_template && (!accumulator.checked_in_generic_form)) {
         true -> CallMarkerStripDecision { emit: false, strip_suspend: false, strip_block: false },
         false -> {
-            let strip_s: bool8 = acc.has_suspend && (!acc.needs_suspend);
-            let strip_b: bool8 = acc.has_block && (!acc.needs_block);
+            let strip_s: bool8 = accumulator.has_suspend && (!accumulator.needs_suspend);
+            let strip_b: bool8 = accumulator.has_block && (!accumulator.needs_block);
             CallMarkerStripDecision {
                 emit: strip_s || strip_b,
                 strip_suspend: strip_s,
@@ -122,17 +122,17 @@ public data SymbolKey [copy] {
 }
 
 machine sym_eq(
-    a: SymbolKey,
-    b: SymbolKey
+    left: SymbolKey,
+    right: SymbolKey
 ) -> bool8 {
-    a.arena_index == b.arena_index && a.generation == b.generation
+    left.arena_index == right.arena_index && left.generation == right.generation
 }
 
 machine sym_lt(
-    a: SymbolKey,
-    b: SymbolKey
+    left: SymbolKey,
+    right: SymbolKey
 ) -> bool8 {
-    (a.arena_index < b.arena_index) || (a.arena_index == b.arena_index && a.generation < b.generation)
+    (left.arena_index < right.arena_index) || (left.arena_index == right.arena_index && left.generation < right.generation)
 }
 
 public data SymbolKeySetInsertResult [copy] {
@@ -172,18 +172,18 @@ machine sym_lower_bound_slice(
 
 machine sym_shift_right_slice(
     items: @mutable [SymbolKey],
-    pos: u64,
-    cur: u64
+    position: u64,
+    current: u64
 )
-    requires pos <= cur && cur < items.length
+    requires position <= current && current < items.length
     reaches none
-    terminates by cur - pos {
-    transition cur > pos {
+    terminates by current - position {
+    transition current > position {
         false -> {},
         true -> {
-            let prev: u64 = cur - 1u64;
-            items[cur] = items[prev];
-            sym_shift_right_slice(items, pos, prev)
+            let prev: u64 = current - 1u64;
+            items[current] = items[prev];
+            sym_shift_right_slice(items, position, prev)
         }
     }
 }
@@ -193,13 +193,13 @@ machine sym_shift_right_slice(
 // capacity; fails closed (`ok = false`) when a new distinct key exceeds `items.length`.
 public machine symbol_key_set_insert_slice(
     items: @mutable [SymbolKey],
-    len: u64,
+    byte_length: u64,
     key: SymbolKey
 ) -> SymbolKeySetInsertResult
-    requires len <= items.length
+    requires byte_length <= items.length
     ensures result.new_len <= items.length
     reaches none {
-    transition len == 0u64 {
+    transition byte_length == 0u64 {
         true ->
             match items.length > 0u64 {
                 true -> {
@@ -209,35 +209,35 @@ public machine symbol_key_set_insert_slice(
                 false -> SymbolKeySetInsertResult { ok: false, new_len: 0u64 }
             },
         false -> {
-            let last: SymbolKey = items[len - 1u64];
+            let last: SymbolKey = items[byte_length - 1u64];
             transition sym_lt(last, key) {
                 true ->
-                    match len < items.length {
+                    match byte_length < items.length {
                         true -> {
-                            items[len] = key;
-                            SymbolKeySetInsertResult { ok: true, new_len: len + 1u64 }
+                            items[byte_length] = key;
+                            SymbolKeySetInsertResult { ok: true, new_len: byte_length + 1u64 }
                         },
-                        false -> SymbolKeySetInsertResult { ok: false, new_len: len }
+                        false -> SymbolKeySetInsertResult { ok: false, new_len: byte_length }
                     },
                 false -> {
                     transition sym_eq(last, key) {
-                        true -> SymbolKeySetInsertResult { ok: true, new_len: len },
+                        true -> SymbolKeySetInsertResult { ok: true, new_len: byte_length },
                         false -> {
-                            let pos: u64 = sym_lower_bound_slice(@items[..], len, 0u64, len, key);
-                            let dup: bool8 = match pos < len {
-                                true -> sym_eq(items[pos], key),
+                            let position: u64 = sym_lower_bound_slice(@items[..], byte_length, 0u64, byte_length, key);
+                            let dup: bool8 = match position < byte_length {
+                                true -> sym_eq(items[position], key),
                                 false -> false
                             };
                             transition dup {
-                                true -> SymbolKeySetInsertResult { ok: true, new_len: len },
+                                true -> SymbolKeySetInsertResult { ok: true, new_len: byte_length },
                                 false ->
-                                    match len < items.length && pos <= len {
+                                    match byte_length < items.length && position <= byte_length {
                                         true -> {
-                                            sym_shift_right_slice(items, pos, len);
-                                            items[pos] = key;
-                                            SymbolKeySetInsertResult { ok: true, new_len: len + 1u64 }
+                                            sym_shift_right_slice(items, position, byte_length);
+                                            items[position] = key;
+                                            SymbolKeySetInsertResult { ok: true, new_len: byte_length + 1u64 }
                                         },
-                                        false -> SymbolKeySetInsertResult { ok: false, new_len: len }
+                                        false -> SymbolKeySetInsertResult { ok: false, new_len: byte_length }
                                     }
                             }
                         }
@@ -250,17 +250,17 @@ public machine symbol_key_set_insert_slice(
 
 public machine symbol_key_set_contains_slice(
     items: @[SymbolKey],
-    len: u64,
+    byte_length: u64,
     key: SymbolKey
 ) -> bool8
-    requires len <= items.length
+    requires byte_length <= items.length
     reaches none {
-    transition len == 0u64 {
+    transition byte_length == 0u64 {
         true -> false,
         false -> {
-            let pos: u64 = sym_lower_bound_slice(items, len, 0u64, len, key);
-            match pos < len {
-                true -> sym_eq(items[pos], key),
+            let position: u64 = sym_lower_bound_slice(items, byte_length, 0u64, byte_length, key);
+            match position < byte_length {
+                true -> sym_eq(items[position], key),
                 false -> false
             }
         }
@@ -306,20 +306,20 @@ machine join_callee_into_caller(
 ) -> bool8
     requires caller < nodes.length && callee < nodes.length
     reaches none {
-    let dst: MachineEffectNode = nodes[caller];
-    match dst.rewritable && caller != callee {
+    let destination: MachineEffectNode = nodes[caller];
+    match destination.rewritable && caller != callee {
         false -> false,
         true -> {
-            let src: MachineEffectNode = nodes[callee];
-            let new_div: bool8 = dst.may_diverge || src.may_diverge;
-            let new_sus: bool8 = dst.may_suspend || src.may_suspend;
-            let new_blk: bool8 = dst.may_block || src.may_block;
-            let new_all_c: bool8 = dst.all_crashes || src.all_crashes;
-            let new_cmask: u64 = dst.crash_mask | src.crash_mask;
-            let new_all_i: bool8 = dst.all_invokes || src.all_invokes;
-            let new_smask: u64 = dst.service_mask | src.service_mask;
-            let changed: bool8 = (new_div != dst.may_diverge) || (new_sus != dst.may_suspend) || (new_blk != dst.may_block) || (new_all_c != dst.all_crashes)
-                || (new_cmask != dst.crash_mask) || (new_all_i != dst.all_invokes) || (new_smask != dst.service_mask);
+            let source: MachineEffectNode = nodes[callee];
+            let new_div: bool8 = destination.may_diverge || source.may_diverge;
+            let new_sus: bool8 = destination.may_suspend || source.may_suspend;
+            let new_blk: bool8 = destination.may_block || source.may_block;
+            let new_all_c: bool8 = destination.all_crashes || source.all_crashes;
+            let new_cmask: u64 = destination.crash_mask | source.crash_mask;
+            let new_all_i: bool8 = destination.all_invokes || source.all_invokes;
+            let new_smask: u64 = destination.service_mask | source.service_mask;
+            let changed: bool8 = (new_div != destination.may_diverge) || (new_sus != destination.may_suspend) || (new_blk != destination.may_block)
+                || (new_all_c != destination.all_crashes) || (new_cmask != destination.crash_mask) || (new_all_i != destination.all_invokes) || (new_smask != destination.service_mask);
             match changed {
                 false -> false,
                 true -> {
@@ -347,13 +347,14 @@ public machine propagate_call_edge(
     transition edge.caller < nodes.length {
         false -> false,
         true -> {
-            let dst: MachineEffectNode = nodes[edge.caller];
-            transition dst.rewritable {
+            let destination: MachineEffectNode = nodes[edge.caller];
+            transition destination.rewritable {
                 false -> false,
                 true -> {
                     transition edge.unresolved || edge.callee >= nodes.length {
                         true -> {
-                            let need: bool8 = (!dst.may_diverge) || (!dst.may_suspend) || (!dst.may_block) || (!dst.all_crashes) || (!dst.all_invokes);
+                            let need: bool8 = (!destination.may_diverge) || (!destination.may_suspend) || (!destination.may_block) || (!destination.all_crashes)
+                                || (!destination.all_invokes);
                             transition need {
                                 false -> false,
                                 true -> {
@@ -363,9 +364,9 @@ public machine propagate_call_edge(
                                         may_suspend: true,
                                         may_block: true,
                                         all_crashes: true,
-                                        crash_mask: dst.crash_mask,
+                                        crash_mask: destination.crash_mask,
                                         all_invokes: true,
-                                        service_mask: dst.service_mask
+                                        service_mask: destination.service_mask
                                     };
                                     true
                                 }
@@ -380,35 +381,35 @@ public machine propagate_call_edge(
 }
 
 machine rw_clear_u64_loop(
-    buf: @mutable [u64],
-    idx: u64,
+    buffer: @mutable [u64],
+    index: u64,
     limit: u64
 )
-    requires limit <= buf.length && idx <= limit
+    requires limit <= buffer.length && index <= limit
     reaches none
-    terminates by limit - idx {
-    transition idx < limit {
+    terminates by limit - index {
+    transition index < limit {
         false -> {},
         true -> {
-            buf[idx] = 0u64;
-            rw_clear_u64_loop(buf, idx + 1u64, limit)
+            buffer[index] = 0u64;
+            rw_clear_u64_loop(buffer, index + 1u64, limit)
         }
     }
 }
 
 machine rw_clear_bool_loop(
-    buf: @mutable [bool8],
-    idx: u64,
+    buffer: @mutable [bool8],
+    index: u64,
     limit: u64
 )
-    requires limit <= buf.length && idx <= limit
+    requires limit <= buffer.length && index <= limit
     reaches none
-    terminates by limit - idx {
-    transition idx < limit {
+    terminates by limit - index {
+    transition index < limit {
         false -> {},
         true -> {
-            buf[idx] = false;
-            rw_clear_bool_loop(buf, idx + 1u64, limit)
+            buffer[index] = false;
+            rw_clear_bool_loop(buffer, index + 1u64, limit)
         }
     }
 }
@@ -436,10 +437,10 @@ machine rw_apply_unresolved_and_count_rev_edges(
                         false ->
                             match edge.caller != edge.callee {
                                 true -> {
-                                    let cur: u64 = rev_offsets[edge.callee];
-                                    match cur < edges.length {
+                                    let current: u64 = rev_offsets[edge.callee];
+                                    match current < edges.length {
                                         true -> {
-                                            rev_offsets[edge.callee] = cur + 1u64;
+                                            rev_offsets[edge.callee] = current + 1u64;
                                         },
                                         false -> {}
                                     };
@@ -455,28 +456,28 @@ machine rw_apply_unresolved_and_count_rev_edges(
 
 machine rw_prefix_sum_offsets(
     rev_offsets: @mutable [u64],
-    idx: u64,
+    index: u64,
     node_count: u64,
     running_total: u64,
     edge_limit: u64
 ) -> u64
-    requires node_count < rev_offsets.length && idx <= node_count && running_total <= edge_limit
+    requires node_count < rev_offsets.length && index <= node_count && running_total <= edge_limit
     ensures result <= edge_limit
     reaches none
-    terminates by node_count - idx {
-    transition idx < node_count {
+    terminates by node_count - index {
+    transition index < node_count {
         false -> {
             rev_offsets[node_count] = running_total;
             running_total
         },
         true -> {
-            let count: u64 = rev_offsets[idx];
+            let count: u64 = rev_offsets[index];
             let next_total: u64 = match count <= edge_limit - running_total {
                 true -> running_total + count,
                 false -> edge_limit
             };
-            rev_offsets[idx] = next_total;
-            rw_prefix_sum_offsets(rev_offsets, idx + 1u64, node_count, next_total, edge_limit)
+            rev_offsets[index] = next_total;
+            rw_prefix_sum_offsets(rev_offsets, index + 1u64, node_count, next_total, edge_limit)
         }
     }
 }
@@ -501,9 +502,9 @@ machine rw_scatter_rev_callers(
                     let slot_end: u64 = rev_offsets[edge.callee];
                     match slot_end > 0u64 && slot_end <= rev_callers.length {
                         true -> {
-                            let pos: u64 = slot_end - 1u64;
-                            rev_offsets[edge.callee] = pos;
-                            rev_callers[pos] = edge.caller;
+                            let position: u64 = slot_end - 1u64;
+                            rev_offsets[edge.callee] = position;
+                            rev_callers[position] = edge.caller;
                         },
                         false -> {}
                     };
@@ -519,25 +520,25 @@ machine rw_seed_worklist(
     rev_offsets: @[u64],
     worklist: @mutable [u64],
     in_queue: @mutable [bool8],
-    idx: u64,
+    index: u64,
     wl_len: u64
 ) -> u64
     requires nodes.length < rev_offsets.length && nodes.length <= worklist.length && nodes.length <= in_queue.length
-    requires idx <= nodes.length && wl_len <= idx
+    requires index <= nodes.length && wl_len <= index
     ensures result <= nodes.length
     reaches none
-    terminates by nodes.length - idx {
-    transition idx < nodes.length {
+    terminates by nodes.length - index {
+    transition index < nodes.length {
         false -> wl_len,
         true -> {
-            let has_callers: bool8 = rev_offsets[idx] < rev_offsets[idx + 1u64];
-            match has_callers && node_has_any_effect(nodes[idx]) {
+            let has_callers: bool8 = rev_offsets[index] < rev_offsets[index + 1u64];
+            match has_callers && node_has_any_effect(nodes[index]) {
                 true -> {
-                    worklist[wl_len] = idx;
-                    in_queue[idx] = true;
-                    rw_seed_worklist(nodes, rev_offsets, worklist, in_queue, idx + 1u64, wl_len + 1u64)
+                    worklist[wl_len] = index;
+                    in_queue[index] = true;
+                    rw_seed_worklist(nodes, rev_offsets, worklist, in_queue, index + 1u64, wl_len + 1u64)
                 },
-                false -> rw_seed_worklist(nodes, rev_offsets, worklist, in_queue, idx + 1u64, wl_len)
+                false -> rw_seed_worklist(nodes, rev_offsets, worklist, in_queue, index + 1u64, wl_len)
             }
         }
     }

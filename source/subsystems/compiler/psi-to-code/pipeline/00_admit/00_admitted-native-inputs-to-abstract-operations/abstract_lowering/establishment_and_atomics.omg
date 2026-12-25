@@ -31,8 +31,8 @@ public data AccessViewEstRow [copy] {
 
 public machine paths_prefix_overlap(
     len_a: u8,
-    a0: u32,
-    a1: u32,
+    first_arg: u32,
+    second_arg: u32,
     len_b: u8,
     b0: u32,
     b1: u32
@@ -40,12 +40,12 @@ public machine paths_prefix_overlap(
     match len_a == 0u8 || len_b == 0u8 {
         true -> true,
         false -> {
-            match a0 != b0 {
+            match first_arg != b0 {
                 true -> false,
                 false -> {
                     match len_a == 1u8 || len_b == 1u8 {
                         true -> true,
-                        false -> a1 == b1
+                        false -> second_arg == b1
                     }
                 }
             }
@@ -54,27 +54,27 @@ public machine paths_prefix_overlap(
 }
 
 public machine referents_overlap(
-    a: AccessViewEstRow,
-    b: AccessViewEstRow
+    left: AccessViewEstRow,
+    right: AccessViewEstRow
 ) -> bool8 {
-    a.opaque_identity == b.opaque_identity && paths_prefix_overlap(a.path_len, a.path0, a.path1, b.path_len, b.path0, b.path1)
+    left.opaque_identity == right.opaque_identity && paths_prefix_overlap(left.path_len, left.path0, left.path1, right.path_len, right.path0, right.path1)
 }
 
 machine find_entry_row(
     entry_rows: @[AccessViewInputRow],
     machine_id: u32,
     position: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= entry_rows.length
+    requires index <= entry_rows.length
     ensures result <= entry_rows.length
-    terminates by entry_rows.length - idx {
-    transition idx < entry_rows.length {
+    terminates by entry_rows.length - index {
+    transition index < entry_rows.length {
         true -> {
-            let r: AccessViewInputRow = entry_rows[idx];
-            match r.machine_id == machine_id && r.position == position {
-                true -> idx,
-                false -> find_entry_row(entry_rows, machine_id, position, idx + 1u64)
+            let row: AccessViewInputRow = entry_rows[index];
+            match row.machine_id == machine_id && row.position == position {
+                true -> index,
+                false -> find_entry_row(entry_rows, machine_id, position, index + 1u64)
             }
         },
         false -> entry_rows.length
@@ -84,22 +84,22 @@ machine find_entry_row(
 machine match_establishments_loop(
     entry_rows: @[AccessViewInputRow],
     ests: @[AccessViewEstRow],
-    idx: u64,
+    index: u64,
     matched: @mutable [u64]
 ) -> u32
-    requires idx <= ests.length && entry_rows.length <= matched.length
-    terminates by ests.length - idx {
-    transition idx < ests.length {
+    requires index <= ests.length && entry_rows.length <= matched.length
+    terminates by ests.length - index {
+    transition index < ests.length {
         true -> {
-            let e: AccessViewEstRow = ests[idx];
-            let slot: u64 = find_entry_row(entry_rows, e.machine_id, e.position, 0u64);
+            let entry: AccessViewEstRow = ests[index];
+            let slot: u64 = find_entry_row(entry_rows, entry.machine_id, entry.position, 0u64);
             match slot < entry_rows.length {
                 true -> {
                     match matched[slot] != SLOT_UNSET {
                         true -> EST_DUPLICATE,
                         false -> {
-                            matched[slot] = idx;
-                            match_establishments_loop(entry_rows, ests, idx + 1u64, matched)
+                            matched[slot] = index;
+                            match_establishments_loop(entry_rows, ests, index + 1u64, matched)
                         }
                     }
                 },
@@ -164,17 +164,17 @@ machine check_complete_and_aliasing_loop(
 }
 
 machine fill_u64_prefix(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64,
     value: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            buf[idx] = value;
-            fill_u64_prefix(buf, count, value, idx + 1u64)
+            buffer[index] = value;
+            fill_u64_prefix(buffer, count, value, index + 1u64)
         },
         false -> {}
     }
@@ -231,7 +231,7 @@ public data ResidencyEdgeSummary [copy] {
 
 machine fact_seen_earlier(
     facts: @[ReachingFact],
-    f: ReachingFact,
+    field_value: ReachingFact,
     limit: u64,
     scan: u64
 ) -> bool8
@@ -239,10 +239,10 @@ machine fact_seen_earlier(
     terminates by limit - scan {
     transition scan < limit {
         true -> {
-            let g: ReachingFact = facts[scan];
-            match g.kind == f.kind && g.op_id == f.op_id {
+            let group: ReachingFact = facts[scan];
+            match group.kind == field_value.kind && group.op_id == field_value.op_id {
                 true -> true,
-                false -> fact_seen_earlier(facts, f, limit, scan + 1u64)
+                false -> fact_seen_earlier(facts, field_value, limit, scan + 1u64)
             }
         },
         false -> false
@@ -251,29 +251,29 @@ machine fact_seen_earlier(
 
 machine dedup_and_check_unknown_loop(
     facts: @[ReachingFact],
-    idx: u64,
+    index: u64,
     unique_count: u64,
     first_kind: u8,
     first_op: u32
 ) -> ResidencyEdgeSummary
-    requires idx <= facts.length && unique_count <= idx
-    terminates by facts.length - idx {
-    transition idx < facts.length {
+    requires index <= facts.length && unique_count <= index
+    terminates by facts.length - index {
+    transition index < facts.length {
         true -> {
-            let f: ReachingFact = facts[idx];
-            match f.kind != REACHING_INITIAL && f.kind != REACHING_ATOMIC && f.kind != REACHING_EFFECT {
+            let field_value: ReachingFact = facts[index];
+            match field_value.kind != REACHING_INITIAL && field_value.kind != REACHING_ATOMIC && field_value.kind != REACHING_EFFECT {
                 true -> ResidencyEdgeSummary {
                         edge_kind: EDGE_ERROR,
                         single_op_id: 0u32,
                         source_count: 0u64
                     },
                 false -> {
-                    match fact_seen_earlier(facts, f, idx, 0u64) {
-                        true -> dedup_and_check_unknown_loop(facts, idx + 1u64, unique_count, first_kind, first_op),
+                    match fact_seen_earlier(facts, field_value, index, 0u64) {
+                        true -> dedup_and_check_unknown_loop(facts, index + 1u64, unique_count, first_kind, first_op),
                         false -> {
                             match unique_count == 0u64 {
-                                true -> dedup_and_check_unknown_loop(facts, idx + 1u64, 1u64, f.kind, f.op_id),
-                                false -> dedup_and_check_unknown_loop(facts, idx + 1u64, unique_count + 1u64, first_kind, first_op)
+                                true -> dedup_and_check_unknown_loop(facts, index + 1u64, 1u64, field_value.kind, field_value.op_id),
+                                false -> dedup_and_check_unknown_loop(facts, index + 1u64, unique_count + 1u64, first_kind, first_op)
                             }
                         }
                     }

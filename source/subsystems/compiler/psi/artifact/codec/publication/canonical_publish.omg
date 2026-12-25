@@ -585,12 +585,12 @@ public machine push_contract_require(
     input: @mutable CanonicalPublishInput,
     prop: |evidence|::ScalarContractProp
 ) -> bool8 {
-    let idx: u64 = input.contract_require_count;
-    transition idx < CANONICAL_MAX_CONTRACT_REQUIRES {
+    let index: u64 = input.contract_require_count;
+    transition index < CANONICAL_MAX_CONTRACT_REQUIRES {
         false -> false,
         true -> {
-            input.contract_requires[idx] = prop;
-            input.contract_require_count = idx + 1u64;
+            input.contract_requires[index] = prop;
+            input.contract_require_count = index + 1u64;
             true
         }
     }
@@ -600,12 +600,12 @@ public machine push_contract_ensure(
     input: @mutable CanonicalPublishInput,
     prop: |evidence|::ScalarContractProp
 ) -> bool8 {
-    let idx: u64 = input.contract_ensure_count;
-    transition idx < CANONICAL_MAX_CONTRACT_ENSURES {
+    let index: u64 = input.contract_ensure_count;
+    transition index < CANONICAL_MAX_CONTRACT_ENSURES {
         false -> false,
         true -> {
-            input.contract_ensures[idx] = prop;
-            input.contract_ensure_count = idx + 1u64;
+            input.contract_ensures[index] = prop;
+            input.contract_ensure_count = index + 1u64;
             true
         }
     }
@@ -856,9 +856,9 @@ machine sum_req_sort_and_dedup_spans(
                 match sum_req_compare_spans(bytes, spans[index], spans[index - 1u64]) < 0i8 {
                     false -> {},
                     true -> {
-                        let tmp: SumReqSpan = spans[index];
+                        let temporary: SumReqSpan = spans[index];
                         spans[index] = spans[index - 1u64];
-                        spans[index - 1u64] = tmp;
+                        spans[index - 1u64] = temporary;
                         insert_back(bytes, spans, index - 1u64)
                     }
                 }
@@ -962,11 +962,11 @@ machine sum_req_append_conjunct_atoms(
 }
 
 machine sum_req_copy_spans(
-    src: @[u8],
+    source: @[u8],
     spans: @[SumReqSpan],
     index: u64,
     count: u64,
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     writer: @mutable |decl_wire|::WireWriter
 ) -> bool8
     requires index <= count
@@ -976,15 +976,15 @@ machine sum_req_copy_spans(
         index >= spans.length -> false,
         _ -> {
             let span: SumReqSpan = spans[index];
-            transition span.start > span.end || span.end > src.length {
+            transition span.start > span.end || span.end > source.length {
                 true -> false,
                 false -> {
-                    let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(dst, writer.offset, @src[span.start..span.end]);
+                    let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(destination, writer.offset, @source[span.start..span.end]);
                     transition written.ok {
                         false -> false,
                         true -> {
                             writer.offset = written.next_pos;
-                            sum_req_copy_spans(src, spans, index + 1u64, count, dst, writer)
+                            sum_req_copy_spans(source, spans, index + 1u64, count, destination, writer)
                         }
                     }
                 }
@@ -1184,7 +1184,7 @@ public machine publish_sum_field_bounds(
         bare: @[bool8],
         case_count: u64,
         index: u64,
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         writer: @mutable |decl_wire|::WireWriter,
         spans: @mutable [SumReqSpan]
     ) -> bool8
@@ -1196,11 +1196,11 @@ public machine publish_sum_field_bounds(
             _ -> {
                 let start: u64 = writer.offset;
                 mutable row_count: u64 = 0u64;
-                transition !emit_one_case(bounds, ids[index], bare[index], buf, writer, @mutable row_count) {
+                transition !emit_one_case(bounds, ids[index], bare[index], buffer, writer, @mutable row_count) {
                     true -> false,
                     false -> {
                         spans[index] = SumReqSpan { start: start, end: writer.offset, rows: row_count };
-                        build_disjuncts(bounds, ids, bare, case_count, index + 1u64, buf, writer, spans)
+                        build_disjuncts(bounds, ids, bare, case_count, index + 1u64, buffer, writer, spans)
                     }
                 }
             }
@@ -1208,16 +1208,16 @@ public machine publish_sum_field_bounds(
     }
 
     machine copy_disjunct_relocated(
-        src: @[u8],
+        source: @[u8],
         span: SumReqSpan,
         base_row: u64,
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         writer: @mutable |decl_wire|::WireWriter
     ) -> bool8 {
         transition {
-            span.start > span.end || span.end > src.length -> false,
+            span.start > span.end || span.end > source.length -> false,
             span.rows == 1u64 -> {
-                let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(dst, writer.offset, @src[span.start..span.end]);
+                let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(destination, writer.offset, @source[span.start..span.end]);
                 match written.ok {
                     true -> {
                         writer.offset = written.next_pos;
@@ -1237,16 +1237,16 @@ public machine publish_sum_field_bounds(
                             true -> false,
                             false -> {
                                 let atoms_end: u64 = span.end - tail_bytes;
-                                let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(dst, writer.offset, @src[span.start..atoms_end]);
+                                let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(destination, writer.offset, @source[span.start..atoms_end]);
                                 transition !written.ok {
                                     true -> false,
                                     false -> {
                                         writer.offset = written.next_pos;
-                                        |decl_wire|::write_u8(writer, dst, |prop_table|::CONJUNCTION) == |decl_err|::CODEC_OK && |decl_wire|::write_len(
+                                        |decl_wire|::write_u8(writer, destination, |prop_table|::CONJUNCTION) == |decl_err|::CODEC_OK && |decl_wire|::write_len(
                                             writer,
-                                            dst,
+                                            destination,
                                             child_count
-                                        ) == |decl_err|::CODEC_OK && sum_req_write_relocated_indices(writer, dst, base_row, 0u64, child_count)
+                                        ) == |decl_err|::CODEC_OK && sum_req_write_relocated_indices(writer, destination, base_row, 0u64, child_count)
                                     }
                                 }
                             }
@@ -1258,13 +1258,13 @@ public machine publish_sum_field_bounds(
     }
 
     machine assemble_disjunction(
-        src: @[u8],
+        source: @[u8],
         spans: @[SumReqSpan],
         index: u64,
         count: u64,
         next_row: u64,
         roots: @mutable [u32],
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         writer: @mutable |decl_wire|::WireWriter
     ) -> bool8
         requires index <= count
@@ -1277,12 +1277,12 @@ public machine publish_sum_field_bounds(
                 transition span.rows == 0u64 || next_row > SUM_REQ_MAX_U32 || span.rows > SUM_REQ_MAX_U32 - next_row {
                     true -> false,
                     false ->
-                        match copy_disjunct_relocated(src, span, next_row, dst, writer) {
+                        match copy_disjunct_relocated(source, span, next_row, destination, writer) {
                             false -> false,
                             true -> {
                                 let root_index: u64 = next_row + span.rows - 1u64;
                                 roots[index] = root_index as u32;
-                                assemble_disjunction(src, spans, index + 1u64, count, next_row + span.rows, roots, dst, writer)
+                                assemble_disjunction(source, spans, index + 1u64, count, next_row + span.rows, roots, destination, writer)
                             }
                         }
                 }
@@ -1294,13 +1294,13 @@ public machine publish_sum_field_bounds(
         spans: @[SumReqSpan],
         index: u64,
         count: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         requires index <= count
         terminates by count - index {
         transition index == count || index >= spans.length {
-            true -> acc,
-            false -> sum_rows(spans, index + 1u64, count, acc +| spans[index].rows)
+            true -> accumulator,
+            false -> sum_rows(spans, index + 1u64, count, accumulator +| spans[index].rows)
         }
     }
 
@@ -1904,27 +1904,27 @@ public machine append_fused_provider(
     provider: @[u8],
     owner: |pub_entry|::DeclarationCustody
 ) -> bool8 {
-    let n: u64 = input.interfaces.schema_count;
+    let total_count: u64 = input.interfaces.schema_count;
     let count: u64 = input.interfaces.provider_count;
     let used: u64 = input.name_len;
     transition {
-        n > input.interfaces.schemas.length || count > input.interfaces.providers.length || used > input.name_pool.length -> false,
+        total_count > input.interfaces.schemas.length || count > input.interfaces.providers.length || used > input.name_pool.length -> false,
         name.length == 0 || provider.length == 0 || surface.length == 0 || !|selections|::valid_target(target) || |selections|::custody_tag(owner) == 0 -> false,
         _ -> {
-            let schema: u64 = provider_schema(@input.name_pool[..used], @input.interfaces.schemas[..n], name, 0);
+            let schema: u64 = provider_schema(@input.name_pool[..used], @input.interfaces.schemas[..total_count], name, 0);
             let slot: u64 = provider_slot(@input.name_pool[..used], @input.interfaces.providers[..count], schema, target, 0);
-            let after_schema: u64 = match schema == n {
+            let after_schema: u64 = match schema == total_count {
                 true -> reserved_end(reserved_end(used, name.length), surface.length),
                 false -> used
             };
             let prefix: @[u8] = "side_table::provider::";
             let id: u64 = reserved_end(reserved_end(after_schema, target.length), prefix.length);
             transition {
-                schema > n || schema >= input.interfaces.schemas.length -> false,
-                schema < n && !matches_text(@input.name_pool[..used], input.interfaces.schemas[schema].surface, surface) -> false,
+                schema > total_count || schema >= input.interfaces.schemas.length -> false,
+                schema < total_count && !matches_text(@input.name_pool[..used], input.interfaces.schemas[schema].surface, surface) -> false,
                 slot < count && slot < input.interfaces.providers.length -> {
                     let prior: |selections|::Selection = input.interfaces.providers[slot];
-                    schema < n && prior.composition_mode == |entry_wire|::TAG_COMPOSITION_FUSED && prior.application.len == 0 && matches_text(
+                    schema < total_count && prior.composition_mode == |entry_wire|::TAG_COMPOSITION_FUSED && prior.application.len == 0 && matches_text(
                         @input.name_pool[..used],
                         prior.identity,
                         provider
@@ -1932,7 +1932,7 @@ public machine append_fused_provider(
                 },
                 count >= input.interfaces.providers.length || id >= CANONICAL_MAX_NAMES || provider.length > CANONICAL_MAX_NAMES - id -> false,
                 _ -> {
-                    match schema == n {
+                    match schema == total_count {
                         true -> {
                             let start: u64 = push_name_bytes(input, name);
                             let key: |entry_wire|::ByteSpan = |entry_wire|::ByteSpan { start: start, len: name.length };
@@ -1944,7 +1944,7 @@ public machine append_fused_provider(
                                 custody: owner,
                                 ..
                             };
-                            input.interfaces.schema_count = n + 1;
+                            input.interfaces.schema_count = total_count + 1;
                         },
                         false -> {}
                     };
@@ -2233,9 +2233,9 @@ machine is_valid_scalar_wire(
     transition scalar.tag == |places|::SCALAR_CALLABLE {
         true -> false,
         false -> {
-            mutable tmp: [u8; 16];
+            mutable temporary: [u8; 16];
             mutable wr: |decl_wire|::WireWriter = |decl_wire|::writer_new();
-            |places|::encode_scalar_type_wire(@mutable wr, @mutable tmp[..], scalar) == |decl_err|::CODEC_OK
+            |places|::encode_scalar_type_wire(@mutable wr, @mutable temporary[..], scalar) == |decl_err|::CODEC_OK
         }
     }
 }
@@ -2269,12 +2269,12 @@ machine write_borrowed_byte_view(
         false -> status,
         true -> {
             let carrier: |sfield|::ByteSequenceCarrierRecord = borrowed_byte_carrier(access);
-            let cur: |sfield|::WireCursor = |sfield|::encode_byte_sequence_carrier(bytes, writer.offset, carrier);
+            let current: |sfield|::WireCursor = |sfield|::encode_byte_sequence_carrier(bytes, writer.offset, carrier);
             transition {
-                cur.code == |sfield|::ERR_BUFFER_TOO_SMALL -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
-                cur.code != |sfield|::OK -> |decl_err|::CODEC_ERR_INVALID_TAG,
+                current.code == |sfield|::ERR_BUFFER_TOO_SMALL -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+                current.code != |sfield|::OK -> |decl_err|::CODEC_ERR_INVALID_TAG,
                 _ -> {
-                    writer.offset = cur.offset;
+                    writer.offset = current.offset;
                     |decl_err|::CODEC_OK
                 }
             }
@@ -2286,9 +2286,9 @@ public machine structural_type_is_primitive_scalar(
     row: @PublishedStructuralTypeSpec,
     want: PublishedScalarSpec
 ) -> bool8 {
-    let w: |places|::ScalarTypeWire = scalar_spec_to_wire(want);
-    row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && is_valid_scalar_wire(w) && row.primitive_scalar.tag == w.tag && row.primitive_scalar.sub_tag == w.sub_tag
-        && row.primitive_scalar.width_bits == w.width_bits && row.primitive_scalar.contract_id == w.contract_id
+    let width: |places|::ScalarTypeWire = scalar_spec_to_wire(want);
+    row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && is_valid_scalar_wire(width) && row.primitive_scalar.tag == width.tag && row.primitive_scalar.sub_tag == width.sub_tag
+        && row.primitive_scalar.width_bits == width.width_bits && row.primitive_scalar.contract_id == width.contract_id
 }
 
 public machine push_boundary_scalar_param(
@@ -2313,11 +2313,11 @@ public machine push_boundary_scalar_spec_param(
     input: @mutable CanonicalPublishInput,
     spec: PublishedScalarSpec
 ) -> bool8 {
-    let w: |places|::ScalarTypeWire = scalar_spec_to_wire(spec);
+    let width: |places|::ScalarTypeWire = scalar_spec_to_wire(spec);
     let sidx: u64 = input.boundary_scalar_param_count;
-    transition sidx < CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS && is_valid_scalar_wire(w) {
+    transition sidx < CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS && is_valid_scalar_wire(width) {
         true -> {
-            input.boundary_scalar_params[sidx] = w;
+            input.boundary_scalar_params[sidx] = width;
             input.boundary_scalar_param_count = sidx + 1u64;
             true
         },
@@ -2331,19 +2331,19 @@ public machine push_boundary_scalar_spec_param(
 public machine boundary_call_result_scalar(
     st: |scalar|::ScalarType
 ) -> |acall|::BoundaryCallResultWire {
-    mutable res: |acall|::BoundaryCallResultWire;
-    res.tag = |decl_tags|::CALL_RESULT_SCALAR;
-    res.scalar_type = publication_type(st);
-    res
+    mutable outcome: |acall|::BoundaryCallResultWire;
+    outcome.tag = |decl_tags|::CALL_RESULT_SCALAR;
+    outcome.scalar_type = publication_type(st);
+    outcome
 }
 
 public machine boundary_call_result_scalar_spec(
     spec: PublishedScalarSpec
 ) -> |acall|::BoundaryCallResultWire {
-    mutable res: |acall|::BoundaryCallResultWire;
-    res.tag = |decl_tags|::CALL_RESULT_SCALAR;
-    res.scalar_type = scalar_spec_to_wire(spec);
-    res
+    mutable outcome: |acall|::BoundaryCallResultWire;
+    outcome.tag = |decl_tags|::CALL_RESULT_SCALAR;
+    outcome.scalar_type = scalar_spec_to_wire(spec);
+    outcome
 }
 
 public machine is_valid_rank_scalar_spec(
@@ -2352,21 +2352,21 @@ public machine is_valid_rank_scalar_spec(
     match spec.kind == SCALAR_KIND_SIGNED || spec.kind == SCALAR_KIND_UNSIGNED || spec.kind == SCALAR_KIND_ADDRESS {
         false -> false,
         true -> {
-            mutable tmp: [u8; 16];
+            mutable temporary: [u8; 16];
             let entry: |mwire|::RankValueEntry = |mwire|::RankValueEntry { integer_type: scalar_spec_to_wire(spec), value_id: 1u64 };
-            |mwire|::encode_rank_value(@mutable tmp[..], 0u64, entry).code == |mwire|::OK
+            |mwire|::encode_rank_value(@mutable temporary[..], 0u64, entry).code == |mwire|::OK
         }
     }
 }
 
 public machine direct_call_callee(
     input: @CanonicalPublishInput,
-    op: |scalar|::ScalarOperation
+    operation: |scalar|::ScalarOperation
 ) -> u64 {
     transition {
-        |scalar|::direct_call(op.kind) -> op.callee,
-        op.kind == OP_STRUCTURAL_DISPATCH && input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS && op.constant < input.struct_op_count -> {
-            let sop: PublishedStructOp = input.struct_ops[op.constant];
+        |scalar|::direct_call(operation.kind) -> operation.callee,
+        operation.kind == OP_STRUCTURAL_DISPATCH && input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS && operation.constant < input.struct_op_count -> {
+            let sop: PublishedStructOp = input.struct_ops[operation.constant];
             match |machine_graph|::is_struct_direct_call_tag(sop.op_tag) {
                 true -> sop.id_a,
                 false -> 0u64
@@ -2448,15 +2448,15 @@ public machine push_root_reach_dep_sorted(
 
     machine is_same_dep_name(
         input: @CanonicalPublishInput,
-        idx: u64,
+        index: u64,
         ns: u64,
         nl: u64
     ) -> bool8
-        requires idx < input.root_reach_dep_count, input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS
+        requires index < input.root_reach_dep_count, input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS
         requires input.name_len <= CANONICAL_MAX_NAMES, ns <= input.name_len, nl <= input.name_len - ns {
-        let cur: PublishedRootReachDependencySpec = input.root_reach_deps[idx];
-        let cs: u64 = cur.req_name_start;
-        let cl: u64 = cur.req_name_len;
+        let current: PublishedRootReachDependencySpec = input.root_reach_deps[index];
+        let cs: u64 = current.req_name_start;
+        let cl: u64 = current.req_name_len;
         transition cs <= input.name_len && cl <= input.name_len - cs {
             true -> |publication_lists|::bytes_equal(@input.name_pool[ns..ns + nl], @input.name_pool[cs..cs + cl], 0u64),
             false -> false
@@ -2467,25 +2467,25 @@ public machine push_root_reach_dep_sorted(
         input: @CanonicalPublishInput,
         ns: u64,
         nl: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= input.root_reach_dep_count, input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS
+        requires index <= input.root_reach_dep_count, input.root_reach_dep_count <= CANONICAL_MAX_ROOT_REACH_DEPS
         requires input.name_len <= CANONICAL_MAX_NAMES, ns <= input.name_len, nl <= input.name_len - ns
-        terminates by input.root_reach_dep_count - idx {
-        transition idx == input.root_reach_dep_count {
-            true -> idx,
+        terminates by input.root_reach_dep_count - index {
+        transition index == input.root_reach_dep_count {
+            true -> index,
             false -> {
-                let cur: PublishedRootReachDependencySpec = input.root_reach_deps[idx];
-                let cs: u64 = cur.req_name_start;
-                let cl: u64 = cur.req_name_len;
+                let current: PublishedRootReachDependencySpec = input.root_reach_deps[index];
+                let cs: u64 = current.req_name_start;
+                let cl: u64 = current.req_name_len;
                 transition cl > 0u64 && cs <= input.name_len && cl <= input.name_len - cs {
                     false -> CANONICAL_MAX_ROOT_REACH_DEPS + 1u64,
                     true -> {
                         let target: @[u8] = @input.name_pool[ns..ns + nl];
                         let existing: @[u8] = @input.name_pool[cs..cs + cl];
                         transition |publication_lists|::bytes_equal(target, existing, 0u64) || |publication_lists|::bytes_less_than(target, existing, 0u64) {
-                            true -> idx,
-                            false -> find_insert_slot(input, ns, nl, idx + 1u64)
+                            true -> index,
+                            false -> find_insert_slot(input, ns, nl, index + 1u64)
                         }
                     }
                 }
@@ -2515,15 +2515,15 @@ public machine push_root_reach_dep_sorted(
 
     machine shift_deps_right(
         input: @mutable CanonicalPublishInput,
-        pos: u64,
-        idx: u64
+        position: u64,
+        index: u64
     )
-        requires pos <= idx, idx < CANONICAL_MAX_ROOT_REACH_DEPS
-        terminates by idx - pos {
-        transition idx > pos {
+        requires position <= index, index < CANONICAL_MAX_ROOT_REACH_DEPS
+        terminates by index - position {
+        transition index > position {
             true -> {
-                input.root_reach_deps[idx] = input.root_reach_deps[idx - 1u64];
-                shift_deps_right(input, pos, idx - 1u64)
+                input.root_reach_deps[index] = input.root_reach_deps[index - 1u64];
+                shift_deps_right(input, position, index - 1u64)
             },
             false -> {}
         }
@@ -3862,14 +3862,14 @@ machine relevant_field_count(
     input: @CanonicalPublishInput,
     first: u64,
     remaining: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     terminates by remaining {
     transition {
-        remaining == 0u64 -> acc,
-        first >= input.structural_field_count || first >= input.structural_fields.length -> acc,
-        input.structural_fields[first].relevance == |sfield|::TAG_RELEVANCE_ERASED -> relevant_field_count(input, first + 1u64, remaining - 1u64, acc),
-        _ -> relevant_field_count(input, first + 1u64, remaining - 1u64, acc +| 1u64)
+        remaining == 0u64 -> accumulator,
+        first >= input.structural_field_count || first >= input.structural_fields.length -> accumulator,
+        input.structural_fields[first].relevance == |sfield|::TAG_RELEVANCE_ERASED -> relevant_field_count(input, first + 1u64, remaining - 1u64, accumulator),
+        _ -> relevant_field_count(input, first + 1u64, remaining - 1u64, accumulator +| 1u64)
     }
 }
 
@@ -3917,8 +3917,8 @@ machine push_structural_home(
     let place: u64 = input.structural_place_count;
     let result: u64 = input.struct_op_result_count;
     let item: u64 = input.struct_op_count;
-    let op: u64 = input.op_count;
-    transition place < input.structural_places.length && result < input.struct_op_results.length && item < input.struct_ops.length && op < input.ops.length {
+    let operation: u64 = input.op_count;
+    transition place < input.structural_places.length && result < input.struct_op_results.length && item < input.struct_ops.length && operation < input.ops.length {
         false -> {
             input.exhausted = true;
             0
@@ -3951,14 +3951,14 @@ machine push_structural_home(
                 ..
             };
             input.struct_op_count = item + 1;
-            input.ops[op] = |scalar|::ScalarOperation {
+            input.ops[operation] = |scalar|::ScalarOperation {
                 id: producer,
                 kind: OP_STRUCTURAL_DISPATCH,
                 constant: item,
                 result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
                 ..
             };
-            input.op_count = op + 1;
+            input.op_count = operation + 1;
             place + 1
         }
     }
@@ -4093,11 +4093,11 @@ machine push_structural_unit(
     first: u32,
     count: u32
 ) -> bool8 {
-    let op: u64 = input.op_count;
+    let operation: u64 = input.op_count;
     let item: u64 = input.struct_op_count;
     transition {
-        !has_room(input, op, input.ops.length) || !has_room(input, item, input.struct_ops.length) -> false,
-        producer == 0 || place == 0 || op >= input.ops.length || item >= input.struct_ops.length -> false,
+        !has_room(input, operation, input.ops.length) || !has_room(input, item, input.struct_ops.length) -> false,
+        producer == 0 || place == 0 || operation >= input.ops.length || item >= input.struct_ops.length -> false,
         _ -> {
             input.struct_ops[item] = PublishedStructOp {
                 op_tag: tag,
@@ -4108,14 +4108,14 @@ machine push_structural_unit(
                 ..
             };
             input.struct_op_count = item + 1;
-            input.ops[op] = |scalar|::ScalarOperation {
+            input.ops[operation] = |scalar|::ScalarOperation {
                 id: producer,
                 kind: OP_STRUCTURAL_DISPATCH,
                 constant: item,
                 result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
                 ..
             };
-            input.op_count = op + 1;
+            input.op_count = operation + 1;
             true
         }
     }
@@ -4140,13 +4140,13 @@ public machine push_byte_literal(
 ) -> u64 {
     let at: u64 = storage -| 1;
     let slot: u64 = input.structural_place_count;
-    let op: u64 = input.op_count;
+    let operation: u64 = input.op_count;
     let item: u64 = input.struct_op_count;
     let offset: u64 = input.name_len;
     transition {
         producer == 0 || storage == 0 || at >= input.structural_type_count || at >= input.structural_types.length -> 0,
         input.structural_types[at].id != storage || !shared_byte_view(input.structural_types[at]) -> 0,
-        slot >= input.structural_places.length || op >= input.ops.length || item >= input.struct_ops.length -> {
+        slot >= input.structural_places.length || operation >= input.ops.length || item >= input.struct_ops.length -> {
             input.exhausted = true;
             0
         },
@@ -4323,7 +4323,7 @@ machine push_projected_read(
 ) -> bool8 {
     let end: u64 = input.path_seg_count;
     let item: u64 = input.struct_op_count;
-    let op: u64 = input.op_count;
+    let operation: u64 = input.op_count;
     transition {
         first >= end || end > input.path_segs.length || end - first > 16 -> false,
         referent && (end - first != 1 || input.path_segs[first].tag != |places|::SEG_REFERENT) -> false,
@@ -4331,7 +4331,7 @@ machine push_projected_read(
             false,
         !referent && !indexed_field && !valid_index(input.path_segs[end - 1]) -> false,
         source == 0 -> false,
-        item >= input.struct_ops.length || op >= input.ops.length -> {
+        item >= input.struct_ops.length || operation >= input.ops.length -> {
             input.exhausted = true;
             false
         },
@@ -4345,14 +4345,14 @@ machine push_projected_read(
                 ..
             };
             input.struct_op_count = item + 1;
-            input.ops[op] = |scalar|::ScalarOperation {
+            input.ops[operation] = |scalar|::ScalarOperation {
                 id: producer,
                 kind: OP_STRUCTURAL_DISPATCH,
                 constant: item,
                 result: result,
                 ..
             };
-            input.op_count = op + 1;
+            input.op_count = operation + 1;
             true
         }
     }

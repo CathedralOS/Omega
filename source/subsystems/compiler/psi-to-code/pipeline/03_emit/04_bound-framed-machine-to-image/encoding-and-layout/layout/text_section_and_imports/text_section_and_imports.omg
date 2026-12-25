@@ -49,17 +49,17 @@ public data ImportStubLayout [copy] {
 }
 
 machine key_gt(
-    a: NormalizedImportDecl,
-    b: NormalizedImportDecl
+    left: NormalizedImportDecl,
+    right: NormalizedImportDecl
 ) -> bool8 {
-    a.boundary > b.boundary || (a.boundary == b.boundary && a.ordinal > b.ordinal)
+    left.boundary > right.boundary || (left.boundary == right.boundary && left.ordinal > right.ordinal)
 }
 
 machine key_eq(
-    a: NormalizedImportDecl,
-    b: NormalizedImportDecl
+    left: NormalizedImportDecl,
+    right: NormalizedImportDecl
 ) -> bool8 {
-    a.boundary == b.boundary && a.ordinal == b.ordinal
+    left.boundary == right.boundary && left.ordinal == right.ordinal
 }
 
 machine sift_down_import_keys(
@@ -160,14 +160,14 @@ machine dedup_and_assign_symbols_loop(
     match read_idx >= count {
         true -> write_idx,
         false -> {
-            let cur: NormalizedImportDecl = items[read_idx];
-            match write_idx > 0u64 && key_eq(items[write_idx - 1u64], cur) {
+            let current: NormalizedImportDecl = items[read_idx];
+            match write_idx > 0u64 && key_eq(items[write_idx - 1u64], current) {
                 true -> dedup_and_assign_symbols_loop(items, function_count, count, read_idx + 1u64, write_idx),
                 false -> {
                     items[write_idx] = NormalizedImportDecl {
                         symbol: function_count + write_idx + 1u64,
-                        boundary: cur.boundary,
-                        ordinal: cur.ordinal
+                        boundary: current.boundary,
+                        ordinal: current.ordinal
                     };
                     dedup_and_assign_symbols_loop(items, function_count, count, read_idx + 1u64, write_idx + 1u64)
                 }
@@ -452,14 +452,14 @@ machine validate_imports_canonical_loop(
     match index >= imports.length {
         true -> true,
         false -> {
-            let cur: NormalizedImportDecl = imports[index];
+            let current: NormalizedImportDecl = imports[index];
             let expected_sym: u64 = function_count + index + 1u64;
-            match cur.symbol == expected_sym {
+            match current.symbol == expected_sym {
                 false -> false,
                 true -> {
                     let order_ok: bool8 = match index == 0u64 {
                         true -> true,
-                        false -> key_gt(cur, imports[index - 1u64])
+                        false -> key_gt(current, imports[index - 1u64])
                     };
                     match order_ok {
                         false -> false,

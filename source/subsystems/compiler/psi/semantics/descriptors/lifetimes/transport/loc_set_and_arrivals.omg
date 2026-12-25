@@ -23,10 +23,10 @@ public machine loc_set_is_empty(
 }
 
 public machine loc_set_eq(
-    a: LocSet128,
-    b: LocSet128
+    left: LocSet128,
+    right: LocSet128
 ) -> bool8 {
-    a.lo == b.lo && a.hi == b.hi
+    left.lo == right.lo && left.hi == right.hi
 }
 
 public machine bit_mask_u64(
@@ -79,22 +79,25 @@ public machine loc_set_insert(
 }
 
 public machine loc_set_union(
-    dst: LocSet128,
-    src: LocSet128
+    destination: LocSet128,
+    source: LocSet128
 ) -> LocSetInsertResult {
-    let next_lo: u64 = dst.lo | src.lo;
-    let next_hi: u64 = dst.hi | src.hi;
+    let next_lo: u64 = destination.lo | source.lo;
+    let next_hi: u64 = destination.hi | source.hi;
     LocSetInsertResult {
         set: LocSet128 { lo: next_lo, hi: next_hi },
-        changed: next_lo != dst.lo || next_hi != dst.hi
+        changed: next_lo != destination.lo || next_hi != destination.hi
     }
 }
 
 public machine loc_set_intersect(
-    dst: LocSet128,
-    src: LocSet128
+    destination: LocSet128,
+    source: LocSet128
 ) -> LocSet128 {
-    LocSet128 { lo: dst.lo & src.lo, hi: dst.hi & src.hi }
+    LocSet128 {
+        lo: destination.lo & source.lo,
+        hi: destination.hi & source.hi
+    }
 }
 
 // --- arrivals.rs: DescriptorContentsStep & DescriptorFlowBinding ---
@@ -182,10 +185,10 @@ public data DeadTailCutoffTable [copy] {
 
 machine stop_at(
     table: DeadTailCutoffTable,
-    idx: u64
+    index: u64
 ) -> DeadTailStop
-    requires idx < 4u64 {
-    transition (idx) {
+    requires index < 4u64 {
+    transition (index) {
         0u64 -> table.p0,
         1u64 -> table.p1,
         2u64 -> table.p2,

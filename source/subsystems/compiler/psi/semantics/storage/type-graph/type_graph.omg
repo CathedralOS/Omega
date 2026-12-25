@@ -54,17 +54,17 @@ public machine validate_sorted_unique_ids(
     machine scan(
         row_ids: @[u64],
         num_types: u64,
-        i: u64
+        index: u64
     ) -> GraphCheckResult
-        requires num_types <= row_ids.length && i >= 1u64 && i <= num_types
-        terminates by num_types - i {
-        transition i < num_types {
+        requires num_types <= row_ids.length && index >= 1u64 && index <= num_types
+        terminates by num_types - index {
+        transition index < num_types {
             true -> {
-                let prev: u64 = row_ids[i - 1u64];
-                let cur: u64 = row_ids[i];
-                match prev >= cur {
-                    true -> GraphCheckResult { status: GRAPH_ERR_DUPLICATE, offending_id: cur },
-                    _ -> scan(row_ids, num_types, i + 1u64)
+                let prev: u64 = row_ids[index - 1u64];
+                let current: u64 = row_ids[index];
+                match prev >= current {
+                    true -> GraphCheckResult { status: GRAPH_ERR_DUPLICATE, offending_id: current },
+                    _ -> scan(row_ids, num_types, index + 1u64)
                 }
             },
             _ -> GraphCheckResult { status: GRAPH_OK, offending_id: 0u64 }
@@ -113,11 +113,11 @@ machine find_row_validated(
                         match hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
                             false -> num_types,
                             _ -> {
-                                let v: u64 = row_ids[mid];
-                                match v == target {
+                                let value: u64 = row_ids[mid];
+                                match value == target {
                                     true -> mid,
                                     _ ->
-                                        match v < target {
+                                        match value < target {
                                             true -> bsearch(row_ids, num_types, target, mid + 1u64, hi),
                                             _ -> bsearch(row_ids, num_types, target, lo, mid)
                                         }
@@ -160,31 +160,31 @@ public data TypeVisit [copy] {
 machine clear_visits(
     visits: @mutable [TypeVisit],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= visits.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= visits.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            visits[idx] = TypeVisit { .. };
-            clear_visits(visits, count, idx + 1u64)
+            visits[index] = TypeVisit { .. };
+            clear_visits(visits, count, index + 1u64)
         }
     }
 }
 
 machine clear_u64_prefix(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            buf[idx] = 0u64;
-            clear_u64_prefix(buf, count, idx + 1u64)
+            buffer[index] = 0u64;
+            clear_u64_prefix(buffer, count, index + 1u64)
         }
     }
 }
@@ -362,11 +362,11 @@ public machine storage_reachable_from_with_scratch(
             true -> {
                 match visits[row].state == COMPLETE {
                     true -> {
-                        let w: u64 = row / 64u64;
-                        let b: u64 = row % 64u64;
-                        match w < out_bits.length {
+                        let width: u64 = row / 64u64;
+                        let right: u64 = row % 64u64;
+                        match width < out_bits.length {
                             true -> {
-                                out_bits[w] = out_bits[w] | (1u64 << b);
+                                out_bits[width] = out_bits[width] | (1u64 << right);
                             },
                             false -> {}
                         };

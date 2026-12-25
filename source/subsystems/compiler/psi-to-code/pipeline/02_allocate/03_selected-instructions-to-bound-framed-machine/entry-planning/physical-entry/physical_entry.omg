@@ -10,9 +10,9 @@ use physical_entry_plan.omg as pe;
 use entry_stack_realization.omg as esr;
 
 public machine physical_entry_is_power_of_two(
-    v: u64
+    value: u64
 ) -> bool8 {
-    |sw|::is_power_of_two(v)
+    |sw|::is_power_of_two(value)
 }
 
 public machine physical_entry_plan_stack_switch(

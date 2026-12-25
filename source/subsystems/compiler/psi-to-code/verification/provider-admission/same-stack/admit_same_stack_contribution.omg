@@ -45,14 +45,14 @@ public machine digest_is_zero(
 
     machine walk(
         digest: @[u8; 32],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true ->
-                match digest[i] == 0u8 {
-                    true -> walk(digest, i + 1u64),
+                match digest[index] == 0u8 {
+                    true -> walk(digest, index + 1u64),
                     _ -> false
                 },
             false -> true
@@ -61,22 +61,22 @@ public machine digest_is_zero(
 }
 
 public machine digest_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    walk(a, b, 0u64)
+    walk(left_slice, bytes, 0u64)
 
     machine walk(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        i: u64
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> walk(a, b, i + 1u64),
+                match left_slice[index] == bytes[index] {
+                    true -> walk(left_slice, bytes, index + 1u64),
                     _ -> false
                 },
             false -> true
@@ -85,24 +85,24 @@ public machine digest_eq(
 }
 
 public machine digest_cmp(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> i8 {
-    walk(a, b, 0u64)
+    walk(left_slice, bytes, 0u64)
 
     machine walk(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        i: u64
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
+        index: u64
     ) -> i8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true ->
                 match {
-                    a[i] < b[i] -> -1i8,
-                    a[i] > b[i] -> 1i8,
-                    _ -> walk(a, b, i + 1u64)
+                    left_slice[index] < bytes[index] -> -1i8,
+                    left_slice[index] > bytes[index] -> 1i8,
+                    _ -> walk(left_slice, bytes, index + 1u64)
                 },
             _ -> 0i8
         }
@@ -173,28 +173,28 @@ data DigestAppendResult [copy] {
 }
 
 machine copy_digests_loop(
-    dst: @mutable [[u8; 32]],
-    src: @[[u8; 32]],
-    i: u64,
-    n: u64
+    destination: @mutable [[u8; 32]],
+    source: @[[u8; 32]],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= dst.length && n <= src.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= destination.length && count <= source.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = src[i];
-            copy_digests_loop(dst, src, i + 1u64, n)
+            destination[index] = source[index];
+            copy_digests_loop(destination, source, index + 1u64, count)
         },
         false -> {}
     }
 }
 
 machine sift_down_digests(
-    arr: @mutable [[u8; 32]],
+    array: @mutable [[u8; 32]],
     heap_len: u64,
     root_index: u64
 )
-    requires heap_len <= arr.length && root_index < heap_len
+    requires heap_len <= array.length && root_index < heap_len
     terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -204,19 +204,19 @@ machine sift_down_digests(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_len - (tail_count - 1u64);
-                    match digest_cmp(@arr[left_child], @arr[right_child]) < 0i8 {
+                    match digest_cmp(@array[left_child], @array[right_child]) < 0i8 {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && digest_cmp(@arr[root_index], @arr[largest_child]) < 0i8 {
+            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && digest_cmp(@array[root_index], @array[largest_child]) < 0i8 {
                 true -> {
-                    let tmp: [u8; 32] = arr[root_index];
-                    arr[root_index] = arr[largest_child];
-                    arr[largest_child] = tmp;
-                    sift_down_digests(arr, heap_len, largest_child)
+                    let temporary: [u8; 32] = array[root_index];
+                    array[root_index] = array[largest_child];
+                    array[largest_child] = temporary;
+                    sift_down_digests(array, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -226,59 +226,59 @@ machine sift_down_digests(
 }
 
 machine build_digests_heap(
-    arr: @mutable [[u8; 32]],
-    cnt: u64,
+    array: @mutable [[u8; 32]],
+    count: u64,
     remaining: u64
 )
-    requires cnt <= arr.length && remaining <= cnt
+    requires count <= array.length && remaining <= count
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_digests(arr, cnt, node_index);
-            build_digests_heap(arr, cnt, node_index)
+            sift_down_digests(array, count, node_index);
+            build_digests_heap(array, count, node_index)
         },
         false -> {}
     }
 }
 
 machine extract_digests_heap(
-    arr: @mutable [[u8; 32]],
+    array: @mutable [[u8; 32]],
     heap_len: u64
 )
-    requires heap_len <= arr.length
+    requires heap_len <= array.length
     terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_digest: [u8; 32] = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = top_digest;
-            sift_down_digests(arr, last_index, 0u64);
-            extract_digests_heap(arr, last_index)
+            let top_digest: [u8; 32] = array[0u64];
+            array[0u64] = array[last_index];
+            array[last_index] = top_digest;
+            sift_down_digests(array, last_index, 0u64);
+            extract_digests_heap(array, last_index)
         },
         false -> {}
     }
 }
 
 machine dedup_sorted_digests_loop(
-    arr: @mutable [[u8; 32]],
-    cnt: u64,
+    array: @mutable [[u8; 32]],
+    count: u64,
     read_index: u64,
     write_index: u64
 ) -> u64
-    requires cnt <= arr.length && read_index <= cnt && write_index <= read_index && write_index > 0u64
-    ensures result <= cnt
-    terminates by cnt - read_index {
-    transition read_index < cnt {
+    requires count <= array.length && read_index <= count && write_index <= read_index && write_index > 0u64
+    ensures result <= count
+    terminates by count - read_index {
+    transition read_index < count {
         true -> {
-            let current: [u8; 32] = arr[read_index];
-            let prev: [u8; 32] = arr[write_index - 1u64];
+            let current: [u8; 32] = array[read_index];
+            let prev: [u8; 32] = array[write_index - 1u64];
             match digest_eq(@prev, @current) {
-                true -> dedup_sorted_digests_loop(arr, cnt, read_index + 1u64, write_index),
+                true -> dedup_sorted_digests_loop(array, count, read_index + 1u64, write_index),
                 false -> {
-                    arr[write_index] = current;
-                    dedup_sorted_digests_loop(arr, cnt, read_index + 1u64, write_index + 1u64)
+                    array[write_index] = current;
+                    dedup_sorted_digests_loop(array, count, read_index + 1u64, write_index + 1u64)
                 }
             }
         },
@@ -287,39 +287,39 @@ machine dedup_sorted_digests_loop(
 }
 
 machine sort_dedup_digests(
-    arr: @mutable [[u8; 32]],
-    cnt: u64
+    array: @mutable [[u8; 32]],
+    count: u64
 ) -> u64
-    requires cnt <= arr.length
-    ensures result <= cnt {
-    match cnt <= 1u64 {
-        true -> cnt,
+    requires count <= array.length
+    ensures result <= count {
+    match count <= 1u64 {
+        true -> count,
         false -> {
-            build_digests_heap(arr, cnt, cnt / 2u64);
-            extract_digests_heap(arr, cnt);
-            dedup_sorted_digests_loop(arr, cnt, 1u64, 1u64)
+            build_digests_heap(array, count, count / 2u64);
+            extract_digests_heap(array, count);
+            dedup_sorted_digests_loop(array, count, 1u64, 1u64)
         }
     }
 }
 
 machine digest_present_sorted_loop(
-    arr: @[[u8; 32]],
+    array: @[[u8; 32]],
     low_index: u64,
     high_index: u64,
     target: @[u8; 32]
 ) -> bool8
-    requires low_index <= high_index && high_index <= arr.length
+    requires low_index <= high_index && high_index <= array.length
     terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + ((high_index - low_index) / 2u64);
             match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1u64) < high_index - low_index && mid_index - low_index < high_index - low_index {
                 true -> {
-                    let cmp: i8 = digest_cmp(@arr[mid_index], target);
+                    let cmp: i8 = digest_cmp(@array[mid_index], target);
                     match {
                         cmp == 0i8 -> true,
-                        cmp < 0i8 -> digest_present_sorted_loop(arr, mid_index + 1u64, high_index, target),
-                        _ -> digest_present_sorted_loop(arr, low_index, mid_index, target)
+                        cmp < 0i8 -> digest_present_sorted_loop(array, mid_index + 1u64, high_index, target),
+                        _ -> digest_present_sorted_loop(array, low_index, mid_index, target)
                     }
                 },
                 false -> false
@@ -334,14 +334,14 @@ machine digest_present_sorted_loop(
 machine all_present(
     frames: @[[u8; 32]],
     receipts: @[[u8; 32]],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= receipts.length
-    terminates by receipts.length - i {
-    transition i < receipts.length {
+    requires index <= receipts.length
+    terminates by receipts.length - index {
+    transition index < receipts.length {
         true ->
-            match digest_present_sorted_loop(frames, 0u64, frames.length, @receipts[i]) {
-                true -> all_present(frames, receipts, i + 1u64),
+            match digest_present_sorted_loop(frames, 0u64, frames.length, @receipts[index]) {
+                true -> all_present(frames, receipts, index + 1u64),
                 false -> false
             },
         false -> true
@@ -350,43 +350,46 @@ machine all_present(
 
 machine collect_unique_digests_loop(
     receipts: @[[u8; 32]],
-    i: u64,
-    dst: @mutable [[u8; 32]],
-    cnt: u64
+    index: u64,
+    destination: @mutable [[u8; 32]],
+    item_count: u64
 ) -> DigestAppendResult
-    requires i <= receipts.length && cnt <= dst.length
-    ensures result.count <= dst.length
-    terminates by receipts.length - i {
-    transition i < receipts.length {
+    requires index <= receipts.length && item_count <= destination.length
+    ensures result.count <= destination.length
+    terminates by receipts.length - index {
+    transition index < receipts.length {
         true -> {
-            let next: u64 = match cnt < dst.length {
-                true -> cnt,
-                false -> sort_dedup_digests(dst, cnt)
+            let next: u64 = match item_count < destination.length {
+                true -> item_count,
+                false -> sort_dedup_digests(destination, item_count)
             };
-            transition next < dst.length {
+            transition next < destination.length {
                 true -> {
-                    dst[next] = receipts[i];
-                    collect_unique_digests_loop(receipts, i + 1u64, dst, next + 1u64)
+                    destination[next] = receipts[index];
+                    collect_unique_digests_loop(receipts, index + 1u64, destination, next + 1u64)
                 },
-                false -> DigestAppendResult { ok: all_present(@dst[..], receipts, i), count: dst.length }
+                false -> DigestAppendResult {
+                        ok: all_present(@destination[..], receipts, index),
+                        count: destination.length
+                    }
             }
         },
-        false -> DigestAppendResult { ok: true, count: sort_dedup_digests(dst, cnt) }
+        false -> DigestAppendResult { ok: true, count: sort_dedup_digests(destination, item_count) }
     }
 }
 
 machine hash_unique_digests_loop(
     enc: @mutable |de|::DomainDigestEncoder,
     unique: @[[u8; 32]],
-    i: u64,
+    index: u64,
     u_cnt: u64
 )
-    requires i <= u_cnt && u_cnt <= unique.length
-    terminates by u_cnt - i {
-    transition i < u_cnt {
+    requires index <= u_cnt && u_cnt <= unique.length
+    terminates by u_cnt - index {
+    transition index < u_cnt {
         true -> {
-            |de|::dde_raw(enc, @unique[i][..]);
-            hash_unique_digests_loop(enc, unique, i + 1u64, u_cnt)
+            |de|::dde_raw(enc, @unique[index][..]);
+            hash_unique_digests_loop(enc, unique, index + 1u64, u_cnt)
         },
         false -> {}
     }
@@ -394,14 +397,14 @@ machine hash_unique_digests_loop(
 
 machine ordered_frames(
     frames: @[[u8; 32]],
-    n: u64
+    count: u64
 ) -> bool8
-    requires n <= frames.length
-    terminates by n {
-    transition n > 1u64 {
+    requires count <= frames.length
+    terminates by count {
+    transition count > 1u64 {
         true ->
-            match digest_cmp(@frames[n - 2u64], @frames[n - 1u64]) < 0i8 {
-                true -> ordered_frames(frames, n - 1u64),
+            match digest_cmp(@frames[count - 2u64], @frames[count - 1u64]) < 0i8 {
+                true -> ordered_frames(frames, count - 1u64),
                 false -> false
             },
         false -> true

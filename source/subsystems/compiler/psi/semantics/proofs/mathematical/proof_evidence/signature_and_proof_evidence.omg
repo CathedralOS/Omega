@@ -172,7 +172,7 @@ public machine check_signature(
         decls: @[|tw|::Declaration],
         signature: @mutable [|tw|::SignatureEntry],
         comparison: |seq_eq|::Comparison,
-        pos: u64,
+        position: u64,
         budget: |tw|::Budget,
         block_members: @mutable [|rules|::Member],
         block_constructors: @mutable [|rules|::Constructor],
@@ -193,21 +193,21 @@ public machine check_signature(
         level_visits: @mutable [|lv|::LevelVisit],
         normal_params: @mutable [|lv|::NormalParameter]
     ) -> SignatureCheckResult
-        requires pos <= decls.length
-        terminates by decls.length - pos {
+        requires position <= decls.length
+        terminates by decls.length - position {
         transition {
-            pos > signature.length ->
+            position > signature.length ->
                 SignatureCheckResult {
                     term_len: term_len,
                     level_len: level_len,
                     status: |tc|::TYPE_ERR_STACK_OVERFLOW,
-                    failed_decl: pos,
+                    failed_decl: position,
                     budget: budget
                 },
-            pos < decls.length -> {
-                let d: |tw|::Declaration = decls[pos];
-                mutable next: u64 = pos + 1;
-                let step: SignatureCheckResult = match d.kind in |tw|::DeclarationKind::Ordinary {
+            position < decls.length -> {
+                let decl_entry: |tw|::Declaration = decls[position];
+                mutable next: u64 = position + 1;
+                let step: SignatureCheckResult = match decl_entry.kind in |tw|::DeclarationKind::Ordinary {
                     false -> {
                         mutable state: |blocks|::State = |blocks|::State {
                             comparison: comparison,
@@ -224,7 +224,7 @@ public machine check_signature(
                             levels,
                             decls,
                             signature,
-                            pos,
+                            position,
                             block_members,
                             block_constructors,
                             block_storage,
@@ -263,10 +263,10 @@ public machine check_signature(
                             term_len,
                             levels,
                             @mutable sort_len,
-                            @signature[..pos],
+                            @signature[..position],
                             @empty_ctx[..],
-                            d.level_arity,
-                            d.ty,
+                            decl_entry.level_arity,
+                            decl_entry.ty,
                             budget,
                             scratch_ctx,
                             type_slots,
@@ -281,12 +281,13 @@ public machine check_signature(
                             normal_params
                         );
 
-                        match sr.status != |tc|::TYPE_OK || !d.has_body {
-                            true -> SignatureCheckResult {
+                        match sr.status != |tc|::TYPE_OK || !decl_entry.has_body {
+                            true ->
+                                SignatureCheckResult {
                                     term_len: term_len,
                                     level_len: level_len,
                                     status: sr.status,
-                                    failed_decl: pos,
+                                    failed_decl: position,
                                     budget: sr.budget
                                 },
                             false -> {
@@ -297,10 +298,10 @@ public machine check_signature(
                                     term_len,
                                     levels,
                                     level_len,
-                                    @signature[..pos],
+                                    @signature[..position],
                                     @empty_ctx[..],
-                                    d.level_arity,
-                                    |tc|::Judgment::Check { term: d.body, expected: d.ty },
+                                    decl_entry.level_arity,
+                                    |tc|::Judgment::Check { term: decl_entry.body, expected: decl_entry.ty },
                                     sr.budget,
                                     scratch_ctx,
                                     type_slots,
@@ -319,7 +320,7 @@ public machine check_signature(
                                     term_len: term_len,
                                     level_len: level_len,
                                     status: chk.status,
-                                    failed_decl: pos,
+                                    failed_decl: position,
                                     budget: chk.budget
                                 }
                             }
@@ -331,12 +332,12 @@ public machine check_signature(
                 let end: u64 = next;
                 transition {
                     step.status != PROOF_EVIDENCE_OK -> step,
-                    end <= pos || end > decls.length ->
+                    end <= position || end > decls.length ->
                         SignatureCheckResult {
                             term_len: term_len,
                             level_len: level_len,
                             status: PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE,
-                            failed_decl: pos,
+                            failed_decl: position,
                             budget: step.budget
                         },
                     _ ->
@@ -398,7 +399,7 @@ public machine verify_mathematical_proof_evidence(
     cache: @mutable |prefixes|::SignaturePrefixTrie,
     nodes: @mutable [|prefixes|::PrefixTrieNode],
     level_arity: u32,
-    ctx: @[u32],
+    context: @[u32],
     term: u32,
     expected: u32,
     budget: |tw|::Budget,
@@ -473,7 +474,7 @@ public machine verify_mathematical_proof_evidence(
                 sig.level_len,
                 @signature[..decls.length],
                 level_arity,
-                ctx,
+                context,
                 0u64,
                 term,
                 expected,
@@ -511,7 +512,7 @@ public machine verify_mathematical_proof_evidence(
         level_len: u32,
         decls: @[|tw|::SignatureEntry],
         level_arity: u32,
-        ctx: @[u32],
+        context: @[u32],
         ctx_index: u64,
         term: u32,
         expected: u32,
@@ -528,9 +529,9 @@ public machine verify_mathematical_proof_evidence(
         level_visits: @mutable [|lv|::LevelVisit],
         normal_params: @mutable [|lv|::NormalParameter]
     ) -> ProofEvidenceVerificationResult
-        requires ctx_index <= ctx.length
-        terminates by ctx.length - ctx_index {
-        transition ctx_index < ctx.length {
+        requires ctx_index <= context.length
+        terminates by context.length - ctx_index {
+        transition ctx_index < context.length {
             true -> {
                 mutable sort_len: u32 = level_len;
                 let sr: |tc|::SortCheckResult = |tc|::infer_sort(
@@ -541,9 +542,9 @@ public machine verify_mathematical_proof_evidence(
                     levels,
                     @mutable sort_len,
                     decls,
-                    @ctx[0..ctx_index],
+                    @context[0..ctx_index],
                     level_arity,
-                    ctx[ctx_index],
+                    context[ctx_index],
                     budget,
                     scratch_ctx,
                     type_slots,
@@ -577,7 +578,7 @@ public machine verify_mathematical_proof_evidence(
                             sort_len,
                             decls,
                             level_arity,
-                            ctx,
+                            context,
                             ctx_index + 1u64,
                             term,
                             expected,
@@ -607,7 +608,7 @@ public machine verify_mathematical_proof_evidence(
                     levels,
                     @mutable sort_len,
                     decls,
-                    ctx,
+                    context,
                     level_arity,
                     expected,
                     budget,
@@ -642,7 +643,7 @@ public machine verify_mathematical_proof_evidence(
                             levels,
                             sort_len,
                             decls,
-                            ctx,
+                            context,
                             level_arity,
                             |tc|::Judgment::Check { term: term, expected: expected },
                             esr.budget,
@@ -687,7 +688,7 @@ public machine proof_evidence_type_signature_prefix(
     terms: @[|tw|::TermNode],
     term_len: u32,
     decls: @[|tw|::Declaration],
-    ctx: @[u32],
+    context: @[u32],
     expected: u32,
     pending: @mutable [u32],
     visited: @mutable [u64]
@@ -697,7 +698,7 @@ public machine proof_evidence_type_signature_prefix(
         false -> terms.length
     };
     let pending_cap: u64 = pending.length;
-    match ctx.length >= pending_cap || pending_cap > 4294967294u64 || eff > 4294967294u64 {
+    match context.length >= pending_cap || pending_cap > 4294967294u64 || eff > 4294967294u64 {
         true -> PrefixTrimResult { status: |tc|::TYPE_ERR_STACK_OVERFLOW, required_prefix: 0u64 },
         false -> {
             let words_needed_raw: u64 = (eff + 63u64) / 64u64;
@@ -705,7 +706,7 @@ public machine proof_evidence_type_signature_prefix(
                 true -> PrefixTrimResult { status: |tc|::TYPE_ERR_STACK_OVERFLOW, required_prefix: 0u64 },
                 false -> {
                     zero_u64(visited, words_needed_raw, 0u64);
-                    let top0: u64 = copy_roots(ctx, pending, pending_cap, 0u64);
+                    let top0: u64 = copy_roots(context, pending, pending_cap, 0u64);
                     pending[top0] = expected;
                     walk(terms, eff, decls, pending, pending_cap, top0 + 1u64, visited, 0u64, eff)
                 }
@@ -714,51 +715,51 @@ public machine proof_evidence_type_signature_prefix(
     }
 
     machine zero_u64(
-        buf: @mutable [u64],
+        buffer: @mutable [u64],
         count: u64,
         slot_index: u64
     )
-        requires count <= buf.length && slot_index <= count
+        requires count <= buffer.length && slot_index <= count
         terminates by count - slot_index {
         transition slot_index < count {
             true -> {
-                buf[slot_index] = 0u64;
-                zero_u64(buf, count, slot_index + 1u64)
+                buffer[slot_index] = 0u64;
+                zero_u64(buffer, count, slot_index + 1u64)
             },
             false -> {}
         }
     }
 
     machine copy_roots(
-        src: @[u32],
-        dst: @mutable [u32],
+        source: @[u32],
+        destination: @mutable [u32],
         dst_cap: u64,
         root_index: u64
     ) -> u64
-        requires dst_cap == dst.length && src.length < dst_cap && root_index <= src.length
-        ensures result <= src.length
-        terminates by src.length - root_index {
-        transition root_index < src.length {
+        requires dst_cap == destination.length && source.length < dst_cap && root_index <= source.length
+        ensures result <= source.length
+        terminates by source.length - root_index {
+        transition root_index < source.length {
             true -> {
-                dst[root_index] = src[root_index];
-                copy_roots(src, dst, dst_cap, root_index + 1u64)
+                destination[root_index] = source[root_index];
+                copy_roots(source, destination, dst_cap, root_index + 1u64)
             },
             false -> root_index
         }
     }
 
     machine max_u64(
-        a: u64,
-        b: u64
+        left: u64,
+        right: u64
     ) -> u64 {
-        match a >= b {
-            true -> a,
-            false -> b
+        match left >= right {
+            true -> left,
+            false -> right
         }
     }
 
     machine push_children(
-        n: |tw|::TermNode,
+        count: |tw|::TermNode,
         child_index: u64,
         cc: u64,
         pending: @mutable [u32],
@@ -772,8 +773,8 @@ public machine proof_evidence_type_signature_prefix(
             true ->
                 match top < pending_cap {
                     true -> {
-                        pending[top] = |tw|::term_child_at(n, child_index);
-                        push_children(n, child_index + 1u64, cc, pending, pending_cap, top + 1u64)
+                        pending[top] = |tw|::term_child_at(count, child_index);
+                        push_children(count, child_index + 1u64, cc, pending, pending_cap, top + 1u64)
                     },
                     false -> top
                 },
@@ -798,8 +799,8 @@ public machine proof_evidence_type_signature_prefix(
             true -> PrefixTrimResult { status: PROOF_EVIDENCE_OK, required_prefix: required },
             false -> {
                 let nt: u64 = top - 1u64;
-                let h: u32 = pending[nt];
-                let hi: u64 = h as u64;
+                let handle: u32 = pending[nt];
+                let hi: u64 = handle as u64;
                 match hi >= eff {
                     true -> PrefixTrimResult { status: |tc|::TYPE_ERR_DUMMY, required_prefix: required },
                     false -> {
@@ -954,7 +955,7 @@ public machine quotient_family_law(
     declaration: u32,
     args: @[u32]
 ) -> |tw|::TermOpResult {
-    let c: |tw|::TermOpResult = |tw|::term_push(
+    let count: |tw|::TermOpResult = |tw|::term_push(
         terms,
         term_len,
         |tw|::TermNode {
@@ -966,31 +967,31 @@ public machine quotient_family_law(
             c3: 0u32
         }
     );
-    match c.status != |tw|::KERNEL_OK {
-        true -> c,
+    match count.status != |tw|::KERNEL_OK {
+        true -> count,
         false -> {
-            let a1: |tw|::TermOpResult = |tw|::term_push(
+            let second_arg: |tw|::TermOpResult = |tw|::term_push(
                 terms,
-                c.next_len,
+                count.next_len,
                 |tw|::TermNode {
                     tag: |tw|::TERM_APPLY,
                     payload: 0u32,
-                    c0: c.handle,
+                    c0: count.handle,
                     c1: family.carrier,
                     c2: 0u32,
                     c3: 0u32
                 }
             );
-            match a1.status != |tw|::KERNEL_OK {
-                true -> a1,
+            match second_arg.status != |tw|::KERNEL_OK {
+                true -> second_arg,
                 false -> {
                     let a2: |tw|::TermOpResult = |tw|::term_push(
                         terms,
-                        a1.next_len,
+                        second_arg.next_len,
                         |tw|::TermNode {
                             tag: |tw|::TERM_APPLY,
                             payload: 0u32,
-                            c0: a1.handle,
+                            c0: second_arg.handle,
                             c1: family.relation,
                             c2: 0u32,
                             c3: 0u32

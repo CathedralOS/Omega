@@ -77,16 +77,16 @@ public machine select_call_target_for_carrier(
 // denotes its owner in an `access` policy callable selection.
 public machine lookup_cleanup_machine(
     rows: @[|symbols|::SymbolNode],
-    len: u64,
+    byte_length: u64,
     generation: u32,
     selected: |symbols|::SymbolHandle
 ) -> |symbols|::SymbolHandle {
     mutable state: |symbols|::SymbolNode;
     mutable owner: |symbols|::SymbolNode;
     transition {
-        !|symbols|::sym_rows_get_slice(rows, len, generation, selected, @mutable state) || state.kind != |kinds|::KIND_STATE -> selected,
-        !|symbols|::sym_rows_get_slice(rows, len, generation, state.parent, @mutable owner) || owner.kind != |kinds|::KIND_MACHINE -> selected,
-        !|symbols|::sym_rows_contains_span_slice(rows, len, generation, owner.children) -> selected,
+        !|symbols|::sym_rows_get_slice(rows, byte_length, generation, selected, @mutable state) || state.kind != |kinds|::KIND_STATE -> selected,
+        !|symbols|::sym_rows_get_slice(rows, byte_length, generation, state.parent, @mutable owner) || owner.kind != |kinds|::KIND_MACHINE -> selected,
+        !|symbols|::sym_rows_contains_span_slice(rows, byte_length, generation, owner.children) -> selected,
         _ -> first_state(rows, owner.children.start.arena_index, owner.children.count, selected, state.parent)
     }
 

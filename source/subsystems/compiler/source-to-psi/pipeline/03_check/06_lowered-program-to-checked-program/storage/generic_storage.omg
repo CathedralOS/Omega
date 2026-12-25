@@ -97,11 +97,11 @@ machine collect_carriers_loop(
 }
 
 machine sift_down_u64(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     heap_length: u64,
     root_index: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     requires root_index < heap_length
     terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
@@ -110,14 +110,14 @@ machine sift_down_u64(
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_length - tail_count;
-            let largest_with_left: u64 = match buf[root_index] < buf[left_child] {
+            let largest_with_left: u64 = match buffer[root_index] < buffer[left_child] {
                 true -> left_child,
                 false -> root_index
             };
             let largest_index: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_length - (tail_count - 1u64);
-                    match buf[largest_with_left] < buf[right_child] {
+                    match buffer[largest_with_left] < buffer[right_child] {
                         true -> right_child,
                         false -> largest_with_left
                     }
@@ -126,10 +126,10 @@ machine sift_down_u64(
             };
             match largest_index != root_index && largest_index < heap_length && heap_length - largest_index < heap_length - root_index {
                 true -> {
-                    let saved_root: u64 = buf[root_index];
-                    buf[root_index] = buf[largest_index];
-                    buf[largest_index] = saved_root;
-                    sift_down_u64(buf, heap_length, largest_index)
+                    let saved_root: u64 = buffer[root_index];
+                    buffer[root_index] = buffer[largest_index];
+                    buffer[largest_index] = saved_root;
+                    sift_down_u64(buffer, heap_length, largest_index)
                 },
                 false -> {}
             }
@@ -138,52 +138,52 @@ machine sift_down_u64(
 }
 
 machine build_u64_heap(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     heap_length: u64,
     next_root: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     requires next_root <= heap_length
     terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_u64(buf, heap_length, root_index);
-            build_u64_heap(buf, heap_length, root_index)
+            sift_down_u64(buffer, heap_length, root_index);
+            build_u64_heap(buffer, heap_length, root_index)
         }
     }
 }
 
 machine extract_u64_heap(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     heap_length: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
             let last_index: u64 = heap_length - 1u64;
-            let top_value: u64 = buf[0u64];
-            buf[0u64] = buf[last_index];
-            buf[last_index] = top_value;
-            sift_down_u64(buf, last_index, 0u64);
-            extract_u64_heap(buf, last_index)
+            let top_value: u64 = buffer[0u64];
+            buffer[0u64] = buffer[last_index];
+            buffer[last_index] = top_value;
+            sift_down_u64(buffer, last_index, 0u64);
+            extract_u64_heap(buffer, last_index)
         }
     }
 }
 
 machine sort_u64_heapsort(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= buf.length {
+    requires value_count <= buffer.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
-            build_u64_heap(buf, value_count, value_count / 2u64);
-            extract_u64_heap(buf, value_count);
+            build_u64_heap(buffer, value_count, value_count / 2u64);
+            extract_u64_heap(buffer, value_count);
         }
     }
 }
@@ -312,21 +312,21 @@ machine check_generic_sources_loop(
     match index < source_count {
         false -> GENERIC_STORAGE_OK,
         true -> {
-            let src: GenericStorageSource = sources[index];
-            let binder_ok: bool8 = match src.parameter_valid && src.ordinal < binder_count {
-                true -> generic_binders[src.ordinal] == src.parameter_id,
+            let source: GenericStorageSource = sources[index];
+            let binder_ok: bool8 = match source.parameter_valid && source.ordinal < binder_count {
+                true -> generic_binders[source.ordinal] == source.parameter_id,
                 false -> false
             };
             match binder_ok {
                 false -> GENERIC_STORAGE_BAD_BINDER,
                 true -> {
-                    let slot: u64 = find_type_meta(types, type_count, src.storage);
+                    let slot: u64 = find_type_meta(types, type_count, source.storage);
                     match slot < type_count {
                         false -> GENERIC_STORAGE_LOST_CARRIER,
                         true -> {
                             let row: StructuralTypeMeta = types[slot];
-                            let bound_broken: bool8 = !row.is_type_parameter || src.identity == 0u64 || row.identity != src.identity || row.declaration_identity != row.identity
-                                || row.multiplicity != src.multiplicity || row.owns_linear_claim || row.no_code_affine_cleanup || row.descriptor_cleanup
+                            let bound_broken: bool8 = !row.is_type_parameter || source.identity == 0u64 || row.identity != source.identity || row.declaration_identity != row.identity
+                                || row.multiplicity != source.multiplicity || row.owns_linear_claim || row.no_code_affine_cleanup || row.descriptor_cleanup
                                 || row.has_nominal_cleanup || row.has_quotient_carrier || row.has_scalar_restriction || row.has_requires;
                             match bound_broken {
                                 true -> GENERIC_STORAGE_CHANGED_BOUND,

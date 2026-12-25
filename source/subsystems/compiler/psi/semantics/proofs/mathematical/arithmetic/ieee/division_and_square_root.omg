@@ -116,17 +116,17 @@ public machine eval_ieee_div(
     left: |imo|::IeeeMeaning,
     right: |imo|::IeeeMeaning
 ) -> |imo|::IeeeMeaning {
-    let x: |ibl|::Operand = |ibl|::decode_operand(format, left);
-    let y: |ibl|::Operand = |ibl|::decode_operand(format, right);
-    let negative: bool8 = x.is_negative != y.is_negative;
+    let first_value: |ibl|::Operand = |ibl|::decode_operand(format, left);
+    let second_value: |ibl|::Operand = |ibl|::decode_operand(format, right);
+    let negative: bool8 = first_value.is_negative != second_value.is_negative;
     transition {
-        x.tag == |ibl|::EXACT_PROD_NAN || y.tag == |ibl|::EXACT_PROD_NAN -> |ibl|::ieee_nan(),
-        x.tag == y.tag && (x.tag == |ibl|::EXACT_PROD_INF || x.tag == |ibl|::EXACT_PROD_ZERO) -> |ibl|::ieee_nan(),
-        x.tag == |ibl|::EXACT_PROD_INF || y.tag == |ibl|::EXACT_PROD_ZERO -> |ibl|::ieee_signed_inf(negative),
-        x.tag == |ibl|::EXACT_PROD_ZERO || y.tag == |ibl|::EXACT_PROD_INF -> |ibl|::ieee_signed_zero(negative),
+        first_value.tag == |ibl|::EXACT_PROD_NAN || second_value.tag == |ibl|::EXACT_PROD_NAN -> |ibl|::ieee_nan(),
+        first_value.tag == second_value.tag && (first_value.tag == |ibl|::EXACT_PROD_INF || first_value.tag == |ibl|::EXACT_PROD_ZERO) -> |ibl|::ieee_nan(),
+        first_value.tag == |ibl|::EXACT_PROD_INF || second_value.tag == |ibl|::EXACT_PROD_ZERO -> |ibl|::ieee_signed_inf(negative),
+        first_value.tag == |ibl|::EXACT_PROD_ZERO || second_value.tag == |ibl|::EXACT_PROD_INF -> |ibl|::ieee_signed_zero(negative),
         _ -> {
-            let input: Scaled = division_input(format, x, y);
-            let divisor: |ibl|::Uint256 = |ibl|::u256_from_u64(y.significand);
+            let input: Scaled = division_input(format, first_value, second_value);
+            let divisor: |ibl|::Uint256 = |ibl|::u256_from_u64(second_value.significand);
             let bits: u64 = (|ibl|::u256_bit_len(input.integer) -| |ibl|::u256_bit_len(divisor)) +| 1;
             let qr: Quotient = divide(divisor, |ibl|::u256_zero(), input.integer, bits);
             round_result(format, direction, negative, qr.integer, qr.remainder, input.exponent)
@@ -162,19 +162,26 @@ public machine verify_ieee_div_fin_witness(
     remainder: |ibl|::Uint256,
     expected: |imo|::IeeeMeaning
 ) -> bool8 {
-    let x: |ibl|::Operand = |ibl|::decode_operand(format, left);
-    let y: |ibl|::Operand = |ibl|::decode_operand(format, right);
+    let first_value: |ibl|::Operand = |ibl|::decode_operand(format, left);
+    let second_value: |ibl|::Operand = |ibl|::decode_operand(format, right);
     transition {
-        x.tag != |ibl|::EXACT_PROD_FINITE || y.tag != |ibl|::EXACT_PROD_FINITE || quotient.word2 != 0 || quotient.word3 != 0 -> false,
+        first_value.tag != |ibl|::EXACT_PROD_FINITE || second_value.tag != |ibl|::EXACT_PROD_FINITE || quotient.word2 != 0 || quotient.word3 != 0 -> false,
         _ -> {
-            let scaled: Scaled = division_input(format, x, y);
+            let scaled: Scaled = division_input(format, first_value, second_value);
             // Check q*d+r in a width that cannot discard a forged high word.
-            let low: |ibl|::Uint256 = |ibl|::u256_mul_u64(quotient.word0, y.significand);
-            let high: |ibl|::Uint256 = |ibl|::u256_mul_u64(quotient.word1, y.significand);
+            let low: |ibl|::Uint256 = |ibl|::u256_mul_u64(quotient.word0, second_value.significand);
+            let high: |ibl|::Uint256 = |ibl|::u256_mul_u64(quotient.word1, second_value.significand);
             let product: |ibl|::Uint256 = |ibl|::u256_add(low, |ibl|::u256_shl(high, 64));
             let total: |ibl|::Uint256 = |ibl|::u256_add(product, remainder);
-            let rounded: |imo|::IeeeMeaning = round_result(format, direction, x.is_negative != y.is_negative, quotient, remainder, scaled.exponent);
-            |ibl|::u256_cmp(remainder, |ibl|::u256_from_u64(y.significand)) == 0 && |ibl|::u256_cmp(total, scaled.integer) == 1 && |ibl|::ieee_meaning_structural_eq(
+            let rounded: |imo|::IeeeMeaning = round_result(
+                format,
+                direction,
+                first_value.is_negative != second_value.is_negative,
+                quotient,
+                remainder,
+                scaled.exponent
+            );
+            |ibl|::u256_cmp(remainder, |ibl|::u256_from_u64(second_value.significand)) == 0 && |ibl|::u256_cmp(total, scaled.integer) == 1 && |ibl|::ieee_meaning_structural_eq(
                 rounded,
                 expected
             )

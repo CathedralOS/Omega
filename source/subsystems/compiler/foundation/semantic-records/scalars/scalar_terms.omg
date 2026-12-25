@@ -630,17 +630,17 @@ public machine structural_path_rebase_into(
     }
 
     machine copy_segs(
-        src: @[CanonicalPathSegment],
-        dst: @mutable [CanonicalPathSegment],
+        source: @[CanonicalPathSegment],
+        destination: @mutable [CanonicalPathSegment],
         index: u64
     )
-        requires index <= src.length && src.length <= dst.length
-        terminates by src.length - index {
-        match index < src.length {
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index {
+        match index < source.length {
             false -> {},
             true -> {
-                dst[index] = src[index];
-                copy_segs(src, dst, index + 1u64)
+                destination[index] = source[index];
+                copy_segs(source, destination, index + 1u64)
             }
         }
     }
@@ -1829,17 +1829,17 @@ public machine scalar_push_structural_read_into(
     }
 
     machine copy_projs(
-        dst: @mutable [ScalarReadProjectionEntry],
+        destination: @mutable [ScalarReadProjectionEntry],
         source: @[ScalarReadProjectionEntry],
         offset: u64
     )
-        requires offset <= source.length && source.length <= dst.length
+        requires offset <= source.length && source.length <= destination.length
         terminates by source.length - offset {
         match offset < source.length {
             false -> {},
             true -> {
-                dst[offset] = source[offset];
-                copy_projs(dst, source, offset + 1u64)
+                destination[offset] = source[offset];
+                copy_projs(destination, source, offset + 1u64)
             }
         }
     }
@@ -1889,17 +1889,17 @@ public machine scalar_push_field_path_into(
     }
 
     machine copy_segs(
-        dst: @mutable [CanonicalPathSegment],
+        destination: @mutable [CanonicalPathSegment],
         source: @[CanonicalPathSegment],
         offset: u64
     )
-        requires offset <= source.length && source.length <= dst.length
+        requires offset <= source.length && source.length <= destination.length
         terminates by source.length - offset {
         match offset < source.length {
             false -> {},
             true -> {
-                dst[offset] = source[offset];
-                copy_segs(dst, source, offset + 1u64)
+                destination[offset] = source[offset];
+                copy_segs(destination, source, offset + 1u64)
             }
         }
     }
@@ -1942,17 +1942,17 @@ public machine scalar_push_decl_application_into(
     }
 
     machine copy_args(
-        dst: @mutable [u16],
+        destination: @mutable [u16],
         source: @[u16],
         offset: u64
     )
-        requires offset <= source.length && source.length <= dst.length
+        requires offset <= source.length && source.length <= destination.length
         terminates by source.length - offset {
         match offset < source.length {
             false -> {},
             true -> {
-                dst[offset] = source[offset];
-                copy_args(dst, source, offset + 1u64)
+                destination[offset] = source[offset];
+                copy_args(destination, source, offset + 1u64)
             }
         }
     }

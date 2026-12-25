@@ -11,10 +11,10 @@ use admit_foreign_call.omg as fc_admit;
 use return_transport.omg as fc_rt;
 
 public machine fc_digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    |fc_admit|::digest32_eq(a, b)
+    |fc_admit|::digest32_eq(left_slice, bytes)
 }
 
 public machine fc_template_init_slice(

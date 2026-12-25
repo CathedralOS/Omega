@@ -68,47 +68,47 @@ public data BoundaryMachineSummary [copy] {
 }
 
 public machine scalar_type_tag_eq(
-    a: ScalarTypeTag,
-    b: ScalarTypeTag
+    left: ScalarTypeTag,
+    right: ScalarTypeTag
 ) -> bool8 {
-    let kind_eq: bool8 = match a.kind {
+    let kind_eq: bool8 = match left.kind {
         ScalarTypeKind::Boolean ->
-            match b.kind {
+            match right.kind {
                 ScalarTypeKind::Boolean -> true,
                 _ -> false
             },
         ScalarTypeKind::Integer ->
-            match b.kind {
+            match right.kind {
                 ScalarTypeKind::Integer -> true,
                 _ -> false
             },
         ScalarTypeKind::IeeeFloat ->
-            match b.kind {
+            match right.kind {
                 ScalarTypeKind::IeeeFloat -> true,
                 _ -> false
             },
         ScalarTypeKind::Other ->
-            match b.kind {
+            match right.kind {
                 ScalarTypeKind::Other -> true,
                 _ -> false
             }
     };
-    kind_eq && a.signed == b.signed && a.bits == b.bits
+    kind_eq && left.signed == right.signed && left.bits == right.bits
 }
 
 machine all_params_match(
     params: @[ScalarTypeTag],
     expected: ScalarTypeTag,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= params.length
-    terminates by params.length - idx {
-    match idx == params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    match index == params.length {
         true -> true,
         false ->
-            match scalar_type_tag_eq(params[idx], expected) {
+            match scalar_type_tag_eq(params[index], expected) {
                 false -> false,
-                true -> all_params_match(params, expected, idx + 1u64)
+                true -> all_params_match(params, expected, index + 1u64)
             }
     }
 }
@@ -116,22 +116,22 @@ machine all_params_match(
 machine structural_is_float_class_step(
     types: @[StructuralTypeShape],
     target_id: u32,
-    idx: u64,
+    index: u64,
     found_any: bool8,
     matched_is_float_class: bool8
 ) -> bool8
-    requires idx <= types.length
-    terminates by types.length - idx {
-    match idx == types.length {
+    requires index <= types.length
+    terminates by types.length - index {
+    match index == types.length {
         true -> found_any && matched_is_float_class,
         false ->
-            match types[idx].id == target_id {
+            match types[index].id == target_id {
                 true ->
                     match found_any {
                         true -> false,
-                        false -> structural_is_float_class_step(types, target_id, idx + 1u64, true, types[idx].is_float_class_shape)
+                        false -> structural_is_float_class_step(types, target_id, index + 1u64, true, types[index].is_float_class_shape)
                     },
-                false -> structural_is_float_class_step(types, target_id, idx + 1u64, found_any, matched_is_float_class)
+                false -> structural_is_float_class_step(types, target_id, index + 1u64, found_any, matched_is_float_class)
             }
     }
 }

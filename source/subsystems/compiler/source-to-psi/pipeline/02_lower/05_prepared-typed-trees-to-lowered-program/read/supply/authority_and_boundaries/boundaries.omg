@@ -424,16 +424,16 @@ public machine boundary_execution_suppresses_reference_outputs(
 machine zero_disposal_marks(
     visiting: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= visiting.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            visiting[idx] = false;
-            zero_disposal_marks(visiting, count, idx + 1u64)
+            visiting[index] = false;
+            zero_disposal_marks(visiting, count, index + 1u64)
         }
     }
 }
@@ -473,24 +473,24 @@ machine mark_disposal_children(
 machine disposal_reach_pass(
     records: @[RecordDisposalNode],
     child_edges: @[u64],
-    idx: u64,
+    index: u64,
     visiting: @mutable [bool8],
     changed: bool8
 ) -> u8
     requires records.length <= visiting.length
-    requires idx <= records.length
-    terminates by records.length - idx {
-    transition idx < records.length {
+    requires index <= records.length
+    terminates by records.length - index {
+    transition index < records.length {
         false ->
             match changed {
                 true -> 1u8,
                 false -> 0u8
             },
         true ->
-            match visiting[idx] {
-                false -> disposal_reach_pass(records, child_edges, idx + 1u64, visiting, changed),
+            match visiting[index] {
+                false -> disposal_reach_pass(records, child_edges, index + 1u64, visiting, changed),
                 true -> {
-                    let node: RecordDisposalNode = records[idx];
+                    let node: RecordDisposalNode = records[index];
                     match node.is_linear || node.has_cleanup {
                         true -> 2u8,
                         false -> {
@@ -499,7 +499,7 @@ machine disposal_reach_pass(
                                 false -> changed,
                                 true -> mark_disposal_children(records, child_edges, edge_start, edge_start + node.child_edge_count, visiting, changed)
                             };
-                            disposal_reach_pass(records, child_edges, idx + 1u64, visiting, next_changed)
+                            disposal_reach_pass(records, child_edges, index + 1u64, visiting, next_changed)
                         }
                     }
                 }

@@ -168,21 +168,21 @@ machine push_parents_loop(
     occs: @[OccurrenceRow],
     ordered_count: u64,
     parents: @[u64],
-    rem: u64,
+    remaining: u64,
     closing: @mutable [bool8],
     any_closing: @mutable [bool8],
     stack: @mutable [DfsFrame],
     sp: u64
 ) -> PushParentsResult
     requires occs.length <= closing.length && any_closing.length > 0u64
-    requires rem <= parents.length && sp <= stack.length
+    requires remaining <= parents.length && sp <= stack.length
     ensures result.sp <= stack.length
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> PushParentsResult { status: ERR_OK, sp: sp },
         false -> {
-            let off: u64 = rem - 1u64;
-            let hit: LookupU64 = find_occurrence(occs, parents[off], ordered_count, 0u64, occs.length);
+            let offset: u64 = remaining - 1u64;
+            let hit: LookupU64 = find_occurrence(occs, parents[offset], ordered_count, 0u64, occs.length);
             match hit.found && hit.value < occs.length {
                 false -> PushParentsResult { status: ERR_MISSING_PARENT, sp: sp },
                 true -> {
@@ -203,7 +203,7 @@ machine push_parents_loop(
                                 false -> PushParentsResult { status: ERR_CAPACITY, sp: sp },
                                 true -> {
                                     stack[sp] = DfsFrame { position: parent_pos, completed: false };
-                                    push_parents_loop(occs, ordered_count, parents, off, closing, any_closing, stack, sp + 1u64)
+                                    push_parents_loop(occs, ordered_count, parents, offset, closing, any_closing, stack, sp + 1u64)
                                 }
                             }
                         }
@@ -310,17 +310,17 @@ machine walk_roots_loop(
     closing: @mutable [bool8],
     any_closing: @mutable [bool8],
     stack: @mutable [DfsFrame],
-    idx: u64
+    index: u64
 ) -> u64
     requires occs.length <= visited.length && occs.length <= closing.length && any_closing.length > 0u64
-    requires idx <= occs.length
-    terminates by occs.length - idx {
-    match idx < occs.length {
+    requires index <= occs.length
+    terminates by occs.length - index {
+    match index < occs.length {
         false -> ERR_OK,
         true -> {
-            let occ: OccurrenceRow = occs[idx];
+            let occ: OccurrenceRow = occs[index];
             match occ.returned || occ.in_caller_storage {
-                false -> walk_roots_loop(occs, ordered_count, parents, visited, closing, any_closing, stack, idx + 1u64),
+                false -> walk_roots_loop(occs, ordered_count, parents, visited, closing, any_closing, stack, index + 1u64),
                 true ->
                     match occ.disposed {
                         true -> ERR_UNDISPOSED_PARENT,
@@ -328,11 +328,11 @@ machine walk_roots_loop(
                             match stack.length > 0u64 && stack.length <= 1000000u64 && occs.length <= 1000000u64 {
                                 false -> ERR_CAPACITY,
                                 true -> {
-                                    stack[0u64] = DfsFrame { position: idx, completed: false };
+                                    stack[0u64] = DfsFrame { position: index, completed: false };
                                     let st: u64 = completion_dfs_loop(occs, ordered_count, parents, visited, closing, any_closing, stack, 1u64, occs.length);
                                     match st == ERR_OK {
                                         false -> st,
-                                        true -> walk_roots_loop(occs, ordered_count, parents, visited, closing, any_closing, stack, idx + 1u64)
+                                        true -> walk_roots_loop(occs, ordered_count, parents, visited, closing, any_closing, stack, index + 1u64)
                                     }
                                 }
                             }
@@ -345,19 +345,19 @@ machine walk_roots_loop(
 machine parents_contains_loop(
     parents: @[u64],
     start: u64,
-    len: u64,
+    byte_length: u64,
     target: u64,
-    off: u64
+    offset: u64
 ) -> bool8
-    requires start <= parents.length && len <= parents.length - start && off <= len
-    terminates by len - off {
-    match off < len {
+    requires start <= parents.length && byte_length <= parents.length - start && offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> false,
         true -> {
-            let idx: u64 = start + off;
-            match parents[idx] == target {
+            let index: u64 = start + offset;
+            match parents[index] == target {
                 true -> true,
-                false -> parents_contains_loop(parents, start, len, target, off + 1u64)
+                false -> parents_contains_loop(parents, start, byte_length, target, offset + 1u64)
             }
         }
     }
@@ -367,23 +367,23 @@ machine check_surviving_child_loop(
     occs: @[OccurrenceRow],
     parents: @[u64],
     parent_identity: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= occs.length
-    terminates by occs.length - idx {
-    match idx < occs.length {
+    requires index <= occs.length
+    terminates by occs.length - index {
+    match index < occs.length {
         false -> ERR_OK,
         true -> {
-            let child: OccurrenceRow = occs[idx];
+            let child: OccurrenceRow = occs[index];
             match !child.returned && !child.in_caller_storage && !child.disposed {
-                false -> check_surviving_child_loop(occs, parents, parent_identity, idx + 1u64),
+                false -> check_surviving_child_loop(occs, parents, parent_identity, index + 1u64),
                 true ->
                     match child.parent_start <= parents.length && child.parent_len <= parents.length - child.parent_start {
                         false -> ERR_MISSING_PARENT,
                         true ->
                             match parents_contains_loop(parents, child.parent_start, child.parent_len, parent_identity, 0u64) {
                                 true -> ERR_SURVIVING_CHILD,
-                                false -> check_surviving_child_loop(occs, parents, parent_identity, idx + 1u64)
+                                false -> check_surviving_child_loop(occs, parents, parent_identity, index + 1u64)
                             }
                     }
             }
@@ -395,20 +395,20 @@ machine check_closing_children_loop(
     occs: @[OccurrenceRow],
     parents: @[u64],
     closing: @[bool8],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= occs.length && occs.length <= closing.length
-    terminates by occs.length - idx {
-    match idx < occs.length {
+    requires index <= occs.length && occs.length <= closing.length
+    terminates by occs.length - index {
+    match index < occs.length {
         false -> ERR_OK,
         true ->
-            match closing[idx] {
-                false -> check_closing_children_loop(occs, parents, closing, idx + 1u64),
+            match closing[index] {
+                false -> check_closing_children_loop(occs, parents, closing, index + 1u64),
                 true -> {
-                    let st: u64 = check_surviving_child_loop(occs, parents, occs[idx].identity, 0u64);
+                    let st: u64 = check_surviving_child_loop(occs, parents, occs[index].identity, 0u64);
                     match st != ERR_OK {
                         true -> st,
-                        false -> check_closing_children_loop(occs, parents, closing, idx + 1u64)
+                        false -> check_closing_children_loop(occs, parents, closing, index + 1u64)
                     }
                 }
             }
@@ -470,18 +470,18 @@ public machine validate_reference_result_completion(
 machine slice_contains_referent_loop(
     segs: @[PathSeg],
     start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> bool8
-    requires start <= segs.length && len <= segs.length - start && off <= len
-    terminates by len - off {
-    match off < len {
+    requires start <= segs.length && byte_length <= segs.length - start && offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> false,
         true -> {
-            let idx: u64 = start + off;
-            match segs[idx].kind == SEG_REFERENT {
+            let index: u64 = start + offset;
+            match segs[index].kind == SEG_REFERENT {
                 true -> true,
-                false -> slice_contains_referent_loop(segs, start, len, off + 1u64)
+                false -> slice_contains_referent_loop(segs, start, byte_length, offset + 1u64)
             }
         }
     }
@@ -492,22 +492,22 @@ machine slice_starts_with_loop(
     path_start: u64,
     prefix_start: u64,
     prefix_len: u64,
-    off: u64
+    offset: u64
 ) -> bool8
     requires path_start <= segs.length && prefix_len <= segs.length - path_start
     requires prefix_start <= segs.length && prefix_len <= segs.length - prefix_start
-    requires off <= prefix_len
-    terminates by prefix_len - off {
-    match off < prefix_len {
+    requires offset <= prefix_len
+    terminates by prefix_len - offset {
+    match offset < prefix_len {
         false -> true,
         true -> {
-            let pi: u64 = path_start + off;
-            let qi: u64 = prefix_start + off;
-            let a: PathSeg = segs[pi];
-            let b: PathSeg = segs[qi];
-            match a.kind == b.kind && a.id == b.id {
+            let pi: u64 = path_start + offset;
+            let qi: u64 = prefix_start + offset;
+            let left: PathSeg = segs[pi];
+            let right: PathSeg = segs[qi];
+            match left.kind == right.kind && left.id == right.id {
                 false -> false,
-                true -> slice_starts_with_loop(segs, path_start, prefix_start, prefix_len, off + 1u64)
+                true -> slice_starts_with_loop(segs, path_start, prefix_start, prefix_len, offset + 1u64)
             }
         }
     }
@@ -519,14 +519,14 @@ machine cleanup_disposes_loop(
     carrier: u64,
     path_start: u64,
     path_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires path_start <= segs.length && path_len <= segs.length - path_start && idx <= actions.length
-    terminates by actions.length - idx {
-    match idx < actions.length {
+    requires path_start <= segs.length && path_len <= segs.length - path_start && index <= actions.length
+    terminates by actions.length - index {
+    match index < actions.length {
         false -> false,
         true -> {
-            let act: CleanupActionRow = actions[idx];
+            let act: CleanupActionRow = actions[index];
             let matches_act: bool8 = match act.kind == CLEANUP_DISCARD_ROOT {
                 true -> act.carrier == carrier,
                 false ->
@@ -563,7 +563,7 @@ machine cleanup_disposes_loop(
             };
             match matches_act {
                 true -> true,
-                false -> cleanup_disposes_loop(actions, segs, carrier, path_start, path_len, idx + 1u64)
+                false -> cleanup_disposes_loop(actions, segs, carrier, path_start, path_len, index + 1u64)
             }
         }
     }
@@ -753,20 +753,20 @@ public machine disposed_reference_on_return(
 machine retained_exact_suffix_loop(
     segs: @[PathSeg],
     start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> u64
-    requires start <= segs.length && len <= segs.length - start && off <= len
-    ensures result <= len
-    terminates by len - off {
-    match off < len {
-        false -> off,
+    requires start <= segs.length && byte_length <= segs.length - start && offset <= byte_length
+    ensures result <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
+        false -> offset,
         true -> {
-            let idx: u64 = start + off;
-            let k: u64 = segs[idx].kind;
-            match k == SEG_FIELD || k == SEG_CASE || k == SEG_FIXED_INDEX {
-                true -> retained_exact_suffix_loop(segs, start, len, off + 1u64),
-                false -> off
+            let index: u64 = start + offset;
+            let key: u64 = segs[index].kind;
+            match key == SEG_FIELD || key == SEG_CASE || key == SEG_FIXED_INDEX {
+                true -> retained_exact_suffix_loop(segs, start, byte_length, offset + 1u64),
+                false -> offset
             }
         }
     }

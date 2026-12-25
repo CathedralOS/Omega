@@ -67,19 +67,19 @@ public machine tp_err(
 machine check_plans_target_loop(
     plans: @[|si|::ProviderPlanSpec],
     target_id: u64,
-    i: u64
+    index: u64
 ) -> u8
-    requires i <= plans.length
-    terminates by plans.length - i {
-    transition i < plans.length {
+    requires index <= plans.length
+    terminates by plans.length - index {
+    transition index < plans.length {
         true -> {
-            let p: |si|::ProviderPlanSpec = plans[i];
-            transition !|sel|::selected_plan_target_ok(p) {
+            let position: |si|::ProviderPlanSpec = plans[index];
+            transition !|sel|::selected_plan_target_ok(position) {
                 true -> TP_ERR_NO_TARGET,
                 false -> {
-                    transition p.target_id != target_id {
+                    transition position.target_id != target_id {
                         true -> TP_ERR_WRONG_TARGET,
-                        false -> check_plans_target_loop(plans, target_id, i + 1u64)
+                        false -> check_plans_target_loop(plans, target_id, index + 1u64)
                     }
                 }
             }
@@ -89,18 +89,18 @@ machine check_plans_target_loop(
 }
 
 machine rosters_equal_loop(
-    a: @[|sel|::ProviderInstallationSelection],
-    b: @[|sel|::ProviderInstallationSelection],
-    len: u64,
-    i: u64
+    left_slice: @[|sel|::ProviderInstallationSelection],
+    bytes: @[|sel|::ProviderInstallationSelection],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= a.length && len <= b.length && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= left_slice.length && byte_length <= bytes.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            transition !|sel|::installation_eq(a[i], b[i]) {
+            transition !|sel|::installation_eq(left_slice[index], bytes[index]) {
                 true -> false,
-                false -> rosters_equal_loop(a, b, len, i + 1u64)
+                false -> rosters_equal_loop(left_slice, bytes, byte_length, index + 1u64)
             }
         },
         false -> true
@@ -108,17 +108,17 @@ machine rosters_equal_loop(
 }
 
 machine copy_installations_loop(
-    src: @[|sel|::ProviderInstallationSelection],
-    dst: @mutable [|sel|::ProviderInstallationSelection],
-    len: u64,
-    i: u64
+    source: @[|sel|::ProviderInstallationSelection],
+    destination: @mutable [|sel|::ProviderInstallationSelection],
+    byte_length: u64,
+    index: u64
 )
-    requires len <= src.length && len <= dst.length && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= source.length && byte_length <= destination.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            dst[i] = src[i];
-            copy_installations_loop(src, dst, len, i + 1u64)
+            destination[index] = source[index];
+            copy_installations_loop(source, destination, byte_length, index + 1u64)
         },
         false -> {}
     }
@@ -129,19 +129,19 @@ machine copy_installations_loop(
 machine installation_in_candidates_loop(
     inst: |sel|::ProviderInstallationSelection,
     candidates: @[|sel|::ProviderCandidateConformance],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= candidates.length
-    terminates by candidates.length - i {
-    transition i < candidates.length {
+    requires index <= candidates.length
+    terminates by candidates.length - index {
+    transition index < candidates.length {
         true -> {
-            let c: |sel|::ProviderCandidateConformance = candidates[i];
+            let count: |sel|::ProviderCandidateConformance = candidates[index];
             let ok: bool8 = inst.boundary_id != 0u64 && inst.candidate_machine_id != 0u64 && inst.provider_identity != 0u64 && inst.provider_declaration_id != 0u64
-                && c.boundary_id == inst.boundary_id && c.candidate_machine_id == inst.candidate_machine_id && c.provider_identity == inst.provider_identity
-                && c.provider_declaration_id == inst.provider_declaration_id;
+                && count.boundary_id == inst.boundary_id && count.candidate_machine_id == inst.candidate_machine_id && count.provider_identity == inst.provider_identity
+                && count.provider_declaration_id == inst.provider_declaration_id;
             transition ok {
                 true -> true,
-                false -> installation_in_candidates_loop(inst, candidates, i + 1u64)
+                false -> installation_in_candidates_loop(inst, candidates, index + 1u64)
             }
         },
         false -> false
@@ -150,16 +150,16 @@ machine installation_in_candidates_loop(
 
 machine supplied_nondecreasing_by_boundary_loop(
     supplied: @[|sel|::ProviderInstallationSelection],
-    len: u64,
-    i: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= supplied.length && i <= len && i >= 1u64
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= supplied.length && index <= byte_length && index >= 1u64
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            transition supplied[i].boundary_id < supplied[i - 1u64].boundary_id {
+            transition supplied[index].boundary_id < supplied[index - 1u64].boundary_id {
                 true -> false,
-                false -> supplied_nondecreasing_by_boundary_loop(supplied, len, i + 1u64)
+                false -> supplied_nondecreasing_by_boundary_loop(supplied, byte_length, index + 1u64)
             }
         },
         false -> true
@@ -170,16 +170,16 @@ machine supplied_has_duplicate_boundary_before(
     supplied: @[|sel|::ProviderInstallationSelection],
     limit: u64,
     boundary_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires limit <= supplied.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= supplied.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> false,
         true -> {
-            transition supplied[idx].boundary_id == boundary_id {
+            transition supplied[index].boundary_id == boundary_id {
                 true -> true,
-                false -> supplied_has_duplicate_boundary_before(supplied, limit, boundary_id, idx + 1u64)
+                false -> supplied_has_duplicate_boundary_before(supplied, limit, boundary_id, index + 1u64)
             }
         }
     }
@@ -187,26 +187,26 @@ machine supplied_has_duplicate_boundary_before(
 
 machine check_catalog_installations_loop(
     supplied: @[|sel|::ProviderInstallationSelection],
-    len: u64,
-    i: u64,
+    byte_length: u64,
+    index: u64,
     sorted_by_boundary: bool8,
     candidates: @[|sel|::ProviderCandidateConformance]
 ) -> bool8
-    requires len <= supplied.length && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= supplied.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
             let dup: bool8 = match sorted_by_boundary {
-                true -> i > 0u64 && supplied[i].boundary_id == supplied[i - 1u64].boundary_id,
-                false -> supplied_has_duplicate_boundary_before(supplied, i, supplied[i].boundary_id, 0u64)
+                true -> index > 0u64 && supplied[index].boundary_id == supplied[index - 1u64].boundary_id,
+                false -> supplied_has_duplicate_boundary_before(supplied, index, supplied[index].boundary_id, 0u64)
             };
             transition dup {
                 true -> false,
                 false -> {
-                    let found: bool8 = installation_in_candidates_loop(supplied[i], candidates, 0u64);
+                    let found: bool8 = installation_in_candidates_loop(supplied[index], candidates, 0u64);
                     transition !found {
                         true -> false,
-                        false -> check_catalog_installations_loop(supplied, len, i + 1u64, sorted_by_boundary, candidates)
+                        false -> check_catalog_installations_loop(supplied, byte_length, index + 1u64, sorted_by_boundary, candidates)
                     }
                 }
             }
@@ -772,10 +772,10 @@ public machine target_providers_selected_plan_target_ok(
 }
 
 public machine target_providers_digest_eq(
-    a: |si|::Digest32,
-    b: |si|::Digest32
+    left: |si|::Digest32,
+    right: |si|::Digest32
 ) -> bool8 {
-    |si|::digest_eq(a, b)
+    |si|::digest_eq(left, right)
 }
 
 public machine target_providers_tp_ok(

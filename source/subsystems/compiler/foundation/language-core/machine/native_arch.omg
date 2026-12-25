@@ -2,27 +2,27 @@
 // and `source-rust/subsystems/compiler/foundation/language-core/src/layout/data_layout_queries.rs`.
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none {
-    transition a.length != b.length {
+    transition left_slice.length != bytes.length {
         true -> false,
-        false -> cmp(a, b, 0u64)
+        false -> cmp(left_slice, bytes, 0u64)
     }
 
     machine cmp(
-        a: @[u8],
-        b: @[u8],
-        idx: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires a.length == b.length, idx <= a.length
+        requires left_slice.length == bytes.length, index <= left_slice.length
         reaches none
-        terminates by a.length - idx {
+        terminates by left_slice.length - index {
         transition {
-            idx >= a.length -> true,
-            a[idx] != b[idx] -> false,
-            _ -> cmp(a, b, idx + 1u64)
+            index >= left_slice.length -> true,
+            left_slice[index] != bytes[index] -> false,
+            _ -> cmp(left_slice, bytes, index + 1u64)
         }
     }
 }
@@ -216,29 +216,29 @@ public machine reg_riscv_f(
 const REG_CODEC_INDEX_NONE: u8 = 0u8;
 
 public machine reg_codec_index(
-    reg: MachineRegister
+    register: MachineRegister
 ) -> u8
     reaches none {
     transition {
-        reg.wire_class == REG_CLASS_ALPHA -> reg.index,
-        reg.wire_class == REG_CLASS_X86_GPR -> (reg.index & 15u8),
-        reg.wire_class == REG_CLASS_X86_XMM -> (32u8 + (reg.index & 15u8)),
-        reg.wire_class == REG_CLASS_AARCH64_X -> (64u8 + (reg.index & 31u8)),
-        reg.wire_class == REG_CLASS_AARCH64_V -> (128u8 + (reg.index & 31u8)),
-        reg.wire_class == REG_CLASS_RISCV_X -> (160u8 + (reg.index & 31u8)),
-        reg.wire_class == REG_CLASS_RISCV_F -> (192u8 + (reg.index & 31u8)),
+        register.wire_class == REG_CLASS_ALPHA -> register.index,
+        register.wire_class == REG_CLASS_X86_GPR -> (register.index & 15u8),
+        register.wire_class == REG_CLASS_X86_XMM -> (32u8 + (register.index & 15u8)),
+        register.wire_class == REG_CLASS_AARCH64_X -> (64u8 + (register.index & 31u8)),
+        register.wire_class == REG_CLASS_AARCH64_V -> (128u8 + (register.index & 31u8)),
+        register.wire_class == REG_CLASS_RISCV_X -> (160u8 + (register.index & 31u8)),
+        register.wire_class == REG_CLASS_RISCV_F -> (192u8 + (register.index & 31u8)),
         _ -> REG_CODEC_INDEX_NONE
     }
 }
 
 public machine reg_architecture(
-    reg: MachineRegister
+    register: MachineRegister
 ) -> u8
     reaches none {
     transition {
-        reg.wire_class == REG_CLASS_ALPHA -> ARCH_ALPHA,
-        reg.wire_class == REG_CLASS_RISCV_X || reg.wire_class == REG_CLASS_RISCV_F -> ARCH_RISCV64,
-        reg.wire_class == REG_CLASS_X86_GPR || reg.wire_class == REG_CLASS_X86_XMM -> ARCH_X86_64,
+        register.wire_class == REG_CLASS_ALPHA -> ARCH_ALPHA,
+        register.wire_class == REG_CLASS_RISCV_X || register.wire_class == REG_CLASS_RISCV_F -> ARCH_RISCV64,
+        register.wire_class == REG_CLASS_X86_GPR || register.wire_class == REG_CLASS_X86_XMM -> ARCH_X86_64,
         _ -> ARCH_AARCH64
     }
 }
@@ -319,17 +319,17 @@ public const STATIC_INT_ARRIVAL_FRAME: u8 = 4u8;
 public const STATIC_INT_COUNT: u64 = 5u64;
 
 public machine static_interrupt_requires_service(
-    op: u8
+    operation: u8
 ) -> bool8
     reaches none {
-    op == STATIC_INT_INSTALL
+    operation == STATIC_INT_INSTALL
 }
 
 public machine static_interrupt_required_service_identity(
-    op: u8
+    operation: u8
 ) -> @[u8]
     reaches none {
-    transition op == STATIC_INT_INSTALL {
+    transition operation == STATIC_INT_INSTALL {
         true -> "toolchain::MachineControl",
         false -> ""
     }

@@ -72,22 +72,22 @@ public machine parent_declaration(
 
 machine init_result_rows(
     rows: @mutable [ResultRow],
-    pos: u64,
-    len: u64
+    position: u64,
+    byte_length: u64
 )
-    requires len <= rows.length
-    requires pos <= len
-    terminates by len - pos {
-    match pos < len {
+    requires byte_length <= rows.length
+    requires position <= byte_length
+    terminates by byte_length - position {
+    match position < byte_length {
         false -> {},
         true -> {
-            rows[pos] = ResultRow {
+            rows[position] = ResultRow {
                 present: false,
                 eq_start: 0u64,
                 eq_end: 0u64,
                 result_fact: 0u64
             };
-            init_result_rows(rows, pos + 1u64, len)
+            init_result_rows(rows, position + 1u64, byte_length)
         }
     }
 }
@@ -112,30 +112,30 @@ machine inherit_declared_loop(
     parent_meta: NormalizedPremisesMeta,
     parent_facts: @[FactSlot],
     child_facts: @mutable [FactSlot],
-    pos: u64,
-    len: u64
+    position: u64,
+    byte_length: u64
 )
-    requires len <= child_facts.length
-    requires pos <= len
-    terminates by len - pos {
-    match pos < len {
+    requires byte_length <= child_facts.length
+    requires position <= byte_length
+    terminates by byte_length - position {
+    match position < byte_length {
         false -> {},
         true -> {
-            let old: u64 = parent_declaration(child_meta, parent_meta, pos);
+            let old: u64 = parent_declaration(child_meta, parent_meta, position);
             match old < parent_facts.length {
                 true -> {
                     let pf: FactSlot = parent_facts[old];
-                    let cf: FactSlot = child_facts[pos];
+                    let cf: FactSlot = child_facts[position];
                     match pf.prop_id == cf.prop_id {
                         true -> {
-                            child_facts[pos] = FactSlot { prop_id: cf.prop_id, cache_id: pf.cache_id };
+                            child_facts[position] = FactSlot { prop_id: cf.prop_id, cache_id: pf.cache_id };
                         },
                         false -> {}
                     };
                 },
                 false -> {}
             };
-            inherit_declared_loop(child_meta, parent_meta, parent_facts, child_facts, pos + 1u64, len)
+            inherit_declared_loop(child_meta, parent_meta, parent_facts, child_facts, position + 1u64, byte_length)
         }
     }
 }
@@ -166,20 +166,20 @@ machine verify_selected_equations(
     child_facts: @[FactSlot],
     equations: @[u64],
     selected: @[u64],
-    pos: u64,
-    len: u64,
+    position: u64,
+    byte_length: u64,
     all_shared: bool8
 ) -> MatchEqResult
     requires eq_start <= parent_eq_facts.length
-    requires len <= parent_eq_facts.length - eq_start
-    requires len <= selected.length
-    requires pos <= len
-    terminates by len - pos {
-    match pos < len {
+    requires byte_length <= parent_eq_facts.length - eq_start
+    requires byte_length <= selected.length
+    requires position <= byte_length
+    terminates by byte_length - position {
+    match position < byte_length {
         false -> MatchEqResult { matched: true, all_shared: all_shared },
         true -> {
-            let old_eq: u64 = parent_eq_facts[eq_start + pos];
-            let sel_idx: u64 = selected[pos];
+            let old_eq: u64 = parent_eq_facts[eq_start + position];
+            let sel_idx: u64 = selected[position];
             match sel_idx < equations.length {
                 false -> MatchEqResult { matched: false, all_shared: false },
                 true -> {
@@ -202,8 +202,8 @@ machine verify_selected_equations(
                                         child_facts,
                                         equations,
                                         selected,
-                                        pos + 1u64,
-                                        len,
+                                        position + 1u64,
+                                        byte_length,
                                         all_shared && shared_here
                                     )
                                 }
@@ -305,25 +305,25 @@ data AppendEqResult [copy] {
 machine append_eq_facts(
     equations: @[u64],
     selected: @[u64],
-    pos: u64,
-    len: u64,
+    position: u64,
+    byte_length: u64,
     eq_facts: @mutable [u64],
     written: u64
 ) -> AppendEqResult
-    requires len <= selected.length
-    requires pos <= len
+    requires byte_length <= selected.length
+    requires position <= byte_length
     requires written <= eq_facts.length
     ensures result.written <= eq_facts.length
-    terminates by len - pos {
-    match pos < len {
+    terminates by byte_length - position {
+    match position < byte_length {
         false -> AppendEqResult { ok: true, written: written },
         true -> {
-            let sel_idx: u64 = selected[pos];
+            let sel_idx: u64 = selected[position];
             match sel_idx < equations.length && written < eq_facts.length {
                 false -> AppendEqResult { ok: false, written: written },
                 true -> {
                     eq_facts[written] = equations[sel_idx];
-                    append_eq_facts(equations, selected, pos + 1u64, len, eq_facts, written + 1u64)
+                    append_eq_facts(equations, selected, position + 1u64, byte_length, eq_facts, written + 1u64)
                 }
             }
         }

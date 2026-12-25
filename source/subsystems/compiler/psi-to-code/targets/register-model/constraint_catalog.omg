@@ -88,19 +88,19 @@ public machine constraint_key(
 }
 
 public machine constraint_key_cmp(
-    a: RegisterConstraintKey,
-    b: RegisterConstraintKey
+    left: RegisterConstraintKey,
+    right: RegisterConstraintKey
 ) -> i8 {
-    match a.family < b.family {
+    match left.family < right.family {
         true -> -1i8,
         false ->
-            match a.family > b.family {
+            match left.family > right.family {
                 true -> 1i8,
                 false ->
-                    match a.variant < b.variant {
+                    match left.variant < right.variant {
                         true -> -1i8,
                         false ->
-                            match a.variant > b.variant {
+                            match left.variant > right.variant {
                                 true -> 1i8,
                                 false -> 0i8
                             }
@@ -110,10 +110,10 @@ public machine constraint_key_cmp(
 }
 
 public machine constraint_key_eq(
-    a: RegisterConstraintKey,
-    b: RegisterConstraintKey
+    left: RegisterConstraintKey,
+    right: RegisterConstraintKey
 ) -> bool8 {
-    a.family == b.family && a.variant == b.variant
+    left.family == right.family && left.variant == right.variant
 }
 
 public machine operand_access_reads(
@@ -130,13 +130,13 @@ public machine operand_access_writes(
 
 public machine encode_constraint_key(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     key: RegisterConstraintKey
 ) -> |cb|::WriteResult {
     transition key.family > CONSTRAINT_FAMILY_INSTRUCTION {
-        true -> |cb|::WriteResult { ok: false, next_pos: pos },
+        true -> |cb|::WriteResult { ok: false, next_pos: position },
         false -> {
-            let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, key.family);
+            let w1: |cb|::WriteResult = |cb|::write_byte(out, position, key.family);
             transition !w1.ok {
                 true -> w1,
                 false -> |cb|::write_u32(out, w1.next_pos, key.variant)
@@ -190,13 +190,13 @@ public machine find_constraint_by_key_sorted(
 }
 
 machine fail_cc(
-    err: u8,
+    failure: u8,
     cid: u16,
     detail: u16,
     key: RegisterConstraintKey
 ) -> ConstraintCatalogResult {
     ConstraintCatalogResult {
-        error: err,
+        error: failure,
         bad_constraint: cid,
         bad_detail: detail,
         bad_key: key,
@@ -626,62 +626,72 @@ public machine compute_register_constraint_catalog_identity(
 
     machine encode_keys(
         out: @mutable [u8],
-        cur: |cb|::WriteResult,
+        current: |cb|::WriteResult,
         keys: @[RegisterConstraintKey],
         key_index: u64
     ) -> |cb|::WriteResult
         requires key_index <= keys.length
         terminates by keys.length - key_index {
-        transition !cur.ok || key_index >= keys.length {
-            true -> cur,
+        transition !current.ok || key_index >= keys.length {
+            true -> current,
             false -> {
-                let w: |cb|::WriteResult = encode_constraint_key(out, cur.next_pos, keys[key_index]);
-                encode_keys(out, w, keys, key_index + 1u64)
+                let writer: |cb|::WriteResult = encode_constraint_key(out, current.next_pos, keys[key_index]);
+                encode_keys(out, writer, keys, key_index + 1u64)
             }
         }
     }
 
     machine encode_ops(
         out: @mutable [u8],
-        cur: |cb|::WriteResult,
+        current: |cb|::WriteResult,
         ops: @[RegisterOperandConstraint],
         operand_index: u64
     ) -> |cb|::WriteResult
         requires operand_index <= ops.length
         terminates by ops.length - operand_index {
-        transition !cur.ok || operand_index >= ops.length {
-            true -> cur,
+        transition !current.ok || operand_index >= ops.length {
+            true -> current,
             false -> {
-                let op: RegisterOperandConstraint = ops[operand_index];
-                transition op.access > OP_ACCESS_USE_DEF {
-                    true -> |cb|::WriteResult { ok: false, next_pos: cur.next_pos },
+                let operation: RegisterOperandConstraint = ops[operand_index];
+                transition operation.access > OP_ACCESS_USE_DEF {
+                    true -> |cb|::WriteResult { ok: false, next_pos: current.next_pos },
                     false -> {
-                        let a: |cb|::WriteResult = |cb|::write_u16(out, cur.next_pos, op.operand);
-                        transition !a.ok {
-                            true -> a,
+                        let left: |cb|::WriteResult = |cb|::write_u16(out, current.next_pos, operation.operand);
+                        transition !left.ok {
+                            true -> left,
                             false -> {
-                                let b: |cb|::WriteResult = |cb|::write_byte(out, a.next_pos, op.access);
-                                transition !b.ok {
-                                    true -> b,
+                                let right: |cb|::WriteResult = |cb|::write_byte(out, left.next_pos, operation.access);
+                                transition !right.ok {
+                                    true -> right,
                                     false -> {
-                                        let c: |cb|::WriteResult = |cb|::write_u16(out, b.next_pos, op.class_id);
-                                        transition !c.ok {
-                                            true -> c,
+                                        let count: |cb|::WriteResult = |cb|::write_u16(out, right.next_pos, operation.class_id);
+                                        transition !count.ok {
+                                            true -> count,
                                             false -> {
-                                                let d: |cb|::WriteResult = |id|::encode_optional_u16(out, c.next_pos, op.has_fixed_view, op.fixed_view);
-                                                transition !d.ok {
-                                                    true -> d,
+                                                let depth: |cb|::WriteResult = |id|::encode_optional_u16(
+                                                    out,
+                                                    count.next_pos,
+                                                    operation.has_fixed_view,
+                                                    operation.fixed_view
+                                                );
+                                                transition !depth.ok {
+                                                    true -> depth,
                                                     false -> {
-                                                        let e: |cb|::WriteResult = |id|::encode_optional_u16(out, d.next_pos, op.has_tied_to, op.tied_to);
-                                                        transition !e.ok {
-                                                            true -> e,
+                                                        let entry: |cb|::WriteResult = |id|::encode_optional_u16(
+                                                            out,
+                                                            depth.next_pos,
+                                                            operation.has_tied_to,
+                                                            operation.tied_to
+                                                        );
+                                                        transition !entry.ok {
+                                                            true -> entry,
                                                             false -> {
-                                                                let ec_b: u8 = match op.early_clobber {
+                                                                let ec_b: u8 = match operation.early_clobber {
                                                                     true -> 1u8,
                                                                     false -> 0u8
                                                                 };
-                                                                let f: |cb|::WriteResult = |cb|::write_byte(out, e.next_pos, ec_b);
-                                                                encode_ops(out, f, ops, operand_index + 1u64)
+                                                                let field_value: |cb|::WriteResult = |cb|::write_byte(out, entry.next_pos, ec_b);
+                                                                encode_ops(out, field_value, ops, operand_index + 1u64)
                                                             }
                                                         }
                                                     }
@@ -700,23 +710,23 @@ public machine compute_register_constraint_catalog_identity(
 
     machine encode_ops_range(
         out: @mutable [u8],
-        pos: u64,
-        r: |rv|::SliceRange,
+        position: u64,
+        range_value: |rv|::SliceRange,
         op_pool: @[RegisterOperandConstraint]
     ) -> |cb|::WriteResult {
-        transition r.start <= r.end && r.end <= op_pool.length {
+        transition range_value.start <= range_value.end && range_value.end <= op_pool.length {
             true -> {
-                let ops: @[RegisterOperandConstraint] = op_pool[r.start..r.end];
-                let c0: |cb|::WriteResult = |cb|::write_u64(out, pos, ops.length);
+                let ops: @[RegisterOperandConstraint] = op_pool[range_value.start..range_value.end];
+                let c0: |cb|::WriteResult = |cb|::write_u64(out, position, ops.length);
                 encode_ops(out, c0, ops, 0u64)
             },
-            false -> |cb|::WriteResult { ok: false, next_pos: pos }
+            false -> |cb|::WriteResult { ok: false, next_pos: position }
         }
     }
 
     machine encode_rows(
         out: @mutable [u8],
-        cur: |cb|::WriteResult,
+        current: |cb|::WriteResult,
         rows: @[RegisterInstructionConstraint],
         op_pool: @[RegisterOperandConstraint],
         unit_pool: @[u16],
@@ -724,32 +734,37 @@ public machine compute_register_constraint_catalog_identity(
     ) -> |cb|::WriteResult
         requires row_index <= rows.length
         terminates by rows.length - row_index {
-        transition !cur.ok || row_index >= rows.length {
-            true -> cur,
+        transition !current.ok || row_index >= rows.length {
+            true -> current,
             false -> {
                 let row: RegisterInstructionConstraint = rows[row_index];
-                let a: |cb|::WriteResult = |cb|::write_u16(out, cur.next_pos, row.id);
-                transition !a.ok {
-                    true -> a,
+                let left: |cb|::WriteResult = |cb|::write_u16(out, current.next_pos, row.id);
+                transition !left.ok {
+                    true -> left,
                     false -> {
-                        let b: |cb|::WriteResult = encode_constraint_key(out, a.next_pos, row.key);
-                        transition !b.ok {
-                            true -> b,
+                        let right: |cb|::WriteResult = encode_constraint_key(out, left.next_pos, row.key);
+                        transition !right.ok {
+                            true -> right,
                             false -> {
-                                let c: |cb|::WriteResult = encode_ops_range(out, b.next_pos, row.operands, op_pool);
-                                transition !c.ok {
-                                    true -> c,
+                                let count: |cb|::WriteResult = encode_ops_range(out, right.next_pos, row.operands, op_pool);
+                                transition !count.ok {
+                                    true -> count,
                                     false -> {
-                                        let d: |cb|::WriteResult = |id|::encode_u16_range(out, c.next_pos, row.implicit_uses, unit_pool);
-                                        transition !d.ok {
-                                            true -> d,
+                                        let depth: |cb|::WriteResult = |id|::encode_u16_range(out, count.next_pos, row.implicit_uses, unit_pool);
+                                        transition !depth.ok {
+                                            true -> depth,
                                             false -> {
-                                                let e: |cb|::WriteResult = |id|::encode_u16_range(out, d.next_pos, row.implicit_defs, unit_pool);
-                                                transition !e.ok {
-                                                    true -> e,
+                                                let entry: |cb|::WriteResult = |id|::encode_u16_range(out, depth.next_pos, row.implicit_defs, unit_pool);
+                                                transition !entry.ok {
+                                                    true -> entry,
                                                     false -> {
-                                                        let f: |cb|::WriteResult = |id|::encode_u16_range(out, e.next_pos, row.clobbers, unit_pool);
-                                                        encode_rows(out, f, rows, op_pool, unit_pool, row_index + 1u64)
+                                                        let field_value: |cb|::WriteResult = |id|::encode_u16_range(
+                                                            out,
+                                                            entry.next_pos,
+                                                            row.clobbers,
+                                                            unit_pool
+                                                        );
+                                                        encode_rows(out, field_value, rows, op_pool, unit_pool, row_index + 1u64)
                                                     }
                                                 }
                                             }
@@ -865,14 +880,14 @@ public machine validate_register_constraint_catalog(
                                                 let iu: @[u16] = unit_pool[row.implicit_uses.start..row.implicit_uses.end];
                                                 let idef: @[u16] = unit_pool[row.implicit_defs.start..row.implicit_defs.end];
                                                 let clob: @[u16] = unit_pool[row.clobbers.start..row.clobbers.end];
-                                                let r1: ConstraintCatalogResult = check_constraint_unit_set(
+                                                let second_value: ConstraintCatalogResult = check_constraint_unit_set(
                                                     row.id,
                                                     iu,
                                                     unit_count,
                                                     CCAT_ERR_NON_CANONICAL_IMPLICIT_USES
                                                 );
-                                                transition r1.error != CCAT_OK {
-                                                    true -> r1,
+                                                transition second_value.error != CCAT_OK {
+                                                    true -> second_value,
                                                     false -> {
                                                         let r2: ConstraintCatalogResult = check_constraint_unit_set(
                                                             row.id,
@@ -939,20 +954,20 @@ public machine validate_register_constraint_catalog(
         terminates by ops.length - operand_index {
         transition operand_index < ops.length {
             true -> {
-                let op: RegisterOperandConstraint = ops[operand_index];
-                transition op.access > OP_ACCESS_USE_DEF {
-                    true -> fail_cc(CCAT_ERR_NON_CANONICAL_OPERANDS, cid, op.operand, zero_key()),
+                let operation: RegisterOperandConstraint = ops[operand_index];
+                transition operation.access > OP_ACCESS_USE_DEF {
+                    true -> fail_cc(CCAT_ERR_NON_CANONICAL_OPERANDS, cid, operation.operand, zero_key()),
                     false -> {
-                        let class_index: u64 = op.class_id as u64;
+                        let class_index: u64 = operation.class_id as u64;
                         transition class_index >= model_classes.length {
-                            true -> fail_cc(CCAT_ERR_UNKNOWN_CLASS, cid, op.class_id, zero_key()),
+                            true -> fail_cc(CCAT_ERR_UNKNOWN_CLASS, cid, operation.class_id, zero_key()),
                             false -> {
-                                let fv_res: ConstraintCatalogResult = check_op_domain(cid, op, model_views, model_classes[class_index], model_view_pool);
+                                let fv_res: ConstraintCatalogResult = check_op_domain(cid, operation, model_views, model_classes[class_index], model_view_pool);
                                 transition fv_res.error != CCAT_OK {
                                     true -> fv_res,
                                     false -> {
-                                        transition op.early_clobber && !operand_access_writes(op.access) {
-                                            true -> fail_cc(CCAT_ERR_INVALID_EARLY_CLOBBER, cid, op.operand, zero_key()),
+                                        transition operation.early_clobber && !operand_access_writes(operation.access) {
+                                            true -> fail_cc(CCAT_ERR_INVALID_EARLY_CLOBBER, cid, operation.operand, zero_key()),
                                             false -> check_operands(cid, ops, model_views, model_classes, model_view_pool, operand_index + 1u64)
                                         }
                                     }
@@ -968,19 +983,19 @@ public machine validate_register_constraint_catalog(
 
     machine check_op_domain(
         cid: u16,
-        op: RegisterOperandConstraint,
+        operation: RegisterOperandConstraint,
         model_views: @[|rv|::RegisterView],
         cl: |rv|::RegisterClass,
         model_view_pool: @[u16]
     ) -> ConstraintCatalogResult {
-        transition op.has_fixed_view {
+        transition operation.has_fixed_view {
             true -> {
-                let view_index: u64 = op.fixed_view as u64;
+                let view_index: u64 = operation.fixed_view as u64;
                 transition view_index >= model_views.length {
-                    true -> fail_cc(CCAT_ERR_UNKNOWN_FIXED_VIEW, cid, op.fixed_view, zero_key()),
+                    true -> fail_cc(CCAT_ERR_UNKNOWN_FIXED_VIEW, cid, operation.fixed_view, zero_key()),
                     false -> {
-                        transition model_views[view_index].class_id != op.class_id {
-                            true -> fail_cc(CCAT_ERR_FIXED_VIEW_CLASS_MISMATCH, cid, op.operand, zero_key()),
+                        transition model_views[view_index].class_id != operation.class_id {
+                            true -> fail_cc(CCAT_ERR_FIXED_VIEW_CLASS_MISMATCH, cid, operation.operand, zero_key()),
                             false -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
                         }
                     }
@@ -991,11 +1006,11 @@ public machine validate_register_constraint_catalog(
                     true -> {
                         let cvs: @[u16] = model_view_pool[cl.views.start..cl.views.end];
                         transition !class_has_allocatable_view(cvs, model_views, 0u64) {
-                            true -> fail_cc(CCAT_ERR_UNALLOCATABLE_OPERAND_CLASS, cid, op.operand, zero_key()),
+                            true -> fail_cc(CCAT_ERR_UNALLOCATABLE_OPERAND_CLASS, cid, operation.operand, zero_key()),
                             false -> fail_cc(CCAT_OK, 0u16, 0u16, zero_key())
                         }
                     },
-                    false -> fail_cc(CCAT_ERR_UNALLOCATABLE_OPERAND_CLASS, cid, op.operand, zero_key())
+                    false -> fail_cc(CCAT_ERR_UNALLOCATABLE_OPERAND_CLASS, cid, operation.operand, zero_key())
                 }
             }
         }
@@ -1010,26 +1025,26 @@ public machine validate_register_constraint_catalog(
         terminates by ops.length - operand_index {
         transition operand_index < ops.length {
             true -> {
-                let op: RegisterOperandConstraint = ops[operand_index];
-                transition !op.has_tied_to {
+                let operation: RegisterOperandConstraint = ops[operand_index];
+                transition !operation.has_tied_to {
                     true -> check_ties(cid, ops, operand_index + 1u64),
                     false -> {
-                        transition op.tied_to >= op.operand {
-                            true -> fail_cc(CCAT_ERR_INVALID_OPERAND_TIE, cid, op.operand, zero_key()),
+                        transition operation.tied_to >= operation.operand {
+                            true -> fail_cc(CCAT_ERR_INVALID_OPERAND_TIE, cid, operation.operand, zero_key()),
                             false -> {
-                                let tied_index: u64 = find_operand_sorted(ops, op.tied_to);
+                                let tied_index: u64 = find_operand_sorted(ops, operation.tied_to);
                                 transition tied_index >= ops.length {
-                                    true -> fail_cc(CCAT_ERR_INVALID_OPERAND_TIE, cid, op.operand, zero_key()),
+                                    true -> fail_cc(CCAT_ERR_INVALID_OPERAND_TIE, cid, operation.operand, zero_key()),
                                     false -> {
                                         let tied: RegisterOperandConstraint = ops[tied_index];
                                         transition tied.has_tied_to {
-                                            true -> fail_cc(CCAT_ERR_INVALID_OPERAND_TIE, cid, op.operand, zero_key()),
+                                            true -> fail_cc(CCAT_ERR_INVALID_OPERAND_TIE, cid, operation.operand, zero_key()),
                                             false -> {
-                                                let fv_ok: bool8 = !(op.has_fixed_view && tied.has_fixed_view) || op.fixed_view == tied.fixed_view;
-                                                let reads: bool8 = operand_access_reads(op.access) || operand_access_reads(tied.access);
-                                                let writes: bool8 = operand_access_writes(op.access) || operand_access_writes(tied.access);
-                                                transition op.class_id != tied.class_id || !fv_ok || !reads || !writes {
-                                                    true -> fail_cc(CCAT_ERR_INCOMPATIBLE_OPERAND_TIE, cid, op.operand, zero_key()),
+                                                let fv_ok: bool8 = !(operation.has_fixed_view && tied.has_fixed_view) || operation.fixed_view == tied.fixed_view;
+                                                let reads: bool8 = operand_access_reads(operation.access) || operand_access_reads(tied.access);
+                                                let writes: bool8 = operand_access_writes(operation.access) || operand_access_writes(tied.access);
+                                                transition operation.class_id != tied.class_id || !fv_ok || !reads || !writes {
+                                                    true -> fail_cc(CCAT_ERR_INCOMPATIBLE_OPERAND_TIE, cid, operation.operand, zero_key()),
                                                     false -> check_ties(cid, ops, operand_index + 1u64)
                                                 }
                                             }

@@ -204,9 +204,9 @@ machine fold_variants_loop(
                 emitted_any: live_variants > 0u64
             },
         false -> {
-            let v: VariantCompareRow = variants[cursor];
-            let skip_left: bool8 = left_literal_case != 0u32 && left_literal_case != v.variant_symbol;
-            let skip_right: bool8 = right_literal_case != 0u32 && right_literal_case != v.variant_symbol;
+            let value: VariantCompareRow = variants[cursor];
+            let skip_left: bool8 = left_literal_case != 0u32 && left_literal_case != value.variant_symbol;
+            let skip_right: bool8 = right_literal_case != 0u32 && right_literal_case != value.variant_symbol;
             transition skip_left || skip_right {
                 true -> fold_variants_loop(variants, left_literal_case, right_literal_case, cursor + 1u64, live_variants, and_nodes, or_nodes),
                 false -> {
@@ -214,7 +214,7 @@ machine fold_variants_loop(
                     // `left_tag && right_tag && payload_0 && ... && payload_{k-1}`
                     // uses `1 + k` AND nodes, saturating cleanly at `u32::MAX`.
                     let u32_max: u64 = 4294967295u64;
-                    let variant_ands: u64 = 1u64 + (v.non_erased_payload_count as u64);
+                    let variant_ands: u64 = 1u64 + (value.non_erased_payload_count as u64);
                     let next_and: u64 = match variant_ands <= u32_max - and_nodes {
                         true -> and_nodes + variant_ands,
                         false -> u32_max

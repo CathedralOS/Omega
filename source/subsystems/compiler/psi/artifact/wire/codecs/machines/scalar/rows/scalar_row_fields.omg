@@ -8,32 +8,32 @@ use codecs/machines/scalar_machine_body.omg as scalar;
 
 public machine byte_is(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     value: u8
 ) -> bool8 {
-    let r: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
-    r.ok && r.value == value
+    let range_value: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+    range_value.ok && range_value.value == value
 }
 
 public machine count_is(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     value: u64
 ) -> bool8 {
-    let r: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
-    r.ok && (r.value as u64) == value
+    let range_value: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
+    range_value.ok && (range_value.value as u64) == value
 }
 
 public machine empty_lists(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     count: u64
 ) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
-        !count_is(bytes, pos, 0) -> false,
-        _ -> empty_lists(bytes, pos, count - 1)
+        !count_is(bytes, cursor_position, 0) -> false,
+        _ -> empty_lists(bytes, cursor_position, count - 1)
     }
 }
 
@@ -41,13 +41,13 @@ public machine value_decl(
     allow_callable: bool8,
     rows: @|prelude|::QualificationRows,
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor
+    cursor_position: @mutable |cursor|::Cursor
 ) -> |scalar|::ScalarValue {
-    let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
-    pos.offset = reader.offset;
-    let qualifications: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    cursor_position.offset = reader.offset;
+    let qualifications: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
     mutable scalar_type: |scalar|::ScalarType = match allow_callable && ty.value.tag == |places|::SCALAR_CALLABLE {
         true -> |scalar|::callable_type(ty.value.contract_id),
         false -> |scalar|::admitted_type(ty.value)

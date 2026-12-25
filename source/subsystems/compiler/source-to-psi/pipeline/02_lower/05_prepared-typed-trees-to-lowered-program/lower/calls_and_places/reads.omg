@@ -99,16 +99,16 @@ machine is_write_only_step(
 machine readable_steps_loop(
     steps: @[PathStep],
     step_count: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= steps.length
-    terminates by steps.length - pos {
-    match (pos < step_count) && (pos < steps.length) {
+    requires position <= steps.length
+    terminates by steps.length - position {
+    match (position < step_count) && (position < steps.length) {
         false -> true,
         true ->
-            match is_write_only_step(steps[pos]) {
+            match is_write_only_step(steps[position]) {
                 true -> false,
-                false -> readable_steps_loop(steps, step_count, pos + 1u64)
+                false -> readable_steps_loop(steps, step_count, position + 1u64)
             }
     }
 }
@@ -135,11 +135,11 @@ machine find_copyable_referent_loop(
     steps: @[PathStep],
     start: u64,
     end: u64,
-    pos: u64
+    cursor_position: u64
 ) -> ViewSplit
-    requires pos <= steps.length
-    terminates by steps.length - pos {
-    match (pos < end) && (pos < steps.length) {
+    requires cursor_position <= steps.length
+    terminates by steps.length - cursor_position {
+    match (cursor_position < end) && (cursor_position < steps.length) {
         false -> ViewSplit {
                 found: true,
                 position: start,
@@ -147,19 +147,19 @@ machine find_copyable_referent_loop(
                 referent_rel_offset: 0u64
             },
         true -> {
-            let st: PathStep = steps[pos];
+            let st: PathStep = steps[cursor_position];
             match (st.kind == step_referent()) && st.owner_copyable {
                 true ->
                     ViewSplit {
                         found: true,
                         position: start,
                         has_copyable_referent_suffix: true,
-                        referent_rel_offset: match pos >= start {
-                            true -> pos - start,
+                        referent_rel_offset: match cursor_position >= start {
+                            true -> cursor_position - start,
                             false -> 0u64
                         }
                     },
-                false -> find_copyable_referent_loop(steps, start, end, pos + 1u64)
+                false -> find_copyable_referent_loop(steps, start, end, cursor_position + 1u64)
             }
         }
     }
@@ -168,11 +168,11 @@ machine find_copyable_referent_loop(
 machine find_view_split_loop(
     steps: @[PathStep],
     step_count: u64,
-    pos: u64
+    cursor_position: u64
 ) -> ViewSplit
-    requires pos <= steps.length
-    terminates by steps.length - pos {
-    match (pos < step_count) && (pos < steps.length) {
+    requires cursor_position <= steps.length
+    terminates by steps.length - cursor_position {
+    match (cursor_position < step_count) && (cursor_position < steps.length) {
         false -> ViewSplit {
                 found: false,
                 position: 0u64,
@@ -180,20 +180,20 @@ machine find_view_split_loop(
                 referent_rel_offset: 0u64
             },
         true -> {
-            let st: PathStep = steps[pos];
+            let st: PathStep = steps[cursor_position];
             let is_view: bool8 = (st.owner_shape == shape_element_view()) || (st.owner_shape == shape_byte_borrowed_view()) || (st.owner_shape == shape_byte_bounded_view());
             match (st.kind == step_index()) && is_view {
                 true -> {
-                    let suffix_start: u64 = pos + 1u64;
+                    let suffix_start: u64 = cursor_position + 1u64;
                     let ref_hit: ViewSplit = find_copyable_referent_loop(steps, suffix_start, step_count, suffix_start);
                     ViewSplit {
                         found: true,
-                        position: pos,
+                        position: cursor_position,
                         has_copyable_referent_suffix: ref_hit.has_copyable_referent_suffix,
                         referent_rel_offset: ref_hit.referent_rel_offset
                     }
                 },
-                false -> find_view_split_loop(steps, step_count, pos + 1u64)
+                false -> find_view_split_loop(steps, step_count, cursor_position + 1u64)
             }
         }
     }
@@ -208,19 +208,19 @@ public machine find_element_view_projection(
 
 machine check_element_view_static_suffix_loop(
     steps: @[PathStep],
-    pos: u64,
+    position: u64,
     end: u64
 ) -> bool8
-    requires pos <= steps.length
-    terminates by steps.length - pos {
-    match (pos < end) && (pos < steps.length) {
+    requires position <= steps.length
+    terminates by steps.length - position {
+    match (position < end) && (position < steps.length) {
         false -> true,
         true -> {
-            let st: PathStep = steps[pos];
+            let st: PathStep = steps[position];
             let ok: bool8 = (st.kind == step_field()) || ((st.kind == step_index()) && st.has_fixed_extent);
             match ok {
                 false -> false,
-                true -> check_element_view_static_suffix_loop(steps, pos + 1u64, end)
+                true -> check_element_view_static_suffix_loop(steps, position + 1u64, end)
             }
         }
     }
@@ -228,11 +228,11 @@ machine check_element_view_static_suffix_loop(
 
 public machine check_element_view_static_suffix(
     steps: @[PathStep],
-    pos: u64,
+    position: u64,
     end: u64
 ) -> bool8 {
-    match pos <= steps.length {
-        true -> check_element_view_static_suffix_loop(steps, pos, end),
+    match position <= steps.length {
+        true -> check_element_view_static_suffix_loop(steps, position, end),
         false -> true
     }
 }
@@ -255,16 +255,16 @@ public machine payload_refuse_nested(
 machine path_has_payload_step(
     steps: @[PathStep],
     step_count: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= steps.length
-    terminates by steps.length - pos {
-    match (pos < step_count) && (pos < steps.length) {
+    requires position <= steps.length
+    terminates by steps.length - position {
+    match (position < step_count) && (position < steps.length) {
         false -> false,
         true ->
-            match steps[pos].kind == step_payload() {
+            match steps[position].kind == step_payload() {
                 true -> true,
-                false -> path_has_payload_step(steps, step_count, pos + 1u64)
+                false -> path_has_payload_step(steps, step_count, position + 1u64)
             }
     }
 }
@@ -435,20 +435,20 @@ public machine find_structural_type_idx(
 machine calls_are_sorted_loop(
     calls: @[u64],
     count: u64,
-    pos: u64
+    position: u64
 ) -> bool8
     requires count <= calls.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos >= count {
+    requires position <= count
+    terminates by count - position {
+    match position >= count {
         true -> true,
         false ->
-            match pos == 0u64 {
+            match position == 0u64 {
                 true -> calls_are_sorted_loop(calls, count, 1u64),
                 false ->
-                    match calls[pos - 1u64] <= calls[pos] {
+                    match calls[position - 1u64] <= calls[position] {
                         false -> false,
-                        true -> calls_are_sorted_loop(calls, count, pos + 1u64)
+                        true -> calls_are_sorted_loop(calls, count, position + 1u64)
                     }
             }
     }
@@ -546,19 +546,19 @@ machine skip_equal_run_loop(
     calls: @[u64],
     count: u64,
     call: u64,
-    pos: u64
+    position: u64
 ) -> u64
     requires count <= calls.length
-    requires pos <= count
-    ensures result >= pos
+    requires position <= count
+    ensures result >= position
     ensures result <= count
-    terminates by count - pos {
-    match pos == count {
-        true -> pos,
+    terminates by count - position {
+    match position == count {
+        true -> position,
         false ->
-            match calls[pos] == call {
-                true -> skip_equal_run_loop(calls, count, call, pos + 1u64),
-                false -> pos
+            match calls[position] == call {
+                true -> skip_equal_run_loop(calls, count, call, position + 1u64),
+                false -> position
             }
     }
 }

@@ -65,11 +65,11 @@ public machine pe_ranges_sorted_disjoint(
 }
 
 public machine pe_decode_x64_unwind_info(
-    buf: @[u8],
-    pos: u64,
+    buffer: @[u8],
+    position: u64,
     saved_out: @mutable [|ur|::X64SavedRegister]
 ) -> |ur|::X64DecodeResult {
-    |ur|::decode_x64_unwind_info_into(buf, pos, saved_out)
+    |ur|::decode_x64_unwind_info_into(buffer, position, saved_out)
 }
 
 public machine pe_emit_windows_internet_provider(

@@ -146,31 +146,31 @@ public machine validate_scalar_return(
 machine check_adjacent_bindings(
     machine_target: u8,
     bindings: @[RegisterEdgeBinding],
-    idx: u64,
+    index: u64,
     seen_mask: u64
 ) -> u32
-    requires idx <= bindings.length
-    terminates by bindings.length - idx {
-    match idx >= bindings.length {
+    requires index <= bindings.length
+    terminates by bindings.length - index {
+    match index >= bindings.length {
         true -> OK,
         false -> {
-            let b: RegisterEdgeBinding = bindings[idx];
-            match b.slot >= MAX_SCRATCH_SLOTS {
+            let right: RegisterEdgeBinding = bindings[index];
+            match right.slot >= MAX_SCRATCH_SLOTS {
                 true -> ERR_INVALID_TAG,
                 false -> {
-                    let bit: u64 = 1u64 << (b.slot as u64);
+                    let bit: u64 = 1u64 << (right.slot as u64);
                     match (seen_mask & bit) != 0u64 {
                         true -> ERR_ADJACENT_DUPLICATE_REG,
                         false ->
-                            match is_concrete_register_target(b.reg_target) && machine_target == b.reg_target {
+                            match is_concrete_register_target(right.reg_target) && machine_target == right.reg_target {
                                 false -> ERR_REGISTER_TARGET,
                                 true ->
-                                    match b.value_live_32bit_non_addr {
+                                    match right.value_live_32bit_non_addr {
                                         false -> ERR_REGISTER_VALUE_TYPE,
                                         true ->
-                                            match b.value_scalar_type == b.successor_param_scalar_type {
+                                            match right.value_scalar_type == right.successor_param_scalar_type {
                                                 false -> ERR_ADJACENT_PARAM_TYPE,
-                                                true -> check_adjacent_bindings(machine_target, bindings, idx + 1u64, seen_mask | bit)
+                                                true -> check_adjacent_bindings(machine_target, bindings, index + 1u64, seen_mask | bit)
                                             }
                                     }
                             }
@@ -220,22 +220,22 @@ public machine validate_adjacent(
 machine check_blocks_hw_consistency(
     blocks: @[MachineBlockSummary],
     entry: u8,
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <=
+    requires index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    match idx >= blocks.length {
+    blocks.length - index {
+    match index >= blocks.length {
         true -> OK,
         false -> {
-            let b: MachineBlockSummary = blocks[idx];
-            match b.is_ordinary_return {
+            let block: MachineBlockSummary = blocks[index];
+            match block.is_ordinary_return {
                 true -> ERR_HW_MIXED_RETURN,
                 false ->
-                    match b.has_hw_exit && b.hw_entry != entry {
+                    match block.has_hw_exit && block.hw_entry != entry {
                         true -> ERR_HW_FRAME_DISAGREE,
-                        false -> check_blocks_hw_consistency(blocks, entry, idx + 1u64)
+                        false -> check_blocks_hw_consistency(blocks, entry, index + 1u64)
                     }
             }
         }
@@ -243,41 +243,41 @@ machine check_blocks_hw_consistency(
 }
 
 machine is_linear_opaque_param(
-    p: HwStructParam
+    parameter: HwStructParam
 ) -> bool8 {
-    p.access == ACCESS_OWNED && p.multiplicity == MULT_LINEAR && p.is_opaque
+    parameter.access == ACCESS_OWNED && parameter.multiplicity == MULT_LINEAR && parameter.is_opaque
 }
 
 machine is_borrowed_u64_frame(
-    p: HwStructParam,
+    parameter: HwStructParam,
     expected_words: u64
 ) -> bool8 {
-    (p.access == ACCESS_SHARED_BORROW || p.access == ACCESS_MUTABLE_BORROW) && p.is_u64_fixed_array && p.array_len == expected_words
+    (parameter.access == ACCESS_SHARED_BORROW || parameter.access == ACCESS_MUTABLE_BORROW) && parameter.is_u64_fixed_array && parameter.array_len == expected_words
 }
 
 machine check_idt_params(
     params: @[HwStructParam],
     expected_words: u64,
     entry: u8,
-    idx: u64,
+    index: u64,
     saw_frame: bool8,
     saw_ack: bool8
 ) -> u32
-    requires idx <= params.length
-    terminates by params.length - idx {
-    match idx >= params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    match index >= params.length {
         true ->
             match entry == HW_IDT_ERROR_CODE && !saw_frame {
                 true -> ERR_HW_IDT_ERROR_FRAME_REQUIRED,
                 false -> OK
             },
         false -> {
-            let p: HwStructParam = params[idx];
-            match !saw_frame && !saw_ack && is_borrowed_u64_frame(p, expected_words) {
-                true -> check_idt_params(params, expected_words, entry, idx + 1u64, true, saw_ack),
+            let parameter: HwStructParam = params[index];
+            match !saw_frame && !saw_ack && is_borrowed_u64_frame(parameter, expected_words) {
+                true -> check_idt_params(params, expected_words, entry, index + 1u64, true, saw_ack),
                 false ->
-                    match !saw_ack && is_linear_opaque_param(p) {
-                        true -> check_idt_params(params, expected_words, entry, idx + 1u64, saw_frame, true),
+                    match !saw_ack && is_linear_opaque_param(parameter) {
+                        true -> check_idt_params(params, expected_words, entry, index + 1u64, saw_frame, true),
                         false -> ERR_HW_IDT_PARAM_SHAPE
                     }
             }
@@ -287,16 +287,16 @@ machine check_idt_params(
 
 machine all_linear_opaque(
     params: @[HwStructParam],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= params.length
-    terminates by params.length - idx {
-    match idx >= params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    match index >= params.length {
         true -> true,
         false ->
-            match is_linear_opaque_param(params[idx]) {
+            match is_linear_opaque_param(params[index]) {
                 false -> false,
-                true -> all_linear_opaque(params, idx + 1u64)
+                true -> all_linear_opaque(params, index + 1u64)
             }
     }
 }

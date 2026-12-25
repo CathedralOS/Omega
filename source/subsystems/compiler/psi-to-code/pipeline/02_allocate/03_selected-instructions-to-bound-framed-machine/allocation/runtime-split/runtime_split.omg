@@ -16,10 +16,10 @@ public machine runtime_split_copy_row_supports_class(
 }
 
 public machine runtime_split_rebindable_use(
-    op: |ad|::SplitOperandRow,
+    operation: |ad|::SplitOperandRow,
     victim_class: u64
 ) -> bool8 {
-    |ad|::rebindable_use(op, victim_class)
+    |ad|::rebindable_use(operation, victim_class)
 }
 
 public machine runtime_split_apply_def_split_rewrite(

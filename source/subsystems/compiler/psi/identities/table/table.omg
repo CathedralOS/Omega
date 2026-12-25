@@ -27,10 +27,10 @@ public data InternResult [copy] {
 }
 
 public machine index_is_absent(
-    idx: u32
+    index: u32
 ) -> bool8
     reaches none {
-    idx == INDEX_ABSENT
+    index == INDEX_ABSENT
 }
 
 public machine table_init_portable_slice(
@@ -78,21 +78,21 @@ machine two_slices_eq_step(
     right: @[u8],
     right_start: u64,
     byte_index: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires byte_index <= len
+    requires byte_index <= byte_length
     requires left_start <= left.length
-    requires len <= left.length - left_start
+    requires byte_length <= left.length - left_start
     requires right_start <= right.length
-    requires len <= right.length - right_start
+    requires byte_length <= right.length - right_start
     reaches none
-    terminates by len - byte_index {
-    transition byte_index == len {
+    terminates by byte_length - byte_index {
+    transition byte_index == byte_length {
         true -> true,
         false -> {
             transition left[left_start + byte_index] != right[right_start + byte_index] {
                 true -> false,
-                false -> two_slices_eq_step(left, left_start, right, right_start, byte_index + 1u64, len)
+                false -> two_slices_eq_step(left, left_start, right, right_start, byte_index + 1u64, byte_length)
             }
         }
     }
@@ -136,24 +136,24 @@ machine index_of_slice_step(
     entry_starts: @[u64],
     entry_lens: @[u64],
     entry_index: u64,
-    len: u64,
+    byte_length: u64,
     needle: @[u8],
     needle_len: u64
 ) -> u32
-    requires entry_index <= len
-    requires len <= entry_starts.length
-    requires len <= entry_lens.length
-    requires len <= 4294967295u64
+    requires entry_index <= byte_length
+    requires byte_length <= entry_starts.length
+    requires byte_length <= entry_lens.length
+    requires byte_length <= 4294967295u64
     requires text_len <= text_bytes.length
     requires needle_len <= needle.length
     reaches none
-    terminates by len - entry_index {
-    transition entry_index == len {
+    terminates by byte_length - entry_index {
+    transition entry_index == byte_length {
         true -> INDEX_NOT_FOUND,
         false -> {
             transition table_entry_eq_slice_raw(text_bytes, text_len, entry_starts, entry_lens, entry_index, needle, needle_len) {
                 true -> entry_index as u32,
-                false -> index_of_slice_step(text_bytes, text_len, entry_starts, entry_lens, entry_index + 1u64, len, needle, needle_len)
+                false -> index_of_slice_step(text_bytes, text_len, entry_starts, entry_lens, entry_index + 1u64, byte_length, needle, needle_len)
             }
         }
     }
@@ -179,19 +179,19 @@ public machine table_index_of_slice(
 machine contains_local_step(
     locals: @[u32],
     local_index: u64,
-    len: u64,
+    byte_length: u64,
     target: u32
 ) -> bool8
-    requires local_index <= len
-    requires len <= locals.length
+    requires local_index <= byte_length
+    requires byte_length <= locals.length
     reaches none
-    terminates by len - local_index {
-    transition local_index == len {
+    terminates by byte_length - local_index {
+    transition local_index == byte_length {
         true -> false,
         false -> {
             transition locals[local_index] == target {
                 true -> true,
-                false -> contains_local_step(locals, local_index + 1u64, len, target)
+                false -> contains_local_step(locals, local_index + 1u64, byte_length, target)
             }
         }
     }
@@ -214,23 +214,23 @@ public machine table_is_invocation_local_slice(
 }
 
 machine copy_bytes_in_step(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_start: u64,
-    src: @[u8],
+    source: @[u8],
     byte_index: u64,
-    len: u64
+    byte_length: u64
 )
-    requires byte_index <= len
-    requires dst_start <= dst.length
-    requires len <= dst.length - dst_start
-    requires len <= src.length
+    requires byte_index <= byte_length
+    requires dst_start <= destination.length
+    requires byte_length <= destination.length - dst_start
+    requires byte_length <= source.length
     reaches none
-    terminates by len - byte_index {
-    transition byte_index == len {
+    terminates by byte_length - byte_index {
+    transition byte_index == byte_length {
         true -> {},
         false -> {
-            dst[dst_start + byte_index] = src[byte_index];
-            copy_bytes_in_step(dst, dst_start, src, byte_index + 1u64, len)
+            destination[dst_start + byte_index] = source[byte_index];
+            copy_bytes_in_step(destination, dst_start, source, byte_index + 1u64, byte_length)
         }
     }
 }
@@ -330,7 +330,7 @@ public machine table_intern_invocation_local_slice(
                             transition loc_len < invocation_local.length {
                                 false -> InternResult { status: INTERN_ERR_CAPACITY, index: 0u32 },
                                 true -> {
-                                    let res: InternResult = table_intern_slice(
+                                    let outcome: InternResult = table_intern_slice(
                                         header,
                                         text_bytes,
                                         entry_starts,
@@ -339,12 +339,12 @@ public machine table_intern_invocation_local_slice(
                                         coord,
                                         coord_len
                                     );
-                                    transition res.status != INTERN_OK {
-                                        true -> res,
+                                    transition outcome.status != INTERN_OK {
+                                        true -> outcome,
                                         false -> {
-                                            invocation_local[loc_len] = res.index;
+                                            invocation_local[loc_len] = outcome.index;
                                             header.invocation_local_len = loc_len + 1u64;
-                                            res
+                                            outcome
                                         }
                                     }
                                 }

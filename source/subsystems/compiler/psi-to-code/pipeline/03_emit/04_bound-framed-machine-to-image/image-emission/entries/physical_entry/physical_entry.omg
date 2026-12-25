@@ -96,11 +96,11 @@ machine empty_partitions(
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> U64Result {
-    match b <= MAX_U64 - a {
-        true -> U64Result { ok: true, value: a + b },
+    match right <= MAX_U64 - left {
+        true -> U64Result { ok: true, value: left + right },
         false -> U64Result { ok: false, value: 0u64 }
     }
 }
@@ -278,19 +278,19 @@ public machine resolve_fixup_rel32(
         false ->
             match destination_kind == DEST_SAVED_ACCUMULATOR {
                 true -> {
-                    let off: U64Result = checked_add_u64(partitions.saved_state_offset, 8u64);
-                    match !off.ok {
+                    let offset: U64Result = checked_add_u64(partitions.saved_state_offset, 8u64);
+                    match !offset.ok {
                         true -> U64Result { ok: false, value: 0u64 },
-                        false -> checked_add_u64(bss_address, off.value)
+                        false -> checked_add_u64(bss_address, offset.value)
                     }
                 },
                 false ->
                     match destination_kind == DEST_SAVED_SCRATCH {
                         true -> {
-                            let off: U64Result = checked_add_u64(partitions.saved_state_offset, 16u64);
-                            match !off.ok {
+                            let byte_offset: U64Result = checked_add_u64(partitions.saved_state_offset, 16u64);
+                            match !byte_offset.ok {
                                 true -> U64Result { ok: false, value: 0u64 },
-                                false -> checked_add_u64(bss_address, off.value)
+                                false -> checked_add_u64(bss_address, byte_offset.value)
                             }
                         },
                         false ->
@@ -345,17 +345,17 @@ public machine resolve_fixup_rel32(
 }
 
 machine scope_less(
-    a: ScopePair,
-    b: ScopePair
+    left: ScopePair,
+    right: ScopePair
 ) -> bool8 {
-    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.operation_id < b.operation_id)
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && left.operation_id < right.operation_id)
 }
 
 machine scope_equal(
-    a: ScopePair,
-    b: ScopePair
+    left: ScopePair,
+    right: ScopePair
 ) -> bool8 {
-    a.machine_id == b.machine_id && a.operation_id == b.operation_id
+    left.machine_id == right.machine_id && left.operation_id == right.operation_id
 }
 
 machine binary_search_scope_loop(
@@ -371,20 +371,20 @@ machine binary_search_scope_loop(
         false -> SearchResult { found: false, index: 0u64 },
         true -> {
             let mid: u64 = lo + half;
-            let rem: u64 = span - half;
-            match mid < scopes.length && rem >= 1u64 {
+            let remaining: u64 = span - half;
+            match mid < scopes.length && remaining >= 1u64 {
                 false -> SearchResult { found: false, index: 0u64 },
                 true -> {
-                    let cur: ScopePair = scopes[mid];
-                    match scope_equal(cur, target) {
+                    let current: ScopePair = scopes[mid];
+                    match scope_equal(current, target) {
                         true -> SearchResult { found: true, index: mid },
                         false -> {
                             let right_lo: u64 = mid + 1u64;
-                            let right_span: u64 = rem - 1u64;
+                            let right_span: u64 = remaining - 1u64;
                             match right_lo <= scopes.length && right_span <= scopes.length - right_lo {
                                 false -> SearchResult { found: false, index: 0u64 },
                                 true ->
-                                    match scope_less(cur, target) {
+                                    match scope_less(current, target) {
                                         true -> binary_search_scope_loop(scopes, target, right_lo, right_span),
                                         false -> binary_search_scope_loop(scopes, target, lo, half)
                                     }
@@ -469,19 +469,19 @@ machine verify_cpu_entries_loop(
 
 machine scopes_strictly_sorted(
     scopes: @[ScopePair],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= scopes.length
-    terminates by scopes.length - idx {
-    match idx < scopes.length {
+    requires index <= scopes.length
+    terminates by scopes.length - index {
+    match index < scopes.length {
         false -> true,
         true ->
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> scopes_strictly_sorted(scopes, 1u64),
                 false ->
-                    match scope_less(scopes[idx - 1u64], scopes[idx]) {
+                    match scope_less(scopes[index - 1u64], scopes[index]) {
                         false -> false,
-                        true -> scopes_strictly_sorted(scopes, idx + 1u64)
+                        true -> scopes_strictly_sorted(scopes, index + 1u64)
                     }
             }
     }

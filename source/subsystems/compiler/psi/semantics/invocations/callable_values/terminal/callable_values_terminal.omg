@@ -94,16 +94,16 @@ public data CleanupMatchSpec [copy] {
 
 machine check_impls_loop(
     bindings: @[ImplBindingSpec],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= bindings.length
-    terminates by bindings.length - idx {
-    match idx < bindings.length {
+    requires index <= bindings.length
+    terminates by bindings.length - index {
+    match index < bindings.length {
         false -> ERR_OK,
         true -> {
-            let b: ImplBindingSpec = bindings[idx];
-            match b.boundary_present && b.machine_present {
-                true -> check_impls_loop(bindings, idx + 1u64),
+            let right: ImplBindingSpec = bindings[index];
+            match right.boundary_present && right.machine_present {
+                true -> check_impls_loop(bindings, index + 1u64),
                 false -> ERR_ABSENT_BINDING
             }
         }
@@ -317,22 +317,22 @@ public machine classify_scalar_definition(
 machine unique_stored_read_loop(
     reads: @[StoredReadRow],
     wanted_value: u64,
-    idx: u64,
+    index: u64,
     found_count: u64,
     found_loc: u64
 ) -> LookupResult
-    requires idx <= reads.length
+    requires index <= reads.length
     requires found_count <= 1u64
-    terminates by reads.length - idx {
-    match idx < reads.length {
+    terminates by reads.length - index {
+    match index < reads.length {
         false -> LookupResult { found: found_count == 1u64, value: found_loc },
         true -> {
-            let r: StoredReadRow = reads[idx];
-            match r.value_id == wanted_value {
-                false -> unique_stored_read_loop(reads, wanted_value, idx + 1u64, found_count, found_loc),
+            let row: StoredReadRow = reads[index];
+            match row.value_id == wanted_value {
+                false -> unique_stored_read_loop(reads, wanted_value, index + 1u64, found_count, found_loc),
                 true ->
                     match found_count == 0u64 {
-                        true -> unique_stored_read_loop(reads, wanted_value, idx + 1u64, 1u64, r.location_id),
+                        true -> unique_stored_read_loop(reads, wanted_value, index + 1u64, 1u64, row.location_id),
                         false -> LookupResult { found: false, value: 0u64 }
                     }
             }
@@ -348,10 +348,10 @@ public machine resolve_unique_stored_read(
 }
 
 public machine validate_owned_cleanup_match(
-    c: CleanupMatchSpec
+    count: CleanupMatchSpec
 ) -> u32 {
-    match c.retained_callee_matches && c.retained_scalar_empty && c.arg_count_matches && c.all_args_match && c.actual_count == 1u64 && c.actual_type_matches
-            && c.actual_access == ACCESS_OWNED {
+    match count.retained_callee_matches && count.retained_scalar_empty && count.arg_count_matches && count.all_args_match && count.actual_count == 1u64
+            && count.actual_type_matches && count.actual_access == ACCESS_OWNED {
         true -> ERR_OK,
         false -> ERR_CLEANUP_MISMATCH
     }
@@ -387,19 +387,19 @@ machine lower_bound_flow_loop(
 
 machine flow_entries_sorted_nondecreasing(
     entries: @[FlowPositionEntry],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= entries.length
-    terminates by entries.length - idx {
-    match idx < entries.length {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    match index < entries.length {
         false -> true,
         true ->
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> flow_entries_sorted_nondecreasing(entries, 1u64),
                 false ->
-                    match entries[idx - 1u64].machine_id <= entries[idx].machine_id {
+                    match entries[index - 1u64].machine_id <= entries[index].machine_id {
                         false -> false,
-                        true -> flow_entries_sorted_nondecreasing(entries, idx + 1u64)
+                        true -> flow_entries_sorted_nondecreasing(entries, index + 1u64)
                     }
             }
     }
@@ -412,12 +412,12 @@ public machine lookup_flow_position(
     match flow_entries_sorted_nondecreasing(sorted_entries, 0u64) {
         false -> LookupResult { found: false, value: 0u64 },
         true -> {
-            let pos: u64 = lower_bound_flow_loop(sorted_entries, machine_id, 0u64, sorted_entries.length);
-            match pos < sorted_entries.length {
+            let position: u64 = lower_bound_flow_loop(sorted_entries, machine_id, 0u64, sorted_entries.length);
+            match position < sorted_entries.length {
                 false -> LookupResult { found: false, value: 0u64 },
                 true ->
-                    match sorted_entries[pos].machine_id == machine_id {
-                        true -> LookupResult { found: true, value: sorted_entries[pos].flow_pos },
+                    match sorted_entries[position].machine_id == machine_id {
+                        true -> LookupResult { found: true, value: sorted_entries[position].flow_pos },
                         false -> LookupResult { found: false, value: 0u64 }
                     }
             }

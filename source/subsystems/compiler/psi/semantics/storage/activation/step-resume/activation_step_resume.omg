@@ -96,16 +96,16 @@ public data ResumeShapeResult [copy] {
 machine slice_contains_u64_loop(
     haystack: @[u64],
     needle: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= haystack.length
-    terminates by haystack.length - idx {
-    match idx < haystack.length {
+    requires index <= haystack.length
+    terminates by haystack.length - index {
+    match index < haystack.length {
         false -> false,
         true ->
-            match haystack[idx] == needle {
+            match haystack[index] == needle {
                 true -> true,
-                false -> slice_contains_u64_loop(haystack, needle, idx + 1u64)
+                false -> slice_contains_u64_loop(haystack, needle, index + 1u64)
             }
     }
 }
@@ -113,16 +113,16 @@ machine slice_contains_u64_loop(
 machine sync_entries_covered_loop(
     worker_entries: @[u64],
     boundary_entries: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= worker_entries.length
-    terminates by worker_entries.length - idx {
-    match idx < worker_entries.length {
+    requires index <= worker_entries.length
+    terminates by worker_entries.length - index {
+    match index < worker_entries.length {
         false -> true,
         true ->
-            match slice_contains_u64_loop(boundary_entries, worker_entries[idx], 0u64) {
+            match slice_contains_u64_loop(boundary_entries, worker_entries[index], 0u64) {
                 false -> false,
-                true -> sync_entries_covered_loop(worker_entries, boundary_entries, idx + 1u64)
+                true -> sync_entries_covered_loop(worker_entries, boundary_entries, index + 1u64)
             }
     }
 }
@@ -130,17 +130,17 @@ machine sync_entries_covered_loop(
 machine boundary_covers_cause_loop(
     boundary_routes: @[CrashRouteRow],
     cause: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= boundary_routes.length
-    terminates by boundary_routes.length - idx {
-    match idx < boundary_routes.length {
+    requires index <= boundary_routes.length
+    terminates by boundary_routes.length - index {
+    match index < boundary_routes.length {
         false -> false,
         true -> {
-            let r: CrashRouteRow = boundary_routes[idx];
-            match r.cause == cause && r.has_truth_guard {
+            let row: CrashRouteRow = boundary_routes[index];
+            match row.cause == cause && row.has_truth_guard {
                 true -> true,
-                false -> boundary_covers_cause_loop(boundary_routes, cause, idx + 1u64)
+                false -> boundary_covers_cause_loop(boundary_routes, cause, index + 1u64)
             }
         }
     }
@@ -149,16 +149,16 @@ machine boundary_covers_cause_loop(
 machine crash_routes_covered_loop(
     worker_routes: @[CrashRouteRow],
     boundary_routes: @[CrashRouteRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= worker_routes.length
-    terminates by worker_routes.length - idx {
-    match idx < worker_routes.length {
+    requires index <= worker_routes.length
+    terminates by worker_routes.length - index {
+    match index < worker_routes.length {
         false -> true,
         true ->
-            match boundary_covers_cause_loop(boundary_routes, worker_routes[idx].cause, 0u64) {
+            match boundary_covers_cause_loop(boundary_routes, worker_routes[index].cause, 0u64) {
                 false -> false,
-                true -> crash_routes_covered_loop(worker_routes, boundary_routes, idx + 1u64)
+                true -> crash_routes_covered_loop(worker_routes, boundary_routes, index + 1u64)
             }
     }
 }
@@ -186,26 +186,26 @@ machine hash_asr_u64_slot(
 
 machine asr_u64_probe_insert(
     items: @[u64],
-    idx: u64,
+    index: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires idx < items.length && idx < ASR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
-    let val: u64 = items[idx];
-    let start: u64 = hash_asr_u64_slot(val, mask);
-    step(items, idx, val, slots, mask, start, 0u64);
+    requires index < items.length && index < ASR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let value: u64 = items[index];
+    let start: u64 = hash_asr_u64_slot(value, mask);
+    step(items, index, value, slots, mask, start, 0u64);
 
     machine step(
         items: @[u64],
-        idx: u64,
-        val: u64,
+        index: u64,
+        value: u64,
         slots: @mutable [u16],
         mask: u64,
         slot: u64,
         probes: u64
     )
-        requires idx < items.length
-            && idx < ASR_PROBE_WIDE_CAP
+        requires index < items.length
+            && index < ASR_PROBE_WIDE_CAP
             && slots.length > 0u64
             && mask == slots.length - 1u64
             && slot < slots.length
@@ -216,13 +216,13 @@ machine asr_u64_probe_insert(
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
                     false -> {
-                        slots[slot] = (idx as u16) + 1u16;
+                        slots[slot] = (index as u16) + 1u16;
                     },
                     true -> {
                         let stored: u64 = (enc - 1u16) as u64;
-                        match stored < idx && items[stored] == val {
+                        match stored < index && items[stored] == value {
                             true -> {},
-                            false -> step(items, idx, val, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                            false -> step(items, index, value, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                         }
                     }
                 }
@@ -234,16 +234,16 @@ machine asr_u64_probe_insert(
 
 machine asr_u64_probe_build(
     items: @[u64],
-    idx: u64,
+    index: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires idx <= items.length && items.length <= ASR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
-    terminates by items.length - idx {
-    transition idx < items.length {
+    requires index <= items.length && items.length <= ASR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by items.length - index {
+    transition index < items.length {
         true -> {
-            asr_u64_probe_insert(items, idx, slots, mask);
-            asr_u64_probe_build(items, idx + 1u64, slots, mask)
+            asr_u64_probe_insert(items, index, slots, mask);
+            asr_u64_probe_build(items, index + 1u64, slots, mask)
         },
         false -> {}
     }
@@ -303,15 +303,15 @@ machine all_u64_covered_with_slots(
         haystack: @[u64],
         slots: @[u16],
         mask: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires slots.length > 0u64 && mask == slots.length - 1u64 && idx <= needles.length
-        terminates by needles.length - idx {
-        transition idx < needles.length {
+        requires slots.length > 0u64 && mask == slots.length - 1u64 && index <= needles.length
+        terminates by needles.length - index {
+        transition index < needles.length {
             true ->
-                match asr_u64_probe_contains(haystack, slots, mask, needles[idx]) {
+                match asr_u64_probe_contains(haystack, slots, mask, needles[index]) {
                     false -> false,
-                    true -> check_loop(needles, haystack, slots, mask, idx + 1u64)
+                    true -> check_loop(needles, haystack, slots, mask, index + 1u64)
                 },
             false -> true
         }
@@ -346,26 +346,26 @@ machine all_u64_covered_fast(
 
 machine asr_route_probe_insert(
     routes: @[CrashRouteRow],
-    idx: u64,
+    index: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires idx < routes.length && idx < ASR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
-    let cause: u64 = routes[idx].cause;
+    requires index < routes.length && index < ASR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    let cause: u64 = routes[index].cause;
     let start: u64 = hash_asr_u64_slot(cause, mask);
-    step(routes, idx, cause, slots, mask, start, 0u64);
+    step(routes, index, cause, slots, mask, start, 0u64);
 
     machine step(
         routes: @[CrashRouteRow],
-        idx: u64,
+        index: u64,
         cause: u64,
         slots: @mutable [u16],
         mask: u64,
         slot: u64,
         probes: u64
     )
-        requires idx < routes.length
-            && idx < ASR_PROBE_WIDE_CAP
+        requires index < routes.length
+            && index < ASR_PROBE_WIDE_CAP
             && slots.length > 0u64
             && mask == slots.length - 1u64
             && slot < slots.length
@@ -376,13 +376,13 @@ machine asr_route_probe_insert(
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
                     false -> {
-                        slots[slot] = (idx as u16) + 1u16;
+                        slots[slot] = (index as u16) + 1u16;
                     },
                     true -> {
                         let stored: u64 = (enc - 1u16) as u64;
-                        match stored < idx && routes[stored].cause == cause {
+                        match stored < index && routes[stored].cause == cause {
                             true -> {},
-                            false -> step(routes, idx, cause, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                            false -> step(routes, index, cause, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                         }
                     }
                 }
@@ -394,21 +394,21 @@ machine asr_route_probe_insert(
 
 machine asr_route_probe_build(
     routes: @[CrashRouteRow],
-    idx: u64,
+    index: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires idx <= routes.length && routes.length <= ASR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
-    terminates by routes.length - idx {
-    transition idx < routes.length {
+    requires index <= routes.length && routes.length <= ASR_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+    terminates by routes.length - index {
+    transition index < routes.length {
         true -> {
-            match routes[idx].has_truth_guard {
+            match routes[index].has_truth_guard {
                 true -> {
-                    asr_route_probe_insert(routes, idx, slots, mask);
+                    asr_route_probe_insert(routes, index, slots, mask);
                 },
                 false -> {}
             };
-            asr_route_probe_build(routes, idx + 1u64, slots, mask)
+            asr_route_probe_build(routes, index + 1u64, slots, mask)
         },
         false -> {}
     }
@@ -468,15 +468,15 @@ machine crash_routes_covered_with_slots(
         boundary_routes: @[CrashRouteRow],
         slots: @[u16],
         mask: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires slots.length > 0u64 && mask == slots.length - 1u64 && idx <= worker_routes.length
-        terminates by worker_routes.length - idx {
-        transition idx < worker_routes.length {
+        requires slots.length > 0u64 && mask == slots.length - 1u64 && index <= worker_routes.length
+        terminates by worker_routes.length - index {
+        transition index < worker_routes.length {
             true ->
-                match asr_route_probe_contains(boundary_routes, slots, mask, worker_routes[idx].cause) {
+                match asr_route_probe_contains(boundary_routes, slots, mask, worker_routes[index].cause) {
                     false -> false,
-                    true -> check_loop(worker_routes, boundary_routes, slots, mask, idx + 1u64)
+                    true -> check_loop(worker_routes, boundary_routes, slots, mask, index + 1u64)
                 },
             false -> true
         }
@@ -538,7 +538,7 @@ public machine execution_backing_carrier(
 
 machine scan_step_cases_loop(
     cases: @[CaseRow],
-    idx: u64,
+    index: u64,
     has_ret: bool8,
     ret_idx: u64,
     has_park: bool8,
@@ -547,9 +547,9 @@ machine scan_step_cases_loop(
     rej_idx: u64,
     out_indices: @mutable [u64]
 ) -> u64
-    requires idx <= cases.length
-    terminates by cases.length - idx {
-    match idx < cases.length {
+    requires index <= cases.length
+    terminates by cases.length - index {
+    match index < cases.length {
         false -> {
             match out_indices.length >= 3u64 {
                 true -> {
@@ -574,16 +574,16 @@ machine scan_step_cases_loop(
             mask0 | mask1 | mask2
         },
         true -> {
-            let tag: u64 = cases[idx].tag;
+            let tag: u64 = cases[index].tag;
             match tag == STEP_CASE_RETURNED && !has_ret {
-                true -> scan_step_cases_loop(cases, idx + 1u64, true, idx, has_park, park_idx, has_rej, rej_idx, out_indices),
+                true -> scan_step_cases_loop(cases, index + 1u64, true, index, has_park, park_idx, has_rej, rej_idx, out_indices),
                 false ->
                     match tag == STEP_CASE_PARKED && !has_park {
-                        true -> scan_step_cases_loop(cases, idx + 1u64, has_ret, ret_idx, true, idx, has_rej, rej_idx, out_indices),
+                        true -> scan_step_cases_loop(cases, index + 1u64, has_ret, ret_idx, true, index, has_rej, rej_idx, out_indices),
                         false ->
                             match tag == STEP_CASE_REJECTED && !has_rej {
-                                true -> scan_step_cases_loop(cases, idx + 1u64, has_ret, ret_idx, has_park, park_idx, true, idx, out_indices),
-                                false -> scan_step_cases_loop(cases, idx + 1u64, has_ret, ret_idx, has_park, park_idx, has_rej, rej_idx, out_indices)
+                                true -> scan_step_cases_loop(cases, index + 1u64, has_ret, ret_idx, has_park, park_idx, true, index, out_indices),
+                                false -> scan_step_cases_loop(cases, index + 1u64, has_ret, ret_idx, has_park, park_idx, has_rej, rej_idx, out_indices)
                             }
                     }
             }
@@ -727,8 +727,8 @@ public machine check_step_result_shape(
 machine scan_mismatch_fields_loop(
     fields: @[FieldRow],
     start: u64,
-    len: u64,
-    off: u64,
+    byte_length: u64,
+    offset: u64,
     has_owner: bool8,
     owner_idx: u64,
     has_permit: bool8,
@@ -737,9 +737,9 @@ machine scan_mismatch_fields_loop(
     value_idx: u64,
     out_indices: @mutable [u64]
 ) -> u64
-    requires off <= len
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> {
             match out_indices.length >= 3u64 {
                 true -> {
@@ -764,51 +764,64 @@ machine scan_mismatch_fields_loop(
             m0 | m1 | m2
         },
         true -> {
-            let idx: u64 = start +% off;
-            match idx < fields.length {
+            let index: u64 = start +% offset;
+            match index < fields.length {
                 false -> 0u64,
                 true -> {
-                    let f: FieldRow = fields[idx];
-                    match !f.has_storage && f.tag == RESUME_FIELD_MISMATCH_OWNER && !has_owner {
-                        true -> scan_mismatch_fields_loop(fields, start, len, off + 1u64, true, idx, has_permit, permit_idx, has_value, value_idx, out_indices),
+                    let field: FieldRow = fields[index];
+                    match !field.has_storage && field.tag == RESUME_FIELD_MISMATCH_OWNER && !has_owner {
+                        true ->
+                            scan_mismatch_fields_loop(
+                                fields,
+                                start,
+                                byte_length,
+                                offset + 1u64,
+                                true,
+                                index,
+                                has_permit,
+                                permit_idx,
+                                has_value,
+                                value_idx,
+                                out_indices
+                            ),
                         false ->
-                            match !f.has_storage && f.tag == RESUME_FIELD_MISMATCH_PERMIT && !has_permit {
+                            match !field.has_storage && field.tag == RESUME_FIELD_MISMATCH_PERMIT && !has_permit {
                                 true ->
                                     scan_mismatch_fields_loop(
                                         fields,
                                         start,
-                                        len,
-                                        off + 1u64,
+                                        byte_length,
+                                        offset + 1u64,
                                         has_owner,
                                         owner_idx,
                                         true,
-                                        idx,
+                                        index,
                                         has_value,
                                         value_idx,
                                         out_indices
                                     ),
                                 false ->
-                                    match !f.has_storage && f.tag == RESUME_FIELD_MISMATCH_VALUE && !has_value {
+                                    match !field.has_storage && field.tag == RESUME_FIELD_MISMATCH_VALUE && !has_value {
                                         true ->
                                             scan_mismatch_fields_loop(
                                                 fields,
                                                 start,
-                                                len,
-                                                off + 1u64,
+                                                byte_length,
+                                                offset + 1u64,
                                                 has_owner,
                                                 owner_idx,
                                                 has_permit,
                                                 permit_idx,
                                                 true,
-                                                idx,
+                                                index,
                                                 out_indices
                                             ),
                                         false ->
                                             scan_mismatch_fields_loop(
                                                 fields,
                                                 start,
-                                                len,
-                                                off + 1u64,
+                                                byte_length,
+                                                offset + 1u64,
                                                 has_owner,
                                                 owner_idx,
                                                 has_permit,

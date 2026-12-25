@@ -12,23 +12,23 @@ public data ContainerLengthResult [copy] {
 }
 
 public machine append_unique_u64_loop(
-    src: @[u64],
+    source: @[u64],
     src_count: u64,
-    idx: u64,
-    dst: @mutable [u64],
+    index: u64,
+    destination: @mutable [u64],
     dst_count: u64
 ) -> u64
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition (idx >= src_count || idx >= src.length || dst_count >= dst.length) {
+    requires index <= source.length
+    terminates by source.length - index {
+    transition (index >= src_count || index >= source.length || dst_count >= destination.length) {
         true -> dst_count,
         false -> {
-            let item: u64 = src[idx];
-            transition (|sq|::u64_slice_contains(@dst[..], 0u64, dst_count, item)) {
-                true -> append_unique_u64_loop(src, src_count, idx + 1u64, dst, dst_count),
+            let item: u64 = source[index];
+            transition (|sq|::u64_slice_contains(@destination[..], 0u64, dst_count, item)) {
+                true -> append_unique_u64_loop(source, src_count, index + 1u64, destination, dst_count),
                 false -> {
-                    dst[dst_count] = item;
-                    append_unique_u64_loop(src, src_count, idx + 1u64, dst, dst_count + 1u64)
+                    destination[dst_count] = item;
+                    append_unique_u64_loop(source, src_count, index + 1u64, destination, dst_count + 1u64)
                 }
             }
         }
@@ -36,19 +36,19 @@ public machine append_unique_u64_loop(
 }
 
 public machine copy_path_loop(
-    src: @[|sq|::PathSegment],
+    source: @[|sq|::PathSegment],
     start: u64,
-    len: u64,
-    idx: u64,
-    dst: @mutable [|sq|::PathSegment]
+    byte_length: u64,
+    index: u64,
+    destination: @mutable [|sq|::PathSegment]
 )
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len || start >= src.length || len > src.length - start || idx >= dst.length) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length || start >= source.length || byte_length > source.length - start || index >= destination.length) {
         true -> {},
         false -> {
-            dst[idx] = src[start + idx];
-            copy_path_loop(src, start, len, idx + 1u64, dst)
+            destination[index] = source[start + index];
+            copy_path_loop(source, start, byte_length, index + 1u64, destination)
         }
     }
 }
@@ -122,16 +122,16 @@ public machine unauthorized_routed_domain_loop(
     delivered_count: u64,
     authorized_domains: @[u64],
     authorized_count: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= required_closure.length
-    terminates by required_closure.length - idx {
-    transition (idx >= required_count || idx >= required_closure.length) {
+    requires index <= required_closure.length
+    terminates by required_closure.length - index {
+    transition (index >= required_count || index >= required_closure.length) {
         true -> 0u64,
         false -> {
-            let dom_id: u64 = required_closure[idx];
-            let pos: u64 = |dr|::find_domain_row(domains, domain_count, dom_id);
-            transition (pos >= domain_count || pos >= domains.length) {
+            let dom_id: u64 = required_closure[index];
+            let position: u64 = |dr|::find_domain_row(domains, domain_count, dom_id);
+            transition (position >= domain_count || position >= domains.length) {
                 true ->
                     unauthorized_routed_domain_loop(
                         domains,
@@ -142,10 +142,10 @@ public machine unauthorized_routed_domain_loop(
                         delivered_count,
                         authorized_domains,
                         authorized_count,
-                        idx + 1u64
+                        index + 1u64
                     ),
                 false -> {
-                    let row: |dr|::DomainDeclRow = domains[pos];
+                    let row: |dr|::DomainDeclRow = domains[position];
                     transition (!row.has_establishment_routes || |sq|::u64_slice_contains(delivered_closure, 0u64, delivered_count, dom_id) || |sq|::u64_slice_contains(
                             authorized_domains,
                             0u64,
@@ -162,7 +162,7 @@ public machine unauthorized_routed_domain_loop(
                                 delivered_count,
                                 authorized_domains,
                                 authorized_count,
-                                idx + 1u64
+                                index + 1u64
                             ),
                         false -> dom_id
                     }
@@ -200,26 +200,26 @@ public machine unauthorized_routed_domain(
 }
 
 public machine default_req_eq(
-    a: |sq|::DefaultRequirement,
-    b: |sq|::DefaultRequirement
+    left: |sq|::DefaultRequirement,
+    right: |sq|::DefaultRequirement
 ) -> bool8 {
-    a.root == b.root && a.path_start == b.path_start && a.path_len == b.path_len && |sq|::default_requirement_same_clause(a, b)
+    left.root == right.root && left.path_start == right.path_start && left.path_len == right.path_len && |sq|::default_requirement_same_clause(left, right)
 }
 
 public machine req_list_contains_loop(
     reqs: @[|sq|::DefaultRequirement],
     count: u64,
     target: |sq|::DefaultRequirement,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= reqs.length
-    terminates by reqs.length - idx {
-    transition (idx >= count || idx >= reqs.length) {
+    requires index <= reqs.length
+    terminates by reqs.length - index {
+    transition (index >= count || index >= reqs.length) {
         true -> false,
         false -> {
-            transition (default_req_eq(reqs[idx], target)) {
+            transition (default_req_eq(reqs[index], target)) {
                 true -> true,
-                false -> req_list_contains_loop(reqs, count, target, idx + 1u64)
+                false -> req_list_contains_loop(reqs, count, target, index + 1u64)
             }
         }
     }
@@ -234,16 +234,16 @@ public machine append_lost_domains_loop(
     lost_count: u64,
     delivered: @[u64],
     delivered_count: u64,
-    idx: u64,
+    index: u64,
     result: @mutable [|sq|::DefaultRequirement],
     result_count: u64
 ) -> u64
-    requires idx <= lost_domains.length
-    terminates by lost_domains.length - idx {
-    transition (idx >= lost_count || idx >= lost_domains.length || result_count >= result.length) {
+    requires index <= lost_domains.length
+    terminates by lost_domains.length - index {
+    transition (index >= lost_count || index >= lost_domains.length || result_count >= result.length) {
         true -> result_count,
         false -> {
-            let dom: u64 = lost_domains[idx];
+            let dom: u64 = lost_domains[index];
             transition (|sq|::u64_slice_contains(delivered, 0u64, delivered_count, dom)) {
                 true ->
                     append_lost_domains_loop(
@@ -255,7 +255,7 @@ public machine append_lost_domains_loop(
                         lost_count,
                         delivered,
                         delivered_count,
-                        idx + 1u64,
+                        index + 1u64,
                         result,
                         result_count
                     ),
@@ -279,7 +279,7 @@ public machine append_lost_domains_loop(
                                 lost_count,
                                 delivered,
                                 delivered_count,
-                                idx + 1u64,
+                                index + 1u64,
                                 result,
                                 result_count
                             ),
@@ -294,7 +294,7 @@ public machine append_lost_domains_loop(
                                 lost_count,
                                 delivered,
                                 delivered_count,
-                                idx + 1u64,
+                                index + 1u64,
                                 result,
                                 result_count + 1u64
                             )
@@ -309,17 +309,17 @@ public machine append_lost_domains_loop(
 public machine strip_trailing_representation_views(
     path: @[|sq|::PathSegment],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> u64
-    terminates by len {
-    transition (len > 0u64 && start < path.length && len <= path.length - start) {
-        false -> len,
+    terminates by byte_length {
+    transition (byte_length > 0u64 && start < path.length && byte_length <= path.length - start) {
+        false -> byte_length,
         true -> {
-            let end_index: u64 = start + len;
+            let end_index: u64 = start + byte_length;
             let last_index: u64 = end_index - 1u64;
             transition (last_index < path.length && path[last_index].kind == |sq|::SEG_REPRESENTATION_VIEW) {
-                true -> strip_trailing_representation_views(path, start, len - 1u64),
-                false -> len
+                true -> strip_trailing_representation_views(path, start, byte_length - 1u64),
+                false -> byte_length
             }
         }
     }
@@ -328,13 +328,13 @@ public machine strip_trailing_representation_views(
 public machine displayed_container_length(
     path: @[|sq|::PathSegment],
     start: u64,
-    len: u64,
+    length: u64,
     strict: bool8
 ) -> ContainerLengthResult {
     transition (!strict) {
-        true -> ContainerLengthResult { has_container: true, len: len },
+        true -> ContainerLengthResult { has_container: true, len: length },
         false -> {
-            let trimmed: u64 = strip_trailing_representation_views(path, start, len);
+            let trimmed: u64 = strip_trailing_representation_views(path, start, length);
             transition (trimmed == 0u64) {
                 true -> ContainerLengthResult { has_container: false, len: 0u64 },
                 false -> ContainerLengthResult { has_container: true, len: trimmed - 1u64 }
@@ -347,17 +347,17 @@ public machine relative_crosses_boundary_loop(
     path: @[|sq|::PathSegment],
     start: u64,
     total_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= total_len
-    terminates by total_len - idx {
-    transition (idx >= total_len || start >= path.length || total_len > path.length - start) {
+    requires index <= total_len
+    terminates by total_len - index {
+    transition (index >= total_len || start >= path.length || total_len > path.length - start) {
         true -> false,
         false -> {
-            let k: u8 = path[start + idx].kind;
-            transition (k == |sq|::SEG_REFERENT || k == |sq|::SEG_REPRESENTATION_VIEW) {
+            let key: u8 = path[start + index].kind;
+            transition (key == |sq|::SEG_REFERENT || key == |sq|::SEG_REPRESENTATION_VIEW) {
                 true -> true,
-                false -> relative_crosses_boundary_loop(path, start, total_len, idx + 1u64)
+                false -> relative_crosses_boundary_loop(path, start, total_len, index + 1u64)
             }
         }
     }
@@ -379,30 +379,30 @@ public machine owner_demand(
 public machine path_has_fixed_range_with_projected_loop(
     path: @[|sq|::PathSegment],
     start: u64,
-    len: u64,
+    byte_length: u64,
     projected: @[|sq|::ProjectedMembership],
     proj_start: u64,
     proj_len: u64,
     decl_paths: @[|sq|::PathSegment],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len || start >= path.length || len > path.length - start) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length || start >= path.length || byte_length > path.length - start) {
         true -> false,
         false -> {
-            transition (path[start + idx].kind == |sq|::SEG_FIXED_RANGE && |sq|::memberships_has_any_at_loop(
+            transition (path[start + index].kind == |sq|::SEG_FIXED_RANGE && |sq|::memberships_has_any_at_loop(
                     projected,
                     proj_start,
                     proj_len,
                     decl_paths,
                     path,
                     start,
-                    idx,
+                    index,
                     0u64
                 )) {
                 true -> true,
-                false -> path_has_fixed_range_with_projected_loop(path, start, len, projected, proj_start, proj_len, decl_paths, idx + 1u64)
+                false -> path_has_fixed_range_with_projected_loop(path, start, byte_length, projected, proj_start, proj_len, decl_paths, index + 1u64)
             }
         }
     }
@@ -414,10 +414,10 @@ public machine check_window_element_domains_ok(
     decl_paths: @[|sq|::PathSegment],
     path: @[|sq|::PathSegment],
     start: u64,
-    len: u64
+    length: u64
 ) -> bool8 {
     transition (root_m.projected_len == 0u64) {
         true -> true,
-        false -> !path_has_fixed_range_with_projected_loop(path, start, len, projected, root_m.projected_start, root_m.projected_len, decl_paths, 0u64)
+        false -> !path_has_fixed_range_with_projected_loop(path, start, length, projected, root_m.projected_start, root_m.projected_len, decl_paths, 0u64)
     }
 }

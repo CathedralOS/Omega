@@ -73,26 +73,26 @@ public data DescribedEntrySeedInput [copy] {
 
 public machine is_strictly_ascending_u64(
     items: @[u64],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= items.length {
-    transition len <= 1u64 {
+    requires byte_length <= items.length {
+    transition byte_length <= 1u64 {
         true -> true,
-        _ -> scan(items, len, 1u64)
+        _ -> scan(items, byte_length, 1u64)
     }
 
     machine scan(
         xs: @[u64],
         limit: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= limit && limit <= xs.length
-        terminates by limit - idx {
-        transition idx < limit {
+        requires index >= 1u64 && index <= limit && limit <= xs.length
+        terminates by limit - index {
+        transition index < limit {
             false -> true,
             true -> {
-                transition xs[idx - 1u64] < xs[idx] {
-                    true -> scan(xs, limit, idx + 1u64),
+                transition xs[index - 1u64] < xs[index] {
+                    true -> scan(xs, limit, index + 1u64),
                     _ -> false
                 }
             }
@@ -105,12 +105,12 @@ public machine is_strictly_ascending_u64(
 // once with `is_strictly_ascending_u64` or call `search_sorted_u64`.
 public machine search_sorted_u64_presorted(
     sorted: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64
 ) -> SearchIndexResult
-    requires len <= sorted.length
-    ensures result.index <= len {
-    transition len == 0u64 {
+    requires byte_length <= sorted.length
+    ensures result.index <= byte_length {
+    transition byte_length == 0u64 {
         true -> SearchIndexResult { found: false, index: 0u64 },
         _ -> {
             let first: u64 = sorted[0u64];
@@ -120,7 +120,7 @@ public machine search_sorted_u64_presorted(
                     transition first > target {
                         true -> SearchIndexResult { found: false, index: 0u64 },
                         _ -> {
-                            let last_idx: u64 = len - 1u64;
+                            let last_idx: u64 = byte_length - 1u64;
                             transition last_idx == 0u64 {
                                 true -> SearchIndexResult { found: false, index: 1u64 },
                                 _ -> {
@@ -129,11 +129,11 @@ public machine search_sorted_u64_presorted(
                                         true -> SearchIndexResult { found: true, index: last_idx },
                                         _ -> {
                                             transition last < target {
-                                                true -> SearchIndexResult { found: false, index: len },
+                                                true -> SearchIndexResult { found: false, index: byte_length },
                                                 _ -> {
                                                     transition last_idx == 1u64 {
                                                         true -> SearchIndexResult { found: false, index: 1u64 },
-                                                        _ -> bsearch(sorted, len, target, 1u64, last_idx - 1u64)
+                                                        _ -> bsearch(sorted, byte_length, target, 1u64, last_idx - 1u64)
                                                     }
                                                 }
                                             }
@@ -150,36 +150,36 @@ public machine search_sorted_u64_presorted(
 
     machine bsearch(
         sorted: @[u64],
-        len: u64,
+        byte_length: u64,
         target: u64,
         lo: u64,
         span: u64
     ) -> SearchIndexResult
-        requires len <= sorted.length
-        requires lo <= len
-        requires span <= len - lo
-        ensures result.index <= len
+        requires byte_length <= sorted.length
+        requires lo <= byte_length
+        requires span <= byte_length - lo
+        ensures result.index <= byte_length
         terminates by span {
         transition span == 0u64 {
             true -> SearchIndexResult { found: false, index: lo },
             _ -> {
                 let half: u64 = span / 2u64;
-                transition half < span && half <= len - lo {
+                transition half < span && half <= byte_length - lo {
                     true -> {
                         let mid: u64 = lo + half;
-                        let val: u64 = sorted[mid];
-                        transition val == target {
+                        let value: u64 = sorted[mid];
+                        transition value == target {
                             true -> SearchIndexResult { found: true, index: mid },
                             _ -> {
-                                transition val < target {
+                                transition value < target {
                                     true -> {
-                                        let rem: u64 = span - half;
-                                        transition rem >= 1u64 {
-                                            true -> bsearch(sorted, len, target, mid + 1u64, rem - 1u64),
+                                        let remaining: u64 = span - half;
+                                        transition remaining >= 1u64 {
+                                            true -> bsearch(sorted, byte_length, target, mid + 1u64, remaining - 1u64),
                                             _ -> SearchIndexResult { found: false, index: lo }
                                         }
                                     },
-                                    _ -> bsearch(sorted, len, target, lo, half)
+                                    _ -> bsearch(sorted, byte_length, target, lo, half)
                                 }
                             }
                         }
@@ -195,77 +195,77 @@ public machine search_sorted_u64_presorted(
 // fail-closed sortedness check, first/last fast paths, and binary search.
 public machine search_sorted_u64(
     sorted: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64
 ) -> SearchIndexResult
-    requires len <= sorted.length
-    ensures result.index <= len {
-    transition !is_strictly_ascending_u64(sorted, len) {
-        true -> SearchIndexResult { found: false, index: len },
-        _ -> search_sorted_u64_presorted(sorted, len, target)
+    requires byte_length <= sorted.length
+    ensures result.index <= byte_length {
+    transition !is_strictly_ascending_u64(sorted, byte_length) {
+        true -> SearchIndexResult { found: false, index: byte_length },
+        _ -> search_sorted_u64_presorted(sorted, byte_length, target)
     }
 }
 
 // O(log N) variant of `registered_root_contains_build_file` on a presorted slice.
 public machine registered_root_contains_build_file_presorted(
     build_files_sorted: @[u64],
-    len: u64,
+    byte_length: u64,
     file_id: u64
 ) -> bool8
-    requires len <= build_files_sorted.length {
-    let hit: SearchIndexResult = search_sorted_u64_presorted(build_files_sorted, len, file_id);
+    requires byte_length <= build_files_sorted.length {
+    let hit: SearchIndexResult = search_sorted_u64_presorted(build_files_sorted, byte_length, file_id);
     hit.found
 }
 
 // Mirrors `frontier.rs::RegisteredPackageRoot::contains_build_file`.
 public machine registered_root_contains_build_file(
     build_files_sorted: @[u64],
-    len: u64,
+    byte_length: u64,
     file_id: u64
 ) -> bool8
-    requires len <= build_files_sorted.length {
-    let hit: SearchIndexResult = search_sorted_u64(build_files_sorted, len, file_id);
+    requires byte_length <= build_files_sorted.length {
+    let hit: SearchIndexResult = search_sorted_u64(build_files_sorted, byte_length, file_id);
     hit.found
 }
 
 // Presorted insertion into a caller-maintained strictly ascending unique `u64`
 // slice: O(1) on strictly-increasing append, O(log N) search + shift otherwise.
 public machine insert_sorted_unique_u64_presorted(
-    buf: @mutable [u64],
-    len: u64,
+    buffer: @mutable [u64],
+    byte_length: u64,
     file_id: u64
 ) -> SortedInsertResult
-    requires len <= buf.length {
-    let hit: SearchIndexResult = search_sorted_u64_presorted(@buf[..], len, file_id);
+    requires byte_length <= buffer.length {
+    let hit: SearchIndexResult = search_sorted_u64_presorted(@buffer[..], byte_length, file_id);
     transition hit.found {
-        true -> SortedInsertResult { status: INSERT_OK_ALREADY_PRESENT, new_len: len },
+        true -> SortedInsertResult { status: INSERT_OK_ALREADY_PRESENT, new_len: byte_length },
         _ -> {
-            transition len == buf.length {
-                true -> SortedInsertResult { status: INSERT_ERR_CAPACITY, new_len: len },
-                _ -> shift_right(buf, len, hit.index, len, file_id)
+            transition byte_length == buffer.length {
+                true -> SortedInsertResult { status: INSERT_ERR_CAPACITY, new_len: byte_length },
+                _ -> shift_right(buffer, byte_length, hit.index, byte_length, file_id)
             }
         }
     }
 
     machine shift_right(
-        buf: @mutable [u64],
-        len: u64,
-        pos: u64,
-        cur: u64,
-        val: u64
+        buffer: @mutable [u64],
+        byte_length: u64,
+        position: u64,
+        current: u64,
+        value: u64
     ) -> SortedInsertResult
-        requires len < buf.length
-        requires pos <= cur
-        requires cur <= len
-        terminates by cur - pos {
-        transition cur == pos {
+        requires byte_length < buffer.length
+        requires position <= current
+        requires current <= byte_length
+        terminates by current - position {
+        transition current == position {
             true -> {
-                buf[pos] = val;
-                SortedInsertResult { status: INSERT_OK_NEW, new_len: len + 1u64 }
+                buffer[position] = value;
+                SortedInsertResult { status: INSERT_OK_NEW, new_len: byte_length + 1u64 }
             },
             _ -> {
-                buf[cur] = buf[cur - 1u64];
-                shift_right(buf, len, pos, cur - 1u64, val)
+                buffer[current] = buffer[current - 1u64];
+                shift_right(buffer, byte_length, position, current - 1u64, value)
             }
         }
     }
@@ -274,14 +274,14 @@ public machine insert_sorted_unique_u64_presorted(
 // Inserts `file_id` into sorted unique `build_files` slice, verifying strict
 // ascending order once before delegating to `insert_sorted_unique_u64_presorted`.
 public machine insert_sorted_unique_u64(
-    buf: @mutable [u64],
-    len: u64,
+    buffer: @mutable [u64],
+    byte_length: u64,
     file_id: u64
 ) -> SortedInsertResult
-    requires len <= buf.length {
-    transition !is_strictly_ascending_u64(@buf[..], len) {
-        true -> SortedInsertResult { status: INSERT_ERR_UNSORTED, new_len: len },
-        _ -> insert_sorted_unique_u64_presorted(buf, len, file_id)
+    requires byte_length <= buffer.length {
+    transition !is_strictly_ascending_u64(@buffer[..], byte_length) {
+        true -> SortedInsertResult { status: INSERT_ERR_UNSORTED, new_len: byte_length },
+        _ -> insert_sorted_unique_u64_presorted(buffer, byte_length, file_id)
     }
 }
 
@@ -304,25 +304,25 @@ public machine validate_admit_toolchain_capture(
 
     machine walk(
         selected_files: @[SelectedCoreFileRow],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= selected_files.length
-        terminates by selected_files.length - idx {
-        transition idx == selected_files.length {
+        requires index <= selected_files.length
+        terminates by selected_files.length - index {
+        transition index == selected_files.length {
             true -> TOOLCHAIN_ADMIT_OK,
             _ -> {
-                let row: SelectedCoreFileRow = selected_files[idx];
+                let row: SelectedCoreFileRow = selected_files[index];
                 transition row.origin > ORIGIN_TOOLCHAIN {
                     true -> TOOLCHAIN_ADMIT_ERR_CORE_SOURCE_DRIFT,
                     _ -> {
                         transition !row.under_core_root {
-                            true -> walk(selected_files, idx + 1u64),
+                            true -> walk(selected_files, index + 1u64),
                             _ -> {
                                 let ok: bool8 = row.expected_core_origin <= ORIGIN_TOOLCHAIN && row.origin == row.expected_core_origin && !row.has_package_identity
                                     && row.bytes_match_capture;
                                 transition !ok {
                                     true -> TOOLCHAIN_ADMIT_ERR_CORE_SOURCE_DRIFT,
-                                    _ -> walk(selected_files, idx + 1u64)
+                                    _ -> walk(selected_files, index + 1u64)
                                 }
                             }
                         }
@@ -334,19 +334,19 @@ public machine validate_admit_toolchain_capture(
 }
 
 machine cmp_operand_key(
-    a: OperandVisitKey,
-    b: OperandVisitKey
+    left: OperandVisitKey,
+    right: OperandVisitKey
 ) -> i8 {
-    transition a.source_id < b.source_id {
+    transition left.source_id < right.source_id {
         true -> -1i8,
         _ -> {
-            transition a.source_id > b.source_id {
+            transition left.source_id > right.source_id {
                 true -> 1i8,
                 _ -> {
-                    transition a.alias_id < b.alias_id {
+                    transition left.alias_id < right.alias_id {
                         true -> -1i8,
                         _ -> {
-                            transition a.alias_id > b.alias_id {
+                            transition left.alias_id > right.alias_id {
                                 true -> 1i8,
                                 _ -> 0i8
                             }
@@ -360,26 +360,26 @@ machine cmp_operand_key(
 
 public machine is_strictly_ascending_operands(
     items: @[OperandVisitKey],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= items.length {
-    transition len <= 1u64 {
+    requires byte_length <= items.length {
+    transition byte_length <= 1u64 {
         true -> true,
-        _ -> scan(items, len, 1u64)
+        _ -> scan(items, byte_length, 1u64)
     }
 
     machine scan(
         xs: @[OperandVisitKey],
         limit: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= limit && limit <= xs.length
-        terminates by limit - idx {
-        transition idx < limit {
+        requires index >= 1u64 && index <= limit && limit <= xs.length
+        terminates by limit - index {
+        transition index < limit {
             false -> true,
             true -> {
-                transition cmp_operand_key(xs[idx - 1u64], xs[idx]) < 0i8 {
-                    true -> scan(xs, limit, idx + 1u64),
+                transition cmp_operand_key(xs[index - 1u64], xs[index]) < 0i8 {
+                    true -> scan(xs, limit, index + 1u64),
                     _ -> false
                 }
             }
@@ -389,45 +389,45 @@ public machine is_strictly_ascending_operands(
 
 public machine search_sorted_operand_presorted(
     sorted: @[OperandVisitKey],
-    len: u64,
+    byte_length: u64,
     target: OperandVisitKey
 ) -> SearchIndexResult
-    requires len <= sorted.length
-    ensures result.index <= len {
-    bsearch(sorted, len, target, 0u64, len)
+    requires byte_length <= sorted.length
+    ensures result.index <= byte_length {
+    bsearch(sorted, byte_length, target, 0u64, byte_length)
 
     machine bsearch(
         sorted: @[OperandVisitKey],
-        len: u64,
+        byte_length: u64,
         target: OperandVisitKey,
         lo: u64,
         span: u64
     ) -> SearchIndexResult
-        requires len <= sorted.length
-        requires lo <= len
-        requires span <= len - lo
-        ensures result.index <= len
+        requires byte_length <= sorted.length
+        requires lo <= byte_length
+        requires span <= byte_length - lo
+        ensures result.index <= byte_length
         terminates by span {
         transition span == 0u64 {
             true -> SearchIndexResult { found: false, index: lo },
             _ -> {
                 let half: u64 = span / 2u64;
-                transition half < span && half <= len - lo {
+                transition half < span && half <= byte_length - lo {
                     true -> {
                         let mid: u64 = lo + half;
-                        let c: i8 = cmp_operand_key(sorted[mid], target);
-                        transition c == 0i8 {
+                        let count: i8 = cmp_operand_key(sorted[mid], target);
+                        transition count == 0i8 {
                             true -> SearchIndexResult { found: true, index: mid },
                             _ -> {
-                                transition c < 0i8 {
+                                transition count < 0i8 {
                                     true -> {
-                                        let rem: u64 = span - half;
-                                        transition rem >= 1u64 {
-                                            true -> bsearch(sorted, len, target, mid + 1u64, rem - 1u64),
+                                        let remaining: u64 = span - half;
+                                        transition remaining >= 1u64 {
+                                            true -> bsearch(sorted, byte_length, target, mid + 1u64, remaining - 1u64),
                                             _ -> SearchIndexResult { found: false, index: lo }
                                         }
                                     },
-                                    _ -> bsearch(sorted, len, target, lo, half)
+                                    _ -> bsearch(sorted, byte_length, target, lo, half)
                                 }
                             }
                         }
@@ -444,11 +444,11 @@ public machine search_sorted_operand_presorted(
 // otherwise, without rescanning the entire visited buffer on every insert.
 public machine insert_visited_operand_presorted(
     visited: @mutable [OperandVisitKey],
-    len: u64,
+    byte_length: u64,
     key: OperandVisitKey
 ) -> SortedInsertResult
-    requires len <= visited.length {
-    transition len == 0u64 {
+    requires byte_length <= visited.length {
+    transition byte_length == 0u64 {
         true -> {
             transition visited.length == 0u64 {
                 true -> SortedInsertResult { status: INSERT_ERR_CAPACITY, new_len: 0u64 },
@@ -459,28 +459,28 @@ public machine insert_visited_operand_presorted(
             }
         },
         _ -> {
-            let last_cmp: i8 = cmp_operand_key(visited[len - 1u64], key);
+            let last_cmp: i8 = cmp_operand_key(visited[byte_length - 1u64], key);
             transition last_cmp == 0i8 {
-                true -> SortedInsertResult { status: INSERT_OK_ALREADY_PRESENT, new_len: len },
+                true -> SortedInsertResult { status: INSERT_OK_ALREADY_PRESENT, new_len: byte_length },
                 _ -> {
                     transition last_cmp < 0i8 {
                         true -> {
-                            transition len == visited.length {
-                                true -> SortedInsertResult { status: INSERT_ERR_CAPACITY, new_len: len },
+                            transition byte_length == visited.length {
+                                true -> SortedInsertResult { status: INSERT_ERR_CAPACITY, new_len: byte_length },
                                 _ -> {
-                                    visited[len] = key;
-                                    SortedInsertResult { status: INSERT_OK_NEW, new_len: len + 1u64 }
+                                    visited[byte_length] = key;
+                                    SortedInsertResult { status: INSERT_OK_NEW, new_len: byte_length + 1u64 }
                                 }
                             }
                         },
                         _ -> {
-                            let hit: SearchIndexResult = search_sorted_operand_presorted(@visited[..], len, key);
+                            let hit: SearchIndexResult = search_sorted_operand_presorted(@visited[..], byte_length, key);
                             transition hit.found {
-                                true -> SortedInsertResult { status: INSERT_OK_ALREADY_PRESENT, new_len: len },
+                                true -> SortedInsertResult { status: INSERT_OK_ALREADY_PRESENT, new_len: byte_length },
                                 _ -> {
-                                    transition len == visited.length {
-                                        true -> SortedInsertResult { status: INSERT_ERR_CAPACITY, new_len: len },
-                                        _ -> shift_right(visited, len, hit.index, len, key)
+                                    transition byte_length == visited.length {
+                                        true -> SortedInsertResult { status: INSERT_ERR_CAPACITY, new_len: byte_length },
+                                        _ -> shift_right(visited, byte_length, hit.index, byte_length, key)
                                     }
                                 }
                             }
@@ -492,24 +492,24 @@ public machine insert_visited_operand_presorted(
     }
 
     machine shift_right(
-        buf: @mutable [OperandVisitKey],
-        len: u64,
-        pos: u64,
-        cur: u64,
-        val: OperandVisitKey
+        buffer: @mutable [OperandVisitKey],
+        byte_length: u64,
+        position: u64,
+        current: u64,
+        value: OperandVisitKey
     ) -> SortedInsertResult
-        requires len < buf.length
-        requires pos <= cur
-        requires cur <= len
-        terminates by cur - pos {
-        transition cur == pos {
+        requires byte_length < buffer.length
+        requires position <= current
+        requires current <= byte_length
+        terminates by current - position {
+        transition current == position {
             true -> {
-                buf[pos] = val;
-                SortedInsertResult { status: INSERT_OK_NEW, new_len: len + 1u64 }
+                buffer[position] = value;
+                SortedInsertResult { status: INSERT_OK_NEW, new_len: byte_length + 1u64 }
             },
             _ -> {
-                buf[cur] = buf[cur - 1u64];
-                shift_right(buf, len, pos, cur - 1u64, val)
+                buffer[current] = buffer[current - 1u64];
+                shift_right(buffer, byte_length, position, current - 1u64, value)
             }
         }
     }
@@ -519,13 +519,13 @@ public machine insert_visited_operand_presorted(
 // check and fast-path append when strictly greater than the last element.
 public machine insert_visited_operand(
     visited: @mutable [OperandVisitKey],
-    len: u64,
+    byte_length: u64,
     key: OperandVisitKey
 ) -> SortedInsertResult
-    requires len <= visited.length {
-    transition !is_strictly_ascending_operands(@visited[..], len) {
-        true -> SortedInsertResult { status: INSERT_ERR_UNSORTED, new_len: len },
-        _ -> insert_visited_operand_presorted(visited, len, key)
+    requires byte_length <= visited.length {
+    transition !is_strictly_ascending_operands(@visited[..], byte_length) {
+        true -> SortedInsertResult { status: INSERT_ERR_UNSORTED, new_len: byte_length },
+        _ -> insert_visited_operand_presorted(visited, byte_length, key)
     }
 }
 

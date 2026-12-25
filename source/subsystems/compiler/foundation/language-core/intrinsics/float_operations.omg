@@ -14,27 +14,27 @@ public data FloatOperationEntry [copy] {
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none {
-    transition a.length != b.length {
+    transition left_slice.length != bytes.length {
         true -> false,
-        false -> cmp(a, b, 0u64)
+        false -> cmp(left_slice, bytes, 0u64)
     }
 
     machine cmp(
-        a: @[u8],
-        b: @[u8],
-        idx: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires a.length == b.length, idx <= a.length
+        requires left_slice.length == bytes.length, index <= left_slice.length
         reaches none
-        terminates by a.length - idx {
+        terminates by left_slice.length - index {
         transition {
-            idx >= a.length -> true,
-            a[idx] != b[idx] -> false,
-            _ -> cmp(a, b, idx + 1u64)
+            index >= left_slice.length -> true,
+            left_slice[index] != bytes[index] -> false,
+            _ -> cmp(left_slice, bytes, index + 1u64)
         }
     }
 }
@@ -164,32 +164,32 @@ public machine float_operation_at(
                 name_len: 0u64
             },
         false -> {
-            let n: @[u8] = float_operation_name(index);
+            let count: @[u8] = float_operation_name(index);
             FloatOperationEntry {
                 found: true,
                 index: index,
                 form: FLOAT_DECL_FORM_MACHINE,
-                name_len: n.length
+                name_len: count.length
             }
         }
     }
 }
 
 machine lookup_owner_float(
-    op: @[u8]
+    operation: @[u8]
 ) -> FloatOperationEntry
     reaches none {
     transition {
-        bytes_eq(op, "add") -> float_operation_at(0u64),
-        bytes_eq(op, "subtract") -> float_operation_at(1u64),
-        bytes_eq(op, "multiply") -> float_operation_at(2u64),
-        bytes_eq(op, "divide") -> float_operation_at(3u64),
-        bytes_eq(op, "equal") -> float_operation_at(4u64),
-        bytes_eq(op, "not_equal") -> float_operation_at(5u64),
-        bytes_eq(op, "less") -> float_operation_at(6u64),
-        bytes_eq(op, "less_or_equal") -> float_operation_at(7u64),
-        bytes_eq(op, "greater") -> float_operation_at(8u64),
-        bytes_eq(op, "greater_or_equal") -> float_operation_at(9u64),
+        bytes_eq(operation, "add") -> float_operation_at(0u64),
+        bytes_eq(operation, "subtract") -> float_operation_at(1u64),
+        bytes_eq(operation, "multiply") -> float_operation_at(2u64),
+        bytes_eq(operation, "divide") -> float_operation_at(3u64),
+        bytes_eq(operation, "equal") -> float_operation_at(4u64),
+        bytes_eq(operation, "not_equal") -> float_operation_at(5u64),
+        bytes_eq(operation, "less") -> float_operation_at(6u64),
+        bytes_eq(operation, "less_or_equal") -> float_operation_at(7u64),
+        bytes_eq(operation, "greater") -> float_operation_at(8u64),
+        bytes_eq(operation, "greater_or_equal") -> float_operation_at(9u64),
         _ -> FloatOperationEntry {
                 found: false,
                 index: 0u64,
@@ -201,10 +201,10 @@ machine lookup_owner_float(
 
 machine lookup_owner_f32_or_f64(
     is_f64: bool8,
-    op: @[u8]
+    operation: @[u8]
 ) -> FloatOperationEntry
     reaches none {
-    let off: u64 = match is_f64 {
+    let offset: u64 = match is_f64 {
         true -> 1u64,
         false -> 0u64
     };
@@ -213,46 +213,46 @@ machine lookup_owner_f32_or_f64(
         false -> 24u64
     };
     transition {
-        bytes_eq(op, "negate") -> float_operation_at(10u64 + off),
-        bytes_eq(op, "multiply_then_add") -> float_operation_at(12u64 + off),
-        bytes_eq(op, "fused_multiply_add") -> float_operation_at(14u64 + off),
-        bytes_eq(op, "square_root") -> float_operation_at(16u64 + off),
-        bytes_eq(op, "minimum") -> float_operation_at(18u64 + off),
-        bytes_eq(op, "maximum") -> float_operation_at(20u64 + off),
-        !is_f64 && bytes_eq(op, "from_f64") -> float_operation_at(22u64),
-        is_f64 && bytes_eq(op, "from_f32") -> float_operation_at(23u64),
-        bytes_eq(op, "from_i8") -> float_operation_at(from_base + 0u64),
-        bytes_eq(op, "from_i16") -> float_operation_at(from_base + 1u64),
-        bytes_eq(op, "from_i32") -> float_operation_at(from_base + 2u64),
-        bytes_eq(op, "from_i64") -> float_operation_at(from_base + 3u64),
-        bytes_eq(op, "from_u8") -> float_operation_at(from_base + 4u64),
-        bytes_eq(op, "from_u16") -> float_operation_at(from_base + 5u64),
-        bytes_eq(op, "from_u32") -> float_operation_at(from_base + 6u64),
-        bytes_eq(op, "from_u64") -> float_operation_at(from_base + 7u64),
-        bytes_eq(op, "classify") -> float_operation_at(56u64 + off),
-        bytes_eq(op, "is_nan") -> float_operation_at(58u64 + off),
-        bytes_eq(op, "is_infinite") -> float_operation_at(60u64 + off),
-        bytes_eq(op, "is_finite") -> float_operation_at(62u64 + off),
-        bytes_eq(op, "is_normal") -> float_operation_at(64u64 + off),
-        bytes_eq(op, "is_subnormal") -> float_operation_at(66u64 + off),
-        bytes_eq(op, "add_toward_zero") -> float_operation_at(68u64 + off),
-        bytes_eq(op, "add_toward_positive") -> float_operation_at(70u64 + off),
-        bytes_eq(op, "add_toward_negative") -> float_operation_at(72u64 + off),
-        bytes_eq(op, "subtract_toward_zero") -> float_operation_at(74u64 + off),
-        bytes_eq(op, "subtract_toward_positive") -> float_operation_at(76u64 + off),
-        bytes_eq(op, "subtract_toward_negative") -> float_operation_at(78u64 + off),
-        bytes_eq(op, "multiply_toward_zero") -> float_operation_at(80u64 + off),
-        bytes_eq(op, "multiply_toward_positive") -> float_operation_at(82u64 + off),
-        bytes_eq(op, "multiply_toward_negative") -> float_operation_at(84u64 + off),
-        bytes_eq(op, "divide_toward_zero") -> float_operation_at(86u64 + off),
-        bytes_eq(op, "divide_toward_positive") -> float_operation_at(88u64 + off),
-        bytes_eq(op, "divide_toward_negative") -> float_operation_at(90u64 + off),
-        bytes_eq(op, "square_root_toward_zero") -> float_operation_at(92u64 + off),
-        bytes_eq(op, "square_root_toward_positive") -> float_operation_at(94u64 + off),
-        bytes_eq(op, "square_root_toward_negative") -> float_operation_at(96u64 + off),
-        bytes_eq(op, "fused_multiply_add_toward_zero") -> float_operation_at(98u64 + off),
-        bytes_eq(op, "fused_multiply_add_toward_positive") -> float_operation_at(100u64 + off),
-        bytes_eq(op, "fused_multiply_add_toward_negative") -> float_operation_at(102u64 + off),
+        bytes_eq(operation, "negate") -> float_operation_at(10u64 + offset),
+        bytes_eq(operation, "multiply_then_add") -> float_operation_at(12u64 + offset),
+        bytes_eq(operation, "fused_multiply_add") -> float_operation_at(14u64 + offset),
+        bytes_eq(operation, "square_root") -> float_operation_at(16u64 + offset),
+        bytes_eq(operation, "minimum") -> float_operation_at(18u64 + offset),
+        bytes_eq(operation, "maximum") -> float_operation_at(20u64 + offset),
+        !is_f64 && bytes_eq(operation, "from_f64") -> float_operation_at(22u64),
+        is_f64 && bytes_eq(operation, "from_f32") -> float_operation_at(23u64),
+        bytes_eq(operation, "from_i8") -> float_operation_at(from_base + 0u64),
+        bytes_eq(operation, "from_i16") -> float_operation_at(from_base + 1u64),
+        bytes_eq(operation, "from_i32") -> float_operation_at(from_base + 2u64),
+        bytes_eq(operation, "from_i64") -> float_operation_at(from_base + 3u64),
+        bytes_eq(operation, "from_u8") -> float_operation_at(from_base + 4u64),
+        bytes_eq(operation, "from_u16") -> float_operation_at(from_base + 5u64),
+        bytes_eq(operation, "from_u32") -> float_operation_at(from_base + 6u64),
+        bytes_eq(operation, "from_u64") -> float_operation_at(from_base + 7u64),
+        bytes_eq(operation, "classify") -> float_operation_at(56u64 + offset),
+        bytes_eq(operation, "is_nan") -> float_operation_at(58u64 + offset),
+        bytes_eq(operation, "is_infinite") -> float_operation_at(60u64 + offset),
+        bytes_eq(operation, "is_finite") -> float_operation_at(62u64 + offset),
+        bytes_eq(operation, "is_normal") -> float_operation_at(64u64 + offset),
+        bytes_eq(operation, "is_subnormal") -> float_operation_at(66u64 + offset),
+        bytes_eq(operation, "add_toward_zero") -> float_operation_at(68u64 + offset),
+        bytes_eq(operation, "add_toward_positive") -> float_operation_at(70u64 + offset),
+        bytes_eq(operation, "add_toward_negative") -> float_operation_at(72u64 + offset),
+        bytes_eq(operation, "subtract_toward_zero") -> float_operation_at(74u64 + offset),
+        bytes_eq(operation, "subtract_toward_positive") -> float_operation_at(76u64 + offset),
+        bytes_eq(operation, "subtract_toward_negative") -> float_operation_at(78u64 + offset),
+        bytes_eq(operation, "multiply_toward_zero") -> float_operation_at(80u64 + offset),
+        bytes_eq(operation, "multiply_toward_positive") -> float_operation_at(82u64 + offset),
+        bytes_eq(operation, "multiply_toward_negative") -> float_operation_at(84u64 + offset),
+        bytes_eq(operation, "divide_toward_zero") -> float_operation_at(86u64 + offset),
+        bytes_eq(operation, "divide_toward_positive") -> float_operation_at(88u64 + offset),
+        bytes_eq(operation, "divide_toward_negative") -> float_operation_at(90u64 + offset),
+        bytes_eq(operation, "square_root_toward_zero") -> float_operation_at(92u64 + offset),
+        bytes_eq(operation, "square_root_toward_positive") -> float_operation_at(94u64 + offset),
+        bytes_eq(operation, "square_root_toward_negative") -> float_operation_at(96u64 + offset),
+        bytes_eq(operation, "fused_multiply_add_toward_zero") -> float_operation_at(98u64 + offset),
+        bytes_eq(operation, "fused_multiply_add_toward_positive") -> float_operation_at(100u64 + offset),
+        bytes_eq(operation, "fused_multiply_add_toward_negative") -> float_operation_at(102u64 + offset),
         _ -> FloatOperationEntry {
                 found: false,
                 index: 0u64,
@@ -264,13 +264,13 @@ machine lookup_owner_f32_or_f64(
 
 machine lookup_owner_int(
     owner: @[u8],
-    op: @[u8]
+    operation: @[u8]
 ) -> FloatOperationEntry
     reaches none {
-    let base: u64 = match bytes_eq(op, "from_f32") {
+    let base: u64 = match bytes_eq(operation, "from_f32") {
         true -> 40u64,
         false ->
-            match bytes_eq(op, "from_f64") {
+            match bytes_eq(operation, "from_f64") {
                 true -> 48u64,
                 false -> 999u64
             }
@@ -305,14 +305,14 @@ machine lookup_owner_int(
 
 machine lookup_owner_and_op(
     owner: @[u8],
-    op: @[u8]
+    operation: @[u8]
 ) -> FloatOperationEntry
     reaches none {
     transition {
-        bytes_eq(owner, "Float") -> lookup_owner_float(op),
-        bytes_eq(owner, "F32") -> lookup_owner_f32_or_f64(false, op),
-        bytes_eq(owner, "F64") -> lookup_owner_f32_or_f64(true, op),
-        _ -> lookup_owner_int(owner, op)
+        bytes_eq(owner, "Float") -> lookup_owner_float(operation),
+        bytes_eq(owner, "F32") -> lookup_owner_f32_or_f64(false, operation),
+        bytes_eq(owner, "F64") -> lookup_owner_f32_or_f64(true, operation),
+        _ -> lookup_owner_int(owner, operation)
     }
 }
 
@@ -332,22 +332,22 @@ public machine float_declaration_lookup(
     }
 
     machine find_sep(
-        s: @[u8],
-        idx: u64
+        slice: @[u8],
+        index: u64
     ) -> u64
-        requires idx <= s.length
+        requires index <= slice.length
         reaches none
-        terminates by s.length - idx {
-        transition idx >= s.length {
-            true -> s.length,
+        terminates by slice.length - index {
+        transition index >= slice.length {
+            true -> slice.length,
             false -> {
-                let next: u64 = idx + 1u64;
-                transition next >= s.length {
-                    true -> s.length,
+                let next: u64 = index + 1u64;
+                transition next >= slice.length {
+                    true -> slice.length,
                     false -> {
-                        transition s[idx] == 58u8 && s[next] == 58u8 {
-                            true -> idx,
-                            false -> find_sep(s, next)
+                        transition slice[index] == 58u8 && slice[next] == 58u8 {
+                            true -> index,
+                            false -> find_sep(slice, next)
                         }
                     }
                 }
@@ -357,10 +357,10 @@ public machine float_declaration_lookup(
 }
 
 machine is_ascii_ident_byte(
-    b: u8
+    byte: u8
 ) -> bool8
     reaches none {
-    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8
+    (byte >= 48u8 && byte <= 57u8) || (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8) || byte == 95u8
 }
 
 // Single-pass `::`-boundary extraction equivalent to the Rust longest-match + last-catalog-index
@@ -378,55 +378,55 @@ public machine canonical_float_operation_name(
     scan(requirement, 0u64, empty)
 
     machine expand_left(
-        s: @[u8],
-        pos: u64
+        slice: @[u8],
+        position: u64
     ) -> u64
-        requires pos <= s.length
+        requires position <= slice.length
         reaches none
-        terminates by pos {
+        terminates by position {
         transition {
-            pos == 0u64 -> 0u64,
-            is_ascii_ident_byte(s[pos - 1u64]) -> expand_left(s, pos - 1u64),
-            _ -> pos
+            position == 0u64 -> 0u64,
+            is_ascii_ident_byte(slice[position - 1u64]) -> expand_left(slice, position - 1u64),
+            _ -> position
         }
     }
 
     machine expand_right(
-        s: @[u8],
-        pos: u64
+        slice: @[u8],
+        position: u64
     ) -> u64
-        requires pos <= s.length
+        requires position <= slice.length
         reaches none
-        terminates by s.length - pos {
+        terminates by slice.length - position {
         transition {
-            pos >= s.length -> s.length,
-            is_ascii_ident_byte(s[pos]) -> expand_right(s, pos + 1u64),
-            _ -> pos
+            position >= slice.length -> slice.length,
+            is_ascii_ident_byte(slice[position]) -> expand_right(slice, position + 1u64),
+            _ -> position
         }
     }
 
     machine scan(
-        s: @[u8],
-        idx: u64,
+        slice: @[u8],
+        entry_index: u64,
         best: FloatOperationEntry
     ) -> FloatOperationEntry
-        requires idx <= s.length
+        requires entry_index <= slice.length
         reaches none
-        terminates by s.length - idx {
-        transition idx >= s.length {
+        terminates by slice.length - entry_index {
+        transition entry_index >= slice.length {
             true -> best,
             false -> {
-                let next: u64 = idx + 1u64;
-                transition next >= s.length {
+                let next: u64 = entry_index + 1u64;
+                transition next >= slice.length {
                     true -> best,
                     false -> {
                         let after: u64 = next + 1u64;
-                        transition s[idx] == 58u8 && s[next] == 58u8 {
+                        transition slice[entry_index] == 58u8 && slice[next] == 58u8 {
                             true -> {
-                                let owner_start: u64 = expand_left(s, idx);
-                                let op_end: u64 = expand_right(s, after);
-                                let cand: FloatOperationEntry = match owner_start < idx && after < op_end && op_end <= s.length {
-                                    true -> lookup_owner_and_op(@s[owner_start..idx], @s[after..op_end]),
+                                let owner_start: u64 = expand_left(slice, entry_index);
+                                let op_end: u64 = expand_right(slice, after);
+                                let cand: FloatOperationEntry = match owner_start < entry_index && after < op_end && op_end <= slice.length {
+                                    true -> lookup_owner_and_op(@slice[owner_start..entry_index], @slice[after..op_end]),
                                     false -> FloatOperationEntry {
                                             found: false,
                                             index: 0u64,
@@ -440,9 +440,9 @@ public machine canonical_float_operation_name(
                                     true -> cand,
                                     false -> best
                                 };
-                                scan(s, after, next_best)
+                                scan(slice, after, next_best)
                             },
-                            false -> scan(s, next, best)
+                            false -> scan(slice, next, best)
                         }
                     }
                 }

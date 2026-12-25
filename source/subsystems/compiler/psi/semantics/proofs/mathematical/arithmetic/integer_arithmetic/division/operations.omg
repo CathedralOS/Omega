@@ -43,16 +43,16 @@ machine define_nat_rem(
     let nrec: u32 = |ico|::term_constant_level(arena, terms, core.nat_rec, |ico|::TYPE_ZERO);
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
     let motive: u32 = |ico|::term_lambda(arena, terms, natural, natural);
-    let z: u32 = |ico|::term_constant_zero(arena, terms, core.nat_zero);
+    let third_value: u32 = |ico|::term_constant_zero(arena, terms, core.nat_zero);
     let bound_2: u32 = |ico|::term_variable(arena, terms, 2);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let sih: u32 = |ico|::term_apply1(arena, terms, core.nat_succ, bound_0);
     let equality: u32 = |ico|::term_apply2(arena, terms, cmp.nat_eq_bool, sih, bound_2);
     let cm: u32 = |ico|::term_lambda(arena, terms, two_type, natural);
-    let case_two: u32 = |ico|::term_case_two(arena, terms, cm, sih, z, equality);
+    let case_two: u32 = |ico|::term_case_two(arena, terms, cm, sih, third_value, equality);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, natural, case_two);
-    let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_1);
+    let state: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
+    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, third_value, state, bound_1);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
     let implementation: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_2);
     |ico|::define(arena, terms, decls, statement, implementation, 2, |shape|::Conclusion::Value)
@@ -77,7 +77,7 @@ machine define_nat_div(
     let nrec: u32 = |ico|::term_constant_level(arena, terms, core.nat_rec, |ico|::TYPE_ZERO);
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
     let motive: u32 = |ico|::term_lambda(arena, terms, natural, natural);
-    let z: u32 = |ico|::term_constant_zero(arena, terms, core.nat_zero);
+    let third_value: u32 = |ico|::term_constant_zero(arena, terms, core.nat_zero);
     let bound_2: u32 = |ico|::term_variable(arena, terms, 2);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let rk: u32 = |ico|::term_apply2(arena, terms, prior.nat_rem, bound_1, bound_2);
@@ -87,8 +87,8 @@ machine define_nat_div(
     let apply1: u32 = |ico|::term_apply1(arena, terms, core.nat_succ, bound_0);
     let case_two: u32 = |ico|::term_case_two(arena, terms, cm, bound_0, apply1, equality);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, natural, case_two);
-    let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_1);
+    let state: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
+    let apply_four: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, third_value, state, bound_1);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
     let implementation: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_2);
     |ico|::define(arena, terms, decls, statement, implementation, 2, |shape|::Conclusion::Value)
@@ -137,8 +137,8 @@ machine define_int_quot(
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
     let motive_a: u32 = |ico|::term_lambda(arena, terms, integer, integer);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let q: u32 = |ico|::term_apply2(arena, terms, prior.nat_div, bound_1, bound_0);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, q);
+    let quotient: u32 = |ico|::term_apply2(arena, terms, prior.nat_div, bound_1, bound_0);
+    let apply1: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, quotient);
     let d_nonneg: u32 = |ico|::term_lambda(arena, terms, natural, apply1);
     let snd: u32 = |ico|::term_apply1(arena, terms, core.nat_succ, bound_0);
     let q_2: u32 = |ico|::term_apply2(arena, terms, prior.nat_div, bound_1, snd);
@@ -183,8 +183,8 @@ machine define_int_rem(
     let motive: u32 = |ico|::term_lambda(arena, terms, integer, integer);
     let ad: u32 = |ico|::term_apply1(arena, terms, prior.int_abs_nat, bound_1);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let r: u32 = |ico|::term_apply2(arena, terms, prior.nat_rem, bound_0, ad);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, r);
+    let range_value: u32 = |ico|::term_apply2(arena, terms, prior.nat_rem, bound_0, ad);
+    let apply1: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, range_value);
     let a_nonneg: u32 = |ico|::term_lambda(arena, terms, natural, apply1);
     let sna: u32 = |ico|::term_apply1(arena, terms, core.nat_succ, bound_0);
     let r_2: u32 = |ico|::term_apply2(arena, terms, prior.nat_rem, sna, ad);
@@ -245,8 +245,8 @@ machine define_int_wrap_range(
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let xm: u32 = |ico|::term_apply2(arena, terms, core.int_sub, bound_0, bound_2);
-    let rem: u32 = |ico|::term_apply2(arena, terms, prior.int_rem, xm, bound_1);
-    let apply2: u32 = |ico|::term_apply2(arena, terms, prior.int_euc_mod_adjust, rem, bound_1);
+    let remaining: u32 = |ico|::term_apply2(arena, terms, prior.int_rem, xm, bound_1);
+    let apply2: u32 = |ico|::term_apply2(arena, terms, prior.int_euc_mod_adjust, remaining, bound_1);
     let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_2, apply2);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, apply2_2);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
@@ -272,13 +272,13 @@ machine define_int_floor_div(
     let two_type: u32 = |ico|::term_two(arena, terms);
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let q: u32 = |ico|::term_apply2(arena, terms, prior.int_quot, bound_1, bound_0);
-    let r: u32 = |ico|::term_apply2(arena, terms, prior.int_rem, bound_1, bound_0);
+    let quotient: u32 = |ico|::term_apply2(arena, terms, prior.int_quot, bound_1, bound_0);
+    let range_value: u32 = |ico|::term_apply2(arena, terms, prior.int_rem, bound_1, bound_0);
     let one: u32 = |ico|::term_constant_zero(arena, terms, core.int_one);
-    let qm1: u32 = |ico|::term_apply2(arena, terms, core.int_sub, q, one);
-    let scrut: u32 = |ico|::term_apply1(arena, terms, cmp.int_is_nonneg, r);
+    let qm1: u32 = |ico|::term_apply2(arena, terms, core.int_sub, quotient, one);
+    let scrut: u32 = |ico|::term_apply1(arena, terms, cmp.int_is_nonneg, range_value);
     let motive: u32 = |ico|::term_lambda(arena, terms, two_type, integer);
-    let case_two: u32 = |ico|::term_case_two(arena, terms, motive, qm1, q, scrut);
+    let case_two: u32 = |ico|::term_case_two(arena, terms, motive, qm1, quotient, scrut);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, case_two);
     let implementation: u32 = |ico|::term_lambda(arena, terms, integer, abstraction);
     |ico|::define(arena, terms, decls, statement, implementation, 2, |shape|::Conclusion::Value)

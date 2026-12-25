@@ -341,9 +341,9 @@ machine matches_contract(
     required: |callable|::CallableContractRow,
     selected: @|callable|::MachineContractSummary
 ) -> bool8 {
-    let n: u64 = row.refinement_obligation_count;
+    let count: u64 = row.refinement_obligation_count;
     // Input and normal output, then guarded results and selected crashes.
-    row.refinement_evidence_count == n && n >= 2 && required.outcome_specific_ensures_count <= n - 2 && selected.crash_route_count == n - 2 - required.outcome_specific_ensures_count
+    row.refinement_evidence_count == count && count >= 2 && required.outcome_specific_ensures_count <= count - 2 && selected.crash_route_count == count - 2 - required.outcome_specific_ensures_count
         && (!required.has_requirement || (row.has_origin_requirement && required.requirement == row.origin_requirement)) && required.result_tag == required.proof_result_tag
         && required.result_tag == selected.result_tag && required.scalar_parameter_count == selected.scalar_parameter_count && required.structural_parameter_count == selected.structural_parameter_count
         && required.parameter_order_count == selected.parameter_order_count && required.erased_scalar_formal_count == selected.erased_scalar_formal_count
@@ -389,15 +389,15 @@ machine retain_rows(
         index == rows.length -> true,
         _ -> {
             let row: |callable|::MachineDescriptorRow = rows[index];
-            let n: u64 = row.refinement_obligation_count;
+            let total_count: u64 = row.refinement_obligation_count;
             transition {
-                skip >= n -> retain_rows(bytes, rows, index + 1, skip - n, ids),
+                skip >= total_count -> retain_rows(bytes, rows, index + 1, skip - total_count, ids),
                 _ -> {
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.refinement_obligations_start };
                     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 8);
                     transition {
-                        count.status != |codec|::CODEC_OK || count.value != n -> false,
-                        !retain_ids(@mutable reader, bytes, n, skip, ids) -> false,
+                        count.status != |codec|::CODEC_OK || count.value != total_count -> false,
+                        !retain_ids(@mutable reader, bytes, total_count, skip, ids) -> false,
                         _ -> retain_rows(bytes, rows, index + 1, 0, ids)
                     }
                 }

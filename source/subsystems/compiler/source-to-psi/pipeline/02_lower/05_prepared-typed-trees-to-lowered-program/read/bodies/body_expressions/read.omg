@@ -384,25 +384,25 @@ public machine read_name_dispatch(
 }
 
 public machine read_unary_dispatch(
-    op: u64,
+    operation: u64,
     operand: |bin|::ScalarDesc,
     operand_is_ref: bool8
 ) -> u64 {
-    match op == unary_op_deref() {
+    match operation == unary_op_deref() {
         true ->
             match operand_is_ref {
                 true -> unary_ok(),
                 false -> unary_err_deref_needs_ref()
             },
         false ->
-            match op == unary_op_logical_not() {
+            match operation == unary_op_logical_not() {
                 true ->
                     match |bin|::is_plain_scalar(operand) && operand.kind == |bin|::sk_bool() {
                         true -> unary_ok(),
                         false -> unary_err_operand_type()
                     },
                 false ->
-                    match op == unary_op_bitwise_not() {
+                    match operation == unary_op_bitwise_not() {
                         true ->
                             match !operand.present || operand.has_domains {
                                 true -> unary_err_operand_type(),
@@ -429,16 +429,16 @@ public machine read_unary_dispatch(
 machine any_matching_domain_test_loop(
     input: @SavedSubjectInput,
     carrier_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 4u64
-    terminates by 4u64 - idx {
-    match idx < input.test_count && idx < 4u64 {
+    requires index <= 4u64
+    terminates by 4u64 - index {
+    match index < input.test_count && index < 4u64 {
         true -> {
-            let hit: bool8 = input.test_matches_capture[idx] && (input.test_domain_target_matches_carrier[idx] || (carrier_id != 0u64 && carrier_id == input.test_domain_target_identity[idx]));
+            let hit: bool8 = input.test_matches_capture[index] && (input.test_domain_target_matches_carrier[index] || (carrier_id != 0u64 && carrier_id == input.test_domain_target_identity[index]));
             match hit {
                 true -> true,
-                false -> any_matching_domain_test_loop(input, carrier_id, idx + 1u64)
+                false -> any_matching_domain_test_loop(input, carrier_id, index + 1u64)
             }
         },
         false -> false

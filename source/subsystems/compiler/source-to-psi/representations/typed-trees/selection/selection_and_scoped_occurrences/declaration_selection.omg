@@ -50,12 +50,12 @@ machine partition_point_loop(
                         false -> lo,
                         true -> {
                             let mid: u64 = lo + half;
-                            let rem: u64 = size - half;
-                            match rem >= 1u64 {
+                            let remaining: u64 = size - half;
+                            match remaining >= 1u64 {
                                 false -> lo,
                                 true ->
                                     match symbol_key_lt(rows[mid], target) {
-                                        true -> partition_point_loop(rows, mid + 1u64, rem - 1u64, limit, target),
+                                        true -> partition_point_loop(rows, mid + 1u64, remaining - 1u64, limit, target),
                                         false -> partition_point_loop(rows, lo, half, limit, target)
                                     }
                             }
@@ -69,36 +69,36 @@ machine partition_point_loop(
 public machine selection_contains(
     excluded: bool8,
     symbols: @[SymbolKey],
-    len: u64,
+    byte_length: u64,
     target: SymbolKey
 ) -> bool8
-    requires len <= symbols.length {
-    let pos: u64 = partition_point_loop(symbols, 0u64, len, len, target);
-    let in_list: bool8 = match pos < len {
+    requires byte_length <= symbols.length {
+    let position: u64 = partition_point_loop(symbols, 0u64, byte_length, byte_length, target);
+    let in_list: bool8 = match position < byte_length {
         false -> false,
-        true -> symbol_key_eq(symbols[pos], target)
+        true -> symbol_key_eq(symbols[position], target)
     };
     in_list != excluded
 }
 
 machine copy_tail(
-    src: @[SymbolKey],
-    idx: u64,
-    len: u64,
+    source: @[SymbolKey],
+    index: u64,
+    byte_length: u64,
     out: @mutable [SymbolKey],
     written: u64
 ) -> u64
-    requires idx <= len && len <= src.length && written <= out.length
+    requires index <= byte_length && byte_length <= source.length && written <= out.length
     ensures result <= out.length
-    terminates by len - idx {
-    match idx < len {
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> written,
         true ->
             match written < out.length {
                 false -> written,
                 true -> {
-                    out[written] = src[idx];
-                    copy_tail(src, idx + 1u64, len, out, written + 1u64)
+                    out[written] = source[index];
+                    copy_tail(source, index + 1u64, byte_length, out, written + 1u64)
                 }
             }
     }
@@ -107,45 +107,65 @@ machine copy_tail(
 machine union_loop(
     left: @[SymbolKey],
     left_len: u64,
-    i: u64,
+    index: u64,
     right: @[SymbolKey],
     right_len: u64,
-    j: u64,
+    inner_index: u64,
     out: @mutable [SymbolKey],
     written: u64,
     remaining: u64
 ) -> u64
-    requires i <= left_len && left_len <= left.length && j <= right_len && right_len <= right.length && written <= out.length
+    requires index <= left_len && left_len <= left.length && inner_index <= right_len && right_len <= right.length && written <= out.length
     ensures result <= out.length
     terminates by remaining {
     match remaining == 0u64 {
         true -> written,
         false ->
-            match i < left_len {
-                false -> copy_tail(right, j, right_len, out, written),
+            match index < left_len {
+                false -> copy_tail(right, inner_index, right_len, out, written),
                 true ->
-                    match j < right_len {
-                        false -> copy_tail(left, i, left_len, out, written),
+                    match inner_index < right_len {
+                        false -> copy_tail(left, index, left_len, out, written),
                         true ->
                             match written < out.length {
                                 false -> written,
                                 true -> {
-                                    let l: SymbolKey = left[i];
-                                    let r: SymbolKey = right[j];
-                                    match symbol_key_lt(l, r) {
+                                    let left_bound: SymbolKey = left[index];
+                                    let range_value: SymbolKey = right[inner_index];
+                                    match symbol_key_lt(left_bound, range_value) {
                                         true -> {
-                                            out[written] = l;
-                                            union_loop(left, left_len, i + 1u64, right, right_len, j, out, written + 1u64, remaining - 1u64)
+                                            out[written] = left_bound;
+                                            union_loop(left, left_len, index + 1u64, right, right_len, inner_index, out, written + 1u64, remaining - 1u64)
                                         },
                                         false ->
-                                            match symbol_key_lt(r, l) {
+                                            match symbol_key_lt(range_value, left_bound) {
                                                 true -> {
-                                                    out[written] = r;
-                                                    union_loop(left, left_len, i, right, right_len, j + 1u64, out, written + 1u64, remaining - 1u64)
+                                                    out[written] = range_value;
+                                                    union_loop(
+                                                        left,
+                                                        left_len,
+                                                        index,
+                                                        right,
+                                                        right_len,
+                                                        inner_index + 1u64,
+                                                        out,
+                                                        written + 1u64,
+                                                        remaining - 1u64
+                                                    )
                                                 },
                                                 false -> {
-                                                    out[written] = l;
-                                                    union_loop(left, left_len, i + 1u64, right, right_len, j + 1u64, out, written + 1u64, remaining - 1u64)
+                                                    out[written] = left_bound;
+                                                    union_loop(
+                                                        left,
+                                                        left_len,
+                                                        index + 1u64,
+                                                        right,
+                                                        right_len,
+                                                        inner_index + 1u64,
+                                                        out,
+                                                        written + 1u64,
+                                                        remaining - 1u64
+                                                    )
                                                 }
                                             }
                                     }
@@ -171,45 +191,45 @@ public machine sorted_symbol_union(
 machine intersection_loop(
     left: @[SymbolKey],
     left_len: u64,
-    i: u64,
+    index: u64,
     right: @[SymbolKey],
     right_len: u64,
-    j: u64,
+    inner_index: u64,
     out: @mutable [SymbolKey],
     written: u64,
     remaining: u64
 ) -> u64
-    requires i <= left_len && left_len <= left.length && j <= right_len && right_len <= right.length && written <= out.length
+    requires index <= left_len && left_len <= left.length && inner_index <= right_len && right_len <= right.length && written <= out.length
     ensures result <= out.length
     terminates by remaining {
     match remaining == 0u64 {
         true -> written,
         false ->
-            match i < left_len {
+            match index < left_len {
                 false -> written,
                 true ->
-                    match j < right_len {
+                    match inner_index < right_len {
                         false -> written,
                         true -> {
-                            let l: SymbolKey = left[i];
-                            let r: SymbolKey = right[j];
-                            match symbol_key_lt(l, r) {
-                                true -> intersection_loop(left, left_len, i + 1u64, right, right_len, j, out, written, remaining - 1u64),
+                            let left_bound: SymbolKey = left[index];
+                            let range_value: SymbolKey = right[inner_index];
+                            match symbol_key_lt(left_bound, range_value) {
+                                true -> intersection_loop(left, left_len, index + 1u64, right, right_len, inner_index, out, written, remaining - 1u64),
                                 false ->
-                                    match symbol_key_lt(r, l) {
-                                        true -> intersection_loop(left, left_len, i, right, right_len, j + 1u64, out, written, remaining - 1u64),
+                                    match symbol_key_lt(range_value, left_bound) {
+                                        true -> intersection_loop(left, left_len, index, right, right_len, inner_index + 1u64, out, written, remaining - 1u64),
                                         false ->
                                             match written < out.length {
                                                 false -> written,
                                                 true -> {
-                                                    out[written] = l;
+                                                    out[written] = left_bound;
                                                     intersection_loop(
                                                         left,
                                                         left_len,
-                                                        i + 1u64,
+                                                        index + 1u64,
                                                         right,
                                                         right_len,
-                                                        j + 1u64,
+                                                        inner_index + 1u64,
                                                         out,
                                                         written + 1u64,
                                                         remaining - 1u64
@@ -239,41 +259,42 @@ public machine sorted_symbol_intersection(
 machine difference_loop(
     left: @[SymbolKey],
     left_len: u64,
-    i: u64,
+    index: u64,
     right: @[SymbolKey],
     right_len: u64,
-    j: u64,
+    inner_index: u64,
     out: @mutable [SymbolKey],
     written: u64,
     remaining: u64
 ) -> u64
-    requires i <= left_len && left_len <= left.length && j <= right_len && right_len <= right.length && written <= out.length
+    requires index <= left_len && left_len <= left.length && inner_index <= right_len && right_len <= right.length && written <= out.length
     ensures result <= out.length
     terminates by remaining {
     match remaining == 0u64 {
         true -> written,
         false ->
-            match i < left_len {
+            match index < left_len {
                 false -> written,
                 true ->
-                    match j < right_len {
-                        false -> copy_tail(left, i, left_len, out, written),
+                    match inner_index < right_len {
+                        false -> copy_tail(left, index, left_len, out, written),
                         true -> {
-                            let l: SymbolKey = left[i];
-                            let r: SymbolKey = right[j];
-                            match symbol_key_lt(l, r) {
+                            let left_bound: SymbolKey = left[index];
+                            let range_value: SymbolKey = right[inner_index];
+                            match symbol_key_lt(left_bound, range_value) {
                                 true ->
                                     match written < out.length {
                                         false -> written,
                                         true -> {
-                                            out[written] = l;
-                                            difference_loop(left, left_len, i + 1u64, right, right_len, j, out, written + 1u64, remaining - 1u64)
+                                            out[written] = left_bound;
+                                            difference_loop(left, left_len, index + 1u64, right, right_len, inner_index, out, written + 1u64, remaining - 1u64)
                                         }
                                     },
                                 false ->
-                                    match symbol_key_lt(r, l) {
-                                        true -> difference_loop(left, left_len, i, right, right_len, j + 1u64, out, written, remaining - 1u64),
-                                        false -> difference_loop(left, left_len, i + 1u64, right, right_len, j + 1u64, out, written, remaining - 1u64)
+                                    match symbol_key_lt(range_value, left_bound) {
+                                        true -> difference_loop(left, left_len, index, right, right_len, inner_index + 1u64, out, written, remaining - 1u64),
+                                        false ->
+                                            difference_loop(left, left_len, index + 1u64, right, right_len, inner_index + 1u64, out, written, remaining - 1u64)
                                     }
                             }
                         }

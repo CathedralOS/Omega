@@ -180,14 +180,14 @@ public machine introduce(
     machine copy_entries(
         decls: @[Declaration],
         signature: @mutable [SignatureEntry],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= decls.length && decls.length <= signature.length
-        terminates by decls.length - i {
-        transition i < decls.length {
+        requires index <= decls.length && decls.length <= signature.length
+        terminates by decls.length - index {
+        transition index < decls.length {
             true -> {
-                signature[i] = entry(decls[i]);
-                copy_entries(decls, signature, i + 1)
+                signature[index] = entry(decls[index]);
+                copy_entries(decls, signature, index + 1)
             },
             false -> true
         }
@@ -278,53 +278,53 @@ public machine term_child_binders(
 }
 
 public machine term_child_at(
-    n: TermNode,
+    count: TermNode,
     slot: u64
 ) -> u32 {
     match slot {
-        0u64 -> n.c0,
-        1u64 -> n.c1,
-        2u64 -> n.c2,
-        _ -> n.c3
+        0u64 -> count.c0,
+        1u64 -> count.c1,
+        2u64 -> count.c2,
+        _ -> count.c3
     }
 }
 
 public machine term_with_child(
-    n: TermNode,
+    count: TermNode,
     slot: u64,
     value: u32
 ) -> TermNode {
     match slot {
         0u64 -> TermNode {
-                tag: n.tag,
-                payload: n.payload,
+                tag: count.tag,
+                payload: count.payload,
                 c0: value,
-                c1: n.c1,
-                c2: n.c2,
-                c3: n.c3
+                c1: count.c1,
+                c2: count.c2,
+                c3: count.c3
             },
         1u64 -> TermNode {
-                tag: n.tag,
-                payload: n.payload,
-                c0: n.c0,
+                tag: count.tag,
+                payload: count.payload,
+                c0: count.c0,
                 c1: value,
-                c2: n.c2,
-                c3: n.c3
+                c2: count.c2,
+                c3: count.c3
             },
         2u64 -> TermNode {
-                tag: n.tag,
-                payload: n.payload,
-                c0: n.c0,
-                c1: n.c1,
+                tag: count.tag,
+                payload: count.payload,
+                c0: count.c0,
+                c1: count.c1,
                 c2: value,
-                c3: n.c3
+                c3: count.c3
             },
         _ -> TermNode {
-                tag: n.tag,
-                payload: n.payload,
-                c0: n.c0,
-                c1: n.c1,
-                c2: n.c2,
+                tag: count.tag,
+                payload: count.payload,
+                c0: count.c0,
+                c1: count.c1,
+                c2: count.c2,
                 c3: value
             }
     }
@@ -332,24 +332,24 @@ public machine term_with_child(
 
 public machine term_push(
     nodes: @mutable [TermNode],
-    len: u32,
+    byte_length: u32,
     node: TermNode
 ) -> TermOpResult {
-    let idx: u64 = len as u64;
-    match idx < nodes.length && len < |lv|::U32_MAX {
+    let index: u64 = byte_length as u64;
+    match index < nodes.length && byte_length < |lv|::U32_MAX {
         true -> {
-            nodes[idx] = node;
+            nodes[index] = node;
             TermOpResult {
                 status: KERNEL_OK,
-                handle: len,
-                next_len: len + 1u32,
+                handle: byte_length,
+                next_len: byte_length + 1u32,
                 budget: budget_default()
             }
         },
         _ -> TermOpResult {
                 status: KERNEL_ERR_ARENA_FULL,
                 handle: 0u32,
-                next_len: len,
+                next_len: byte_length,
                 budget: budget_default()
             }
     }
@@ -399,12 +399,12 @@ public data RemapFrame [copy] {
 
 machine remap_failure(
     status: u8,
-    len: u32
+    length: u32
 ) -> TermOpResult {
     TermOpResult {
         status: status,
         handle: 0,
-        next_len: len,
+        next_len: length,
         budget: budget_default()
     }
 }
@@ -426,7 +426,7 @@ machine remap_leaf(
     intern_count: @mutable u64,
     arguments: @[u32],
     nodes: @mutable [TermNode],
-    len: u32,
+    byte_length: u32,
     frame: RemapFrame,
     node: TermNode,
     input_levels: u32,
@@ -438,7 +438,7 @@ machine remap_leaf(
     let unchanged: TermOpResult = TermOpResult {
         status: KERNEL_OK,
         handle: frame.term,
-        next_len: len,
+        next_len: byte_length,
         budget: budget_default()
     };
     match frame.operation {
@@ -454,7 +454,7 @@ machine remap_leaf(
                     let roots: |lv|::Arguments = |lv|::Arguments { first: node.c0, count: count };
                     let image: |lv|::LevelAllocResult = |lv|::instantiate_arguments(levels, input_levels, $level_len, roots, args, visits, remaining);
                     transition {
-                        image.status != |lv|::LEVEL_OK -> remap_failure(level_error(image.status), len),
+                        image.status != |lv|::LEVEL_OK -> remap_failure(level_error(image.status), byte_length),
                         image.handle == node.c0 -> unchanged,
                         _ -> {
                             $level_len = image.next_len;
@@ -462,7 +462,7 @@ machine remap_leaf(
                                 intern_slots,
                                 intern_count,
                                 nodes,
-                                len,
+                                byte_length,
                                 TermNode {
                                     tag: node.tag,
                                     payload: node.payload,
@@ -479,8 +479,8 @@ machine remap_leaf(
         Remapping::Shift { amount } ->
             match {
                 node.tag != TERM_VARIABLE || node.payload < frame.depth -> unchanged,
-                amount > |lv|::U32_MAX - node.payload -> remap_failure(KERNEL_ERR_OVERFLOW, len),
-                _ -> |syntax|::intern(intern_slots, intern_count, nodes, len, TermNode { tag: TERM_VARIABLE, payload: node.payload + amount,.. })
+                amount > |lv|::U32_MAX - node.payload -> remap_failure(KERNEL_ERR_OVERFLOW, byte_length),
+                _ -> |syntax|::intern(intern_slots, intern_count, nodes, byte_length, TermNode { tag: TERM_VARIABLE, payload: node.payload + amount,.. })
             },
         Remapping::Substitute -> {
             transition node.tag != TERM_VARIABLE || node.payload < frame.depth {
@@ -492,7 +492,7 @@ machine remap_leaf(
                             TermOpResult {
                                 status: KERNEL_OK,
                                 handle: arguments[arguments.length - free - 1],
-                                next_len: len,
+                                next_len: byte_length,
                                 budget: budget_default()
                             },
                         _ ->
@@ -500,7 +500,7 @@ machine remap_leaf(
                                 intern_slots,
                                 intern_count,
                                 nodes,
-                                len,
+                                byte_length,
                                 TermNode {
                                     tag: TERM_VARIABLE,
                                     payload: node.payload - (arguments.length as u32),
@@ -514,13 +514,13 @@ machine remap_leaf(
         Remapping::Relocate { offset } ->
             match {
                 node.tag != TERM_CONSTANT -> unchanged,
-                offset > |lv|::U32_MAX - node.payload -> remap_failure(KERNEL_ERR_OVERFLOW, len),
+                offset > |lv|::U32_MAX - node.payload -> remap_failure(KERNEL_ERR_OVERFLOW, byte_length),
                 _ ->
                     |syntax|::intern(
                         intern_slots,
                         intern_count,
                         nodes,
-                        len,
+                        byte_length,
                         TermNode {
                             tag: TERM_CONSTANT,
                             payload: node.payload + offset,
@@ -571,7 +571,7 @@ machine finish_node(
     intern_count: @mutable u64,
     arguments: @[u32],
     nodes: @mutable [TermNode],
-    len: u32,
+    length: u32,
     frame: RemapFrame,
     node: TermNode,
     input_levels: u32,
@@ -582,15 +582,15 @@ machine finish_node(
 ) -> TermOpResult {
     let rebuilt: TermNode = frame.node;
     match {
-        frame.next == 0 -> remap_leaf(intern_slots, intern_count, arguments, nodes, len, frame, node, input_levels, levels, level_len, visits, remaining),
+        frame.next == 0 -> remap_leaf(intern_slots, intern_count, arguments, nodes, length, frame, node, input_levels, levels, level_len, visits, remaining),
         rebuilt.c0 == node.c0 && rebuilt.c1 == node.c1 && rebuilt.c2 == node.c2 && rebuilt.c3 == node.c3 ->
             TermOpResult {
                 status: KERNEL_OK,
                 handle: frame.term,
-                next_len: len,
+                next_len: length,
                 budget: budget_default()
             },
-        _ -> |syntax|::intern(intern_slots, intern_count, nodes, len, rebuilt)
+        _ -> |syntax|::intern(intern_slots, intern_count, nodes, length, rebuilt)
     }
 }
 
@@ -628,7 +628,7 @@ const NO_ARGUMENTS: [u32; 0] = [];
 public machine shift(
     summaries: @[TermSummary],
     nodes: @mutable [TermNode],
-    len: u32,
+    length: u32,
     root: u32,
     depth: u32,
     amount: u32,
@@ -644,7 +644,7 @@ public machine shift(
         @NO_ARGUMENTS[..],
         summaries,
         nodes,
-        len,
+        length,
         root,
         depth,
         Remapping::Shift { amount: amount },
@@ -657,7 +657,7 @@ public machine shift(
 public machine relocate(
     summaries: @[TermSummary],
     nodes: @mutable [TermNode],
-    len: u32,
+    length: u32,
     root: u32,
     offset: u32,
     slots: @mutable [|remap|::RemapSlot],
@@ -672,7 +672,7 @@ public machine relocate(
         @NO_ARGUMENTS[..],
         summaries,
         nodes,
-        len,
+        length,
         root,
         0,
         Remapping::Relocate { offset: offset },
@@ -688,7 +688,7 @@ machine remap_term(
     arguments: @[u32],
     summaries: @[TermSummary],
     nodes: @mutable [TermNode],
-    len: u32,
+    length: u32,
     root: u32,
     depth: u32,
     operation: Remapping,
@@ -705,7 +705,7 @@ machine remap_term(
         arguments,
         summaries,
         nodes,
-        len,
+        length,
         root,
         depth,
         operation,
@@ -723,7 +723,7 @@ public machine instantiate_levels(
     intern_count: @mutable u64,
     summaries: @[TermSummary],
     nodes: @mutable [TermNode],
-    len: u32,
+    length: u32,
     root: u32,
     levels: @mutable [|lv|::LevelNode],
     level_len: @mutable u32,
@@ -740,7 +740,7 @@ public machine instantiate_levels(
         @NO_ARGUMENTS[..],
         summaries,
         nodes,
-        len,
+        length,
         root,
         0,
         Remapping::Levels { args: args },
@@ -756,7 +756,7 @@ public machine instantiate_levels(
             $level_len = next;
             value
         },
-        false -> remap_failure(value.status, len)
+        false -> remap_failure(value.status, length)
     }
 }
 
@@ -767,7 +767,7 @@ public machine instantiate(
     intern_count: @mutable u64,
     summaries: @[TermSummary],
     nodes: @mutable [TermNode],
-    len: u32,
+    byte_length: u32,
     root: u32,
     arguments: @[u32],
     slots: @mutable [|remap|::RemapSlot],
@@ -775,22 +775,22 @@ public machine instantiate(
     max_steps: u64
 ) -> TermOpResult {
     transition {
-        arguments.length >(|lv|::U32_MAX as u64) -> remap_failure(KERNEL_ERR_OVERFLOW, len),
-        !valid(arguments, len, 0) -> remap_failure(KERNEL_ERR_INVALID_HANDLE, len),
-        _ -> remap_term(intern_slots, intern_count, arguments, summaries, nodes, len, root, 0, Remapping::Substitute, slots, work, max_steps)
+        arguments.length >(|lv|::U32_MAX as u64) -> remap_failure(KERNEL_ERR_OVERFLOW, byte_length),
+        !valid(arguments, byte_length, 0) -> remap_failure(KERNEL_ERR_INVALID_HANDLE, byte_length),
+        _ -> remap_term(intern_slots, intern_count, arguments, summaries, nodes, byte_length, root, 0, Remapping::Substitute, slots, work, max_steps)
     }
 
     machine valid(
         arguments: @[u32],
-        len: u32,
-        i: u64
+        byte_length: u32,
+        index: u64
     ) -> bool8
-        requires i <= arguments.length
-        terminates by arguments.length - i {
+        requires index <= arguments.length
+        terminates by arguments.length - index {
         transition {
-            i == arguments.length -> true,
-            arguments[i] >= len -> false,
-            _ -> valid(arguments, len, i + 1)
+            index == arguments.length -> true,
+            arguments[index] >= byte_length -> false,
+            _ -> valid(arguments, byte_length, index + 1)
         }
     }
 }
@@ -800,7 +800,7 @@ public machine substitute(
     intern_count: @mutable u64,
     summaries: @[TermSummary],
     nodes: @mutable [TermNode],
-    len: u32,
+    length: u32,
     root: u32,
     argument: u32,
     slots: @mutable [|remap|::RemapSlot],
@@ -808,7 +808,7 @@ public machine substitute(
     max_steps: u64
 ) -> TermOpResult {
     let arguments: [u32; 1] = [argument];
-    instantiate(intern_slots, intern_count, summaries, nodes, len, root, @arguments[..], slots, work, max_steps)
+    instantiate(intern_slots, intern_count, summaries, nodes, length, root, @arguments[..], slots, work, max_steps)
 }
 
 machine remap_graph(
@@ -817,7 +817,7 @@ machine remap_graph(
     arguments: @[u32],
     summaries: @[TermSummary],
     nodes: @mutable [TermNode],
-    len: u32,
+    byte_length: u32,
     root: u32,
     depth: u32,
     operation: Remapping,
@@ -839,14 +839,14 @@ machine remap_graph(
         _ -> false
     };
     transition {
-        root >= len || (len as u64) > nodes.length || invalid_argument -> remap_failure(KERNEL_ERR_INVALID_HANDLE, len),
+        root >= byte_length || (byte_length as u64) > nodes.length || invalid_argument -> remap_failure(KERNEL_ERR_INVALID_HANDLE, byte_length),
         identity -> TermOpResult {
                 status: KERNEL_OK,
                 handle: root,
-                next_len: len,
+                next_len: byte_length,
                 budget: budget_default()
             },
-        work.length == 0 -> remap_failure(KERNEL_ERR_STACK_OVERFLOW, len),
+        work.length == 0 -> remap_failure(KERNEL_ERR_STACK_OVERFLOW, byte_length),
         _ -> {
             work[0] = RemapFrame { term: root, depth: depth, operation: operation, next: 0, .. };
             mutable used: u64 = 0;
@@ -861,9 +861,9 @@ machine remap_graph(
                 visits,
                 @mutable used,
                 slots,
-                len,
+                byte_length,
                 nodes,
-                len,
+                byte_length,
                 work,
                 1,
                 max_steps
@@ -884,7 +884,7 @@ machine remap_graph(
         slots: @mutable [|remap|::RemapSlot],
         input_len: u32,
         nodes: @mutable [TermNode],
-        len: u32,
+        byte_length: u32,
         work: @mutable [RemapFrame],
         sp: u64,
         remaining: u64
@@ -892,24 +892,24 @@ machine remap_graph(
         requires sp <= work.length
         terminates by remaining {
         transition {
-            sp == 0 -> remap_failure(KERNEL_ERR_STACK_OVERFLOW, len),
-            remaining == 0 -> remap_failure(KERNEL_ERR_STEP_CEILING, len),
+            sp == 0 -> remap_failure(KERNEL_ERR_STACK_OVERFLOW, byte_length),
+            remaining == 0 -> remap_failure(KERNEL_ERR_STEP_CEILING, byte_length),
             _ -> {
                 let top: u64 = sp - 1;
                 let frame: RemapFrame = work[top];
-                let h: u32 = frame.term;
+                let header: u32 = frame.term;
                 // Appended results cannot make a malformed input edge valid.
-                transition h < input_len && (h as u64) < nodes.length {
-                    false -> remap_failure(KERNEL_ERR_INVALID_HANDLE, len),
+                transition header < input_len && (header as u64) < nodes.length {
+                    false -> remap_failure(KERNEL_ERR_INVALID_HANDLE, byte_length),
                     true -> {
-                        let node: TermNode = nodes[h as u64];
-                        let key: |handles|::GenHandle = |handles|::GenHandle { index: h, generation: 0 };
+                        let node: TermNode = nodes[header as u64];
+                        let key: |handles|::GenHandle = |handles|::GenHandle { index: header, generation: 0 };
                         let lift: u32 = match frame.operation {
                             Remapping::Shift { amount } -> amount,
                             _ -> 0u32
                         };
                         let scope: |remap|::Scope = |remap|::Scope { depth: frame.depth, lift: lift };
-                        let skip: bool8 = frame.next == 0 && (h as u64) < summaries.length && preserved(summaries[h as u64], frame);
+                        let skip: bool8 = frame.next == 0 && (header as u64) < summaries.length && preserved(summaries[header as u64], frame);
                         // A resumed frame already missed this key on descent.
                         let cached: |remap|::RemapLookup = match frame.next == 0 && !skip {
                             true -> |remap|::rm_get($used, slots, key, scope),
@@ -920,7 +920,7 @@ machine remap_graph(
                                 work[top].node = node;
                                 let pushed: WorkPushResult = descend(work, top);
                                 transition pushed.status == KERNEL_OK {
-                                    false -> remap_failure(pushed.status, len),
+                                    false -> remap_failure(pushed.status, byte_length),
                                     true ->
                                         step(
                                             intern_slots,
@@ -935,7 +935,7 @@ machine remap_graph(
                                             slots,
                                             input_len,
                                             nodes,
-                                            len,
+                                            byte_length,
                                             work,
                                             pushed.next_sp,
                                             remaining - 1
@@ -964,7 +964,7 @@ machine remap_graph(
                                     slots,
                                     input_len,
                                     nodes,
-                                    len,
+                                    byte_length,
                                     work,
                                     sp,
                                     remaining - 1
@@ -974,14 +974,15 @@ machine remap_graph(
                                 let result: TermOpResult = match {
                                     skip -> TermOpResult {
                                             status: KERNEL_OK,
-                                            handle: h,
-                                            next_len: len,
+                                            handle: header,
+                                            next_len: byte_length,
                                             budget: budget_default()
                                         },
-                                    cached.found -> TermOpResult {
+                                    cached.found ->
+                                        TermOpResult {
                                             status: KERNEL_OK,
                                             handle: cached.result.index,
-                                            next_len: len,
+                                            next_len: byte_length,
                                             budget: budget_default()
                                         },
                                     _ ->
@@ -990,7 +991,7 @@ machine remap_graph(
                                             intern_count,
                                             arguments,
                                             nodes,
-                                            len,
+                                            byte_length,
                                             frame,
                                             node,
                                             input_levels,
@@ -1010,7 +1011,7 @@ machine remap_graph(
                                             false -> {
                                                 // Reserve memo rows for subtrees and rewritten leaves.
                                                 // An unchanged leaf always costs one visit.
-                                                match !skip && !cached.found && (frame.next != 0 || result.handle != h) {
+                                                match !skip && !cached.found && (frame.next != 0 || result.handle != header) {
                                                     true -> {
                                                         let handle: |handles|::GenHandle = |handles|::GenHandle { index: result.handle, generation: 0 };
                                                         // If the table is full, later visits recompute the result.
@@ -1066,7 +1067,7 @@ data Major [copy] {
 
 machine major_premise(
     nodes: @[TermNode],
-    len: u32,
+    byte_length: u32,
     frames: @[RemapFrame],
     needed: u64
 ) -> Major
@@ -1076,11 +1077,11 @@ machine major_premise(
         _ -> {
             let last: u64 = frames.length - 1;
             let frame: RemapFrame = frames[last];
-            let h: u64 = frame.term as u64;
+            let handle: u64 = frame.term as u64;
             transition {
-                frame.next != 0 || frame.term >= len || h >= nodes.length || nodes[h].tag != TERM_APPLY -> Major { .. },
-                needed == 1 -> Major { found: true, term: nodes[h].c1 },
-                _ -> major_premise(nodes, len, @frames[..last], needed - 1)
+                frame.next != 0 || frame.term >= byte_length || handle >= nodes.length || nodes[handle].tag != TERM_APPLY -> Major { .. },
+                needed == 1 -> Major { found: true, term: nodes[handle].c1 },
+                _ -> major_premise(nodes, byte_length, @frames[..last], needed - 1)
             }
         }
     }
@@ -1096,7 +1097,7 @@ data ConstructorMatch [copy] {
 // constructor of this family can fire its computation rule.
 machine match_constructor(
     nodes: @[TermNode],
-    len: u32,
+    byte_length: u32,
     signature: @[SignatureEntry],
     owner: u32,
     current: u32,
@@ -1104,14 +1105,14 @@ machine match_constructor(
     remaining: u32
 ) -> ConstructorMatch
     terminates by remaining {
-    let h: u64 = current as u64;
+    let handle: u64 = current as u64;
     transition {
-        remaining == 0 || current >= len || h >= nodes.length -> ConstructorMatch { status: KERNEL_ERR_INVALID_HANDLE, .. },
+        remaining == 0 || current >= byte_length || handle >= nodes.length -> ConstructorMatch { status: KERNEL_ERR_INVALID_HANDLE, .. },
         _ -> {
-            let node: TermNode = nodes[h];
+            let node: TermNode = nodes[handle];
             let id: u64 = node.payload as u64;
             transition {
-                node.tag == TERM_APPLY -> match_constructor(nodes, len, signature, owner, node.c0, count +| 1, remaining - 1),
+                node.tag == TERM_APPLY -> match_constructor(nodes, byte_length, signature, owner, node.c0, count +| 1, remaining - 1),
                 node.tag != TERM_CONSTANT || id >= signature.length -> ConstructorMatch { .. },
                 _ -> {
                     let row: SignatureEntry = signature[id];
@@ -1134,7 +1135,7 @@ machine match_constructor(
 // Constructor fields follow, excluding its repeated uniform parameters.
 machine collect_arguments(
     nodes: @[TermNode],
-    len: u32,
+    byte_length: u32,
     frames: @[RemapFrame],
     args: @mutable [u32],
     prefix: u64,
@@ -1143,32 +1144,33 @@ machine collect_arguments(
     transition {
         prefix > args.length || prefix > frames.length -> KERNEL_ERR_STACK_OVERFLOW,
         _ -> {
-            let status: u8 = copy_prefix(nodes, len, frames, @mutable args[..prefix], 0);
+            let status: u8 = copy_prefix(nodes, byte_length, frames, @mutable args[..prefix], 0);
             transition status == KERNEL_OK {
                 false -> status,
-                true -> copy_fields(nodes, len, @mutable args[prefix..], major)
+                true -> copy_fields(nodes, byte_length, @mutable args[prefix..], major)
             }
         }
     }
 
     machine copy_prefix(
         nodes: @[TermNode],
-        len: u32,
+        byte_length: u32,
         frames: @[RemapFrame],
         args: @mutable [u32],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= args.length && args.length <= frames.length
-        terminates by args.length - i {
-        transition i < args.length {
+        requires index <= args.length && args.length <= frames.length
+        terminates by args.length - index {
+        transition index < args.length {
             false -> KERNEL_OK,
             true -> {
-                let h: u64 = frames[frames.length - i - 1].term as u64;
+                let handle: u64 = frames[frames.length - index - 1].term as u64;
                 transition {
-                    h >= (len as u64) || h >= nodes.length || nodes[h].tag != TERM_APPLY || nodes[h].c1 >= len -> KERNEL_ERR_INVALID_HANDLE,
+                    handle >= (byte_length as u64) || handle >= nodes.length || nodes[handle].tag != TERM_APPLY || nodes[handle].c1 >= byte_length ->
+                        KERNEL_ERR_INVALID_HANDLE,
                     _ -> {
-                        args[i] = nodes[h].c1;
-                        copy_prefix(nodes, len, frames, args, i + 1)
+                        args[index] = nodes[handle].c1;
+                        copy_prefix(nodes, byte_length, frames, args, index + 1)
                     }
                 }
             }
@@ -1177,19 +1179,19 @@ machine collect_arguments(
 
     machine copy_fields(
         nodes: @[TermNode],
-        len: u32,
+        byte_length: u32,
         args: @mutable [u32],
         major: u32
     ) -> u8
         terminates by args.length {
-        let h: u64 = major as u64;
+        let handle: u64 = major as u64;
         transition {
             args.length == 0 -> KERNEL_OK,
-            major >= len || h >= nodes.length || nodes[h].tag != TERM_APPLY || nodes[h].c1 >= len -> KERNEL_ERR_INVALID_HANDLE,
+            major >= byte_length || handle >= nodes.length || nodes[handle].tag != TERM_APPLY || nodes[handle].c1 >= byte_length -> KERNEL_ERR_INVALID_HANDLE,
             _ -> {
-                let i: u64 = args.length - 1;
-                args[i] = nodes[h].c1;
-                copy_fields(nodes, len, @mutable args[..i], nodes[h].c0)
+                let index: u64 = args.length - 1;
+                args[index] = nodes[handle].c1;
+                copy_fields(nodes, byte_length, @mutable args[..index], nodes[handle].c0)
             }
         }
     }
@@ -1203,11 +1205,11 @@ data Iota [copy] {
 
 machine iota_error(
     status: u8,
-    len: u32,
+    length: u32,
     budget: Budget
 ) -> Iota {
     Iota {
-        result: TermOpResult { status: status, next_len: len, budget: budget, .. },
+        result: TermOpResult { status: status, next_len: length, budget: budget, .. },
         ..
     }
 }
@@ -1217,7 +1219,7 @@ machine reduce_recursor(
     intern_slots: @mutable [|syntax|::Slot],
     intern_count: @mutable u64,
     nodes: @mutable [TermNode],
-    len: u32,
+    byte_length: u32,
     levels: @mutable [|lv|::LevelNode],
     level_len: @mutable u32,
     level_visits: @mutable [|lv|::LevelVisit],
@@ -1234,28 +1236,28 @@ machine reduce_recursor(
     requires depth <= frames.length {
     let id: u64 = recursor.payload as u64;
     transition recursor.tag == TERM_CONSTANT && id < signature.length {
-        false -> iota_error(KERNEL_ERR_INVALID_HANDLE, len, budget),
+        false -> iota_error(KERNEL_ERR_INVALID_HANDLE, byte_length, budget),
         true -> {
             let row: SignatureEntry = signature[id];
             match row.rule {
                 Rule::Recursor { eliminator } -> {
-                    let hit: ConstructorMatch = match_constructor(@nodes[..], len, signature, eliminator.owner, major, 0, len);
+                    let hit: ConstructorMatch = match_constructor(@nodes[..], byte_length, signature, eliminator.owner, major, 0, byte_length);
                     let prefix: u64 = eliminator.prefix as u64;
                     let needed: u64 = prefix + (eliminator.indices as u64) + 1;
                     let count: u64 = prefix + (hit.branch.fields as u64);
                     transition {
-                        hit.status != KERNEL_OK -> iota_error(hit.status, len, budget),
+                        hit.status != KERNEL_OK -> iota_error(hit.status, byte_length, budget),
                         !hit.found -> Iota {
-                                result: TermOpResult { status: KERNEL_OK, next_len: len, budget: budget, .. },
+                                result: TermOpResult { status: KERNEL_OK, next_len: byte_length, budget: budget, .. },
                                 ..
                             },
-                        budget.remaining_steps == 0 -> iota_error(KERNEL_ERR_STEP_CEILING, len, budget),
-                        needed > depth || count > args.length -> iota_error(KERNEL_ERR_STACK_OVERFLOW, len, budget),
+                        budget.remaining_steps == 0 -> iota_error(KERNEL_ERR_STEP_CEILING, byte_length, budget),
+                        needed > depth || count > args.length -> iota_error(KERNEL_ERR_STACK_OVERFLOW, byte_length, budget),
                         _ -> {
                             let parents: u64 = depth - needed;
-                            let status: u8 = collect_arguments(@nodes[..], len, @frames[..depth], @mutable args[..count], prefix, major);
+                            let status: u8 = collect_arguments(@nodes[..], byte_length, @frames[..depth], @mutable args[..count], prefix, major);
                             transition status == KERNEL_OK {
-                                false -> iota_error(status, len, budget),
+                                false -> iota_error(status, byte_length, budget),
                                 true -> {
                                     mutable next: u32 = $level_len;
                                     let leveled: TermOpResult = instantiate_levels(
@@ -1263,7 +1265,7 @@ machine reduce_recursor(
                                         intern_count,
                                         term_info,
                                         nodes,
-                                        len,
+                                        byte_length,
                                         hit.branch.term,
                                         levels,
                                         @mutable next,
@@ -1274,7 +1276,7 @@ machine reduce_recursor(
                                         steps
                                     );
                                     transition leveled.status == KERNEL_OK {
-                                        false -> iota_error(leveled.status, len, budget),
+                                        false -> iota_error(leveled.status, byte_length, budget),
                                         true -> {
                                             let body: TermOpResult = instantiate(
                                                 intern_slots,
@@ -1289,7 +1291,7 @@ machine reduce_recursor(
                                                 steps
                                             );
                                             transition body.status == KERNEL_OK {
-                                                false -> iota_error(body.status, len, budget),
+                                                false -> iota_error(body.status, byte_length, budget),
                                                 true -> {
                                                     $level_len = next;
                                                     let charged: Budget = Budget { remaining_steps: budget.remaining_steps - 1 };
@@ -1312,7 +1314,7 @@ machine reduce_recursor(
                         }
                     }
                 },
-                _ -> iota_error(KERNEL_ERR_INVALID_HANDLE, len, budget)
+                _ -> iota_error(KERNEL_ERR_INVALID_HANDLE, byte_length, budget)
             }
         }
     }
@@ -1342,7 +1344,7 @@ public machine weak_head_normalize(
     intern_slots: @mutable [|syntax|::Slot],
     intern_count: @mutable u64,
     nodes: @mutable [TermNode],
-    len: u32,
+    byte_length: u32,
     levels: @mutable [|lv|::LevelNode],
     level_len: @mutable u32,
     level_visits: @mutable [|lv|::LevelVisit],
@@ -1364,7 +1366,7 @@ public machine weak_head_normalize(
         intern_slots,
         intern_count,
         nodes,
-        len,
+        byte_length,
         levels,
         level_len,
         level_visits,
@@ -1384,12 +1386,12 @@ public machine weak_head_normalize(
         intern_slots: @mutable [|syntax|::Slot],
         intern_count: @mutable u64,
         nodes: @mutable [TermNode],
-        len: u32,
+        byte_length: u32,
         levels: @mutable [|lv|::LevelNode],
         level_len: @mutable u32,
         level_visits: @mutable [|lv|::LevelVisit],
         decls: @[SignatureEntry],
-        cur: u32,
+        current: u32,
         budget: Budget,
         fsp: u64,
         slots: @mutable [|remap|::RemapSlot],
@@ -1404,49 +1406,51 @@ public machine weak_head_normalize(
             true -> TermOpResult {
                     status: KERNEL_ERR_STEP_CEILING,
                     handle: 0u32,
-                    next_len: len,
+                    next_len: byte_length,
                     budget: budget
                 },
             _ -> {
-                let ci: u64 = cur as u64;
-                match cur < len && ci < nodes.length {
+                let ci: u64 = current as u64;
+                match current < byte_length && ci < nodes.length {
                     true -> {
-                        let n: TermNode = nodes[ci];
+                        let total_count: TermNode = nodes[ci];
                         transition {
-                            n.tag == TERM_DUMMY || n.tag > TERM_CONSTANT -> TermOpResult {
+                            total_count.tag == TERM_DUMMY || total_count.tag > TERM_CONSTANT ->
+                                TermOpResult {
                                     status: KERNEL_ERR_INVALID_HANDLE,
-                                    next_len: len,
+                                    next_len: byte_length,
                                     budget: budget,
                                     ..
                                 },
-                            n.tag == TERM_CONSTANT -> {
-                                let di: u64 = n.payload as u64;
+                            total_count.tag == TERM_CONSTANT -> {
+                                let di: u64 = total_count.payload as u64;
                                 match di < decls.length {
                                     true -> {
-                                        let d: SignatureEntry = decls[di];
-                                        let args: |lv|::Arguments = constant_arguments(n);
+                                        let depth: SignatureEntry = decls[di];
+                                        let args: |lv|::Arguments = constant_arguments(total_count);
                                         transition {
-                                            d.level_arity != args.count -> TermOpResult {
+                                            depth.level_arity != args.count ->
+                                                TermOpResult {
                                                     status: KERNEL_ERR_ARITY_MISMATCH,
-                                                    next_len: len,
+                                                    next_len: byte_length,
                                                     budget: budget,
                                                     ..
                                                 },
                                             !|lv|::valid_arguments(args, $level_len) || ($level_len as u64) > levels.length ->
                                                 TermOpResult {
                                                     status: KERNEL_ERR_INVALID_HANDLE,
-                                                    next_len: len,
+                                                    next_len: byte_length,
                                                     budget: budget,
                                                     ..
                                                 },
                                             _ ->
-                                                match d.rule {
+                                                match depth.rule {
                                                     Rule::Definition { value } -> {
                                                         transition {
                                                             budget.remaining_steps == 0 ->
                                                                 TermOpResult {
                                                                     status: KERNEL_ERR_STEP_CEILING,
-                                                                    next_len: len,
+                                                                    next_len: byte_length,
                                                                     budget: budget,
                                                                     ..
                                                                 },
@@ -1458,7 +1462,7 @@ public machine weak_head_normalize(
                                                                     intern_count,
                                                                     term_info,
                                                                     nodes,
-                                                                    len,
+                                                                    byte_length,
                                                                     value,
                                                                     levels,
                                                                     level_len,
@@ -1489,14 +1493,14 @@ public machine weak_head_normalize(
                                                                             max_subst_steps,
                                                                             remaining_work - 1
                                                                         ),
-                                                                    false -> TermOpResult { status: body.status, next_len: len, budget: next, .. }
+                                                                    false -> TermOpResult { status: body.status, next_len: byte_length, budget: next, .. }
                                                                 }
                                                             }
                                                         }
                                                     },
                                                     Rule::Recursor { eliminator } -> {
                                                         let needed: u64 = (eliminator.prefix as u64) + (eliminator.indices as u64) + 1;
-                                                        let major: Major = major_premise(@nodes[..], len, @work[..fsp], needed);
+                                                        let major: Major = major_premise(@nodes[..], byte_length, @work[..fsp], needed);
                                                         transition {
                                                             !major.found ->
                                                                 unwind_loop(
@@ -1504,12 +1508,12 @@ public machine weak_head_normalize(
                                                                     intern_slots,
                                                                     intern_count,
                                                                     nodes,
-                                                                    len,
+                                                                    byte_length,
                                                                     levels,
                                                                     level_len,
                                                                     level_visits,
                                                                     decls,
-                                                                    cur,
+                                                                    current,
                                                                     budget,
                                                                     fsp,
                                                                     slots,
@@ -1521,19 +1525,19 @@ public machine weak_head_normalize(
                                                             fsp >= work.length ->
                                                                 TermOpResult {
                                                                     status: KERNEL_ERR_STACK_OVERFLOW,
-                                                                    next_len: len,
+                                                                    next_len: byte_length,
                                                                     budget: budget,
                                                                     ..
                                                                 },
                                                             _ -> {
-                                                                work[fsp].term = cur;
+                                                                work[fsp].term = current;
                                                                 work[fsp].next = PENDING_MAJOR;
                                                                 focus_loop(
                                                                     term_info,
                                                                     intern_slots,
                                                                     intern_count,
                                                                     nodes,
-                                                                    len,
+                                                                    byte_length,
                                                                     levels,
                                                                     level_len,
                                                                     level_visits,
@@ -1556,12 +1560,12 @@ public machine weak_head_normalize(
                                                             intern_slots,
                                                             intern_count,
                                                             nodes,
-                                                            len,
+                                                            byte_length,
                                                             levels,
                                                             level_len,
                                                             level_visits,
                                                             decls,
-                                                            cur,
+                                                            current,
                                                             budget,
                                                             fsp,
                                                             slots,
@@ -1576,29 +1580,29 @@ public machine weak_head_normalize(
                                     _ -> TermOpResult {
                                             status: KERNEL_ERR_UNKNOWN_DECL,
                                             handle: 0u32,
-                                            next_len: len,
+                                            next_len: byte_length,
                                             budget: budget
                                         }
                                 }
                             },
                             _ -> {
-                                match weak_head_focus(n.tag) {
+                                match weak_head_focus(total_count.tag) {
                                     HeadFocus::Child { slot } ->
                                         match fsp < work.length {
                                             true -> {
-                                                work[fsp].term = cur;
+                                                work[fsp].term = current;
                                                 work[fsp].next = slot;
                                                 focus_loop(
                                                     term_info,
                                                     intern_slots,
                                                     intern_count,
                                                     nodes,
-                                                    len,
+                                                    byte_length,
                                                     levels,
                                                     level_len,
                                                     level_visits,
                                                     decls,
-                                                    term_child_at(n, slot),
+                                                    term_child_at(total_count, slot),
                                                     budget,
                                                     fsp + 1u64,
                                                     slots,
@@ -1611,7 +1615,7 @@ public machine weak_head_normalize(
                                             _ -> TermOpResult {
                                                     status: KERNEL_ERR_STACK_OVERFLOW,
                                                     handle: 0u32,
-                                                    next_len: len,
+                                                    next_len: byte_length,
                                                     budget: budget
                                                 }
                                         },
@@ -1621,12 +1625,12 @@ public machine weak_head_normalize(
                                             intern_slots,
                                             intern_count,
                                             nodes,
-                                            len,
+                                            byte_length,
                                             levels,
                                             level_len,
                                             level_visits,
                                             decls,
-                                            cur,
+                                            current,
                                             budget,
                                             fsp,
                                             slots,
@@ -1642,7 +1646,7 @@ public machine weak_head_normalize(
                     _ -> TermOpResult {
                             status: KERNEL_ERR_INVALID_HANDLE,
                             handle: 0u32,
-                            next_len: len,
+                            next_len: byte_length,
                             budget: budget
                         }
                 }
@@ -1655,12 +1659,12 @@ public machine weak_head_normalize(
         intern_slots: @mutable [|syntax|::Slot],
         intern_count: @mutable u64,
         nodes: @mutable [TermNode],
-        len: u32,
+        byte_length: u32,
         levels: @mutable [|lv|::LevelNode],
         level_len: @mutable u32,
         level_visits: @mutable [|lv|::LevelVisit],
         decls: @[SignatureEntry],
-        cur: u32,
+        current: u32,
         budget: Budget,
         fsp: u64,
         slots: @mutable [|remap|::RemapSlot],
@@ -1675,7 +1679,7 @@ public machine weak_head_normalize(
             true -> TermOpResult {
                     status: KERNEL_ERR_STEP_CEILING,
                     handle: 0u32,
-                    next_len: len,
+                    next_len: byte_length,
                     budget: budget
                 },
             _ -> {
@@ -1684,12 +1688,12 @@ public machine weak_head_normalize(
                         let nfsp: u64 = fsp - 1u64;
                         let ph: u32 = work[nfsp].term;
                         let pi: u64 = ph as u64;
-                        let ci: u64 = cur as u64;
-                        match ph < len && pi < nodes.length && cur < len && ci < nodes.length {
+                        let ci: u64 = current as u64;
+                        match ph < byte_length && pi < nodes.length && current < byte_length && ci < nodes.length {
                             true -> {
-                                let p: TermNode = nodes[pi];
+                                let position: TermNode = nodes[pi];
                                 let slot: u64 = work[nfsp].next;
-                                let c: TermNode = nodes[ci];
+                                let count: TermNode = nodes[ci];
                                 transition {
                                     slot == PENDING_MAJOR -> {
                                         let step: Iota = reduce_recursor(
@@ -1697,13 +1701,13 @@ public machine weak_head_normalize(
                                             intern_slots,
                                             intern_count,
                                             nodes,
-                                            len,
+                                            byte_length,
                                             levels,
                                             level_len,
                                             level_visits,
                                             decls,
-                                            p,
-                                            cur,
+                                            position,
+                                            current,
                                             budget,
                                             work,
                                             nfsp,
@@ -1720,7 +1724,7 @@ public machine weak_head_normalize(
                                                     intern_slots,
                                                     intern_count,
                                                     nodes,
-                                                    len,
+                                                    byte_length,
                                                     levels,
                                                     level_len,
                                                     level_visits,
@@ -1734,9 +1738,10 @@ public machine weak_head_normalize(
                                                     max_subst_steps,
                                                     remaining_work - 1
                                                 ),
-                                            parents > work.length -> TermOpResult {
+                                            parents > work.length ->
+                                                TermOpResult {
                                                     status: KERNEL_ERR_STACK_OVERFLOW,
-                                                    next_len: len,
+                                                    next_len: byte_length,
                                                     budget: budget,
                                                     ..
                                                 },
@@ -1762,12 +1767,12 @@ public machine weak_head_normalize(
                                                 )
                                         }
                                     },
-                                    p.tag == TERM_APPLY && c.tag == TERM_LAMBDA ->
+                                    position.tag == TERM_APPLY && count.tag == TERM_LAMBDA ->
                                         match budget.remaining_steps == 0u32 {
                                             true -> TermOpResult {
                                                     status: KERNEL_ERR_STEP_CEILING,
                                                     handle: 0u32,
-                                                    next_len: len,
+                                                    next_len: byte_length,
                                                     budget: budget
                                                 },
                                             _ -> {
@@ -1777,9 +1782,9 @@ public machine weak_head_normalize(
                                                     intern_count,
                                                     term_info,
                                                     nodes,
-                                                    len,
-                                                    c.c1,
-                                                    p.c1,
+                                                    byte_length,
+                                                    count.c1,
+                                                    position.c1,
                                                     slots,
                                                     @mutable work[nfsp..],
                                                     max_subst_steps
@@ -1815,27 +1820,28 @@ public machine weak_head_normalize(
                                             }
                                         },
                                     _ ->
-                                        match (p.tag == TERM_FST && c.tag == TERM_PAIR) || (p.tag == TERM_SND && c.tag == TERM_PAIR) || (p.tag == TERM_CASE_TWO
-                                                && c.tag == TERM_TWO_ZERO) || (p.tag == TERM_CASE_TWO && c.tag == TERM_TWO_ONE) || (p.tag == TERM_ID_ELIM
-                                                && c.tag == TERM_REFL) {
+                                        match (position.tag == TERM_FST && count.tag == TERM_PAIR) || (position.tag == TERM_SND && count.tag == TERM_PAIR)
+                                                || (position.tag == TERM_CASE_TWO && count.tag == TERM_TWO_ZERO) || (position.tag == TERM_CASE_TWO
+                                                && count.tag == TERM_TWO_ONE) || (position.tag == TERM_ID_ELIM && count.tag == TERM_REFL) {
                                             true ->
                                                 match budget.remaining_steps == 0u32 {
-                                                    true -> TermOpResult {
+                                                    true ->
+                                                        TermOpResult {
                                                             status: KERNEL_ERR_STEP_CEILING,
                                                             handle: 0u32,
-                                                            next_len: len,
+                                                            next_len: byte_length,
                                                             budget: budget
                                                         },
                                                     _ -> {
-                                                        let target: u32 = match p.tag == TERM_FST {
-                                                            true -> c.c0,
+                                                        let target: u32 = match position.tag == TERM_FST {
+                                                            true -> count.c0,
                                                             _ ->
-                                                                match p.tag == TERM_SND {
-                                                                    true -> c.c1,
+                                                                match position.tag == TERM_SND {
+                                                                    true -> count.c1,
                                                                     _ ->
-                                                                        match p.tag == TERM_CASE_TWO && c.tag == TERM_TWO_ONE {
-                                                                            true -> p.c2,
-                                                                            _ -> p.c1
+                                                                        match position.tag == TERM_CASE_TWO && count.tag == TERM_TWO_ONE {
+                                                                            true -> position.c2,
+                                                                            _ -> position.c1
                                                                         }
                                                                 }
                                                         };
@@ -1844,7 +1850,7 @@ public machine weak_head_normalize(
                                                             intern_slots,
                                                             intern_count,
                                                             nodes,
-                                                            len,
+                                                            byte_length,
                                                             levels,
                                                             level_len,
                                                             level_visits,
@@ -1861,14 +1867,15 @@ public machine weak_head_normalize(
                                                     }
                                                 },
                                             _ ->
-                                                match (p.tag == TERM_SQUASH_ELIM && c.tag == TERM_SQUASH_INTRO) || (p.tag == TERM_BOX_ELIM && c.tag == TERM_BOX_INTRO) {
+                                                match (position.tag == TERM_SQUASH_ELIM && count.tag == TERM_SQUASH_INTRO) || (position.tag == TERM_BOX_ELIM
+                                                        && count.tag == TERM_BOX_INTRO) {
                                                     true ->
                                                         match budget.remaining_steps == 0u32 {
                                                             true ->
                                                                 TermOpResult {
                                                                     status: KERNEL_ERR_STEP_CEILING,
                                                                     handle: 0u32,
-                                                                    next_len: len,
+                                                                    next_len: byte_length,
                                                                     budget: budget
                                                                 },
                                                             _ -> {
@@ -1877,12 +1884,12 @@ public machine weak_head_normalize(
                                                                     intern_slots,
                                                                     intern_count,
                                                                     nodes,
-                                                                    len,
+                                                                    byte_length,
                                                                     TermNode {
                                                                         tag: TERM_APPLY,
                                                                         payload: 0u32,
-                                                                        c0: p.c1,
-                                                                        c1: c.c1,
+                                                                        c0: position.c1,
+                                                                        c1: count.c1,
                                                                         c2: 0u32,
                                                                         c3: 0u32
                                                                     }
@@ -1919,15 +1926,15 @@ public machine weak_head_normalize(
                                                             }
                                                         },
                                                     _ -> {
-                                                        let prev_child: u32 = term_child_at(p, slot);
-                                                        match prev_child == cur {
+                                                        let prev_child: u32 = term_child_at(position, slot);
+                                                        match prev_child == current {
                                                             true ->
                                                                 unwind_loop(
                                                                     term_info,
                                                                     intern_slots,
                                                                     intern_count,
                                                                     nodes,
-                                                                    len,
+                                                                    byte_length,
                                                                     levels,
                                                                     level_len,
                                                                     level_visits,
@@ -1946,8 +1953,8 @@ public machine weak_head_normalize(
                                                                     intern_slots,
                                                                     intern_count,
                                                                     nodes,
-                                                                    len,
-                                                                    term_with_child(p, slot, cur)
+                                                                    byte_length,
+                                                                    term_with_child(position, slot, current)
                                                                 );
                                                                 match rebuilt.status != KERNEL_OK {
                                                                     true ->
@@ -1988,15 +1995,15 @@ public machine weak_head_normalize(
                             _ -> TermOpResult {
                                     status: KERNEL_ERR_INVALID_HANDLE,
                                     handle: 0u32,
-                                    next_len: len,
+                                    next_len: byte_length,
                                     budget: budget
                                 }
                         }
                     },
                     _ -> TermOpResult {
                             status: KERNEL_OK,
-                            handle: cur,
-                            next_len: len,
+                            handle: current,
+                            next_len: byte_length,
                             budget: budget
                         }
                 }

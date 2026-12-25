@@ -32,10 +32,10 @@ public machine lo_plan_find_function_abi(
 }
 
 public machine lo_catalog_key_eq(
-    a: |lo_ng|::CatalogSliceKey,
-    b: |lo_ng|::CatalogSliceKey
+    left: |lo_ng|::CatalogSliceKey,
+    right: |lo_ng|::CatalogSliceKey
 ) -> bool8 {
-    |lo_ng|::catalog_key_eq(a, b)
+    |lo_ng|::catalog_key_eq(left, right)
 }
 
 public machine lo_borrow_crossing_admissible(

@@ -11,10 +11,10 @@ public machine sym_key(
 }
 
 public machine sym_key_eq(
-    a: |packages|::SymbolKey,
-    b: |packages|::SymbolKey
+    left: |packages|::SymbolKey,
+    right: |packages|::SymbolKey
 ) -> bool8 {
-    |packages|::sym_key_eq(a, b)
+    |packages|::sym_key_eq(left, right)
 }
 
 public machine selected_member_instance(

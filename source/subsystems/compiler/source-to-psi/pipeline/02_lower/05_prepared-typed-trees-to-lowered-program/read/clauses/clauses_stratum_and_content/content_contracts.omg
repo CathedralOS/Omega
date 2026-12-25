@@ -127,15 +127,15 @@ public machine unwrap_residual_loop(
     match steps == 0u64 || whole >= nodes.length {
         true -> ResidualUnwrapResult { status: CC_OK, whole_expr: whole, part_count: part_count },
         false -> {
-            let n: ResidualNode = nodes[whole];
-            match !n.is_residual {
+            let count: ResidualNode = nodes[whole];
+            match !count.is_residual {
                 true -> ResidualUnwrapResult { status: CC_OK, whole_expr: whole, part_count: part_count },
                 false ->
-                    match !n.call_valid || n.arg_count != 2u64 || part_count >= parts_out.length {
+                    match !count.call_valid || count.arg_count != 2u64 || part_count >= parts_out.length {
                         true -> ResidualUnwrapResult { status: CC_FOREIGN, whole_expr: 0u64, part_count: 0u64 },
                         false -> {
-                            parts_out[part_count] = n.kept_expr;
-                            unwrap_residual_loop(nodes, n.whole_expr, parts_out, part_count + 1u64, steps - 1u64)
+                            parts_out[part_count] = count.kept_expr;
+                            unwrap_residual_loop(nodes, count.whole_expr, parts_out, part_count + 1u64, steps - 1u64)
                         }
                     }
             }
@@ -203,20 +203,20 @@ public machine classify_content_term(
 
 public machine find_child_selector_loop(
     children: @[PathChildRow],
-    cur: u64,
+    current: u64,
     end: u64,
     selector_id: u64
 ) -> u64
-    requires cur <= end
+    requires current <= end
     requires end <= children.length
-    terminates by end - cur
+    terminates by end - current
     ensures result <= end {
-    match cur >= end {
+    match current >= end {
         true -> end,
         false ->
-            match children[cur].selector_id == selector_id {
-                true -> cur,
-                false -> find_child_selector_loop(children, cur + 1u64, end, selector_id)
+            match children[current].selector_id == selector_id {
+                true -> current,
+                false -> find_child_selector_loop(children, current + 1u64, end, selector_id)
             }
     }
 }
@@ -358,17 +358,17 @@ public machine resolve_content_path_loop(
     carriers: @[PathCarrierRow],
     children: @[PathChildRow],
     steps: @[PathStepRow],
-    idx: u64,
+    index: u64,
     carrier: u64,
     has_selected_case: bool8,
     selected_case_carrier: u64,
     out_segs: @mutable [PathSegmentOut]
 ) -> ContentPathResult
     requires steps.length <= out_segs.length
-    requires idx <= steps.length
-    terminates by steps.length - idx
+    requires index <= steps.length
+    terminates by steps.length - index
     ensures result.segment_count <= out_segs.length {
-    match idx >= steps.length {
+    match index >= steps.length {
         true ->
             match has_selected_case {
                 true -> content_path_miss(CC_OK),
@@ -380,16 +380,16 @@ public machine resolve_content_path_loop(
                     }
             },
         false -> {
-            let step_out: ContentPathStepOut = resolve_content_one_step(carriers, children, steps[idx], carrier, has_selected_case, selected_case_carrier);
+            let step_out: ContentPathStepOut = resolve_content_one_step(carriers, children, steps[index], carrier, has_selected_case, selected_case_carrier);
             match !step_out.advance {
                 true -> content_path_miss(step_out.status),
                 false -> {
-                    out_segs[idx] = step_out.segment;
+                    out_segs[index] = step_out.segment;
                     resolve_content_path_loop(
                         carriers,
                         children,
                         steps,
-                        idx + 1u64,
+                        index + 1u64,
                         step_out.next_carrier,
                         step_out.next_has_selected_case,
                         step_out.next_selected_case_carrier,

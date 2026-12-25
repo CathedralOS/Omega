@@ -165,17 +165,17 @@ machine init_fixed_component_step(
                 slots_are_identity: slots_are_identity
             },
         true -> {
-            let op: OperandSpec = operands[operand_pos];
-            selected_out[operand_pos] = op.has_fixed_view;
-            let slot_is_identity: bool8 = op.operand_slot == operand_pos - start;
+            let operation: OperandSpec = operands[operand_pos];
+            selected_out[operand_pos] = operation.has_fixed_view;
+            let slot_is_identity: bool8 = operation.operand_slot == operand_pos - start;
             init_fixed_component_step(
                 operands,
                 start,
                 end,
                 operand_pos + 1u64,
                 selected_out,
-                has_fixed || op.has_fixed_view,
-                has_tied || op.has_tied_to,
+                has_fixed || operation.has_fixed_view,
+                has_tied || operation.has_tied_to,
                 slots_are_identity && slot_is_identity
             )
         }
@@ -196,11 +196,11 @@ machine validate_ties_only_step(
     match operand_pos < end {
         false -> OK,
         true -> {
-            let op: OperandSpec = operands[operand_pos];
-            match op.has_tied_to {
+            let operation: OperandSpec = operands[operand_pos];
+            match operation.has_tied_to {
                 false -> validate_ties_only_step(operands, start, end, slots_are_identity, operand_pos + 1u64),
                 true ->
-                    match resolve_tied_slot(operands, start, end, slots_are_identity, op.tied_to_slot) == NO_INDEX {
+                    match resolve_tied_slot(operands, start, end, slots_are_identity, operation.tied_to_slot) == NO_INDEX {
                         true -> ERR_CONSTRAINT_MISMATCH,
                         false -> validate_ties_only_step(operands, start, end, slots_are_identity, operand_pos + 1u64)
                     }
@@ -287,8 +287,8 @@ machine union_tied_edges_step(
     match operand_pos < end && local_index < count {
         false -> OK,
         true -> {
-            let op: OperandSpec = operands[operand_pos];
-            match op.has_tied_to {
+            let operation: OperandSpec = operands[operand_pos];
+            match operation.has_tied_to {
                 false ->
                     union_tied_edges_step(
                         operands,
@@ -302,7 +302,7 @@ machine union_tied_edges_step(
                         component_fixed
                     ),
                 true -> {
-                    let other_abs: u64 = resolve_tied_slot(operands, start, end, slots_are_identity, op.tied_to_slot);
+                    let other_abs: u64 = resolve_tied_slot(operands, start, end, slots_are_identity, operation.tied_to_slot);
                     match other_abs == NO_INDEX {
                         true -> ERR_CONSTRAINT_MISMATCH,
                         false -> {
@@ -387,11 +387,11 @@ machine tie_closure_pass_step(
     match operand_pos < end {
         false -> ClosurePassResult { status: OK, changed: changed },
         true -> {
-            let op: OperandSpec = operands[operand_pos];
-            match op.has_tied_to {
+            let operation: OperandSpec = operands[operand_pos];
+            match operation.has_tied_to {
                 false -> tie_closure_pass_step(operands, start, end, slots_are_identity, operand_pos + 1u64, selected, changed),
                 true -> {
-                    let other: u64 = resolve_tied_slot(operands, start, end, slots_are_identity, op.tied_to_slot);
+                    let other: u64 = resolve_tied_slot(operands, start, end, slots_are_identity, operation.tied_to_slot);
                     match other == NO_INDEX {
                         true -> ClosurePassResult { status: ERR_CONSTRAINT_MISMATCH, changed: false },
                         false ->
@@ -571,8 +571,8 @@ machine refs_ordered_step(
         false -> true,
         true -> {
             let prev: OccurrenceRef = refs[ref_index - 1u64];
-            let cur: OccurrenceRef = refs[ref_index];
-            match prev.inst_position <= cur.inst_position && prev.destructive_prefix <= cur.destructive_prefix {
+            let current: OccurrenceRef = refs[ref_index];
+            match prev.inst_position <= current.inst_position && prev.destructive_prefix <= current.destructive_prefix {
                 true -> refs_ordered_step(refs, ref_count, ref_index + 1u64),
                 false -> false
             }
@@ -724,9 +724,10 @@ public machine select_and_admit_copy(
 public machine check_activation_owner_operand(
     has_entry_fixed_view: bool8,
     entry_fixed_view_id: u64,
-    op: OperandSpec
+    operation: OperandSpec
 ) -> u8 {
-    match has_entry_fixed_view && op.has_fixed_view && op.fixed_view_id == entry_fixed_view_id && op.access == ACCESS_USE && !op.has_tied_to && !op.early_clobber {
+    match has_entry_fixed_view && operation.has_fixed_view && operation.fixed_view_id == entry_fixed_view_id && operation.access == ACCESS_USE
+            && !operation.has_tied_to && !operation.early_clobber {
         true -> OK,
         false -> ERR_CONSTRAINT_MISMATCH
     }
@@ -771,18 +772,18 @@ public machine block_index_by_id(
 }
 
 machine zero_u64_step(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64,
     entry_index: u64
 ) -> u64
-    requires count <= buf.length
+    requires count <= buffer.length
     requires entry_index <= count
     terminates by count - entry_index {
     match entry_index < count {
         false -> entry_index,
         true -> {
-            buf[entry_index] = 0u64;
-            zero_u64_step(buf, count, entry_index + 1u64)
+            buffer[entry_index] = 0u64;
+            zero_u64_step(buffer, count, entry_index + 1u64)
         }
     }
 }
@@ -878,17 +879,17 @@ machine scatter_block_settlements_step(
 
 machine blocks_are_identity_step(
     blocks: @[BlockBounds],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <=
+    requires index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    match idx < blocks.length {
+    blocks.length - index {
+    match index < blocks.length {
         false -> true,
         true ->
-            match blocks[idx].block_id == idx {
-                true -> blocks_are_identity_step(blocks, idx + 1u64),
+            match blocks[index].block_id == index {
+                true -> blocks_are_identity_step(blocks, index + 1u64),
                 false -> false
             }
     }
@@ -896,17 +897,17 @@ machine blocks_are_identity_step(
 
 machine blocks_have_unique_ids_step(
     blocks: @[BlockBounds],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <=
+    requires index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    match idx < blocks.length {
+    blocks.length - index {
+    match index < blocks.length {
         false -> true,
         true ->
-            match find_block_linear_step(blocks, idx + 1u64, blocks[idx].block_id) == NO_INDEX {
-                true -> blocks_have_unique_ids_step(blocks, idx + 1u64),
+            match find_block_linear_step(blocks, index + 1u64, blocks[index].block_id) == NO_INDEX {
+                true -> blocks_have_unique_ids_step(blocks, index + 1u64),
                 false -> false
             }
     }
@@ -998,13 +999,13 @@ machine remap_block_settlements_step(
             match settlement_index < settlements.length {
                 false -> ERR_SOURCE_MISMATCH,
                 true -> {
-                    let cur: SettlementEntry = settlements[settlement_index];
-                    match cur.inst_index < positions.length {
+                    let current: SettlementEntry = settlements[settlement_index];
+                    match current.inst_index < positions.length {
                         false -> ERR_SOURCE_MISMATCH,
                         true -> {
                             settlements[settlement_index] = SettlementEntry {
-                                block_id: cur.block_id,
-                                inst_index: positions[cur.inst_index]
+                                block_id: current.block_id,
+                                inst_index: positions[current.inst_index]
                             };
                             remap_block_settlements_step(settlement_indices, start, end, cursor + 1u64, positions, settlements)
                         }

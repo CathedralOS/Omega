@@ -42,17 +42,17 @@ public data MeaningSite [copy] {
 }
 
 machine sym_lt(
-    a: SymbolKey,
-    b: SymbolKey
+    left: SymbolKey,
+    right: SymbolKey
 ) -> bool8 {
-    a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
+    left.arena_index < right.arena_index || (left.arena_index == right.arena_index && left.generation < right.generation)
 }
 
 machine sym_eq(
-    a: SymbolKey,
-    b: SymbolKey
+    left: SymbolKey,
+    right: SymbolKey
 ) -> bool8 {
-    a.arena_index == b.arena_index && a.generation == b.generation
+    left.arena_index == right.arena_index && left.generation == right.generation
 }
 
 machine bsearch_binder(
@@ -74,8 +74,8 @@ machine bsearch_binder(
                     let mid: u64 = lo + half;
                     let next_lo: u64 = mid + 1u64;
                     let right_span: u64 = hi - next_lo;
-                    let cur: SymbolKey = rows[mid].symbol;
-                    transition sym_lt(cur, target) {
+                    let current: SymbolKey = rows[mid].symbol;
+                    transition sym_lt(current, target) {
                         true -> {
                             transition right_span < span {
                                 true -> bsearch_binder(rows, next_lo, hi, right_span, target),
@@ -92,15 +92,15 @@ machine bsearch_binder(
 
 machine shift_right_from(
     rows: @mutable [LocalTypeRow],
-    pos: u64,
+    position: u64,
     target_slot: u64
 )
-    requires target_slot <= pos, pos < rows.length
-    terminates by pos - target_slot {
-    transition pos > target_slot {
+    requires target_slot <= position, position < rows.length
+    terminates by position - target_slot {
+    transition position > target_slot {
         true -> {
-            let prev: u64 = pos - 1u64;
-            rows[pos] = rows[prev];
+            let prev: u64 = position - 1u64;
+            rows[position] = rows[prev];
             shift_right_from(rows, prev, target_slot)
         },
         false -> {}
@@ -509,25 +509,25 @@ public machine lookup_local_type_open(
 // 1:1 port of `expression_meanings.rs` site ordering key:
 // `(handle.arena_index(), matches!(meaning, Meaning::Local(..)))`.
 machine meaning_site_le(
-    a: MeaningSite,
-    b: MeaningSite
+    left: MeaningSite,
+    right: MeaningSite
 ) -> bool8 {
-    a.expr_arena_index < b.expr_arena_index || (a.expr_arena_index == b.expr_arena_index && (!a.is_local || b.is_local))
+    left.expr_arena_index < right.expr_arena_index || (left.expr_arena_index == right.expr_arena_index && (!left.is_local || right.is_local))
 }
 
 machine check_sites_sorted_loop(
     sites: @[MeaningSite],
     count: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= count, count <= sites.length
-    terminates by count - i {
-    transition i < count {
+    requires index <= count, count <= sites.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let next: u64 = i + 1u64;
+            let next: u64 = index + 1u64;
             transition next < count {
                 true -> {
-                    transition meaning_site_le(sites[i], sites[next]) {
+                    transition meaning_site_le(sites[index], sites[next]) {
                         true -> check_sites_sorted_loop(sites, count, next),
                         _ -> false
                     }
@@ -543,13 +543,13 @@ public machine sites_already_sorted(
     sites: @[MeaningSite],
     count: u64
 ) -> bool8 {
-    let lim: u64 = match count <= sites.length {
+    let limit: u64 = match count <= sites.length {
         true -> count,
         _ -> sites.length
     };
-    transition lim <= 1u64 {
+    transition limit <= 1u64 {
         true -> true,
-        _ -> check_sites_sorted_loop(sites, lim, 0u64)
+        _ -> check_sites_sorted_loop(sites, limit, 0u64)
     }
 }
 
@@ -805,12 +805,12 @@ public machine peel_reference_type_node(
         remaining: u8
     ) -> u32
         terminates by remaining {
-        let idx: u64 = current as u64;
-        transition remaining == 0u8 || idx >= node_kinds.length || idx >= inner_indices.length {
+        let index: u64 = current as u64;
+        transition remaining == 0u8 || index >= node_kinds.length || index >= inner_indices.length {
             true -> current,
             false -> {
-                transition node_kinds[idx] == reference_kind {
-                    true -> peel_loop(node_kinds, inner_indices, inner_indices[idx], reference_kind, remaining - 1u8),
+                transition node_kinds[index] == reference_kind {
+                    true -> peel_loop(node_kinds, inner_indices, inner_indices[index], reference_kind, remaining - 1u8),
                     false -> current
                 }
             }

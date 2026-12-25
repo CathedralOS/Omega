@@ -9,9 +9,9 @@ const LEAF_INLINE_MAX_VREG_ID: u64 = 256u64;
 const LEAF_INLINE_MAX_CALLER_VREG: u64 = 65000u64;
 
 machine is_pure_leaf_op(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    match op {
+    match operation {
         |selected_ir|::SEL_OP_MOV_IMM64 -> true,
         |selected_ir|::SEL_OP_COPY_I64 -> true,
         |selected_ir|::SEL_OP_ADD_RR -> true,
@@ -56,24 +56,24 @@ machine is_pure_leaf_op(
 }
 
 machine op_uses_left(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op != |selected_ir|::SEL_OP_MOV_IMM64 && op != |selected_ir|::SEL_OP_MAT_BOOL
+    operation != |selected_ir|::SEL_OP_MOV_IMM64 && operation != |selected_ir|::SEL_OP_MAT_BOOL
 }
 
 machine op_uses_right(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op == |selected_ir|::SEL_OP_ADD_RR || op == |selected_ir|::SEL_OP_SUB_RR || op == |selected_ir|::SEL_OP_MUL_RR || op == |selected_ir|::SEL_OP_AND_RR
-        || op == |selected_ir|::SEL_OP_OR_RR || op == |selected_ir|::SEL_OP_XOR_RR || op == |selected_ir|::SEL_OP_CMP_RR || op == |selected_ir|::SEL_OP_TEST_RR
-        || op == |selected_ir|::SEL_OP_CSEL || op == |selected_ir|::SEL_OP_MNEG || op == |selected_ir|::SEL_OP_SHIFTED_ALU_RR
+    operation == |selected_ir|::SEL_OP_ADD_RR || operation == |selected_ir|::SEL_OP_SUB_RR || operation == |selected_ir|::SEL_OP_MUL_RR || operation == |selected_ir|::SEL_OP_AND_RR
+        || operation == |selected_ir|::SEL_OP_OR_RR || operation == |selected_ir|::SEL_OP_XOR_RR || operation == |selected_ir|::SEL_OP_CMP_RR
+        || operation == |selected_ir|::SEL_OP_TEST_RR || operation == |selected_ir|::SEL_OP_CSEL || operation == |selected_ir|::SEL_OP_MNEG || operation == |selected_ir|::SEL_OP_SHIFTED_ALU_RR
 }
 
 machine op_writes_dst(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op != |selected_ir|::SEL_OP_CMP_RR && op != |selected_ir|::SEL_OP_CMP_RI && op != |selected_ir|::SEL_OP_CMP_ZERO && op != |selected_ir|::SEL_OP_TEST_RR
-        && op != |selected_ir|::SEL_OP_TEST_RI
+    operation != |selected_ir|::SEL_OP_CMP_RR && operation != |selected_ir|::SEL_OP_CMP_RI && operation != |selected_ir|::SEL_OP_CMP_ZERO && operation != |selected_ir|::SEL_OP_TEST_RR
+        && operation != |selected_ir|::SEL_OP_TEST_RI
 }
 
 machine find_callee_index(
@@ -87,9 +87,9 @@ machine find_callee_index(
     si_arg_param_bits: @[u16],
     fn_count: u64,
     machine_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= fn_count && fn_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires index <= fn_count && fn_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -97,12 +97,12 @@ machine find_callee_index(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by fn_count - idx {
-    transition idx >= fn_count {
+    terminates by fn_count - index {
+    transition index >= fn_count {
         true -> fn_count,
         false ->
-            match si_functions[idx].machine_id == machine_id {
-                true -> idx,
+            match si_functions[index].machine_id == machine_id {
+                true -> index,
                 false ->
                     find_callee_index(
                         program,
@@ -115,7 +115,7 @@ machine find_callee_index(
                         si_arg_param_bits,
                         fn_count,
                         machine_id,
-                        idx + 1u64
+                        index + 1u64
                     )
             }
     }
@@ -125,18 +125,18 @@ machine check_callee_ops(
     insts: @[|selected_ir|::SelectedInstructionEntry],
     start: u64,
     count: u64,
-    idx: u64,
+    index: u64,
     defined: @mutable [bool8]
 ) -> bool8
-    requires idx <= count && count <= insts.length && start <= insts.length && count <= insts.length - start
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count && count <= insts.length && start <= insts.length && count <= insts.length - start
+    terminates by count - index {
+    transition index >= count {
         true -> true,
         false -> {
-            let inst: @|selected_ir|::SelectedInstructionEntry = @insts[start + idx];
+            let inst: @|selected_ir|::SelectedInstructionEntry = @insts[start + index];
             let lhs: u64 = inst.source_left_vreg as u64;
             let rhs: u64 = inst.source_right_vreg as u64;
-            let dst: u64 = inst.destination_vreg as u64;
+            let destination: u64 = inst.destination_vreg as u64;
             let use_l: bool8 = op_uses_left(inst.opcode);
             let use_r: bool8 = op_uses_right(inst.opcode);
             let has_dst: bool8 = op_writes_dst(inst.opcode);
@@ -145,15 +145,15 @@ machine check_callee_ops(
                     false,
                 use_l && (lhs == 0u64 || lhs >= defined.length || !defined[lhs]) -> false,
                 use_r && (rhs == 0u64 || rhs >= defined.length || !defined[rhs]) -> false,
-                has_dst && (dst == 0u64 || dst >= defined.length) -> false,
+                has_dst && (destination == 0u64 || destination >= defined.length) -> false,
                 _ -> {
                     match has_dst {
                         true -> {
-                            defined[dst] = true;
+                            defined[destination] = true;
                         },
                         false -> {}
                     };
-                    check_callee_ops(insts, start, count, idx + 1u64, defined)
+                    check_callee_ops(insts, start, count, index + 1u64, defined)
                 }
             }
         }
@@ -164,36 +164,36 @@ machine max_vreg_in_range(
     insts: @[|selected_ir|::SelectedInstructionEntry],
     start: u64,
     count: u64,
-    idx: u64,
+    index: u64,
     cur_max: u64
 ) -> u64
-    requires idx <= count && count <= insts.length && start <= insts.length && count <= insts.length - start
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count && count <= insts.length && start <= insts.length && count <= insts.length - start
+    terminates by count - index {
+    transition index >= count {
         true -> cur_max,
         false -> {
-            let inst: @|selected_ir|::SelectedInstructionEntry = @insts[start + idx];
-            let d: u64 = inst.destination_vreg as u64;
-            let l: u64 = inst.source_left_vreg as u64;
-            let r: u64 = inst.source_right_vreg as u64;
-            let h: u64 = inst.high_result_vreg as u64;
-            let m1: u64 = match d > cur_max {
-                true -> d,
+            let inst: @|selected_ir|::SelectedInstructionEntry = @insts[start + index];
+            let depth: u64 = inst.destination_vreg as u64;
+            let left_bound: u64 = inst.source_left_vreg as u64;
+            let range_value: u64 = inst.source_right_vreg as u64;
+            let handle: u64 = inst.high_result_vreg as u64;
+            let m1: u64 = match depth > cur_max {
+                true -> depth,
                 false -> cur_max
             };
-            let m2: u64 = match l > m1 {
-                true -> l,
+            let m2: u64 = match left_bound > m1 {
+                true -> left_bound,
                 false -> m1
             };
-            let m3: u64 = match r > m2 {
-                true -> r,
+            let m3: u64 = match range_value > m2 {
+                true -> range_value,
                 false -> m2
             };
-            let m4: u64 = match h > m3 {
-                true -> h,
+            let m4: u64 = match handle > m3 {
+                true -> handle,
                 false -> m3
             };
-            max_vreg_in_range(insts, start, count, idx + 1u64, m4)
+            max_vreg_in_range(insts, start, count, index + 1u64, m4)
         }
     }
 }
@@ -209,10 +209,10 @@ machine max_vreg_in_function(
     si_arg_param_bits: @[u16],
     blk_count: u64,
     bend: u64,
-    idx: u64,
+    index: u64,
     cur_max: u64
 ) -> u64
-    requires idx <= bend && bend <= blk_count && blk_count <= |selected_ir|::MAX_SELECTED_BLOCKS
+    requires index <= bend && bend <= blk_count && blk_count <= |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -220,18 +220,19 @@ machine max_vreg_in_function(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by bend - idx {
-    transition idx >= bend {
+    terminates by bend - index {
+    transition index >= bend {
         true -> cur_max,
         false -> {
-            let blk: @|selected_ir|::SelectedBlockEntry = @si_blocks[idx];
-            let s: u64 = blk.instructions_start;
-            let c: u64 = blk.instructions_len;
-            let next_max: u64 = match s <= si_instructions.length && c <= si_instructions.length - s {
-                true -> max_vreg_in_range(@si_instructions[..], s, c, 0u64, cur_max),
-                false -> LEAF_INLINE_MAX_CALLER_VREG
-            };
-            let tc: u64 = si_terminators[idx].condition_vreg;
+            let block: @|selected_ir|::SelectedBlockEntry = @si_blocks[index];
+            let state: u64 = block.instructions_start;
+            let count: u64 = block.instructions_len;
+            let next_max: u64 = match
+            state <= si_instructions.length && count <= si_instructions.length - state {
+                true -> max_vreg_in_range(@si_instructions[..], state, count, 0u64, cur_max), false -> LEAF_INLINE_MAX_CALLER_VREG
+            }
+            ;
+            let tc: u64 = si_terminators[index].condition_vreg;
             let with_term: u64 = match tc > next_max {
                 true -> tc,
                 false -> next_max
@@ -247,7 +248,7 @@ machine max_vreg_in_function(
                 si_arg_param_bits,
                 blk_count,
                 bend,
-                idx + 1u64,
+                index + 1u64,
                 with_term
             )
         }
@@ -257,15 +258,15 @@ machine max_vreg_in_function(
 machine seed_defined(
     defined: @mutable [bool8],
     param_count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= defined.length
-    terminates by defined.length - idx {
-    transition idx >= defined.length {
+    requires index <= defined.length
+    terminates by defined.length - index {
+    transition index >= defined.length {
         true -> {},
         false -> {
-            defined[idx] = idx >= 1u64 && idx <= param_count;
-            seed_defined(defined, param_count, idx + 1u64)
+            defined[index] = index >= 1u64 && index <= param_count;
+            seed_defined(defined, param_count, index + 1u64)
         }
     }
 }
@@ -275,15 +276,15 @@ machine seed_vreg_map(
     args: @[u64],
     arg_start: u64,
     param_count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= param_count && param_count < vreg_map.length && arg_start <= args.length && param_count <= args.length - arg_start
-    terminates by param_count - idx {
-    transition idx >= param_count {
+    requires index <= param_count && param_count < vreg_map.length && arg_start <= args.length && param_count <= args.length - arg_start
+    terminates by param_count - index {
+    transition index >= param_count {
         true -> {},
         false -> {
-            vreg_map[idx + 1u64] = args[arg_start + idx];
-            seed_vreg_map(vreg_map, args, arg_start, param_count, idx + 1u64)
+            vreg_map[index + 1u64] = args[arg_start + index];
+            seed_vreg_map(vreg_map, args, arg_start, param_count, index + 1u64)
         }
     }
 }
@@ -347,10 +348,10 @@ machine shift_instructions_left(
     si_trapping: @mutable [|selected_ir|::TrappingInteger],
     si_arg_vregs: @mutable [u64],
     si_arg_param_bits: @mutable [u16],
-    dst: u64,
+    destination: u64,
     end: u64
 )
-    requires dst < end && end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires destination < end && end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -358,11 +359,11 @@ machine shift_instructions_left(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by end - dst {
-    transition dst + 1u64 >= end {
+    terminates by end - destination {
+    transition destination + 1u64 >= end {
         true -> {},
         false -> {
-            si_instructions[dst] = si_instructions[dst + 1u64];
+            si_instructions[destination] = si_instructions[destination + 1u64];
             shift_instructions_left(
                 prog,
                 si_functions,
@@ -372,7 +373,7 @@ machine shift_instructions_left(
                 si_trapping,
                 si_arg_vregs,
                 si_arg_param_bits,
-                dst + 1u64,
+                destination + 1u64,
                 end
             )
         }
@@ -392,9 +393,9 @@ machine bump_block_starts(
     caller_block: u64,
     pivot: u64,
     delta: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= blk_count && blk_count <= |selected_ir|::MAX_SELECTED_BLOCKS && delta <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires index <= blk_count && blk_count <= |selected_ir|::MAX_SELECTED_BLOCKS && delta <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -402,15 +403,15 @@ machine bump_block_starts(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by blk_count - idx {
-    transition idx >= blk_count {
+    terminates by blk_count - index {
+    transition index >= blk_count {
         true -> {},
         false -> {
-            let s: u64 = si_blocks[idx].instructions_start;
-            let l: u64 = si_blocks[idx].instructions_len;
-            match idx != caller_block && s >= pivot && l > 0u64 && s <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - delta {
+            let state: u64 = si_blocks[index].instructions_start;
+            let left_bound: u64 = si_blocks[index].instructions_len;
+            match index != caller_block && state >= pivot && left_bound > 0u64 && state <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - delta {
                 true -> {
-                    si_blocks[idx].instructions_start = s + delta;
+                    si_blocks[index].instructions_start = state + delta;
                 },
                 false -> {}
             };
@@ -427,7 +428,7 @@ machine bump_block_starts(
                 caller_block,
                 pivot,
                 delta,
-                idx + 1u64
+                index + 1u64
             )
         }
     }
@@ -444,16 +445,16 @@ machine emit_inlined_ops(
     si_arg_param_bits: @mutable [u16],
     src_start: u64,
     src_len: u64,
-    idx: u64,
+    index: u64,
     write_pos: u64,
     vreg_map: @mutable [u64],
     next_vreg: @mutable u64
 ) -> bool8
-    requires idx <= src_len
+    requires index <= src_len
         && src_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         && src_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - src_start
         && write_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && src_len - idx <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - write_pos
+        && src_len - index <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - write_pos
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -461,15 +462,15 @@ machine emit_inlined_ops(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by src_len - idx {
-    transition idx >= src_len || write_pos >= |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-        true -> idx >= src_len,
+    terminates by src_len - index {
+    transition index >= src_len || write_pos >= |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+        true -> index >= src_len,
         false -> {
-            mutable copy_inst: |selected_ir|::SelectedInstructionEntry = si_instructions[src_start + idx];
-            let op: u8 = copy_inst.opcode;
-            let use_l: bool8 = op_uses_left(op);
-            let use_r: bool8 = op_uses_right(op);
-            let has_dst: bool8 = op_writes_dst(op);
+            mutable copy_inst: |selected_ir|::SelectedInstructionEntry = si_instructions[src_start + index];
+            let operation: u8 = copy_inst.opcode;
+            let use_l: bool8 = op_uses_left(operation);
+            let use_r: bool8 = op_uses_right(operation);
+            let has_dst: bool8 = op_writes_dst(operation);
             let old_l: u64 = copy_inst.source_left_vreg as u64;
             let old_r: u64 = copy_inst.source_right_vreg as u64;
             let old_d: u64 = copy_inst.destination_vreg as u64;
@@ -519,7 +520,7 @@ machine emit_inlined_ops(
                         si_arg_param_bits,
                         src_start,
                         src_len,
-                        idx + 1u64,
+                        index + 1u64,
                         write_pos + 1u64,
                         vreg_map,
                         next_vreg

@@ -1364,7 +1364,7 @@ public machine set_domain_bounds(
         },
         next >= program.domain_bounds.rows.length -> record_refusal(program, LOWER_REFUSAL_CAPACITY, 0, 0, symbol),
         _ -> {
-            let res: IrSparseInsert = ir_sparse_insert(
+            let outcome: IrSparseInsert = ir_sparse_insert(
                 @mutable program.domain_bounds.buckets[..],
                 @mutable program.domain_bounds.owners[..],
                 @mutable program.domain_bounds.entry_buckets[..],
@@ -1372,11 +1372,11 @@ public machine set_domain_bounds(
                 key - 1u64,
                 MAX_RECORD_SYMBOLS
             );
-            match res.ok && res.entry_index < program.domain_bounds.rows.length {
+            match outcome.ok && outcome.entry_index < program.domain_bounds.rows.length {
                 true -> {
-                    program.domain_bounds.owners[res.entry_index] = symbol;
-                    program.domain_bounds.rows[res.entry_index] = bounds;
-                    match res.inserted && program.domain_bounds.count < MAX_DOMAIN_BOUNDS {
+                    program.domain_bounds.owners[outcome.entry_index] = symbol;
+                    program.domain_bounds.rows[outcome.entry_index] = bounds;
+                    match outcome.inserted && program.domain_bounds.count < MAX_DOMAIN_BOUNDS {
                         true -> {
                             program.domain_bounds.count = program.domain_bounds.count + 1u64;
                         },
@@ -1401,13 +1401,13 @@ public machine requirement_id(
     machine lookup(
         members: @[u32],
         member: u32,
-        n: u64
+        count: u64
     ) -> u64
-        terminates by n {
+        terminates by count {
         transition {
-            n == 0 || n > members.length -> 0,
-            members[n - 1] == member -> n,
-            _ -> lookup(members, member, n - 1)
+            count == 0 || count > members.length -> 0,
+            members[count - 1] == member -> count,
+            _ -> lookup(members, member, count - 1)
         }
     }
 }
@@ -4045,9 +4045,9 @@ public machine next_boundary_result_range_for_member(
 machine mix_machine_spec_u64(
     value: u64
 ) -> u64 {
-    let a: u64 = (value ^ (value >> 33u64)) *% 18397679294719823053u64;
-    let b: u64 = (a ^ (a >> 33u64)) *% 14181476777654086739u64;
-    b ^ (b >> 33u64)
+    let left: u64 = (value ^ (value >> 33u64)) *% 18397679294719823053u64;
+    let right: u64 = (left ^ (left >> 33u64)) *% 14181476777654086739u64;
+    right ^ (right >> 33u64)
 }
 
 machine machine_spec_bucket(
@@ -4318,7 +4318,7 @@ public machine begin_block_insts(
 public machine append_inst(
     program: @mutable LoweredProgram,
     block_id: u32,
-    op: u8,
+    operation: u8,
     type_id: u32,
     arg_a: u32,
     arg_b: u32,
@@ -4341,7 +4341,7 @@ public machine append_inst(
                 arg_a: arg_a,
                 arg_b: arg_b,
                 type_id: type_id as u16,
-                op: op,
+                op: operation,
                 implicit_discard: false
             };
             program.inst_count = (slot + 1u64) as u32;
@@ -4350,10 +4350,10 @@ public machine append_inst(
                     let bslot: u64 = (block_id - 1u32) as u64;
                     match bslot < MAX_LOWERED_BLOCKS {
                         true -> {
-                            let cur: u32 = program.blocks[bslot].inst_count;
-                            match cur < 4294967295u32 {
+                            let current: u32 = program.blocks[bslot].inst_count;
+                            match current < 4294967295u32 {
                                 true -> {
-                                    program.blocks[bslot].inst_count = cur + 1u32;
+                                    program.blocks[bslot].inst_count = current + 1u32;
                                 },
                                 false -> {}
                             };
@@ -4503,8 +4503,8 @@ public machine append_recorded_bytes(
     byte_len: u32
 ) -> u32 {
     let start: u64 = byte_start as u64;
-    let len: u64 = byte_len as u64;
-    transition start <= program.literal_count && len <= program.literal_count - start && program.literal_count <= program.literal_bytes.length {
+    let byte_length: u64 = byte_len as u64;
+    transition start <= program.literal_count && byte_length <= program.literal_count - start && program.literal_count <= program.literal_bytes.length {
         true -> append_inst(program, block, OP_CONST_BYTES, type_id, byte_start, byte_len, 0),
         false -> {
             record_refusal(program, LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
@@ -4797,7 +4797,7 @@ public machine set_record_at(
             }
         },
         _ -> {
-            let res: IrSparseInsert = ir_sparse_insert(
+            let outcome: IrSparseInsert = ir_sparse_insert(
                 @mutable program.records.buckets[..],
                 @mutable program.records.keys[..],
                 @mutable program.records.entry_buckets[..],
@@ -4805,10 +4805,10 @@ public machine set_record_at(
                 slot,
                 MAX_RECORD_SYMBOLS
             );
-            match res.ok && res.entry_index < program.records.values.length {
+            match outcome.ok && outcome.entry_index < program.records.values.length {
                 true -> {
-                    program.records.values[res.entry_index] = value;
-                    match res.inserted && program.records.count < MAX_SPARSE_RECORDS {
+                    program.records.values[outcome.entry_index] = value;
+                    match outcome.inserted && program.records.count < MAX_SPARSE_RECORDS {
                         true -> {
                             program.records.count = program.records.count + 1u64;
                         },
@@ -4895,12 +4895,12 @@ machine ir_sparse_hash(
 }
 
 machine ir_sparse_next(
-    pos: u64,
+    position: u64,
     bucket_len: u64
 ) -> u64
     requires bucket_len > 0u64 {
-    match pos < bucket_len - 1u64 {
-        true -> pos + 1u64,
+    match position < bucket_len - 1u64 {
+        true -> position + 1u64,
         false -> 0u64
     }
 }
@@ -4910,18 +4910,18 @@ machine ir_probe_find(
     keys: @[u32],
     count: u64,
     key: u32,
-    pos: u64,
+    position: u64,
     remaining: u64
 ) -> u64
     terminates by remaining {
     transition {
-        remaining == 0u64 || pos >= buckets.length || buckets.length == 0u64 -> 0u64,
+        remaining == 0u64 || position >= buckets.length || buckets.length == 0u64 -> 0u64,
         _ -> {
-            let raw: u64 = buckets[pos] as u64;
+            let raw: u64 = buckets[position] as u64;
             transition {
                 raw == 0u64 -> 0u64,
                 raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key -> raw,
-                _ -> ir_probe_find(buckets, keys, count, key, ir_sparse_next(pos, buckets.length), remaining - 1u64)
+                _ -> ir_probe_find(buckets, keys, count, key, ir_sparse_next(position, buckets.length), remaining - 1u64)
             }
         }
     }
@@ -4956,21 +4956,21 @@ machine ir_probe_insert(
     entry_buckets: @mutable [u16],
     count: u64,
     key: u32,
-    pos: u64,
+    position: u64,
     remaining: u64
 ) -> IrSparseInsert
     terminates by remaining {
     transition {
-        remaining == 0u64 || pos >= buckets.length || buckets.length == 0u64 -> IrSparseInsert { .. },
+        remaining == 0u64 || position >= buckets.length || buckets.length == 0u64 -> IrSparseInsert { .. },
         _ -> {
-            let raw: u64 = buckets[pos] as u64;
+            let raw: u64 = buckets[position] as u64;
             transition {
                 raw == 0u64 -> {
-                    transition count < keys.length && count < entry_buckets.length && count < 65535u64 && pos <= 65535u64 {
+                    transition count < keys.length && count < entry_buckets.length && count < 65535u64 && position <= 65535u64 {
                         true -> {
                             keys[count] = key;
-                            entry_buckets[count] = pos as u16;
-                            buckets[pos] = (count + 1u64) as u16;
+                            entry_buckets[count] = position as u16;
+                            buckets[position] = (count + 1u64) as u16;
                             IrSparseInsert { entry_index: count, inserted: true, ok: true }
                         },
                         false -> IrSparseInsert { .. }
@@ -4978,7 +4978,7 @@ machine ir_probe_insert(
                 },
                 raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key ->
                     IrSparseInsert { entry_index: raw - 1u64, inserted: false, ok: true },
-                _ -> ir_probe_insert(buckets, keys, entry_buckets, count, key, ir_sparse_next(pos, buckets.length), remaining - 1u64)
+                _ -> ir_probe_insert(buckets, keys, entry_buckets, count, key, ir_sparse_next(position, buckets.length), remaining - 1u64)
             }
         }
     }
@@ -5231,7 +5231,7 @@ public machine set_callable_bound(
             }
         },
         _ -> {
-            let res: IrSparseInsert = ir_sparse_insert(
+            let outcome: IrSparseInsert = ir_sparse_insert(
                 @mutable program.callable_bounds.buckets[..],
                 @mutable program.callable_bounds.keys[..],
                 @mutable program.callable_bounds.entry_buckets[..],
@@ -5239,10 +5239,10 @@ public machine set_callable_bound(
                 slot,
                 MAX_RECORD_SYMBOLS
             );
-            match res.ok && res.entry_index < program.callable_bounds.values.length {
+            match outcome.ok && outcome.entry_index < program.callable_bounds.values.length {
                 true -> {
-                    program.callable_bounds.values[res.entry_index] = value;
-                    match res.inserted && program.callable_bounds.count < program.callable_bounds.keys.length {
+                    program.callable_bounds.values[outcome.entry_index] = value;
+                    match outcome.inserted && program.callable_bounds.count < program.callable_bounds.keys.length {
                         true -> {
                             program.callable_bounds.count = program.callable_bounds.count + 1u64;
                         },
@@ -5291,7 +5291,7 @@ public machine set_atomic_domain(
             }
         },
         false -> {
-            let res: IrSparseInsert = ir_sparse_insert(
+            let outcome: IrSparseInsert = ir_sparse_insert(
                 @mutable program.atomic_domains.buckets[..],
                 @mutable program.atomic_domains.keys[..],
                 @mutable program.atomic_domains.entry_buckets[..],
@@ -5299,10 +5299,10 @@ public machine set_atomic_domain(
                 slot,
                 MAX_LOWERED_INSTS
             );
-            match res.ok && res.entry_index < program.atomic_domains.values.length {
+            match outcome.ok && outcome.entry_index < program.atomic_domains.values.length {
                 true -> {
-                    program.atomic_domains.values[res.entry_index] = value;
-                    match res.inserted && program.atomic_domains.count < program.atomic_domains.keys.length {
+                    program.atomic_domains.values[outcome.entry_index] = value;
+                    match outcome.inserted && program.atomic_domains.count < program.atomic_domains.keys.length {
                         true -> {
                             program.atomic_domains.count = program.atomic_domains.count + 1u64;
                         },
@@ -5357,7 +5357,7 @@ public machine set_zeroable_application(
             }
         },
         false -> {
-            let res: IrSparseInsert = ir_sparse_insert(
+            let outcome: IrSparseInsert = ir_sparse_insert(
                 @mutable program.zeroable_applications.buckets[..],
                 @mutable program.zeroable_applications.keys[..],
                 @mutable program.zeroable_applications.entry_buckets[..],
@@ -5365,10 +5365,10 @@ public machine set_zeroable_application(
                 slot,
                 MAX_RECORD_SYMBOLS
             );
-            match res.ok && res.entry_index < program.zeroable_applications.values.length {
+            match outcome.ok && outcome.entry_index < program.zeroable_applications.values.length {
                 true -> {
-                    program.zeroable_applications.values[res.entry_index] = value;
-                    match res.inserted && program.zeroable_applications.count < program.zeroable_applications.keys.length {
+                    program.zeroable_applications.values[outcome.entry_index] = value;
+                    match outcome.inserted && program.zeroable_applications.count < program.zeroable_applications.keys.length {
                         true -> {
                             program.zeroable_applications.count = program.zeroable_applications.count + 1u64;
                         },
@@ -5417,7 +5417,7 @@ public machine set_deref_ensure(
             }
         },
         false -> {
-            let res: IrSparseInsert = ir_sparse_insert(
+            let outcome: IrSparseInsert = ir_sparse_insert(
                 @mutable program.deref_ensures.buckets[..],
                 @mutable program.deref_ensures.keys[..],
                 @mutable program.deref_ensures.entry_buckets[..],
@@ -5425,10 +5425,10 @@ public machine set_deref_ensure(
                 slot,
                 MAX_LOWERED_MACHINES
             );
-            match res.ok && res.entry_index < program.deref_ensures.values.length {
+            match outcome.ok && outcome.entry_index < program.deref_ensures.values.length {
                 true -> {
-                    program.deref_ensures.values[res.entry_index] = value;
-                    match res.inserted && program.deref_ensures.count < program.deref_ensures.keys.length {
+                    program.deref_ensures.values[outcome.entry_index] = value;
+                    match outcome.inserted && program.deref_ensures.count < program.deref_ensures.keys.length {
                         true -> {
                             program.deref_ensures.count = program.deref_ensures.count + 1u64;
                         },
@@ -5472,7 +5472,7 @@ machine set_record_flag_in(
             true
         },
         false -> {
-            let res: IrSparseInsert = ir_sparse_insert(
+            let outcome: IrSparseInsert = ir_sparse_insert(
                 @mutable table.buckets[..],
                 @mutable table.keys[..],
                 @mutable table.entry_buckets[..],
@@ -5480,10 +5480,10 @@ machine set_record_flag_in(
                 slot,
                 MAX_RECORD_SYMBOLS
             );
-            match res.ok && res.entry_index < table.values.length {
+            match outcome.ok && outcome.entry_index < table.values.length {
                 true -> {
-                    table.values[res.entry_index] = true;
-                    match res.inserted && table.count < table.keys.length {
+                    table.values[outcome.entry_index] = true;
+                    match outcome.inserted && table.count < table.keys.length {
                         true -> {
                             table.count = table.count + 1u64;
                         },
@@ -5593,7 +5593,7 @@ public machine set_local_entry_range(
             }
         },
         EntryRange::Bounded { .. } -> {
-            let res: IrSparseInsert = ir_sparse_insert(
+            let outcome: IrSparseInsert = ir_sparse_insert(
                 @mutable program.local_entry_ranges.buckets[..],
                 @mutable program.local_entry_ranges.keys[..],
                 @mutable program.local_entry_ranges.entry_buckets[..],
@@ -5601,10 +5601,10 @@ public machine set_local_entry_range(
                 slot,
                 MAX_LOWERED_LOCALS
             );
-            match res.ok && res.entry_index < program.local_entry_ranges.values.length {
+            match outcome.ok && outcome.entry_index < program.local_entry_ranges.values.length {
                 true -> {
-                    program.local_entry_ranges.values[res.entry_index] = value;
-                    match res.inserted && program.local_entry_ranges.count < MAX_SPARSE_LOCAL_ENTRY_RANGES {
+                    program.local_entry_ranges.values[outcome.entry_index] = value;
+                    match outcome.inserted && program.local_entry_ranges.count < MAX_SPARSE_LOCAL_ENTRY_RANGES {
                         true -> {
                             program.local_entry_ranges.count = program.local_entry_ranges.count + 1u64;
                         },
@@ -5659,7 +5659,7 @@ public machine set_local_restoration(
             }
         },
         EntryRange::Bounded { .. } -> {
-            let res: IrSparseInsert = ir_sparse_insert(
+            let outcome: IrSparseInsert = ir_sparse_insert(
                 @mutable program.local_restorations.buckets[..],
                 @mutable program.local_restorations.keys[..],
                 @mutable program.local_restorations.entry_buckets[..],
@@ -5667,10 +5667,10 @@ public machine set_local_restoration(
                 slot,
                 MAX_LOWERED_LOCALS
             );
-            match res.ok && res.entry_index < program.local_restorations.values.length {
+            match outcome.ok && outcome.entry_index < program.local_restorations.values.length {
                 true -> {
-                    program.local_restorations.values[res.entry_index] = value;
-                    match res.inserted && program.local_restorations.count < MAX_SPARSE_LOCAL_RESTORATIONS {
+                    program.local_restorations.values[outcome.entry_index] = value;
+                    match outcome.inserted && program.local_restorations.count < MAX_SPARSE_LOCAL_RESTORATIONS {
                         true -> {
                             program.local_restorations.count = program.local_restorations.count + 1u64;
                         },
@@ -5753,11 +5753,11 @@ public machine ensure_service_row_slot(
                 false -> {
                     transition rows.row_count < MAX_SERVICE_ROW_SLOTS && rows.row_count < rows.row_owners.length && slot <= 4294967295u64 {
                         true -> {
-                            let idx: u64 = rows.row_count;
-                            rows.row_owners[idx] = slot as u32;
-                            rows.row_slot[slot] = (idx + 1u64) as u16;
-                            rows.row_count = idx + 1u64;
-                            idx * MAX_SERVICE_REACH
+                            let index: u64 = rows.row_count;
+                            rows.row_owners[index] = slot as u32;
+                            rows.row_slot[slot] = (index + 1u64) as u16;
+                            rows.row_count = index + 1u64;
+                            index * MAX_SERVICE_REACH
                         },
                         false -> {
                             rows.overflowed = true;
@@ -5817,7 +5817,7 @@ public machine copy_service_row(
     }
 
     machine copy_loop(
-        src: @[u64],
+        source: @[u64],
         base: u64,
         out: @mutable [u64],
         index: u64,
@@ -5828,10 +5828,10 @@ public machine copy_service_row(
         transition index == count {
             true -> true,
             false -> {
-                transition base < src.length && index < src.length - base {
+                transition base < source.length && index < source.length - base {
                     true -> {
-                        out[index] = src[base + index];
-                        copy_loop(src, base, out, index + 1u64, count)
+                        out[index] = source[base + index];
+                        copy_loop(source, base, out, index + 1u64, count)
                     },
                     false -> false
                 }
@@ -5948,7 +5948,7 @@ public machine set_local_entry_multiple(
             }
         },
         false -> {
-            let res: IrSparseInsert = ir_sparse_insert(
+            let outcome: IrSparseInsert = ir_sparse_insert(
                 @mutable program.local_entry_multiples.buckets[..],
                 @mutable program.local_entry_multiples.keys[..],
                 @mutable program.local_entry_multiples.entry_buckets[..],
@@ -5956,10 +5956,10 @@ public machine set_local_entry_multiple(
                 slot,
                 MAX_LOWERED_LOCALS
             );
-            match res.ok && res.entry_index < program.local_entry_multiples.values.length {
+            match outcome.ok && outcome.entry_index < program.local_entry_multiples.values.length {
                 true -> {
-                    program.local_entry_multiples.values[res.entry_index] = value;
-                    match res.inserted && program.local_entry_multiples.count < MAX_SPARSE_ENTRY_MULTIPLES {
+                    program.local_entry_multiples.values[outcome.entry_index] = value;
+                    match outcome.inserted && program.local_entry_multiples.count < MAX_SPARSE_ENTRY_MULTIPLES {
                         true -> {
                             program.local_entry_multiples.count = program.local_entry_multiples.count + 1u64;
                         },

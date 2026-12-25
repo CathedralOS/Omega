@@ -228,8 +228,8 @@ machine find_function_pos_step(
                 false -> PosLookupResult { found: false, roster_index: 0u64 },
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
-                    match rem >= 1u64 {
+                    let remaining: u64 = span - half;
+                    match remaining >= 1u64 {
                         false -> PosLookupResult { found: false, roster_index: 0u64 },
                         true -> {
                             match half <= positions.length - lo {
@@ -240,7 +240,7 @@ machine find_function_pos_step(
                                         true -> PosLookupResult { found: true, roster_index: row.roster_index },
                                         false -> {
                                             match row.machine_id < target_machine {
-                                                true -> find_function_pos_step(positions, mid + 1u64, rem - 1u64, target_machine),
+                                                true -> find_function_pos_step(positions, mid + 1u64, remaining - 1u64, target_machine),
                                                 false -> find_function_pos_step(positions, lo, half, target_machine)
                                             }
                                         }
@@ -363,10 +363,10 @@ machine enqueue(
     visits: @mutable [FunctionVisit],
     walk: @mutable CpuWalk
 ) -> u64 {
-    let pos: PosLookupResult = find_function_pos_step(positions, 0, positions.length, machine_id);
-    let slot: u64 = pos.roster_index;
+    let position: PosLookupResult = find_function_pos_step(positions, 0, positions.length, machine_id);
+    let slot: u64 = position.roster_index;
     transition {
-        !pos.found || slot >= functions.length || functions[slot].machine_id != machine_id -> CPU_STATUS_MISSING_CALLEE,
+        !position.found || slot >= functions.length || functions[slot].machine_id != machine_id -> CPU_STATUS_MISSING_CALLEE,
         slot >= visits.length -> CPU_STATUS_WORKLIST_OVERFLOW,
         visits[slot].discovered -> CPU_STATUS_OK,
         _ -> {

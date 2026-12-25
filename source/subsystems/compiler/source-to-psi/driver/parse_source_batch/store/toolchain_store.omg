@@ -183,20 +183,20 @@ machine request_slot(
     sources: @[u8],
     file: |files|::LoadedSourceRecord
 ) -> Request {
-    let c: u64 = identities.compiler.offset;
-    let t: u64 = identities.toolchain.offset;
-    let s: u64 = file.text.offset;
+    let count: u64 = identities.compiler.offset;
+    let target: u64 = identities.toolchain.offset;
+    let state: u64 = file.text.offset;
     let cl: u64 = identities.compiler.len;
     let tl: u64 = identities.toolchain.len;
     let sl: u64 = file.text.len;
-    transition identities.toolchain_available && |files|::source_origin_is_toolchain(file.origin) && c <= identity_bytes.length && cl <= identity_bytes.length - c
-            && t <= identity_bytes.length && tl <= identity_bytes.length - t && s <= sources.length && sl <= sources.length - s {
+    transition identities.toolchain_available && |files|::source_origin_is_toolchain(file.origin) && count <= identity_bytes.length && cl <= identity_bytes.length - count
+            && target <= identity_bytes.length && tl <= identity_bytes.length - target && state <= sources.length && sl <= sources.length - state {
         true ->
             Request::Ready {
                 slot: RetainedParseSlot {
-                    key: parse_key_with_identities(enc, @identity_bytes[c..c + cl], @identity_bytes[t..t + tl], @sources[s..s + sl]),
-                    source_start: s,
-                    source_end: s + sl,
+                    key: parse_key_with_identities(enc, @identity_bytes[count..count + cl], @identity_bytes[target..target + tl], @sources[state..state + sl]),
+                    source_start: state,
+                    source_end: state + sl,
                     ..
                 }
             },

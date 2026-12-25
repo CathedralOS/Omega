@@ -52,9 +52,13 @@ public data RvTrappingConvertChecks [copy] {
 }
 
 machine fixed_int_reg(
-    reg: u8
+    register: u8
 ) -> |bnd|::RvRegSpec {
-    |bnd|::RvRegSpec { value_id: 0u64, kind: |bnd|::REG_FIXED_INT, reg_num: reg }
+    |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: register
+    }
 }
 
 machine push_selected(
@@ -74,7 +78,7 @@ machine push_selected(
 }
 
 machine make_selected(
-    op: u8,
+    operation: u8,
     dest: |bnd|::RvRegSpec,
     left: |bnd|::RvRegSpec,
     right: |bnd|::RvRegSpec,
@@ -90,7 +94,7 @@ machine make_selected(
         left: left,
         right: right,
         third: fixed_int_reg(|enc|::RV_ZERO),
-        op: op,
+        op: operation,
         aux0: aux0,
         aux1: aux1,
         aux2: 0u8
@@ -162,9 +166,9 @@ public machine rv_trapping_convert_checks(
     src_carrier: u8,
     dst_carrier: u8
 ) -> RvTrappingConvertChecks {
-    let src: |prog|::RvCarrierBounds = |prog|::rv_carrier_bounds(src_carrier);
-    let dst: |prog|::RvCarrierBounds = |prog|::rv_carrier_bounds(dst_carrier);
-    transition !src.valid || !dst.valid {
+    let source: |prog|::RvCarrierBounds = |prog|::rv_carrier_bounds(src_carrier);
+    let destination: |prog|::RvCarrierBounds = |prog|::rv_carrier_bounds(dst_carrier);
+    transition !source.valid || !destination.valid {
         true -> RvTrappingConvertChecks {
                 valid: false,
                 check_signed_narrow: false,
@@ -172,13 +176,13 @@ public machine rv_trapping_convert_checks(
                 check_unsigned_max: false
             },
         _ -> {
-            transition src.is_signed {
+            transition source.is_signed {
                 true -> {
-                    transition dst.is_signed {
+                    transition destination.is_signed {
                         true ->
                             RvTrappingConvertChecks {
                                 valid: true,
-                                check_signed_narrow: src.bits > dst.bits,
+                                check_signed_narrow: source.bits > destination.bits,
                                 check_non_negative: false,
                                 check_unsigned_max: false
                             },
@@ -187,25 +191,25 @@ public machine rv_trapping_convert_checks(
                                 valid: true,
                                 check_signed_narrow: false,
                                 check_non_negative: true,
-                                check_unsigned_max: src.bits > dst.bits
+                                check_unsigned_max: source.bits > destination.bits
                             }
                     }
                 },
                 _ -> {
-                    transition dst.is_signed {
+                    transition destination.is_signed {
                         true ->
                             RvTrappingConvertChecks {
                                 valid: true,
                                 check_signed_narrow: false,
                                 check_non_negative: false,
-                                check_unsigned_max: src.bits >= dst.bits
+                                check_unsigned_max: source.bits >= destination.bits
                             },
                         _ ->
                             RvTrappingConvertChecks {
                                 valid: true,
                                 check_signed_narrow: false,
                                 check_non_negative: false,
-                                check_unsigned_max: src.bits > dst.bits
+                                check_unsigned_max: source.bits > destination.bits
                             }
                     }
                 }
@@ -440,10 +444,10 @@ public machine rv_select_trapping_convert_into(
     transition !checks.valid {
         true -> count,
         _ -> {
-            let dst: |prog|::RvCarrierBounds = |prog|::rv_carrier_bounds(dst_carrier);
+            let destination: |prog|::RvCarrierBounds = |prog|::rv_carrier_bounds(dst_carrier);
             let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
-            let c1: u64 = match checks.check_signed_narrow && dst.bits > 0u8 && dst.bits < 64u8 {
-                true -> rv_select_trap_if_out_of_narrow_into(out, count, operand, dst.bits, true, label_base),
+            let c1: u64 = match checks.check_signed_narrow && destination.bits > 0u8 && destination.bits < 64u8 {
+                true -> rv_select_trap_if_out_of_narrow_into(out, count, operand, destination.bits, true, label_base),
                 _ -> count
             };
             // When `check_unsigned_max` is active, `(operand >>u shift) == 0` already rejects negatives.
@@ -455,8 +459,8 @@ public machine rv_select_trapping_convert_into(
                 },
                 _ -> c1
             };
-            let c3: u64 = match checks.check_unsigned_max && dst.bits > 0u8 && dst.bits <= 64u8 {
-                true -> emit_unsigned_max_trap_into(out, c2, operand, dst.bits, dst.is_signed, label_base + 2u64),
+            let c3: u64 = match checks.check_unsigned_max && destination.bits > 0u8 && destination.bits <= 64u8 {
+                true -> emit_unsigned_max_trap_into(out, c2, operand, destination.bits, destination.is_signed, label_base + 2u64),
                 _ -> c2
             };
             push_selected(out, c3, make_selected(|bnd|::OP_ADD_IMM, dest, operand, zero, 0i64, 0u64, 0u8, 0u8))

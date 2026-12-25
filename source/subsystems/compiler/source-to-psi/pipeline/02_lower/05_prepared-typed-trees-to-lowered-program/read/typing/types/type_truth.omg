@@ -52,14 +52,14 @@ public data TypeTruthNode [copy] {
 // - Two integers with same sign & carrier where either has a parametric width -> TRUTH_NONE (open)
 // - Otherwise -> TRUTH_KNOWN_FALSE
 public machine compare_closed_scalars(
-    a: ScalarTypeDesc,
-    b: ScalarTypeDesc
+    left: ScalarTypeDesc,
+    right: ScalarTypeDesc
 ) -> u8 {
-    match a.id == b.id && a.is_parametric_width == b.is_parametric_width {
+    match left.id == right.id && left.is_parametric_width == right.is_parametric_width {
         true -> TRUTH_KNOWN_TRUE,
         false -> {
-            let same_int_family: bool8 = a.is_integer && b.is_integer && a.is_unsigned == b.is_unsigned && a.carrier_id == b.carrier_id;
-            match same_int_family && (a.is_parametric_width || b.is_parametric_width) {
+            let same_int_family: bool8 = left.is_integer && right.is_integer && left.is_unsigned == right.is_unsigned && left.carrier_id == right.carrier_id;
+            match same_int_family && (left.is_parametric_width || right.is_parametric_width) {
                 true -> TRUTH_NONE,
                 false -> TRUTH_KNOWN_FALSE
             }
@@ -68,36 +68,36 @@ public machine compare_closed_scalars(
 }
 
 public machine truth_not(
-    v: u8
+    value: u8
 ) -> u8 {
-    match v == TRUTH_KNOWN_TRUE {
+    match value == TRUTH_KNOWN_TRUE {
         true -> TRUTH_KNOWN_FALSE,
         false ->
-            match v == TRUTH_KNOWN_FALSE {
+            match value == TRUTH_KNOWN_FALSE {
                 true -> TRUTH_KNOWN_TRUE,
-                false -> v
+                false -> value
             }
     }
 }
 
 public machine truth_compare_bool(
-    v: u8,
-    b: bool8
+    value: u8,
+    flag: bool8
 ) -> u8 {
-    match v == TRUTH_KNOWN_TRUE {
+    match value == TRUTH_KNOWN_TRUE {
         true ->
-            match b {
+            match flag {
                 true -> TRUTH_KNOWN_TRUE,
                 false -> TRUTH_KNOWN_FALSE
             },
         false ->
-            match v == TRUTH_KNOWN_FALSE {
+            match value == TRUTH_KNOWN_FALSE {
                 true ->
-                    match b {
+                    match flag {
                         false -> TRUTH_KNOWN_TRUE,
                         true -> TRUTH_KNOWN_FALSE
                     },
-                false -> v
+                false -> value
             }
     }
 }
@@ -142,22 +142,22 @@ public machine truth_or(
 // empty fast path.
 machine lookup_static_truth_rev_loop(
     bindings: @[StaticTruthBinding],
-    pos: u64,
+    position: u64,
     symbol_id: u64
 ) -> u8
-    requires pos <= bindings.length
-    terminates by pos {
-    match pos == 0u64 {
+    requires position <= bindings.length
+    terminates by position {
+    match position == 0u64 {
         true -> TRUTH_NONE,
         false -> {
-            let b: StaticTruthBinding = bindings[pos - 1u64];
-            match b.symbol_id == symbol_id {
+            let right: StaticTruthBinding = bindings[position - 1u64];
+            match right.symbol_id == symbol_id {
                 true ->
-                    match b.truth {
+                    match right.truth {
                         true -> TRUTH_KNOWN_TRUE,
                         false -> TRUTH_KNOWN_FALSE
                     },
-                false -> lookup_static_truth_rev_loop(bindings, pos - 1u64, symbol_id)
+                false -> lookup_static_truth_rev_loop(bindings, position - 1u64, symbol_id)
             }
         }
     }
@@ -178,11 +178,11 @@ public machine lookup_static_truth(
 machine read_tt_node(
     nodes: @[TypeTruthNode],
     node_count: u64,
-    idx: u64
+    index: u64
 ) -> TypeTruthNode
     requires node_count <= nodes.length
-    requires idx < node_count {
-    nodes[idx]
+    requires index < node_count {
+    nodes[index]
 }
 
 machine combine_eq_truth(
@@ -292,7 +292,7 @@ machine eval_one_tt_node(
     node: TypeTruthNode,
     nodes: @[TypeTruthNode],
     node_count: u64,
-    pos: u64,
+    position: u64,
     reading: u8,
     bindings: @[StaticTruthBinding],
     binding_count: u64,
@@ -301,7 +301,7 @@ machine eval_one_tt_node(
     requires node_count <= nodes.length
     requires binding_count <= bindings.length
     requires node_count <= results.length
-    requires pos < node_count {
+    requires position < node_count {
     match node.kind == TT_EXPR_BOOL {
         true ->
             match reading == READING_STATED {
@@ -321,12 +321,12 @@ machine eval_one_tt_node(
                         false ->
                             match node.kind == TT_EXPR_NOT {
                                 true ->
-                                    match node.left < pos {
+                                    match node.left < position {
                                         false -> TRUTH_NONE,
                                         true -> truth_not(results[node.left])
                                     },
                                 false ->
-                                    match node.left < pos && node.right < pos {
+                                    match node.left < position && node.right < position {
                                         false -> TRUTH_NONE,
                                         true -> {
                                             let lt: u8 = results[node.left];
@@ -357,20 +357,20 @@ machine eval_type_truth_loop(
     reading: u8,
     bindings: @[StaticTruthBinding],
     binding_count: u64,
-    pos: u64,
+    position: u64,
     results: @mutable [u8]
 ) -> u64
     requires node_count <= nodes.length
     requires binding_count <= bindings.length
     requires node_count <= results.length
-    requires pos <= node_count
-    terminates by node_count - pos {
-    match pos >= node_count {
+    requires position <= node_count
+    terminates by node_count - position {
+    match position >= node_count {
         true -> node_count,
         false -> {
-            let v: u8 = eval_one_tt_node(nodes[pos], nodes, node_count, pos, reading, bindings, binding_count, @results[..]);
-            results[pos] = v;
-            eval_type_truth_loop(nodes, node_count, reading, bindings, binding_count, pos + 1u64, results)
+            let value: u8 = eval_one_tt_node(nodes[position], nodes, node_count, position, reading, bindings, binding_count, @results[..]);
+            results[position] = value;
+            eval_type_truth_loop(nodes, node_count, reading, bindings, binding_count, position + 1u64, results)
         }
     }
 }
@@ -396,31 +396,31 @@ machine eval_guarded_false_loop(
     nodes: @[TypeTruthNode],
     clause_truths: @[u8],
     node_count: u64,
-    pos: u64,
+    position: u64,
     out_guarded: @mutable [u8]
 ) -> u64
     requires node_count <= nodes.length
     requires node_count <= clause_truths.length
     requires node_count <= out_guarded.length
-    requires pos <= node_count
-    terminates by node_count - pos {
-    match pos >= node_count {
+    requires position <= node_count
+    terminates by node_count - position {
+    match position >= node_count {
         true -> node_count,
         false -> {
-            let node: TypeTruthNode = nodes[pos];
-            let is_gf: bool8 = match clause_truths[pos] == TRUTH_KNOWN_FALSE {
+            let node: TypeTruthNode = nodes[position];
+            let is_gf: bool8 = match clause_truths[position] == TRUTH_KNOWN_FALSE {
                 true -> true,
                 false ->
-                    match node.kind == TT_EXPR_AND && node.left < pos && node.right < pos {
+                    match node.kind == TT_EXPR_AND && node.left < position && node.right < position {
                         true -> out_guarded[node.left] != 0u8 || out_guarded[node.right] != 0u8,
                         false -> false
                     }
             };
-            out_guarded[pos] = match is_gf {
+            out_guarded[position] = match is_gf {
                 true -> 1u8,
                 false -> 0u8
             };
-            eval_guarded_false_loop(nodes, clause_truths, node_count, pos + 1u64, out_guarded)
+            eval_guarded_false_loop(nodes, clause_truths, node_count, position + 1u64, out_guarded)
         }
     }
 }

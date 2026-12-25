@@ -145,49 +145,49 @@ public data ShapeDfsFrame [copy] {
 }
 
 machine zero_u8_slice_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count && count <= buf.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= buffer.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            buf[idx] = 0u8;
-            zero_u8_slice_loop(buf, count, idx + 1u64)
+            buffer[index] = 0u8;
+            zero_u8_slice_loop(buffer, count, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine zero_bool_slice_loop(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count && count <= buf.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= buffer.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            buf[idx] = false;
-            zero_bool_slice_loop(buf, count, idx + 1u64)
+            buffer[index] = false;
+            zero_bool_slice_loop(buffer, count, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine copy_path_elements_loop(
-    src: @[OpaquePathElement],
-    dst: @mutable [OpaquePathElement],
-    len: u64,
-    idx: u64
+    source: @[OpaquePathElement],
+    destination: @mutable [OpaquePathElement],
+    byte_length: u64,
+    index: u64
 )
-    requires idx <= len && len <= src.length && len <= dst.length
-    terminates by len - idx {
-    transition idx < len {
+    requires index <= byte_length && byte_length <= source.length && byte_length <= destination.length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            dst[idx] = src[idx];
-            copy_path_elements_loop(src, dst, len, idx + 1u64)
+            destination[index] = source[index];
+            copy_path_elements_loop(source, destination, byte_length, index + 1u64)
         },
         false -> {}
     }
@@ -886,22 +886,22 @@ machine scan_parameters_for_opaque_into_loop(
     fields: @[BoundaryFieldEdge],
     parameters: @[u16],
     target_shape_root: u16,
-    idx: u64,
-    acc: ParameterOccurrenceSummary,
+    index: u64,
+    accumulator: ParameterOccurrenceSummary,
     stack: @mutable [ShapeDfsFrame],
     current_path: @mutable [OpaquePathElement],
     scratch_path: @mutable [OpaquePathElement],
     out_path: @mutable [OpaquePathElement],
     node_state: @mutable [u8]
 ) -> ParameterOccurrenceSummary
-    requires idx <= parameters.length && acc.carrying_count <= 2u64 && acc.carrying_path_len <= out_path.length
+    requires index <= parameters.length && accumulator.carrying_count <= 2u64 && accumulator.carrying_path_len <= out_path.length
     ensures result.carrying_path_len <= out_path.length
-    terminates by parameters.length - idx {
-    transition idx < parameters.length {
-        false -> acc,
+    terminates by parameters.length - index {
+    transition index < parameters.length {
+        false -> accumulator,
         true -> {
-            let root: u16 = parameters[idx];
-            let found: BoundaryShapePathSummary = match acc.carrying_count == 0u64 {
+            let root: u16 = parameters[index];
+            let found: BoundaryShapePathSummary = match accumulator.carrying_count == 0u64 {
                 true -> boundary_shape_path_into(shapes, fields, root, target_shape_root, stack, current_path, out_path, node_state),
                 false -> boundary_shape_path_into(shapes, fields, root, target_shape_root, stack, current_path, scratch_path, node_state)
             };
@@ -920,16 +920,16 @@ machine scan_parameters_for_opaque_into_loop(
                         fields,
                         parameters,
                         target_shape_root,
-                        idx + 1u64,
-                        acc,
+                        index + 1u64,
+                        accumulator,
                         stack,
                         current_path,
                         scratch_path,
                         out_path,
                         node_state
                     ),
-                acc.carrying_count == 0u64 -> {
-                    transition idx > 4294967295u64 || found.path_len > out_path.length {
+                accumulator.carrying_count == 0u64 -> {
+                    transition index > 4294967295u64 || found.path_len > out_path.length {
                         true ->
                             ParameterOccurrenceSummary {
                                 carrying_count: 0u64,
@@ -943,7 +943,7 @@ machine scan_parameters_for_opaque_into_loop(
                                 carrying_count: 1u64,
                                 carrying_path_len: found.path_len,
                                 status: OPAQUE_MOVE_OK,
-                                carrying_formal_ordinal: idx as u32,
+                                carrying_formal_ordinal: index as u32,
                                 carrying_root: root
                             };
                             scan_parameters_for_opaque_into_loop(
@@ -951,7 +951,7 @@ machine scan_parameters_for_opaque_into_loop(
                                 fields,
                                 parameters,
                                 target_shape_root,
-                                idx + 1u64,
+                                index + 1u64,
                                 next_acc,
                                 stack,
                                 current_path,
@@ -965,17 +965,17 @@ machine scan_parameters_for_opaque_into_loop(
                 _ -> {
                     let next_acc: ParameterOccurrenceSummary = ParameterOccurrenceSummary {
                         carrying_count: 2u64,
-                        carrying_path_len: acc.carrying_path_len,
+                        carrying_path_len: accumulator.carrying_path_len,
                         status: OPAQUE_MOVE_OK,
-                        carrying_formal_ordinal: acc.carrying_formal_ordinal,
-                        carrying_root: acc.carrying_root
+                        carrying_formal_ordinal: accumulator.carrying_formal_ordinal,
+                        carrying_root: accumulator.carrying_root
                     };
                     scan_parameters_for_opaque_into_loop(
                         shapes,
                         fields,
                         parameters,
                         target_shape_root,
-                        idx + 1u64,
+                        index + 1u64,
                         next_acc,
                         stack,
                         current_path,
@@ -998,31 +998,31 @@ machine find_matching_native_param_loop(
     native_parameters: @[NativeParamGeometryRow],
     formal_ordinal: u32,
     semantic_root: u16,
-    idx: u64,
-    acc: NativeParamMatchScan
+    index: u64,
+    accumulator: NativeParamMatchScan
 ) -> NativeParamMatchScan
-    requires idx <= native_parameters.length && acc.matching_count <= 2u64
-    terminates by native_parameters.length - idx {
-    transition idx < native_parameters.length {
-        false -> acc,
+    requires index <= native_parameters.length && accumulator.matching_count <= 2u64
+    terminates by native_parameters.length - index {
+    transition index < native_parameters.length {
+        false -> accumulator,
         true -> {
-            let row: NativeParamGeometryRow = native_parameters[idx];
+            let row: NativeParamGeometryRow = native_parameters[index];
             let matches_row: bool8 = row.origin_kind == NATIVE_ORIGIN_SEMANTIC_FORMAL && row.formal_ordinal == formal_ordinal && row.shape_kind == NATIVE_SHAPE_SEMANTIC
                 && row.semantic_root == semantic_root;
             transition matches_row {
-                false -> find_matching_native_param_loop(native_parameters, formal_ordinal, semantic_root, idx + 1u64, acc),
+                false -> find_matching_native_param_loop(native_parameters, formal_ordinal, semantic_root, index + 1u64, accumulator),
                 true -> {
-                    let next_acc: NativeParamMatchScan = match acc.matching_count == 0u64 {
+                    let next_acc: NativeParamMatchScan = match accumulator.matching_count == 0u64 {
                         true -> NativeParamMatchScan {
                                 matching_count: 1u64,
                                 matched_native_ordinal: row.native_ordinal
                             },
                         false -> NativeParamMatchScan {
                                 matching_count: 2u64,
-                                matched_native_ordinal: acc.matched_native_ordinal
+                                matched_native_ordinal: accumulator.matched_native_ordinal
                             }
                     };
-                    find_matching_native_param_loop(native_parameters, formal_ordinal, semantic_root, idx + 1u64, next_acc)
+                    find_matching_native_param_loop(native_parameters, formal_ordinal, semantic_root, index + 1u64, next_acc)
                 }
             }
         }
@@ -1193,7 +1193,7 @@ machine validate_opaque_movements_into_loop(
     placements: ValidatedCallPlacements,
     has_dispatch_only_formal: bool8,
     dispatch_only_formal: u32,
-    idx: u64,
+    index: u64,
     stack: @mutable [ShapeDfsFrame],
     current_path: @mutable [OpaquePathElement],
     scratch_path: @mutable [OpaquePathElement],
@@ -1201,9 +1201,9 @@ machine validate_opaque_movements_into_loop(
     node_state: @mutable [u8],
     seen_formals_scratch: @mutable [bool8]
 ) -> u32
-    requires idx <= opaque_shape_roots.length
-    terminates by opaque_shape_roots.length - idx {
-    transition idx < opaque_shape_roots.length {
+    requires index <= opaque_shape_roots.length
+    terminates by opaque_shape_roots.length - index {
+    transition index < opaque_shape_roots.length {
         false -> OPAQUE_MOVE_OK,
         true -> {
             let outcome: OpaqueMovementSummary = resolve_opaque_representation_movement_into(
@@ -1213,7 +1213,7 @@ machine validate_opaque_movements_into_loop(
                 has_result_root,
                 result_root,
                 native_parameters,
-                opaque_shape_roots[idx],
+                opaque_shape_roots[index],
                 placements,
                 has_dispatch_only_formal,
                 dispatch_only_formal,
@@ -1238,7 +1238,7 @@ machine validate_opaque_movements_into_loop(
                         placements,
                         has_dispatch_only_formal,
                         dispatch_only_formal,
-                        idx + 1u64,
+                        index + 1u64,
                         stack,
                         current_path,
                         scratch_path,

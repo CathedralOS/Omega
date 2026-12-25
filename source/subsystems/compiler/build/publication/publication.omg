@@ -60,28 +60,28 @@ machine index_header(
 }
 
 machine copy_bytes(
-    dst: @mutable [u8],
-    src: @[u8],
-    i: u64
+    destination: @mutable [u8],
+    source: @[u8],
+    index: u64
 )
-    requires src.length <= dst.length
-    requires i <= src.length
-    terminates by src.length - i {
+    requires source.length <= destination.length
+    requires index <= source.length
+    terminates by source.length - index {
     transition {
-        src.length >= 32u64 && i <= src.length - 32u64 -> {
-            |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(src, i));
-            |byte_obs|::store_u64_le(dst, i + 8u64, |byte_obs|::load_u64_le(src, i + 8u64));
-            |byte_obs|::store_u64_le(dst, i + 16u64, |byte_obs|::load_u64_le(src, i + 16u64));
-            |byte_obs|::store_u64_le(dst, i + 24u64, |byte_obs|::load_u64_le(src, i + 24u64));
-            copy_bytes(dst, src, i + 32u64)
+        source.length >= 32u64 && index <= source.length - 32u64 -> {
+            |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+            |byte_obs|::store_u64_le(destination, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
+            |byte_obs|::store_u64_le(destination, index + 16u64, |byte_obs|::load_u64_le(source, index + 16u64));
+            |byte_obs|::store_u64_le(destination, index + 24u64, |byte_obs|::load_u64_le(source, index + 24u64));
+            copy_bytes(destination, source, index + 32u64)
         },
-        src.length >= 8u64 && i <= src.length - 8u64 -> {
-            |byte_obs|::store_u64_le(dst, i, |byte_obs|::load_u64_le(src, i));
-            copy_bytes(dst, src, i + 8u64)
+        source.length >= 8u64 && index <= source.length - 8u64 -> {
+            |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+            copy_bytes(destination, source, index + 8u64)
         },
-        i < src.length -> {
-            dst[i] = src[i];
-            copy_bytes(dst, src, i + 1u64)
+        index < source.length -> {
+            destination[index] = source[index];
+            copy_bytes(destination, source, index + 1u64)
         },
         _ -> done()
     }
@@ -97,16 +97,16 @@ public machine requirement_is_tsv_safe(
     scan(text, 0u64)
 
     machine scan(
-        s: @[u8],
-        i: u64
+        slice: @[u8],
+        index: u64
     ) -> bool8
-        requires i <= s.length
-        terminates by s.length - i {
-        transition i < s.length {
+        requires index <= slice.length
+        terminates by slice.length - index {
+        transition index < slice.length {
             true ->
-                match s[i] == 9u8 || s[i] == 10u8 || s[i] == 13u8 {
+                match slice[index] == 9u8 || slice[index] == 10u8 || slice[index] == 13u8 {
                     true -> false,
-                    false -> scan(s, i + 1u64)
+                    false -> scan(slice, index + 1u64)
                 },
             false -> true
         }
@@ -134,21 +134,21 @@ public machine format_component_export_index(
         rows: @[ComponentExportRow],
         loc: u64,
         desc: u64,
-        j: u64,
+        inner_index: u64,
         limit: u64
     ) -> u8
         requires limit <= rows.length
-        requires j <= limit
-        terminates by limit - j {
-        transition j < limit {
+        requires inner_index <= limit
+        terminates by limit - inner_index {
+        transition inner_index < limit {
             true ->
-                match rows[j].locator_hash == loc {
+                match rows[inner_index].locator_hash == loc {
                     true ->
-                        match rows[j].description_hash == desc {
+                        match rows[inner_index].description_hash == desc {
                             true -> 1u8,
                             false -> 2u8
                         },
-                    false -> check_prior(rows, loc, desc, j + 1u64, limit)
+                    false -> check_prior(rows, loc, desc, inner_index + 1u64, limit)
                 },
             false -> 0u8
         }
@@ -156,19 +156,19 @@ public machine format_component_export_index(
 
     machine append_span(
         pool: @[u8],
-        s: TextSpan,
+        span: TextSpan,
         out: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> FormatIndexResult
-        requires pos <= out.length {
-        match s.start <= pool.length && s.len <= pool.length - s.start && s.start <= U64_MAX - s.len {
-            false -> FormatIndexResult { status: PUB_ERR_INVALID_TSV_FIELD, len: pos },
+        requires position <= out.length {
+        match span.start <= pool.length && span.len <= pool.length - span.start && span.start <= U64_MAX - span.len {
+            false -> FormatIndexResult { status: PUB_ERR_INVALID_TSV_FIELD, len: position },
             true ->
-                match s.len <= out.length - pos && pos <= U64_MAX - s.len {
-                    false -> FormatIndexResult { status: PUB_ERR_BUFFER_SMALL, len: pos },
+                match span.len <= out.length - position && position <= U64_MAX - span.len {
+                    false -> FormatIndexResult { status: PUB_ERR_BUFFER_SMALL, len: position },
                     true -> {
-                        copy_bytes(@mutable out[pos..pos + s.len], @pool[s.start..s.start + s.len], 0u64);
-                        FormatIndexResult { status: PUB_OK, len: pos + s.len }
+                        copy_bytes(@mutable out[position..position + span.len], @pool[span.start..span.start + span.len], 0u64);
+                        FormatIndexResult { status: PUB_OK, len: position + span.len }
                     }
                 }
         }
@@ -176,10 +176,10 @@ public machine format_component_export_index(
 
     machine span_is_tsv_safe(
         pool: @[u8],
-        s: TextSpan
+        span: TextSpan
     ) -> bool8 {
-        match s.start <= pool.length && s.len <= pool.length - s.start && s.start <= U64_MAX - s.len {
-            true -> requirement_is_tsv_safe(@pool[s.start..s.start + s.len]),
+        match span.start <= pool.length && span.len <= pool.length - span.start && span.start <= U64_MAX - span.len {
+            true -> requirement_is_tsv_safe(@pool[span.start..span.start + span.len]),
             false -> false
         }
     }
@@ -201,45 +201,45 @@ public machine format_component_export_index(
         rows: @[ComponentExportRow],
         pool: @[u8],
         out: @mutable [u8],
-        i: u64,
-        pos: u64
+        index: u64,
+        position: u64
     ) -> FormatIndexResult
-        requires i <= rows.length
-        requires pos <= out.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length
+        requires position <= out.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                let r: ComponentExportRow = rows[i];
-                match r.target_tag != exp_t {
+                let row: ComponentExportRow = rows[index];
+                match row.target_tag != exp_t {
                     true -> FormatIndexResult { status: PUB_ERR_TARGET_MISMATCH, len: 0u64 },
                     false -> {
-                        let prior: u8 = check_prior(rows, r.locator_hash, r.description_hash, 0u64, i);
+                        let prior: u8 = check_prior(rows, row.locator_hash, row.description_hash, 0u64, index);
                         match prior {
                             2u8 -> FormatIndexResult { status: PUB_ERR_SHARED_DISAGREE, len: 0u64 },
-                            1u8 -> loop_rows(exp_t, rows, pool, out, i + 1u64, pos),
+                            1u8 -> loop_rows(exp_t, rows, pool, out, index + 1u64, position),
                             _ ->
-                                match span_is_tsv_safe(pool, r.requirement) && span_is_tsv_safe(pool, r.image_filename) && span_is_tsv_safe(
+                                match span_is_tsv_safe(pool, row.requirement) && span_is_tsv_safe(pool, row.image_filename) && span_is_tsv_safe(
                                         pool,
-                                        r.export_symbol
+                                        row.export_symbol
                                     ) {
                                     false -> FormatIndexResult { status: PUB_ERR_INVALID_TSV_FIELD, len: 0u64 },
                                     true -> {
-                                        let w1: FormatIndexResult = append_span(pool, r.requirement, out, pos);
+                                        let w1: FormatIndexResult = append_span(pool, row.requirement, out, position);
                                         match w1.status != PUB_OK || w1.len >= out.length {
                                             true -> fail_status(w1.status),
                                             false -> {
                                                 out[w1.len] = 9u8; // '\t'
-                                                let w2: FormatIndexResult = append_span(pool, r.image_filename, out, w1.len + 1u64);
+                                                let w2: FormatIndexResult = append_span(pool, row.image_filename, out, w1.len + 1u64);
                                                 match w2.status != PUB_OK || w2.len >= out.length {
                                                     true -> fail_status(w2.status),
                                                     false -> {
                                                         out[w2.len] = 9u8; // '\t'
-                                                        let w3: FormatIndexResult = append_span(pool, r.export_symbol, out, w2.len + 1u64);
+                                                        let w3: FormatIndexResult = append_span(pool, row.export_symbol, out, w2.len + 1u64);
                                                         match w3.status != PUB_OK || w3.len >= out.length {
                                                             true -> fail_status(w3.status),
                                                             false -> {
                                                                 out[w3.len] = 10u8; // '\n'
-                                                                loop_rows(exp_t, rows, pool, out, i + 1u64, w3.len + 1u64)
+                                                                loop_rows(exp_t, rows, pool, out, index + 1u64, w3.len + 1u64)
                                                             }
                                                         }
                                                     }
@@ -252,7 +252,7 @@ public machine format_component_export_index(
                     }
                 }
             },
-            false -> FormatIndexResult { status: PUB_OK, len: pos }
+            false -> FormatIndexResult { status: PUB_OK, len: position }
         }
     }
 }
@@ -272,15 +272,15 @@ public machine check_companion_files(
     machine component_spans_valid(
         comp_names: @[TextSpan],
         pool: @[u8],
-        j: u64
+        inner_index: u64
     ) -> bool8
-        requires j <= comp_names.length
-        terminates by comp_names.length - j {
-        transition j < comp_names.length {
+        requires inner_index <= comp_names.length
+        terminates by comp_names.length - inner_index {
+        transition inner_index < comp_names.length {
             true -> {
-                let s: TextSpan = comp_names[j];
-                match s.start <= pool.length && s.len <= pool.length - s.start && s.start <= U64_MAX - s.len {
-                    true -> component_spans_valid(comp_names, pool, j + 1u64),
+                let span: TextSpan = comp_names[inner_index];
+                match span.start <= pool.length && span.len <= pool.length - span.start && span.start <= U64_MAX - span.len {
+                    true -> component_spans_valid(comp_names, pool, inner_index + 1u64),
                     false -> false
                 }
             },
@@ -292,20 +292,20 @@ public machine check_companion_files(
         comp_names: @[TextSpan],
         pool: @[u8],
         name: @[u8],
-        j: u64
+        inner_index: u64
     ) -> bool8
-        requires j <= comp_names.length
-        terminates by comp_names.length - j {
-        transition j < comp_names.length {
+        requires inner_index <= comp_names.length
+        terminates by comp_names.length - inner_index {
+        transition inner_index < comp_names.length {
             true -> {
-                let s: TextSpan = comp_names[j];
-                match s.start <= pool.length && s.len <= pool.length - s.start && s.start <= U64_MAX - s.len {
+                let span: TextSpan = comp_names[inner_index];
+                match span.start <= pool.length && span.len <= pool.length - span.start && span.start <= U64_MAX - span.len {
                     true ->
-                        match |cw|::bytes_eq(@pool[s.start..s.start + s.len], name) {
+                        match |cw|::bytes_eq(@pool[span.start..span.start + span.len], name) {
                             true -> true,
-                            false -> collides_with_components(comp_names, pool, name, j + 1u64)
+                            false -> collides_with_components(comp_names, pool, name, inner_index + 1u64)
                         },
-                    false -> collides_with_components(comp_names, pool, name, j + 1u64)
+                    false -> collides_with_components(comp_names, pool, name, inner_index + 1u64)
                 }
             },
             false -> false
@@ -317,22 +317,22 @@ public machine check_companion_files(
         pool: @[u8],
         name: @[u8],
         hash: u64,
-        j: u64,
+        inner_index: u64,
         limit: u64
     ) -> bool8
         requires limit <= comps.length
-        requires j <= limit
-        terminates by limit - j {
-        transition j < limit {
+        requires inner_index <= limit
+        terminates by limit - inner_index {
+        transition inner_index < limit {
             true -> {
-                let s: TextSpan = comps[j].filename;
-                match s.start <= pool.length && s.len <= pool.length - s.start && s.start <= U64_MAX - s.len {
+                let span: TextSpan = comps[inner_index].filename;
+                match span.start <= pool.length && span.len <= pool.length - span.start && span.start <= U64_MAX - span.len {
                     true ->
-                        match |cw|::bytes_eq(@pool[s.start..s.start + s.len], name) {
-                            true -> comps[j].contents_hash != hash,
-                            false -> prior_disagrees(comps, pool, name, hash, j + 1u64, limit)
+                        match |cw|::bytes_eq(@pool[span.start..span.start + span.len], name) {
+                            true -> comps[inner_index].contents_hash != hash,
+                            false -> prior_disagrees(comps, pool, name, hash, inner_index + 1u64, limit)
                         },
-                    false -> prior_disagrees(comps, pool, name, hash, j + 1u64, limit)
+                    false -> prior_disagrees(comps, pool, name, hash, inner_index + 1u64, limit)
                 }
             },
             false -> false
@@ -344,23 +344,23 @@ public machine check_companion_files(
         comp_names: @[TextSpan],
         comps: @[CompanionFileRow],
         pool: @[u8],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= comps.length
-        terminates by comps.length - i {
-        transition i < comps.length {
+        requires index <= comps.length
+        terminates by comps.length - index {
+        transition index < comps.length {
             true -> {
-                let c: CompanionFileRow = comps[i];
-                match c.filename.start <= pool.length && c.filename.len <= pool.length - c.filename.start && c.filename.start <= U64_MAX - c.filename.len {
+                let count: CompanionFileRow = comps[index];
+                match count.filename.start <= pool.length && count.filename.len <= pool.length - count.filename.start && count.filename.start <= U64_MAX - count.filename.len {
                     false -> PUB_ERR_COMPANION_COLLISION,
                     true -> {
-                        let name: @[u8] = @pool[c.filename.start..c.filename.start + c.filename.len];
+                        let name: @[u8] = @pool[count.filename.start..count.filename.start + count.filename.len];
                         match |cw|::bytes_eq(out_name, name) || collides_with_components(comp_names, pool, name, 0u64) {
                             true -> PUB_ERR_COMPANION_COLLISION,
                             false ->
-                                match prior_disagrees(comps, pool, name, c.contents_hash, 0u64, i) {
+                                match prior_disagrees(comps, pool, name, count.contents_hash, 0u64, index) {
                                     true -> PUB_ERR_COMPANION_DISAGREE,
-                                    false -> scan(out_name, comp_names, comps, pool, i + 1u64)
+                                    false -> scan(out_name, comp_names, comps, pool, index + 1u64)
                                 }
                         }
                     }
@@ -380,10 +380,10 @@ public machine check_alpha_tape_staging(
 }
 
 public machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    |cw|::bytes_eq(a, b)
+    |cw|::bytes_eq(left_slice, bytes)
 }
 
 public machine product_output_kind(

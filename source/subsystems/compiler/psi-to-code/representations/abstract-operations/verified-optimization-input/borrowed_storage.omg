@@ -57,29 +57,29 @@ machine is_reading_borrow(
 }
 
 machine contains_sorted_u64_loop(
-    arr: @[u64],
-    len: u64,
+    array: @[u64],
+    byte_length: u64,
     target: u64,
     lo: u64,
     hi: u64,
-    rem: u64
+    remaining: u64
 ) -> bool8
-    requires len <= arr.length && lo <= hi && hi <= len
-    terminates by rem {
-    match rem > 0u64 && lo < hi {
+    requires byte_length <= array.length && lo <= hi && hi <= byte_length
+    terminates by remaining {
+    match remaining > 0u64 && lo < hi {
         false -> false,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            match mid < arr.length {
+            match mid < array.length {
                 false -> false,
                 true -> {
-                    let cur: u64 = arr[mid];
-                    match cur == target {
+                    let current: u64 = array[mid];
+                    match current == target {
                         true -> true,
                         false ->
-                            match cur < target {
-                                true -> contains_sorted_u64_loop(arr, len, target, mid + 1u64, hi, rem - 1u64),
-                                false -> contains_sorted_u64_loop(arr, len, target, lo, mid, rem - 1u64)
+                            match current < target {
+                                true -> contains_sorted_u64_loop(array, byte_length, target, mid + 1u64, hi, remaining - 1u64),
+                                false -> contains_sorted_u64_loop(array, byte_length, target, lo, mid, remaining - 1u64)
                             }
                     }
                 }
@@ -89,11 +89,11 @@ machine contains_sorted_u64_loop(
 }
 
 machine u64_sift_down(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     heap_len: u64,
     root_index: u64
 )
-    requires heap_len <= arr.length
+    requires heap_len <= array.length
     requires root_index < heap_len
     terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
@@ -105,19 +105,19 @@ machine u64_sift_down(
             let best_child: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right_child: u64 = heap_len - (rem_after_left - 1u64);
-                    match arr[left_child] < arr[right_child] {
+                    match array[left_child] < array[right_child] {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition best_child > root_index && heap_len - best_child < heap_len - root_index && arr[root_index] < arr[best_child] {
+            transition best_child > root_index && heap_len - best_child < heap_len - root_index && array[root_index] < array[best_child] {
                 true -> {
-                    let saved: u64 = arr[root_index];
-                    arr[root_index] = arr[best_child];
-                    arr[best_child] = saved;
-                    u64_sift_down(arr, heap_len, best_child)
+                    let saved: u64 = array[root_index];
+                    array[root_index] = array[best_child];
+                    array[best_child] = saved;
+                    u64_sift_down(array, heap_len, best_child)
                 },
                 false -> {}
             }
@@ -126,59 +126,59 @@ machine u64_sift_down(
 }
 
 machine u64_build_heap(
-    arr: @mutable [u64],
-    len: u64,
+    array: @mutable [u64],
+    byte_length: u64,
     cursor: u64
 )
-    requires len <= arr.length && cursor <= len
+    requires byte_length <= array.length && cursor <= byte_length
     terminates by cursor {
     match cursor > 0u64 {
         false -> {},
         true -> {
             let parent_index: u64 = cursor - 1u64;
-            u64_sift_down(arr, len, parent_index);
-            u64_build_heap(arr, len, parent_index)
+            u64_sift_down(array, byte_length, parent_index);
+            u64_build_heap(array, byte_length, parent_index)
         }
     }
 }
 
 machine u64_drain_heap(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     remaining: u64
 )
-    requires remaining <= arr.length
+    requires remaining <= array.length
     terminates by remaining {
     match remaining > 1u64 {
         false -> {},
         true -> {
             let last_index: u64 = remaining - 1u64;
-            let top_val: u64 = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = top_val;
-            u64_sift_down(arr, last_index, 0u64);
-            u64_drain_heap(arr, last_index)
+            let top_val: u64 = array[0u64];
+            array[0u64] = array[last_index];
+            array[last_index] = top_val;
+            u64_sift_down(array, last_index, 0u64);
+            u64_drain_heap(array, last_index)
         }
     }
 }
 
 machine u64_compact_sorted(
-    arr: @mutable [u64],
-    len: u64,
+    array: @mutable [u64],
+    byte_length: u64,
     read_index: u64,
     write_len: u64
 ) -> u64
-    requires len <= arr.length && write_len >= 1u64 && write_len <= read_index && read_index <= len
-    ensures result <= len
-    terminates by len - read_index {
-    transition read_index < len {
+    requires byte_length <= array.length && write_len >= 1u64 && write_len <= read_index && read_index <= byte_length
+    ensures result <= byte_length
+    terminates by byte_length - read_index {
+    transition read_index < byte_length {
         false -> write_len,
         true -> {
-            let current_val: u64 = arr[read_index];
-            match arr[write_len - 1u64] == current_val {
-                true -> u64_compact_sorted(arr, len, read_index + 1u64, write_len),
+            let current_val: u64 = array[read_index];
+            match array[write_len - 1u64] == current_val {
+                true -> u64_compact_sorted(array, byte_length, read_index + 1u64, write_len),
                 false -> {
-                    arr[write_len] = current_val;
-                    u64_compact_sorted(arr, len, read_index + 1u64, write_len + 1u64)
+                    array[write_len] = current_val;
+                    u64_compact_sorted(array, byte_length, read_index + 1u64, write_len + 1u64)
                 }
             }
         }
@@ -186,47 +186,47 @@ machine u64_compact_sorted(
 }
 
 machine sort_dedup_u64(
-    arr: @mutable [u64],
-    len: u64
+    array: @mutable [u64],
+    byte_length: u64
 ) -> u64
-    requires len <= arr.length
-    ensures result <= len {
-    match len <= 1u64 {
-        true -> len,
+    requires byte_length <= array.length
+    ensures result <= byte_length {
+    match byte_length <= 1u64 {
+        true -> byte_length,
         false -> {
-            u64_build_heap(arr, len, len / 2u64);
-            u64_drain_heap(arr, len);
-            u64_compact_sorted(arr, len, 1u64, 1u64)
+            u64_build_heap(array, byte_length, byte_length / 2u64);
+            u64_drain_heap(array, byte_length);
+            u64_compact_sorted(array, byte_length, 1u64, 1u64)
         }
     }
 }
 
 machine append_u64_compacting(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     count: @mutable u64,
-    val: u64
+    value: u64
 ) -> u8 {
-    let n: u64 = $count;
-    transition n > arr.length {
+    let total_count: u64 = $count;
+    transition total_count > array.length {
         true -> BS_ERR_CAPACITY,
         false ->
-            match n < arr.length {
+            match total_count < array.length {
                 true -> {
-                    arr[n] = val;
-                    $count = n + 1u64;
+                    array[total_count] = value;
+                    $count = total_count + 1u64;
                     BS_OK
                 },
                 false -> {
-                    let compacted: u64 = sort_dedup_u64(arr, n);
+                    let compacted: u64 = sort_dedup_u64(array, total_count);
                     $count = compacted;
-                    match compacted < arr.length {
+                    match compacted < array.length {
                         true -> {
-                            arr[compacted] = val;
+                            array[compacted] = value;
                             $count = compacted + 1u64;
                             BS_OK
                         },
                         false ->
-                            match contains_sorted_u64_loop(arr, compacted, val, 0u64, compacted, compacted) {
+                            match contains_sorted_u64_loop(array, compacted, value, 0u64, compacted, compacted) {
                                 true -> BS_OK,
                                 false -> BS_ERR_CAPACITY
                             }
@@ -238,24 +238,24 @@ machine append_u64_compacting(
 
 machine collect_boundary_results_loop(
     boundaries: @[PlanBoundaryEntry],
-    i: u64,
+    index: u64,
     out_results: @mutable [u64],
     out_count: @mutable u64
 ) -> u8
-    requires i <= boundaries.length
-    terminates by boundaries.length - i {
-    transition i < boundaries.length {
+    requires index <= boundaries.length
+    terminates by boundaries.length - index {
+    transition index < boundaries.length {
         true -> {
-            let b: PlanBoundaryEntry = boundaries[i];
-            transition b.has_structural_result {
+            let right: PlanBoundaryEntry = boundaries[index];
+            transition right.has_structural_result {
                 true -> {
-                    let st: u8 = append_u64_compacting(out_results, out_count, b.result_type_id);
+                    let st: u8 = append_u64_compacting(out_results, out_count, right.result_type_id);
                     transition st != BS_OK {
                         true -> st,
-                        false -> collect_boundary_results_loop(boundaries, i + 1u64, out_results, out_count)
+                        false -> collect_boundary_results_loop(boundaries, index + 1u64, out_results, out_count)
                     }
                 },
-                false -> collect_boundary_results_loop(boundaries, i + 1u64, out_results, out_count)
+                false -> collect_boundary_results_loop(boundaries, index + 1u64, out_results, out_count)
             }
         },
         false -> BS_OK
@@ -266,15 +266,15 @@ machine collect_result_referents_loop(
     types: @[StructuralTypeEntry],
     results: @[u64],
     result_count: u64,
-    i: u64,
+    index: u64,
     out_roots: @mutable [u64],
     out_root_count: @mutable u64
 ) -> u8
-    requires result_count <= results.length && i <= types.length
-    terminates by types.length - i {
-    transition i < types.length {
+    requires result_count <= results.length && index <= types.length
+    terminates by types.length - index {
+    transition index < types.length {
         true -> {
-            let ty: StructuralTypeEntry = types[i];
+            let ty: StructuralTypeEntry = types[index];
             transition ty.shape_kind == SHAPE_REFERENCE {
                 true -> {
                     let in_res: bool8 = contains_sorted_u64_loop(results, result_count, ty.id, 0u64, result_count, result_count);
@@ -283,13 +283,13 @@ machine collect_result_referents_loop(
                             let st: u8 = append_u64_compacting(out_roots, out_root_count, ty.referent_type_id);
                             transition st != BS_OK {
                                 true -> st,
-                                false -> collect_result_referents_loop(types, results, result_count, i + 1u64, out_roots, out_root_count)
+                                false -> collect_result_referents_loop(types, results, result_count, index + 1u64, out_roots, out_root_count)
                             }
                         },
-                        false -> collect_result_referents_loop(types, results, result_count, i + 1u64, out_roots, out_root_count)
+                        false -> collect_result_referents_loop(types, results, result_count, index + 1u64, out_roots, out_root_count)
                     }
                 },
-                false -> collect_result_referents_loop(types, results, result_count, i + 1u64, out_roots, out_root_count)
+                false -> collect_result_referents_loop(types, results, result_count, index + 1u64, out_roots, out_root_count)
             }
         },
         false -> BS_OK
@@ -297,21 +297,21 @@ machine collect_result_referents_loop(
 }
 
 machine insert_u64_slice_into_roots_loop(
-    src: @[u64],
+    source: @[u64],
     start: u64,
-    len: u64,
-    i: u64,
+    byte_length: u64,
+    index: u64,
     out_roots: @mutable [u64],
     out_root_count: @mutable u64
 ) -> u8
-    requires start <= src.length && len <= src.length - start && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires start <= source.length && byte_length <= source.length - start && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            let st: u8 = append_u64_compacting(out_roots, out_root_count, src[start + i]);
+            let st: u8 = append_u64_compacting(out_roots, out_root_count, source[start + index]);
             transition st != BS_OK {
                 true -> st,
-                false -> insert_u64_slice_into_roots_loop(src, start, len, i + 1u64, out_roots, out_root_count)
+                false -> insert_u64_slice_into_roots_loop(source, start, byte_length, index + 1u64, out_roots, out_root_count)
             }
         },
         false -> BS_OK
@@ -321,23 +321,23 @@ machine insert_u64_slice_into_roots_loop(
 machine collect_boundary_param_slice_loop(
     params: @[BoundaryStructuralParam],
     start: u64,
-    len: u64,
-    i: u64,
+    byte_length: u64,
+    index: u64,
     needs_backing: @mutable bool8,
     out_roots: @mutable [u64],
     out_root_count: @mutable u64
 ) -> u8
-    requires start <= params.length && len <= params.length - start && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires start <= params.length && byte_length <= params.length - start && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            let p: BoundaryStructuralParam = params[start + i];
-            let rb: bool8 = is_reading_borrow(p.access);
+            let parameter: BoundaryStructuralParam = params[start + index];
+            let rb: bool8 = is_reading_borrow(parameter.access);
             $needs_backing = $needs_backing || rb;
-            let st: u8 = append_u64_compacting(out_roots, out_root_count, p.structural_type_id);
+            let st: u8 = append_u64_compacting(out_roots, out_root_count, parameter.structural_type_id);
             transition st != BS_OK {
                 true -> st,
-                false -> collect_boundary_param_slice_loop(params, start, len, i + 1u64, needs_backing, out_roots, out_root_count)
+                false -> collect_boundary_param_slice_loop(params, start, byte_length, index + 1u64, needs_backing, out_roots, out_root_count)
             }
         },
         false -> BS_OK
@@ -356,9 +356,9 @@ machine collect_all_boundary_params_loop(
     terminates by boundaries.length - bi {
     transition bi < boundaries.length {
         true -> {
-            let b: PlanBoundaryEntry = boundaries[bi];
-            let ps: u64 = b.params_start;
-            let pl: u64 = b.params_len;
+            let right: PlanBoundaryEntry = boundaries[bi];
+            let ps: u64 = right.params_start;
+            let pl: u64 = right.params_len;
             transition ps > params.length {
                 true -> BS_ERR_CAPACITY,
                 false -> {
@@ -391,11 +391,11 @@ machine collect_backing_functions_loop(
     terminates by functions.length - fi {
     transition fi < functions.length {
         true -> {
-            let f: PlanFunctionStorageEntry = functions[fi];
-            let os: u64 = f.owned_params_start;
-            let ol: u64 = f.owned_params_len;
-            let ms: u64 = f.mat_results_start;
-            let ml: u64 = f.mat_results_len;
+            let function: PlanFunctionStorageEntry = functions[fi];
+            let os: u64 = function.owned_params_start;
+            let ol: u64 = function.owned_params_len;
+            let ms: u64 = function.mat_results_start;
+            let ml: u64 = function.mat_results_len;
             transition os > owned_param_types.length || ms > mat_result_types.length {
                 true -> BS_ERR_CAPACITY,
                 false -> {
@@ -426,15 +426,15 @@ machine collect_backing_functions_loop(
 machine find_type_entry_loop(
     types: @[StructuralTypeEntry],
     type_id: u64,
-    i: u64
+    index: u64
 ) -> u64
-    requires i <= types.length
-    terminates by types.length - i {
-    transition i < types.length {
+    requires index <= types.length
+    terminates by types.length - index {
+    transition index < types.length {
         true -> {
-            transition types[i].id == type_id {
-                true -> i,
-                false -> find_type_entry_loop(types, type_id, i + 1u64)
+            transition types[index].id == type_id {
+                true -> index,
+                false -> find_type_entry_loop(types, type_id, index + 1u64)
             }
         },
         false -> types.length
@@ -442,24 +442,24 @@ machine find_type_entry_loop(
 }
 
 machine mix_digest(
-    acc: u64,
-    v: u64
+    accumulator: u64,
+    value: u64
 ) -> u64 {
-    let lo: u64 = v & 144115188075855871u64;
-    ((acc ^ v) ^ (acc >> 13u64)) ^ (lo << 7u64)
+    let lo: u64 = value & 144115188075855871u64;
+    ((accumulator ^ value) ^ (accumulator >> 13u64)) ^ (lo << 7u64)
 }
 
 machine check_dense_ids_loop(
     types: @[StructuralTypeEntry],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= types.length
-    terminates by types.length - i {
-    transition i < types.length {
+    requires index <= types.length
+    terminates by types.length - index {
+    transition index < types.length {
         true -> {
-            transition types[i].id != i + 1u64 {
+            transition types[index].id != index + 1u64 {
                 true -> false,
-                false -> check_dense_ids_loop(types, i + 1u64)
+                false -> check_dense_ids_loop(types, index + 1u64)
             }
         },
         false -> true
@@ -470,20 +470,27 @@ machine seal_roots_loop(
     types: @[StructuralTypeEntry],
     roots: @[u64],
     root_count: u64,
-    i: u64,
+    index: u64,
     layout_count: u64,
     digest_acc: u64
 ) -> AdmittedBorrowedStorageSummary
-    requires root_count <= roots.length && i <= root_count && layout_count <= i
-    terminates by root_count - i {
-    transition i < root_count {
+    requires root_count <= roots.length && index <= root_count && layout_count <= index
+    terminates by root_count - index {
+    transition index < root_count {
         true -> {
-            let tid: u64 = roots[i];
+            let tid: u64 = roots[index];
             let tidx: u64 = find_type_entry_loop(types, tid, 0u64);
             transition tidx < types.length && types[tidx].has_native_layout {
                 true ->
-                    seal_roots_loop(types, roots, root_count, i + 1u64, layout_count + 1u64, mix_digest(mix_digest(digest_acc, tid), types[tidx].layout_digest)),
-                false -> seal_roots_loop(types, roots, root_count, i + 1u64, layout_count, digest_acc)
+                    seal_roots_loop(
+                        types,
+                        roots,
+                        root_count,
+                        index + 1u64,
+                        layout_count + 1u64,
+                        mix_digest(mix_digest(digest_acc, tid), types[tidx].layout_digest)
+                    ),
+                false -> seal_roots_loop(types, roots, root_count, index + 1u64, layout_count, digest_acc)
             }
         },
         false -> AdmittedBorrowedStorageSummary {

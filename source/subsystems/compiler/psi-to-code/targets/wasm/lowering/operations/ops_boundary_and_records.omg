@@ -63,14 +63,14 @@ public data RecordFieldInitSpec [copy] {
 machine push_op(
     out_ops: @mutable [|am|::WasmOp],
     cursor: u64,
-    op: |am|::WasmOp
+    operation: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length
     ensures result.count <= out_ops.length {
     match cursor < out_ops.length {
         false -> |am|::EmitStreamResult { ok: false, count: cursor },
         _ -> {
-            out_ops[cursor] = op;
+            out_ops[cursor] = operation;
             |am|::EmitStreamResult { ok: true, count: cursor + 1u64 }
         }
     }
@@ -226,10 +226,10 @@ machine emit_drop_loop(
     transition remaining > 0u64 {
         false -> |am|::EmitStreamResult { ok: true, count: cursor },
         _ -> {
-            let r: |am|::EmitStreamResult = push_op(out_ops, cursor, |am|::wasm_op_simple(|am|::OP_DROP));
-            match r.ok {
-                false -> r,
-                _ -> emit_drop_loop(out_ops, r.count, remaining - 1u64)
+            let range_value: |am|::EmitStreamResult = push_op(out_ops, cursor, |am|::wasm_op_simple(|am|::OP_DROP));
+            match range_value.ok {
+                false -> range_value,
+                _ -> emit_drop_loop(out_ops, range_value.count, remaining - 1u64)
             }
         }
     }
@@ -278,7 +278,7 @@ machine emit_record_field_inits_loop(
                 _ ->
                     match field.kind == FIELD_INIT_SCALAR {
                         true -> {
-                            let r: |am|::EmitStreamResult = |lact|::emit_store_scalar_to_mem(
+                            let range_value: |am|::EmitStreamResult = |lact|::emit_store_scalar_to_mem(
                                 out_ops,
                                 cursor,
                                 dst_ptr_local,
@@ -288,9 +288,9 @@ machine emit_record_field_inits_loop(
                                 field.int_bits,
                                 is_memory64
                             );
-                            match r.ok {
-                                false -> r,
-                                _ -> emit_record_field_inits_loop(out_ops, r.count, dst_ptr_local, is_memory64, fields, field_index + 1u64)
+                            match range_value.ok {
+                                false -> range_value,
+                                _ -> emit_record_field_inits_loop(out_ops, range_value.count, dst_ptr_local, is_memory64, fields, field_index + 1u64)
                             }
                         },
                         _ ->
@@ -299,7 +299,7 @@ machine emit_record_field_inits_loop(
                                     match field.byte_size == 0u64 {
                                         true -> emit_record_field_inits_loop(out_ops, cursor, dst_ptr_local, is_memory64, fields, field_index + 1u64),
                                         _ -> {
-                                            let r: |am|::EmitStreamResult = |lact|::emit_copy_bytes(
+                                            let right_value: |am|::EmitStreamResult = |lact|::emit_copy_bytes(
                                                 out_ops,
                                                 cursor,
                                                 dst_ptr_local,
@@ -309,9 +309,17 @@ machine emit_record_field_inits_loop(
                                                 field.byte_size,
                                                 is_memory64
                                             );
-                                            match r.ok {
-                                                false -> r,
-                                                _ -> emit_record_field_inits_loop(out_ops, r.count, dst_ptr_local, is_memory64, fields, field_index + 1u64)
+                                            match right_value.ok {
+                                                false -> right_value,
+                                                _ ->
+                                                    emit_record_field_inits_loop(
+                                                        out_ops,
+                                                        right_value.count,
+                                                        dst_ptr_local,
+                                                        is_memory64,
+                                                        fields,
+                                                        field_index + 1u64
+                                                    )
                                             }
                                         }
                                     },
@@ -355,8 +363,8 @@ public machine emit_resolve_sa_ptr(
             match out_ops.length - start_cursor >= 2u64 {
                 false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
                 _ -> {
-                    let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, wasm_op_addr_const(offset, is_memory64));
-                    push_op(out_ops, r1.count, wasm_op_addr_add(is_memory64))
+                    let second_value: |am|::EmitStreamResult = push_op(out_ops, start_cursor, wasm_op_addr_const(offset, is_memory64));
+                    push_op(out_ops, second_value.count, wasm_op_addr_add(is_memory64))
                 }
             }
     };
@@ -388,8 +396,8 @@ public machine emit_resolve_borrowed_target_ptr(
             match out_ops.length - start_cursor >= 2u64 {
                 false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
                 _ -> {
-                    let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, wasm_op_addr_load(offset + ref_addr_offset, is_memory64));
-                    push_op(out_ops, r1.count, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, ptr_local))
+                    let second_value: |am|::EmitStreamResult = push_op(out_ops, start_cursor, wasm_op_addr_load(offset + ref_addr_offset, is_memory64));
+                    push_op(out_ops, second_value.count, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, ptr_local))
                 }
             }
     }
@@ -414,8 +422,8 @@ public machine emit_resolve_slice_ptr_len(
     match out_ops.length - start_cursor >= 6u64 {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> {
-            let r1: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, desc_local));
-            let r2: |am|::EmitStreamResult = push_op(out_ops, r1.count, wasm_op_addr_load(offset, is_memory64));
+            let second_value: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, desc_local));
+            let r2: |am|::EmitStreamResult = push_op(out_ops, second_value.count, wasm_op_addr_load(offset, is_memory64));
             let r3: |am|::EmitStreamResult = push_op(out_ops, r2.count, |am|::wasm_op_u32(|am|::OP_LOCAL_SET, ptr_local));
             let r4: |am|::EmitStreamResult = push_op(out_ops, r3.count, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, desc_local));
             let r5: |am|::EmitStreamResult = push_op(out_ops, r4.count, wasm_op_addr_load(offset + pointer_size, is_memory64));

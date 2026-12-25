@@ -44,38 +44,8 @@ public machine admit_alpha_tape(
     tape_bytes: @[u8]
 ) -> AlphaTapeAdmissionResult {
     let zero_id: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ];
     match !is_alpha_bootstrap_profile || !|pi|::bytes32_eq(provider_psi_identity, artifact_psi_identity) {
         true -> AlphaTapeAdmissionResult {
@@ -128,21 +98,21 @@ public machine format_alpha_tape_identity_hex(
 
     machine encode_loop(
         id: [u8; 32],
-        dst: @mutable [u8],
-        idx: u64
+        destination: @mutable [u8],
+        index: u64
     )
-        requires idx <= 32u64
-        requires dst.length >= 64u64
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        requires index <= 32u64
+        requires destination.length >= 64u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true -> {
-                let b: u8 = id[idx];
-                let hi: u8 = (b >> 4u8) & 15u8;
-                let lo: u8 = b & 15u8;
-                let pos: u64 = idx + idx;
-                dst[pos] = hex_nibble(hi);
-                dst[pos + 1u64] = hex_nibble(lo);
-                encode_loop(id, dst, idx + 1u64)
+                let byte: u8 = id[index];
+                let hi: u8 = (byte >> 4u8) & 15u8;
+                let lo: u8 = byte & 15u8;
+                let position: u64 = index + index;
+                destination[position] = hex_nibble(hi);
+                destination[position + 1u64] = hex_nibble(lo);
+                encode_loop(id, destination, index + 1u64)
             },
             false -> {}
         }

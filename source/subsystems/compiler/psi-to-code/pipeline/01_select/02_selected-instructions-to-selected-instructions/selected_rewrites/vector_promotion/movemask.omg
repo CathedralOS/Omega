@@ -62,14 +62,14 @@ public machine fuse(
 
 machine clear(
     defs: @mutable [Chain],
-    i: u64
+    index: u64
 )
-    requires i <= defs.length
-    terminates by defs.length - i {
-    transition i < defs.length {
+    requires index <= defs.length
+    terminates by defs.length - index {
+    transition index < defs.length {
         true -> {
-            defs[i].valid = false;
-            clear(defs, i + 1u64)
+            defs[index].valid = false;
+            clear(defs, index + 1u64)
         },
         false -> {}
     }
@@ -78,54 +78,54 @@ machine clear(
 machine prepare(
     input: @[|inst|::BlockInstructionItem],
     plan: @mutable [Rewrite],
-    i: u64,
+    index: u64,
     found: bool8
 ) -> bool8
-    requires i <= input.length && input.length <= plan.length
-    terminates by input.length - i {
-    transition i < input.length {
+    requires index <= input.length && input.length <= plan.length
+    terminates by input.length - index {
+    transition index < input.length {
         false -> found,
         true -> {
-            plan[i] = Rewrite::Keep;
-            prepare(input, plan, i + 1u64, found || input[i].in_settlement_block)
+            plan[index] = Rewrite::Keep;
+            prepare(input, plan, index + 1u64, found || input[index].in_settlement_block)
         }
     }
 }
 
 machine remember(
     item: |inst|::BlockInstructionItem,
-    i: u64,
+    index: u64,
     uses: @[u32],
     multiple: @[bool8],
     defs: @mutable [Chain],
     plan: @mutable [Rewrite]
 )
-    requires i < plan.length && uses.length == multiple.length && uses.length <= defs.length {
-    let src: u64 = item.operand_0 as u64;
-    let dst: u64 = item.operand_1 as u64;
+    requires index < plan.length && uses.length == multiple.length && uses.length <= defs.length {
+    let source: u64 = item.operand_0 as u64;
+    let destination: u64 = item.operand_1 as u64;
     transition {
-        src >= uses.length || dst >= uses.length || item.has_origin_dependent -> {},
-        multiple[src] || multiple[dst] || uses[dst] != 1u32 -> {},
+        source >= uses.length || destination >= uses.length || item.has_origin_dependent -> {},
+        multiple[source] || multiple[destination] || uses[destination] != 1u32 -> {},
         item.kind_tag == |inst|::INST_PACKED_MOVEMASK_U8X16 -> {
-            plan[i] = Rewrite::Link { previous: i };
-            defs[dst] = Chain {
+            plan[index] = Rewrite::Link { previous: index };
+            defs[destination] = Chain {
                 valid: true,
                 vector: item.operand_0,
-                head: i,
-                root: i,
+                head: index,
+                root: index,
                 provenance: item.provenance_mask
             };
         },
         _ -> {
-            let prior: Chain = defs[src];
-            transition prior.valid && prior.head < i {
+            let prior: Chain = defs[source];
+            transition prior.valid && prior.head < index {
                 false -> {},
                 true -> {
-                    plan[i] = Rewrite::Link { previous: prior.head };
-                    defs[dst] = Chain {
+                    plan[index] = Rewrite::Link { previous: prior.head };
+                    defs[destination] = Chain {
                         valid: true,
                         vector: prior.vector,
-                        head: i,
+                        head: index,
                         root: prior.root,
                         provenance: prior.provenance | item.provenance_mask
                     };
@@ -179,29 +179,29 @@ machine consume(
 
 machine combine(
     item: |inst|::BlockInstructionItem,
-    i: u64,
+    index: u64,
     kind: u8,
     defs: @[Chain],
     plan: @mutable [Rewrite]
 ) -> bool8
-    requires i < plan.length {
+    requires index < plan.length {
     let lhs: u64 = item.operand_0 as u64;
     let rhs: u64 = item.operand_1 as u64;
     transition {
         item.flags_read_downstream || lhs == rhs || lhs >= defs.length || rhs >= defs.length -> false,
         _ -> {
-            let a: Chain = defs[lhs];
-            let b: Chain = defs[rhs];
+            let left: Chain = defs[lhs];
+            let right: Chain = defs[rhs];
             transition {
-                a.root == b.root || a.head >= i || b.head >= i -> false,
-                !available(@plan[..], a) || !available(@plan[..], b) -> false,
-                !consume(plan, a.head) || !consume(plan, b.head) -> false,
+                left.root == right.root || left.head >= index || right.head >= index -> false,
+                !available(@plan[..], left) || !available(@plan[..], right) -> false,
+                !consume(plan, left.head) || !consume(plan, right.head) -> false,
                 _ -> {
-                    plan[i] = Rewrite::Combine {
+                    plan[index] = Rewrite::Combine {
                         kind: kind,
-                        lhs: a.vector,
-                        rhs: b.vector,
-                        provenance: item.provenance_mask | a.provenance | b.provenance
+                        lhs: left.vector,
+                        rhs: right.vector,
+                        provenance: item.provenance_mask | left.provenance | right.provenance
                     };
                     true
                 }
@@ -220,29 +220,29 @@ machine scan(
     next_vreg: u32,
     defs: @mutable [Chain],
     plan: @mutable [Rewrite],
-    i: u64,
+    index: u64,
     changed: bool8
 ) -> bool8
-    requires i <= input.length && input.length <= plan.length && uses.length == multiple.length && uses.length <= defs.length
-    terminates by input.length - i {
+    requires index <= input.length && input.length <= plan.length && uses.length == multiple.length && uses.length <= defs.length
+    terminates by input.length - index {
     transition {
-        i >= input.length || next_inst == 4294967295u32 || next_vreg == 4294967295u32 -> changed,
+        index >= input.length || next_inst == 4294967295u32 || next_vreg == 4294967295u32 -> changed,
         _ -> {
-            let item: |inst|::BlockInstructionItem = input[i];
+            let item: |inst|::BlockInstructionItem = input[index];
             let kind: u8 = item.kind_tag;
             let fused: bool8 = match {
                 item.has_fixed_view || item.has_tied_operand || item.has_obligations -> false,
                 kind == |inst|::INST_PACKED_MOVEMASK_U8X16 || kind == |inst|::INST_COPY_I64 || kind == |inst|::INST_ZERO_EXTEND_U32 -> {
-                    remember(item, i, uses, multiple, defs, plan);
+                    remember(item, index, uses, multiple, defs, plan);
                     false
                 },
-                kind == |inst|::INST_BITWISE_OR_I64 && supports_or -> combine(item, i, |inst|::INST_PACKED_BIT_OR_U8X16, @defs[..], plan),
-                kind == |inst|::INST_BITWISE_AND_I64 && supports_and -> combine(item, i, |inst|::INST_PACKED_BIT_AND_U8X16, @defs[..], plan),
+                kind == |inst|::INST_BITWISE_OR_I64 && supports_or -> combine(item, index, |inst|::INST_PACKED_BIT_OR_U8X16, @defs[..], plan),
+                kind == |inst|::INST_BITWISE_AND_I64 && supports_and -> combine(item, index, |inst|::INST_PACKED_BIT_AND_U8X16, @defs[..], plan),
                 _ -> false
             };
             transition fused {
-                true -> scan(input, supports_or, supports_and, uses, multiple, next_inst + 1u32, next_vreg + 1u32, defs, plan, i + 1u64, true),
-                false -> scan(input, supports_or, supports_and, uses, multiple, next_inst, next_vreg, defs, plan, i + 1u64, changed)
+                true -> scan(input, supports_or, supports_and, uses, multiple, next_inst + 1u32, next_vreg + 1u32, defs, plan, index + 1u64, true),
+                false -> scan(input, supports_or, supports_and, uses, multiple, next_inst, next_vreg, defs, plan, index + 1u64, changed)
             }
         }
     }
@@ -252,22 +252,22 @@ machine scan(
 // publishes part of a block or reserves instruction or register IDs.
 machine fits(
     plan: @[Rewrite],
-    n: u64,
+    total_count: u64,
     capacity: u64
 ) -> bool8
-    requires n <= plan.length
-    terminates by n {
-    transition n == 0u64 {
+    requires total_count <= plan.length
+    terminates by total_count {
+    transition total_count == 0u64 {
         true -> true,
         false -> {
-            let step: Rewrite = plan[n - 1u64];
+            let step: Rewrite = plan[total_count - 1u64];
             let count: u64 = match step {
                 Rewrite::Combine { kind, lhs, rhs, provenance } -> 2u64,
                 Rewrite::Remove -> 0u64,
                 _ -> 1u64
             };
             transition count <= capacity {
-                true -> fits(plan, n - 1u64, capacity - count),
+                true -> fits(plan, total_count - 1u64, capacity - count),
                 false -> false
             }
         }
@@ -278,22 +278,22 @@ machine emit(
     input: @[|inst|::BlockInstructionItem],
     plan: @[Rewrite],
     output: @mutable [|inst|::BlockInstructionItem],
-    i: u64,
+    index: u64,
     out: u64,
     next_inst: u32,
     next_vreg: u32,
     changed: bool8
 ) -> Result
-    requires input.length <= plan.length && i <= input.length && out <= output.length
+    requires input.length <= plan.length && index <= input.length && out <= output.length
     ensures result.instruction_count <= output.length
-    terminates by input.length - i {
+    terminates by input.length - index {
     let failed: Result = Result {
         overflow: true,
         next_instruction_id: next_inst,
         next_vreg_id: next_vreg,
         ..
     };
-    transition i < input.length {
+    transition index < input.length {
         false -> Result {
                 changed: changed,
                 instruction_count: out,
@@ -302,10 +302,10 @@ machine emit(
                 ..
             },
         true -> {
-            let item: |inst|::BlockInstructionItem = input[i];
-            let step: Rewrite = plan[i];
+            let item: |inst|::BlockInstructionItem = input[index];
+            let step: Rewrite = plan[index];
             transition step {
-                Rewrite::Remove -> emit(input, plan, output, i + 1u64, out, next_inst, next_vreg, changed),
+                Rewrite::Remove -> emit(input, plan, output, index + 1u64, out, next_inst, next_vreg, changed),
                 Rewrite::Combine { kind, lhs, rhs, provenance } -> {
                     transition {
                         out >= output.length || out + 1u64 >= output.length || next_inst == 4294967295u32 || next_vreg == 4294967295u32 -> failed,
@@ -326,7 +326,7 @@ machine emit(
                                 provenance_mask: provenance,
                                 ..
                             };
-                            emit(input, plan, output, i + 1u64, out + 2u64, next_inst + 1u32, next_vreg + 1u32, changed)
+                            emit(input, plan, output, index + 1u64, out + 2u64, next_inst + 1u32, next_vreg + 1u32, changed)
                         }
                     }
                 },
@@ -335,7 +335,7 @@ machine emit(
                         false -> failed,
                         true -> {
                             output[out] = item;
-                            emit(input, plan, output, i + 1u64, out + 1u64, next_inst, next_vreg, changed)
+                            emit(input, plan, output, index + 1u64, out + 1u64, next_inst, next_vreg, changed)
                         }
                     }
                 }

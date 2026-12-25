@@ -132,26 +132,26 @@ public machine build_csr_topology(
 }
 
 machine zero_u64_prefix(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64
 )
-    requires count <= buf.length {
-    zero_u64_step(buf, 0u64, count);
+    requires count <= buffer.length {
+    zero_u64_step(buffer, 0u64, count);
 }
 
 machine zero_u64_step(
-    buf: @mutable [u64],
-    idx: u64,
+    buffer: @mutable [u64],
+    index: u64,
     count: u64
 )
-    requires idx <= count
-    requires count <= buf.length
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    requires count <= buffer.length
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            buf[idx] = 0u64;
-            zero_u64_step(buf, idx + 1u64, count)
+            buffer[index] = 0u64;
+            zero_u64_step(buffer, index + 1u64, count)
         }
     }
 }
@@ -173,30 +173,30 @@ machine count_csr_degrees(
 }
 
 machine count_csr_step(
-    idx: u64,
+    index: u64,
     block_count: u64,
     edge_count: u64,
     edges: @[EdgeRow],
     succ_offsets: @mutable [u64],
     pred_offsets: @mutable [u64]
 ) -> u8
-    requires idx <= edge_count
+    requires index <= edge_count
     requires block_count <= 1048576u64
     requires edge_count <= edges.length
     requires succ_offsets.length > 0u64
     requires block_count <= succ_offsets.length - 1u64
     requires pred_offsets.length > 0u64
     requires block_count <= pred_offsets.length - 1u64
-    terminates by edge_count - idx {
-    match idx >= edge_count {
+    terminates by edge_count - index {
+    match index >= edge_count {
         true -> TOPO_OK,
         false -> {
-            let row: EdgeRow = edges[idx];
+            let row: EdgeRow = edges[index];
             match row.source_block == 0u64 || row.source_block > block_count {
                 true -> TOPO_ERR_BLOCK_OUT_OF_RANGE,
                 false -> {
                     match row.target_block == 0u64 {
-                        true -> count_csr_step(idx + 1u64, block_count, edge_count, edges, succ_offsets, pred_offsets),
+                        true -> count_csr_step(index + 1u64, block_count, edge_count, edges, succ_offsets, pred_offsets),
                         false -> {
                             match row.target_block > block_count {
                                 true -> TOPO_ERR_BLOCK_OUT_OF_RANGE,
@@ -207,7 +207,7 @@ machine count_csr_step(
                                         true -> {
                                             succ_offsets[s_next] = succ_offsets[s_next] + 1u64;
                                             pred_offsets[t_next] = pred_offsets[t_next] + 1u64;
-                                            count_csr_step(idx + 1u64, block_count, edge_count, edges, succ_offsets, pred_offsets)
+                                            count_csr_step(index + 1u64, block_count, edge_count, edges, succ_offsets, pred_offsets)
                                         },
                                         false -> TOPO_ERR_EDGE_CAPACITY
                                     }
@@ -282,7 +282,7 @@ machine scatter_csr_edges(
 }
 
 machine scatter_csr_step(
-    idx: u64,
+    index: u64,
     block_count: u64,
     edge_count: u64,
     edges: @[EdgeRow],
@@ -292,28 +292,28 @@ machine scatter_csr_step(
     pred_sources: @mutable [u64],
     incoming_edges: @mutable [u64]
 )
-    requires idx <= edge_count
+    requires index <= edge_count
     requires block_count <= 1048576u64
     requires edge_count <= edges.length
     requires block_count <= succ_cursor.length
     requires block_count <= pred_cursor.length
-    terminates by edge_count - idx {
-    match idx >= edge_count {
+    terminates by edge_count - index {
+    match index >= edge_count {
         true -> {},
         false -> {
-            let row: EdgeRow = edges[idx];
+            let row: EdgeRow = edges[index];
             match row.source_block > 0u64 && row.source_block <= block_count && row.target_block > 0u64 && row.target_block <= block_count {
                 true -> {
                     let s_slot: u64 = row.source_block - 1u64;
                     let t_slot: u64 = row.target_block - 1u64;
                     let s_pos: u64 = succ_cursor[s_slot];
                     let p_pos: u64 = pred_cursor[t_slot];
-                    match s_pos < succ_targets.length && p_pos < pred_sources.length && p_pos < incoming_edges.length && idx < 18446744073709551615u64 {
+                    match s_pos < succ_targets.length && p_pos < pred_sources.length && p_pos < incoming_edges.length && index < 18446744073709551615u64 {
                         true -> {
                             succ_targets[s_pos] = t_slot;
                             succ_cursor[s_slot] = s_pos + 1u64;
                             pred_sources[p_pos] = s_slot;
-                            incoming_edges[p_pos] = idx + 1u64;
+                            incoming_edges[p_pos] = index + 1u64;
                             pred_cursor[t_slot] = p_pos + 1u64;
                         },
                         false -> {}
@@ -321,7 +321,7 @@ machine scatter_csr_step(
                 },
                 false -> {}
             };
-            scatter_csr_step(idx + 1u64, block_count, edge_count, edges, succ_cursor, succ_targets, pred_cursor, pred_sources, incoming_edges)
+            scatter_csr_step(index + 1u64, block_count, edge_count, edges, succ_cursor, succ_targets, pred_cursor, pred_sources, incoming_edges)
         }
     }
 }
@@ -358,57 +358,57 @@ public machine ordered_blocks(
 }
 
 machine zero_u8_prefix(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     count: u64
 )
-    requires count <= buf.length {
-    zero_u8_step(buf, 0u64, count);
+    requires count <= buffer.length {
+    zero_u8_step(buffer, 0u64, count);
 }
 
 machine zero_u8_step(
-    buf: @mutable [u8],
-    idx: u64,
+    buffer: @mutable [u8],
+    index: u64,
     count: u64
 )
-    requires idx <= count
-    requires count <= buf.length
-    terminates by count - idx {
-    transition count >= 32u64 && idx <= count - 32u64 {
+    requires index <= count
+    requires count <= buffer.length
+    terminates by count - index {
+    transition count >= 32u64 && index <= count - 32u64 {
         true -> {
-            |byte_obs|::store_u64_le(buf, idx, 0u64);
-            |byte_obs|::store_u64_le(buf, idx + 8u64, 0u64);
-            |byte_obs|::store_u64_le(buf, idx + 16u64, 0u64);
-            |byte_obs|::store_u64_le(buf, idx + 24u64, 0u64);
-            zero_u8_step(buf, idx + 32u64, count)
+            |byte_obs|::store_u64_le(buffer, index, 0u64);
+            |byte_obs|::store_u64_le(buffer, index + 8u64, 0u64);
+            |byte_obs|::store_u64_le(buffer, index + 16u64, 0u64);
+            |byte_obs|::store_u64_le(buffer, index + 24u64, 0u64);
+            zero_u8_step(buffer, index + 32u64, count)
         },
-        false -> zero_u8_tail(buf, idx, count)
+        false -> zero_u8_tail(buffer, index, count)
     }
 
     machine zero_u8_tail(
-        buf: @mutable [u8],
-        idx: u64,
+        buffer: @mutable [u8],
+        index: u64,
         count: u64
     )
-        requires idx <= count
-        requires count <= buf.length
-        terminates by count - idx {
-        transition count >= 8u64 && idx <= count - 8u64 {
+        requires index <= count
+        requires count <= buffer.length
+        terminates by count - index {
+        transition count >= 8u64 && index <= count - 8u64 {
             true -> {
-                |byte_obs|::store_u64_le(buf, idx, 0u64);
-                zero_u8_tail(buf, idx + 8u64, count)
+                |byte_obs|::store_u64_le(buffer, index, 0u64);
+                zero_u8_tail(buffer, index + 8u64, count)
             },
             false ->
-                match count >= 4u64 && idx <= count - 4u64 {
+                match count >= 4u64 && index <= count - 4u64 {
                     true -> {
-                        |byte_obs|::store_u32_le(buf, idx, 0u32);
-                        zero_u8_tail(buf, idx + 4u64, count)
+                        |byte_obs|::store_u32_le(buffer, index, 0u32);
+                        zero_u8_tail(buffer, index + 4u64, count)
                     },
                     false ->
-                        match idx >= count {
+                        match index >= count {
                             true -> {},
                             false -> {
-                                buf[idx] = 0u8;
-                                zero_u8_tail(buf, idx + 1u64, count)
+                                buffer[index] = 0u8;
+                                zero_u8_tail(buffer, index + 1u64, count)
                             }
                         }
                 }
@@ -559,31 +559,31 @@ machine dfs_loop(
 }
 
 machine reverse_u64_prefix(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64
 )
-    requires count <= buf.length {
+    requires count <= buffer.length {
     match count <= 1u64 {
         true -> {},
-        false -> reverse_u64_step(buf, 0u64, count - 1u64)
+        false -> reverse_u64_step(buffer, 0u64, count - 1u64)
     }
 }
 
 machine reverse_u64_step(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     left: u64,
     right: u64
 )
-    requires right < buf.length
+    requires right < buffer.length
     terminates by right {
     match left >= right {
         true -> {},
         false -> {
-            let tmp: u64 = buf[left];
-            buf[left] = buf[right];
-            buf[right] = tmp;
+            let temporary: u64 = buffer[left];
+            buffer[left] = buffer[right];
+            buffer[right] = temporary;
             match left + 1u64 < right {
-                true -> reverse_u64_step(buf, left + 1u64, right - 1u64),
+                true -> reverse_u64_step(buffer, left + 1u64, right - 1u64),
                 false -> {}
             }
         }
@@ -707,7 +707,7 @@ machine mark_reachable_step(
 }
 
 machine push_unvisited_neighbors(
-    idx: u64,
+    index: u64,
     end: u64,
     sp: u64,
     block_count: u64,
@@ -715,15 +715,15 @@ machine push_unvisited_neighbors(
     visited: @mutable [u8],
     pending: @mutable [u64]
 ) -> u64
-    requires idx <= end
+    requires index <= end
     requires end <= targets.length
     requires block_count <= visited.length
     requires block_count <= pending.length
-    terminates by end - idx {
-    match idx >= end {
+    terminates by end - index {
+    match index >= end {
         true -> sp,
         false -> {
-            let next: u64 = targets[idx];
+            let next: u64 = targets[index];
             let next_sp: u64 = match next < block_count && next < visited.length && sp < pending.length {
                 true -> {
                     match visited[next] == 0u8 {
@@ -737,68 +737,68 @@ machine push_unvisited_neighbors(
                 },
                 false -> sp
             };
-            push_unvisited_neighbors(idx + 1u64, end, next_sp, block_count, targets, visited, pending)
+            push_unvisited_neighbors(index + 1u64, end, next_sp, block_count, targets, visited, pending)
         }
     }
 }
 
 machine all_u8_nonzero(
-    buf: @[u8],
-    idx: u64,
+    buffer: @[u8],
+    index: u64,
     count: u64
 ) -> bool8
-    requires idx <= count
-    requires count <= buf.length
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    requires count <= buffer.length
+    terminates by count - index {
+    match index >= count {
         true -> true,
         false -> {
-            match buf[idx] == 0u8 {
+            match buffer[index] == 0u8 {
                 true -> false,
-                false -> all_u8_nonzero(buf, idx + 1u64, count)
+                false -> all_u8_nonzero(buffer, index + 1u64, count)
             }
         }
     }
 }
 
 machine fill_u64_prefix(
-    buf: @mutable [u64],
-    idx: u64,
+    buffer: @mutable [u64],
+    index: u64,
     count: u64,
-    val: u64
+    value: u64
 )
-    requires idx <= count
-    requires count <= buf.length
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    requires count <= buffer.length
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            buf[idx] = val;
-            fill_u64_prefix(buf, idx + 1u64, count, val)
+            buffer[index] = value;
+            fill_u64_prefix(buffer, index + 1u64, count, value)
         }
     }
 }
 
 machine fill_u8_prefix(
-    buf: @mutable [u8],
-    idx: u64,
+    buffer: @mutable [u8],
+    index: u64,
     count: u64,
-    val: u8
+    value: u8
 )
-    requires idx <= count
-    requires count <= buf.length
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count
+    requires count <= buffer.length
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            buf[idx] = val;
-            fill_u8_prefix(buf, idx + 1u64, count, val)
+            buffer[index] = value;
+            fill_u8_prefix(buffer, index + 1u64, count, value)
         }
     }
 }
 
 machine assign_unreachable_sccs(
-    idx: u64,
+    index: u64,
     comp_count: u64,
     block_count: u64,
     pred_offsets: @[u64],
@@ -808,7 +808,7 @@ machine assign_unreachable_sccs(
     components: @mutable [u64],
     pending: @mutable [u64]
 ) -> u64
-    requires idx <= block_count
+    requires index <= block_count
     requires block_count <= 1048576u64
     requires pred_offsets.length > 0u64
     requires block_count <= pred_offsets.length - 1u64
@@ -816,11 +816,11 @@ machine assign_unreachable_sccs(
     requires block_count <= reachable.length
     requires block_count <= components.length
     requires block_count <= pending.length
-    terminates by block_count - idx {
-    match idx >= block_count {
+    terminates by block_count - index {
+    match index >= block_count {
         true -> comp_count,
         false -> {
-            let root: u64 = ordered[idx];
+            let root: u64 = ordered[index];
             let next_comp: u64 = match root < block_count && root < reachable.length && root < components.length && comp_count < block_count && pending.length > 0u64 {
                 true -> {
                     match reachable[root] == 0u8 && components[root] == UNASSIGNED_COMPONENT {
@@ -835,7 +835,7 @@ machine assign_unreachable_sccs(
                 },
                 false -> comp_count
             };
-            assign_unreachable_sccs(idx + 1u64, next_comp, block_count, pred_offsets, pred_sources, ordered, reachable, components, pending)
+            assign_unreachable_sccs(index + 1u64, next_comp, block_count, pred_offsets, pred_sources, ordered, reachable, components, pending)
         }
     }
 }
@@ -885,7 +885,7 @@ machine flood_unreachable_scc(
 }
 
 machine push_unreachable_preds(
-    idx: u64,
+    index: u64,
     end: u64,
     sp: u64,
     comp_id: u64,
@@ -895,22 +895,22 @@ machine push_unreachable_preds(
     components: @mutable [u64],
     pending: @mutable [u64]
 ) -> u64
-    requires idx <= end
+    requires index <= end
     requires end <= pred_sources.length
     requires block_count <= reachable.length
     requires block_count <= components.length
     requires block_count <= pending.length
-    terminates by end - idx {
-    match idx >= end {
+    terminates by end - index {
+    match index >= end {
         true -> sp,
         false -> {
-            let src: u64 = pred_sources[idx];
-            let next_sp: u64 = match src < block_count && src < reachable.length && src < components.length && sp < pending.length {
+            let source: u64 = pred_sources[index];
+            let next_sp: u64 = match source < block_count && source < reachable.length && source < components.length && sp < pending.length {
                 true -> {
-                    match reachable[src] == 0u8 && components[src] == UNASSIGNED_COMPONENT {
+                    match reachable[source] == 0u8 && components[source] == UNASSIGNED_COMPONENT {
                         true -> {
-                            components[src] = comp_id;
-                            pending[sp] = src;
+                            components[source] = comp_id;
+                            pending[sp] = source;
                             sp + 1u64
                         },
                         false -> sp
@@ -918,7 +918,7 @@ machine push_unreachable_preds(
                 },
                 false -> sp
             };
-            push_unreachable_preds(idx + 1u64, end, next_sp, comp_id, block_count, pred_sources, reachable, components, pending)
+            push_unreachable_preds(index + 1u64, end, next_sp, comp_id, block_count, pred_sources, reachable, components, pending)
         }
     }
 }
@@ -964,7 +964,7 @@ machine clear_non_source_sccs(
 }
 
 machine check_pred_cross_comp(
-    idx: u64,
+    index: u64,
     end: u64,
     my_comp: u64,
     block_count: u64,
@@ -973,19 +973,19 @@ machine check_pred_cross_comp(
     components: @[u64],
     source_comp: @mutable [u8]
 )
-    requires idx <= end
+    requires index <= end
     requires end <= pred_sources.length
     requires block_count <= reachable.length
     requires block_count <= components.length
     requires my_comp < source_comp.length
-    terminates by end - idx {
-    match idx >= end {
+    terminates by end - index {
+    match index >= end {
         true -> {},
         false -> {
-            let src: u64 = pred_sources[idx];
-            match src < block_count && src < reachable.length && src < components.length {
+            let source: u64 = pred_sources[index];
+            match source < block_count && source < reachable.length && source < components.length {
                 true -> {
-                    match reachable[src] == 0u8 && components[src] != my_comp {
+                    match reachable[source] == 0u8 && components[source] != my_comp {
                         true -> {
                             source_comp[my_comp] = 0u8;
                         },
@@ -994,7 +994,7 @@ machine check_pred_cross_comp(
                 },
                 false -> {}
             };
-            check_pred_cross_comp(idx + 1u64, end, my_comp, block_count, pred_sources, reachable, components, source_comp)
+            check_pred_cross_comp(index + 1u64, end, my_comp, block_count, pred_sources, reachable, components, source_comp)
         }
     }
 }
@@ -1182,7 +1182,7 @@ machine scan_block_backedges(
 }
 
 machine cyclic_blocks_step(
-    idx: u64,
+    index: u64,
     block_count: u64,
     succ_offsets: @[u64],
     succ_targets: @[u64],
@@ -1194,7 +1194,7 @@ machine cyclic_blocks_step(
     pending: @mutable [u64],
     out_cyclic: @mutable [u8]
 )
-    requires idx <= block_count
+    requires index <= block_count
     requires block_count <= 1048576u64
     requires succ_offsets.length > 0u64
     requires block_count <= succ_offsets.length - 1u64
@@ -1205,11 +1205,11 @@ machine cyclic_blocks_step(
     requires block_count <= component_buf.length
     requires block_count <= pending.length
     requires block_count <= out_cyclic.length
-    terminates by block_count - idx {
-    match idx >= block_count {
+    terminates by block_count - index {
+    match index >= block_count {
         true -> {},
         false -> {
-            let root: u64 = ordered[idx];
+            let root: u64 = ordered[index];
             match root < block_count && root < assigned.length && root < succ_offsets.length - 1u64 && component_buf.length > 0u64 && pending.length > 0u64 {
                 true -> {
                     match assigned[root] == 0u8 {
@@ -1242,7 +1242,7 @@ machine cyclic_blocks_step(
                 false -> {}
             };
             cyclic_blocks_step(
-                idx + 1u64,
+                index + 1u64,
                 block_count,
                 succ_offsets,
                 succ_targets,
@@ -1289,7 +1289,7 @@ machine collect_kosaraju_scc(
                             let end: u64 = pred_offsets[slot + 1u64];
                             match start <= end && end <= pred_sources.length {
                                 true -> {
-                                    let res: KosarajuPush = push_kosaraju_preds(
+                                    let outcome: KosarajuPush = push_kosaraju_preds(
                                         start,
                                         end,
                                         next_sp,
@@ -1301,8 +1301,8 @@ machine collect_kosaraju_scc(
                                         pending
                                     );
                                     collect_kosaraju_scc(
-                                        res.sp,
-                                        res.comp_len,
+                                        outcome.sp,
+                                        outcome.comp_len,
                                         budget - 1u64,
                                         block_count,
                                         pred_offsets,
@@ -1341,7 +1341,7 @@ data KosarajuPush [copy] {
 }
 
 machine push_kosaraju_preds(
-    idx: u64,
+    index: u64,
     end: u64,
     sp: u64,
     comp_len: u64,
@@ -1351,29 +1351,29 @@ machine push_kosaraju_preds(
     component_buf: @mutable [u64],
     pending: @mutable [u64]
 ) -> KosarajuPush
-    requires idx <= end
+    requires index <= end
     requires end <= pred_sources.length
     requires block_count <= assigned.length
     requires block_count <= component_buf.length
     requires block_count <= pending.length
-    terminates by end - idx {
-    match idx >= end {
+    terminates by end - index {
+    match index >= end {
         true -> KosarajuPush { sp: sp, comp_len: comp_len },
         false -> {
-            let src: u64 = pred_sources[idx];
-            match src < block_count && src < assigned.length && sp < pending.length && comp_len < component_buf.length {
+            let source: u64 = pred_sources[index];
+            match source < block_count && source < assigned.length && sp < pending.length && comp_len < component_buf.length {
                 true -> {
-                    match assigned[src] == 0u8 {
+                    match assigned[source] == 0u8 {
                         true -> {
-                            assigned[src] = 1u8;
-                            pending[sp] = src;
-                            component_buf[comp_len] = src;
-                            push_kosaraju_preds(idx + 1u64, end, sp + 1u64, comp_len + 1u64, block_count, pred_sources, assigned, component_buf, pending)
+                            assigned[source] = 1u8;
+                            pending[sp] = source;
+                            component_buf[comp_len] = source;
+                            push_kosaraju_preds(index + 1u64, end, sp + 1u64, comp_len + 1u64, block_count, pred_sources, assigned, component_buf, pending)
                         },
-                        false -> push_kosaraju_preds(idx + 1u64, end, sp, comp_len, block_count, pred_sources, assigned, component_buf, pending)
+                        false -> push_kosaraju_preds(index + 1u64, end, sp, comp_len, block_count, pred_sources, assigned, component_buf, pending)
                     }
                 },
-                false -> push_kosaraju_preds(idx + 1u64, end, sp, comp_len, block_count, pred_sources, assigned, component_buf, pending)
+                false -> push_kosaraju_preds(index + 1u64, end, sp, comp_len, block_count, pred_sources, assigned, component_buf, pending)
             }
         }
     }
@@ -1396,47 +1396,47 @@ machine slot_has_edge_to(
 }
 
 machine slice_contains_u64(
-    buf: @[u64],
-    idx: u64,
+    buffer: @[u64],
+    index: u64,
     end: u64,
     needle: u64
 ) -> bool8
-    requires idx <= end
-    requires end <= buf.length
-    terminates by end - idx {
-    match idx >= end {
+    requires index <= end
+    requires end <= buffer.length
+    terminates by end - index {
+    match index >= end {
         true -> false,
         false -> {
-            match buf[idx] == needle {
+            match buffer[index] == needle {
                 true -> true,
-                false -> slice_contains_u64(buf, idx + 1u64, end, needle)
+                false -> slice_contains_u64(buffer, index + 1u64, end, needle)
             }
         }
     }
 }
 
 machine mark_component_cyclic(
-    idx: u64,
+    index: u64,
     comp_len: u64,
     block_count: u64,
     component_buf: @[u64],
     out_cyclic: @mutable [u8]
 )
-    requires idx <= comp_len
+    requires index <= comp_len
     requires comp_len <= component_buf.length
     requires block_count <= out_cyclic.length
-    terminates by comp_len - idx {
-    match idx >= comp_len {
+    terminates by comp_len - index {
+    match index >= comp_len {
         true -> {},
         false -> {
-            let slot: u64 = component_buf[idx];
+            let slot: u64 = component_buf[index];
             match slot < block_count && slot < out_cyclic.length {
                 true -> {
                     out_cyclic[slot] = 1u8;
                 },
                 false -> {}
             };
-            mark_component_cyclic(idx + 1u64, comp_len, block_count, component_buf, out_cyclic)
+            mark_component_cyclic(index + 1u64, comp_len, block_count, component_buf, out_cyclic)
         }
     }
 }
@@ -1567,10 +1567,10 @@ machine is_cleanup_kind(
 }
 
 machine points_equal(
-    a: ProgramPoint,
-    b: ProgramPoint
+    left: ProgramPoint,
+    right: ProgramPoint
 ) -> bool8 {
-    match a.kind == b.kind && a.primary_id == b.primary_id && a.ordinal == b.ordinal {
+    match left.kind == right.kind && left.primary_id == right.primary_id && left.ordinal == right.ordinal {
         true -> true,
         false -> false
     }

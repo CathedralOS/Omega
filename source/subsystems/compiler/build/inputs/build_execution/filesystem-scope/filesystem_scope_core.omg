@@ -96,16 +96,16 @@ public machine span_valid(
 
 public machine spans_equal(
     pool: @[u8],
-    a: TextSpan,
-    b: TextSpan
+    left: TextSpan,
+    right: TextSpan
 ) -> bool8 {
-    transition a.len == b.len && a.offset <= pool.length && b.offset <= pool.length {
+    transition left.len == right.len && left.offset <= pool.length && right.offset <= pool.length {
         false -> false,
         true -> {
-            let a_avail: u64 = pool.length - a.offset;
-            let b_avail: u64 = pool.length - b.offset;
-            transition a.len <= a_avail && b.len <= b_avail {
-                true -> spans_equal_loop(pool, a.offset, b.offset, a.len, 0u64),
+            let a_avail: u64 = pool.length - left.offset;
+            let b_avail: u64 = pool.length - right.offset;
+            transition left.len <= a_avail && right.len <= b_avail {
+                true -> spans_equal_loop(pool, left.offset, right.offset, left.len, 0u64),
                 false -> false
             }
         }
@@ -116,20 +116,20 @@ machine spans_equal_loop(
     pool: @[u8],
     a_off: u64,
     b_off: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
     requires a_off <= pool.length
-    requires len <= pool.length - a_off
+    requires byte_length <= pool.length - a_off
     requires b_off <= pool.length
-    requires len <= pool.length - b_off
-    requires idx <= len
-    terminates by len - idx {
-    transition idx == len {
+    requires byte_length <= pool.length - b_off
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> true,
         false -> {
-            transition pool[a_off + idx] == pool[b_off + idx] {
-                true -> spans_equal_loop(pool, a_off, b_off, len, idx + 1u64),
+            transition pool[a_off + index] == pool[b_off + index] {
+                true -> spans_equal_loop(pool, a_off, b_off, byte_length, index + 1u64),
                 false -> false
             }
         }
@@ -139,23 +139,23 @@ machine spans_equal_loop(
 // Returns 0 if a == b, 1 if a < b, 2 if a > b, 3 if either span is out of bounds.
 public machine compare_spans(
     pool: @[u8],
-    a: TextSpan,
-    b: TextSpan
+    left: TextSpan,
+    right: TextSpan
 ) -> u8 {
-    transition a.offset <= pool.length && b.offset <= pool.length {
+    transition left.offset <= pool.length && right.offset <= pool.length {
         false -> 3u8,
         true -> {
-            let a_avail: u64 = pool.length - a.offset;
-            let b_avail: u64 = pool.length - b.offset;
-            transition a.len <= a_avail && b.len <= b_avail {
+            let a_avail: u64 = pool.length - left.offset;
+            let b_avail: u64 = pool.length - right.offset;
+            transition left.len <= a_avail && right.len <= b_avail {
                 false -> 3u8,
                 true -> {
-                    let limit: u64 = match a.len < b.len {
-                        true -> a.len,
-                        false -> b.len
+                    let limit: u64 = match left.len < right.len {
+                        true -> left.len,
+                        false -> right.len
                     };
                     transition limit <= a_avail && limit <= b_avail {
-                        true -> compare_spans_loop(pool, a.offset, b.offset, a.len, b.len, limit, 0u64),
+                        true -> compare_spans_loop(pool, left.offset, right.offset, left.len, right.len, limit, 0u64),
                         false -> 3u8
                     }
                 }
@@ -171,15 +171,15 @@ machine compare_spans_loop(
     a_len: u64,
     b_len: u64,
     min_len: u64,
-    idx: u64
+    index: u64
 ) -> u8
     requires a_off <= pool.length
     requires min_len <= pool.length - a_off
     requires b_off <= pool.length
     requires min_len <= pool.length - b_off
-    requires idx <= min_len
-    terminates by min_len - idx {
-    transition idx == min_len {
+    requires index <= min_len
+    terminates by min_len - index {
+    transition index == min_len {
         true -> {
             transition a_len < b_len {
                 true -> 1u8,
@@ -192,14 +192,14 @@ machine compare_spans_loop(
             }
         },
         false -> {
-            let ab: u8 = pool[a_off + idx];
-            let bb: u8 = pool[b_off + idx];
+            let ab: u8 = pool[a_off + index];
+            let bb: u8 = pool[b_off + index];
             transition ab < bb {
                 true -> 1u8,
                 false -> {
                     transition ab > bb {
                         true -> 2u8,
-                        false -> compare_spans_loop(pool, a_off, b_off, a_len, b_len, min_len, idx + 1u64)
+                        false -> compare_spans_loop(pool, a_off, b_off, a_len, b_len, min_len, index + 1u64)
                     }
                 }
             }
@@ -323,11 +323,11 @@ machine check_segments(
     transition cursor == end_pos {
         true -> segment_valid(pool, seg_start, end_pos),
         false -> {
-            let b: u8 = pool[cursor];
-            transition b == 0u8 || b == 92u8 {
+            let byte: u8 = pool[cursor];
+            transition byte == 0u8 || byte == 92u8 {
                 true -> false,
                 false -> {
-                    transition b == 47u8 {
+                    transition byte == 47u8 {
                         true -> {
                             transition segment_valid(pool, seg_start, cursor) {
                                 false -> false,
@@ -355,16 +355,16 @@ machine segment_valid(
 ) -> bool8
     requires start <= end_pos
     requires end_pos <= pool.length {
-    let len: u64 = end_pos - start;
-    transition len == 0u64 {
+    let byte_length: u64 = end_pos - start;
+    transition byte_length == 0u64 {
         true -> false,
         false -> {
-            transition len == 1u64 {
+            transition byte_length == 1u64 {
                 true -> {
                     pool[end_pos - 1u64] != 46u8
                 },
                 false -> {
-                    transition len == 2u64 {
+                    transition byte_length == 2u64 {
                         true -> {
                             let b0: u8 = pool[end_pos - 2u64];
                             let b1: u8 = pool[end_pos - 1u64];
@@ -700,37 +700,37 @@ machine validate_outputs_canonical(
     pool: @[u8],
     inputs: @[TextSpan],
     input_len: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires input_len <= inputs.length
-    requires idx <= input_len
-    terminates by input_len - idx {
-    transition idx == input_len {
+    requires index <= input_len
+    terminates by input_len - index {
+    transition index == input_len {
         true -> input_len,
         false -> {
-            transition relative_name_is_canonical(pool, inputs[idx], false) {
-                false -> idx,
-                true -> validate_outputs_canonical(pool, inputs, input_len, idx + 1u64)
+            transition relative_name_is_canonical(pool, inputs[index], false) {
+                false -> index,
+                true -> validate_outputs_canonical(pool, inputs, input_len, index + 1u64)
             }
         }
     }
 }
 
 machine copy_spans(
-    src: @[TextSpan],
-    dst: @mutable [TextSpan],
-    len: u64,
-    idx: u64
+    source: @[TextSpan],
+    destination: @mutable [TextSpan],
+    byte_length: u64,
+    index: u64
 )
-    requires len <= src.length
-    requires len <= dst.length
-    requires idx <= len
-    terminates by len - idx {
-    transition idx == len {
+    requires byte_length <= source.length
+    requires byte_length <= destination.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> {},
         false -> {
-            dst[idx] = src[idx];
-            copy_spans(src, dst, len, idx + 1u64)
+            destination[index] = source[index];
+            copy_spans(source, destination, byte_length, index + 1u64)
         }
     }
 }
@@ -746,14 +746,14 @@ machine span_less_than(
 machine sort_spans_if_needed(
     pool: @[u8],
     items: @mutable [TextSpan],
-    len: u64
+    byte_length: u64
 )
-    requires len <= items.length {
-    transition len > 1u64 {
+    requires byte_length <= items.length {
+    transition byte_length > 1u64 {
         true -> {
-            let last_parent: u64 = (len - 2u64) / 2u64;
-            build_spans_max_heap(pool, items, len, last_parent);
-            drain_spans_max_heap(pool, items, len);
+            let last_parent: u64 = (byte_length - 2u64) / 2u64;
+            build_spans_max_heap(pool, items, byte_length, last_parent);
+            drain_spans_max_heap(pool, items, byte_length);
         },
         false -> {}
     }
@@ -898,18 +898,18 @@ machine has_covering_earlier_span(
 machine find_sorted_collision_loop(
     pool: @[u8],
     roster: @[TextSpan],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> u64
-    requires len <= roster.length
-    requires idx >= 1u64 && idx <= len
-    terminates by len - idx {
-    transition idx >= len {
-        true -> len,
+    requires byte_length <= roster.length
+    requires index >= 1u64 && index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
+        true -> byte_length,
         false -> {
-            transition has_covering_earlier_span(pool, roster, roster[idx], idx) {
-                true -> idx,
-                false -> find_sorted_collision_loop(pool, roster, len, idx + 1u64)
+            transition has_covering_earlier_span(pool, roster, roster[index], index) {
+                true -> index,
+                false -> find_sorted_collision_loop(pool, roster, byte_length, index + 1u64)
             }
         }
     }
@@ -918,18 +918,18 @@ machine find_sorted_collision_loop(
 machine spans_strictly_sorted_loop(
     pool: @[u8],
     items: @[TextSpan],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= items.length
-    requires idx >= 1u64 && idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires byte_length <= items.length
+    requires index >= 1u64 && index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> true,
         false -> {
-            transition compare_spans(pool, items[idx - 1u64], items[idx]) == 1u8 {
+            transition compare_spans(pool, items[index - 1u64], items[index]) == 1u8 {
                 false -> false,
-                true -> spans_strictly_sorted_loop(pool, items, len, idx + 1u64)
+                true -> spans_strictly_sorted_loop(pool, items, byte_length, index + 1u64)
             }
         }
     }
@@ -938,18 +938,18 @@ machine spans_strictly_sorted_loop(
 machine spans_strictly_sorted(
     pool: @[u8],
     items: @[TextSpan],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= items.length {
-    transition len == 0u64 {
+    requires byte_length <= items.length {
+    transition byte_length == 0u64 {
         true -> true,
         false -> {
             transition !span_valid(items[0u64], pool.length) {
                 true -> false,
                 false -> {
-                    transition len == 1u64 {
+                    transition byte_length == 1u64 {
                         true -> true,
-                        false -> spans_strictly_sorted_loop(pool, items, len, 1u64)
+                        false -> spans_strictly_sorted_loop(pool, items, byte_length, 1u64)
                     }
                 }
             }

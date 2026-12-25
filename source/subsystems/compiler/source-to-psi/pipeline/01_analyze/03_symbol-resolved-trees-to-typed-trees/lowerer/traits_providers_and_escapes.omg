@@ -56,15 +56,19 @@ machine check_single_machine_narrowing(
         clause.clause_blocks
     );
     transition (axes == |semantics|::WidenedOperationalAxis::Suspends) {
-    true -> REFINE_ERR_ADDS_SUSPENDS,
-    false -> { transition (axes == |semantics|::WidenedOperationalAxis::Blocks) {
-    true -> REFINE_ERR_ADDS_BLOCKS,
-    false -> { transition (clause.service_reach_count > 0u32 && !base_m.reaches_open && !base_m.has_nonempty_reach_row) {
-    true -> REFINE_ERR_NARROWS_EMPTY_REACH,
-    false -> REFINE_OK
-} }
-} }
-}
+        true -> REFINE_ERR_ADDS_SUSPENDS,
+        false -> {
+            transition (axes == |semantics|::WidenedOperationalAxis::Blocks) {
+                true -> REFINE_ERR_ADDS_BLOCKS,
+                false -> {
+                    transition (clause.service_reach_count > 0u32 && !base_m.reaches_open && !base_m.has_nonempty_reach_row) {
+                        true -> REFINE_ERR_NARROWS_EMPTY_REACH,
+                        false -> REFINE_OK
+                    }
+                }
+            }
+        }
+    }
 }
 
 machine resolve_clause_reach_mode(
@@ -84,15 +88,15 @@ machine seen_has(
     seen_names: @[u32],
     seen_len: u64,
     needle: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= seen_len && seen_len <= seen_names.length
-    terminates by seen_len - idx {
-    transition idx < seen_len {
+    requires index <= seen_len && seen_len <= seen_names.length
+    terminates by seen_len - index {
+    transition index < seen_len {
         true ->
-            match seen_names[idx] == needle {
+            match seen_names[index] == needle {
                 true -> true,
-                _ -> seen_has(seen_names, seen_len, needle, idx + 1u64)
+                _ -> seen_has(seen_names, seen_len, needle, index + 1u64)
             },
         _ -> false
     }
@@ -117,15 +121,15 @@ public machine validate_refinement_clause(
         clause: RefinementClauseInput,
         seen_names: @mutable [u32],
         seen_len: u64,
-        idx: u64,
+        index: u64,
         hits: u8,
         first_idx: u64
     ) -> RefinementCheckResult
-        requires idx <= base_machines.length && seen_len <= seen_names.length && first_idx <= base_machines.length
-        terminates by base_machines.length - idx {
-        transition idx < base_machines.length {
+        requires index <= base_machines.length && seen_len <= seen_names.length && first_idx <= base_machines.length
+        terminates by base_machines.length - index {
+        transition index < base_machines.length {
             true ->
-                match base_machines[idx].name_id == clause.requirement_name_id {
+                match base_machines[index].name_id == clause.requirement_name_id {
                     true ->
                         match hits >= 1u8 {
                             true -> RefinementCheckResult {
@@ -133,9 +137,9 @@ public machine validate_refinement_clause(
                                     reach_mode: REACH_MODE_INHERITED,
                                     covered_count: 0u64
                                 },
-                            _ -> match_named(base_machines, clause, seen_names, seen_len, idx + 1u64, 1u8, idx)
+                            _ -> match_named(base_machines, clause, seen_names, seen_len, index + 1u64, 1u8, index)
                         },
-                    _ -> match_named(base_machines, clause, seen_names, seen_len, idx + 1u64, hits, first_idx)
+                    _ -> match_named(base_machines, clause, seen_names, seen_len, index + 1u64, hits, first_idx)
                 },
             _ ->
                 match hits == 0u8 || first_idx >= base_machines.length {
@@ -191,20 +195,20 @@ public machine validate_refinement_clause(
     machine check_all_base(
         base_machines: @[BaseTraitMachine],
         clause: RefinementClauseInput,
-        idx: u64
+        index: u64
     ) -> RefinementCheckResult
-        requires idx <= base_machines.length
-        terminates by base_machines.length - idx {
-        transition idx < base_machines.length {
+        requires index <= base_machines.length
+        terminates by base_machines.length - index {
+        transition index < base_machines.length {
             true -> {
-                let narrow: u8 = check_single_machine_narrowing(clause, base_machines[idx]);
+                let narrow: u8 = check_single_machine_narrowing(clause, base_machines[index]);
                 match narrow != REFINE_OK {
                     true -> RefinementCheckResult {
                             status: narrow,
                             reach_mode: REACH_MODE_INHERITED,
                             covered_count: 0u64
                         },
-                    _ -> check_all_base(base_machines, clause, idx + 1u64)
+                    _ -> check_all_base(base_machines, clause, index + 1u64)
                 }
             },
             _ ->
@@ -250,15 +254,15 @@ public machine finalize_provider_selections_in_place(
     machine walk(
         occurrences: @[u32],
         selections: @mutable [u8],
-        idx: u64,
+        index: u64,
         fin: u64,
         already: u64
     ) -> ProviderFinalizeResult
-        requires idx <= occurrences.length
-        terminates by occurrences.length - idx {
-        transition idx < occurrences.length {
+        requires index <= occurrences.length
+        terminates by occurrences.length - index {
+        transition index < occurrences.length {
             true -> {
-                let occ: u64 = occurrences[idx] as u64;
+                let occ: u64 = occurrences[index] as u64;
                 match occ >= selections.length {
                     true -> ProviderFinalizeResult {
                             status: PROV_ERR_LOST_CUSTODY,
@@ -266,24 +270,24 @@ public machine finalize_provider_selections_in_place(
                             already_finalized_count: already
                         },
                     _ -> {
-                        let cur: u8 = selections[occ];
-                        match cur == SEL_TARGET_PROVIDER_INTRINSIC {
+                        let current: u8 = selections[occ];
+                        match current == SEL_TARGET_PROVIDER_INTRINSIC {
                             true -> {
                                 let na: u64 = match already < 4294967295u64 {
                                     true -> already + 1u64,
                                     _ -> already
                                 };
-                                walk(occurrences, selections, idx + 1u64, fin, na)
+                                walk(occurrences, selections, index + 1u64, fin, na)
                             },
                             _ ->
-                                match cur == SEL_TARGET_LATE_CALL {
+                                match current == SEL_TARGET_LATE_CALL {
                                     true -> {
                                         selections[occ] = SEL_TARGET_PROVIDER_INTRINSIC;
                                         let nf: u64 = match fin < 4294967295u64 {
                                             true -> fin + 1u64,
                                             _ -> fin
                                         };
-                                        walk(occurrences, selections, idx + 1u64, nf, already)
+                                        walk(occurrences, selections, index + 1u64, nf, already)
                                     },
                                     _ -> ProviderFinalizeResult {
                                             status: PROV_ERR_LOST_CUSTODY,
@@ -412,58 +416,58 @@ public data EscapeEventRow [copy] {
 
 machine find_binding(
     bindings: @[WitnessBindingRow],
-    len: u64,
+    byte_length: u64,
     sym: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= len && len <= bindings.length
-    ensures result <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires index <= byte_length && byte_length <= bindings.length
+    ensures result <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true ->
-            match bindings[idx].symbol == sym {
-                true -> idx,
-                _ -> find_binding(bindings, len, sym, idx + 1u64)
+            match bindings[index].symbol == sym {
+                true -> index,
+                _ -> find_binding(bindings, byte_length, sym, index + 1u64)
             },
-        _ -> len
+        _ -> byte_length
     }
 }
 
 machine invalidate_all(
     bindings: @mutable [WitnessBindingRow],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> u64
-    requires idx <= len && len <= bindings.length
-    ensures result == len
-    terminates by len - idx {
-    transition idx < len {
+    requires index <= byte_length && byte_length <= bindings.length
+    ensures result == byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            let b: WitnessBindingRow = bindings[idx];
-            bindings[idx] = WitnessBindingRow { symbol: b.symbol, stale: true };
-            invalidate_all(bindings, len, idx + 1u64)
+            let right: WitnessBindingRow = bindings[index];
+            bindings[index] = WitnessBindingRow { symbol: right.symbol, stale: true };
+            invalidate_all(bindings, byte_length, index + 1u64)
         },
-        _ -> len
+        _ -> byte_length
     }
 }
 
 machine record_binding(
     bindings: @mutable [WitnessBindingRow],
-    len: u64,
+    byte_length: u64,
     sym: u32
 ) -> u64
-    requires len <= bindings.length
+    requires byte_length <= bindings.length
     ensures result <= bindings.length {
-    let hit: u64 = find_binding(bindings, len, sym, 0u64);
-    match hit < len {
-        true -> len,
+    let hit: u64 = find_binding(bindings, byte_length, sym, 0u64);
+    match hit < byte_length {
+        true -> byte_length,
         _ ->
-            match len < bindings.length {
+            match byte_length < bindings.length {
                 true -> {
-                    bindings[len] = WitnessBindingRow { symbol: sym, stale: false };
-                    len + 1u64
+                    bindings[byte_length] = WitnessBindingRow { symbol: sym, stale: false };
+                    byte_length + 1u64
                 },
-                _ -> len
+                _ -> byte_length
             }
     }
 }
@@ -480,25 +484,25 @@ public machine check_witness_escape_events(
 
     machine walk(
         events: @[EscapeEventRow],
-        idx: u64,
+        index: u64,
         bindings: @mutable [WitnessBindingRow],
-        len: u64
+        byte_length: u64
     ) -> u8
-        requires idx <= events.length && len <= bindings.length
-        terminates by events.length - idx {
-        transition idx < events.length {
+        requires index <= events.length && byte_length <= bindings.length
+        terminates by events.length - index {
+        transition index < events.length {
             true -> {
-                let ev: EscapeEventRow = events[idx];
+                let ev: EscapeEventRow = events[index];
                 match ev.op == STMT_OP_READ_BINDING {
                     true -> {
-                        let hit: u64 = find_binding(bindings, len, ev.target_symbol, 0u64);
-                        match hit < len {
+                        let hit: u64 = find_binding(bindings, byte_length, ev.target_symbol, 0u64);
+                        match hit < byte_length {
                             true ->
                                 match bindings[hit].stale {
                                     true -> ESC_ERR_OPENING_INVALIDATED,
-                                    _ -> walk(events, idx + 1u64, bindings, len)
+                                    _ -> walk(events, index + 1u64, bindings, byte_length)
                                 },
-                            _ -> walk(events, idx + 1u64, bindings, len)
+                            _ -> walk(events, index + 1u64, bindings, byte_length)
                         }
                     },
                     _ ->
@@ -506,7 +510,7 @@ public machine check_witness_escape_events(
                             true ->
                                 match ev.source_carries {
                                     true -> ESC_ERR_WITNESS_ESCAPE,
-                                    _ -> walk(events, idx + 1u64, bindings, len)
+                                    _ -> walk(events, index + 1u64, bindings, byte_length)
                                 },
                             _ ->
                                 match ev.op == STMT_OP_LOCAL_INIT {
@@ -516,11 +520,11 @@ public machine check_witness_escape_events(
                                                 match !ev.type_is_inferred && !ev.type_mentions_witness {
                                                     true -> ESC_ERR_WITNESS_ESCAPE,
                                                     _ -> {
-                                                        let nlen: u64 = record_binding(bindings, len, ev.target_symbol);
-                                                        walk(events, idx + 1u64, bindings, nlen)
+                                                        let nlen: u64 = record_binding(bindings, byte_length, ev.target_symbol);
+                                                        walk(events, index + 1u64, bindings, nlen)
                                                     }
                                                 },
-                                            _ -> walk(events, idx + 1u64, bindings, len)
+                                            _ -> walk(events, index + 1u64, bindings, byte_length)
                                         },
                                     _ -> {
                                         // STMT_OP_ASSIGN
@@ -532,14 +536,14 @@ public machine check_witness_escape_events(
                                                     true -> ESC_ERR_DEPENDENT_MISMATCH,
                                                     _ -> {
                                                         let nlen: u64 = match ev.source_carries {
-                                                            true -> record_binding(bindings, len, ev.target_symbol),
-                                                            _ -> len
+                                                            true -> record_binding(bindings, byte_length, ev.target_symbol),
+                                                            _ -> byte_length
                                                         };
                                                         let _inv: u64 = match ev.replaces_subject {
                                                             true -> invalidate_all(bindings, nlen, 0u64),
                                                             _ -> nlen
                                                         };
-                                                        walk(events, idx + 1u64, bindings, nlen)
+                                                        walk(events, index + 1u64, bindings, nlen)
                                                     }
                                                 }
                                         }

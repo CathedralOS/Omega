@@ -37,9 +37,9 @@ public machine ae_range_new(
 }
 
 public machine ae_range_const(
-    v: i64
+    value: i64
 ) -> AeRange {
-    AeRange { valid: true, min: v, max: v }
+    AeRange { valid: true, min: value, max: value }
 }
 
 public machine ae_range_i16_full(
@@ -53,30 +53,34 @@ public machine ae_range_u8_widen(
 }
 
 public machine ae_range_fits_i16(
-    r: AeRange
+    range_value: AeRange
 ) -> bool8 {
-    r.valid && r.min >= I16_MIN_I64 && r.max <= I16_MAX_I64
+    range_value.valid && range_value.min >= I16_MIN_I64 && range_value.max <= I16_MAX_I64
 }
 
 public machine ae_range_fits_i32(
-    r: AeRange
+    range_value: AeRange
 ) -> bool8 {
-    r.valid && r.min >= I32_MIN_I64 && r.max <= I32_MAX_I64
+    range_value.valid && range_value.min >= I32_MIN_I64 && range_value.max <= I32_MAX_I64
 }
 
 machine i128_to_opt_i64(
-    x: |vr|::I128
+    first_value: |vr|::I128
 ) -> AeRange {
     transition {
-        x.hi == 0i64 && x.lo <= 9223372036854775807u64 -> AeRange { valid: true, min: x.lo as i64, max: x.lo as i64 },
-        x.hi == -1i64 && x.lo >= 9223372036854775809u64 -> {
-            let mag_m1: u64 = 18446744073709551615u64 - x.lo;
-            let v: i64 = -(mag_m1 as i64) - 1i64;
-            AeRange { valid: true, min: v, max: v }
+        first_value.hi == 0i64 && first_value.lo <= 9223372036854775807u64 -> AeRange {
+                valid: true,
+                min: first_value.lo as i64,
+                max: first_value.lo as i64
+            },
+        first_value.hi == -1i64 && first_value.lo >= 9223372036854775809u64 -> {
+            let mag_m1: u64 = 18446744073709551615u64 - first_value.lo;
+            let value: i64 = -(mag_m1 as i64) - 1i64;
+            AeRange { valid: true, min: value, max: value }
         },
-        x.hi == -1i64 && x.lo == 9223372036854775808u64 -> {
-            let v: i64 = -9223372036854775807i64 - 1i64;
-            AeRange { valid: true, min: v, max: v }
+        first_value.hi == -1i64 && first_value.lo == 9223372036854775808u64 -> {
+            let entry_value: i64 = -9223372036854775807i64 - 1i64;
+            AeRange { valid: true, min: entry_value, max: entry_value }
         },
         _ -> ae_range_none()
     }
@@ -100,18 +104,18 @@ public machine ae_range_from_vr(
 }
 
 public machine ae_range_union(
-    a: AeRange,
-    b: AeRange
+    left: AeRange,
+    right: AeRange
 ) -> AeRange {
-    transition a.valid && b.valid {
+    transition left.valid && right.valid {
         true -> {
-            let lo: i64 = match a.min < b.min {
-                true -> a.min,
-                _ -> b.min
+            let lo: i64 = match left.min < right.min {
+                true -> left.min,
+                _ -> right.min
             };
-            let hi: i64 = match a.max > b.max {
-                true -> a.max,
-                _ -> b.max
+            let hi: i64 = match left.max > right.max {
+                true -> left.max,
+                _ -> right.max
             };
             ae_range_new(lo, hi)
         },
@@ -120,18 +124,18 @@ public machine ae_range_union(
 }
 
 public machine ae_range_intersect(
-    a: AeRange,
-    b: AeRange
+    left: AeRange,
+    right: AeRange
 ) -> AeRange {
-    transition a.valid && b.valid {
+    transition left.valid && right.valid {
         true -> {
-            let lo: i64 = match a.min > b.min {
-                true -> a.min,
-                _ -> b.min
+            let lo: i64 = match left.min > right.min {
+                true -> left.min,
+                _ -> right.min
             };
-            let hi: i64 = match a.max < b.max {
-                true -> a.max,
-                _ -> b.max
+            let hi: i64 = match left.max < right.max {
+                true -> left.max,
+                _ -> right.max
             };
             ae_range_new(lo, hi)
         },
@@ -140,30 +144,30 @@ public machine ae_range_intersect(
 }
 
 machine clamp_i64(
-    v: i64,
+    value: i64,
     lo: i64,
     hi: i64
 ) -> i64 {
     transition {
-        v < lo -> lo,
-        v > hi -> hi,
-        _ -> v
+        value < lo -> lo,
+        value > hi -> hi,
+        _ -> value
     }
 }
 
 machine min4_i64(
-    a: i64,
-    b: i64,
-    c: i64,
-    d: i64
+    left: i64,
+    right: i64,
+    count: i64,
+    depth: i64
 ) -> i64 {
-    let m0: i64 = match a < b {
-        true -> a,
-        _ -> b
+    let m0: i64 = match left < right {
+        true -> left,
+        _ -> right
     };
-    let m1: i64 = match c < d {
-        true -> c,
-        _ -> d
+    let m1: i64 = match count < depth {
+        true -> count,
+        _ -> depth
     };
     match m0 < m1 {
         true -> m0,
@@ -172,18 +176,18 @@ machine min4_i64(
 }
 
 machine max4_i64(
-    a: i64,
-    b: i64,
-    c: i64,
-    d: i64
+    left: i64,
+    right: i64,
+    count: i64,
+    depth: i64
 ) -> i64 {
-    let m0: i64 = match a > b {
-        true -> a,
-        _ -> b
+    let m0: i64 = match left > right {
+        true -> left,
+        _ -> right
     };
-    let m1: i64 = match c > d {
-        true -> c,
-        _ -> d
+    let m1: i64 = match count > depth {
+        true -> count,
+        _ -> depth
     };
     match m0 > m1 {
         true -> m0,
@@ -194,10 +198,10 @@ machine max4_i64(
 // `VecWidenLowI16x8ToI32x4(a)` / `VecWidenHighI16x8ToI32x4(a)`:
 // intersects `range(a)` with `[-32768, 32767]`, falling back to full `i16` range.
 public machine ae_range_widen_i16_to_i32(
-    a: AeRange
+    left: AeRange
 ) -> AeRange {
     let full: AeRange = ae_range_i16_full();
-    let inter: AeRange = ae_range_intersect(a, full);
+    let inter: AeRange = ae_range_intersect(left, full);
     match inter.valid {
         true -> inter,
         _ -> full
@@ -219,14 +223,14 @@ public machine ae_range_pack_i32_to_i16_sat(
 // Sound `i32x4` addition range: requires both operands in `i32` (so sum cannot overflow `i64`),
 // and returns valid range only when `[lo, hi]` stays strictly inside `i32`.
 public machine ae_range_add_i32(
-    a: AeRange,
-    b: AeRange
+    left: AeRange,
+    right: AeRange
 ) -> AeRange {
-    let amin: i64 = a.min;
-    let amax: i64 = a.max;
-    let bmin: i64 = b.min;
-    let bmax: i64 = b.max;
-    transition a.valid && b.valid && amin >= I32_MIN_I64 && amin <= I32_MAX_I64 && amax >= I32_MIN_I64 && amax <= I32_MAX_I64 && bmin >= I32_MIN_I64
+    let amin: i64 = left.min;
+    let amax: i64 = left.max;
+    let bmin: i64 = right.min;
+    let bmax: i64 = right.max;
+    transition left.valid && right.valid && amin >= I32_MIN_I64 && amin <= I32_MAX_I64 && amax >= I32_MIN_I64 && amax <= I32_MAX_I64 && bmin >= I32_MIN_I64
             && bmin <= I32_MAX_I64 && bmax >= I32_MIN_I64 && bmax <= I32_MAX_I64 {
         true -> {
             let lo: i64 = amin + bmin;
@@ -241,14 +245,14 @@ public machine ae_range_add_i32(
 }
 
 public machine ae_range_sub_i32(
-    a: AeRange,
-    b: AeRange
+    left: AeRange,
+    right: AeRange
 ) -> AeRange {
-    let amin: i64 = a.min;
-    let amax: i64 = a.max;
-    let bmin: i64 = b.min;
-    let bmax: i64 = b.max;
-    transition a.valid && b.valid && amin >= I32_MIN_I64 && amin <= I32_MAX_I64 && amax >= I32_MIN_I64 && amax <= I32_MAX_I64 && bmin >= I32_MIN_I64
+    let amin: i64 = left.min;
+    let amax: i64 = left.max;
+    let bmin: i64 = right.min;
+    let bmax: i64 = right.max;
+    transition left.valid && right.valid && amin >= I32_MIN_I64 && amin <= I32_MAX_I64 && amax >= I32_MIN_I64 && amax <= I32_MAX_I64 && bmin >= I32_MIN_I64
             && bmin <= I32_MAX_I64 && bmax >= I32_MIN_I64 && bmax <= I32_MAX_I64 {
         true -> {
             let lo: i64 = amin - bmax;
@@ -264,22 +268,22 @@ public machine ae_range_sub_i32(
 
 // Sound `i32x4` multiplication range: both operands in `i32` guarantees `|x * y| <= 2^62 < i64::MAX`.
 public machine ae_range_mul_i32(
-    a: AeRange,
-    b: AeRange
+    left: AeRange,
+    right: AeRange
 ) -> AeRange {
-    let amin: i64 = a.min;
-    let amax: i64 = a.max;
-    let bmin: i64 = b.min;
-    let bmax: i64 = b.max;
-    transition a.valid && b.valid && amin >= I32_MIN_I64 && amin <= I32_MAX_I64 && amax >= I32_MIN_I64 && amax <= I32_MAX_I64 && bmin >= I32_MIN_I64
+    let amin: i64 = left.min;
+    let amax: i64 = left.max;
+    let bmin: i64 = right.min;
+    let bmax: i64 = right.max;
+    transition left.valid && right.valid && amin >= I32_MIN_I64 && amin <= I32_MAX_I64 && amax >= I32_MIN_I64 && amax <= I32_MAX_I64 && bmin >= I32_MIN_I64
             && bmin <= I32_MAX_I64 && bmax >= I32_MIN_I64 && bmax <= I32_MAX_I64 {
         true -> {
-            let p1: i64 = amin * bmin;
+            let second_param: i64 = amin * bmin;
             let p2: i64 = amin * bmax;
             let p3: i64 = amax * bmin;
             let p4: i64 = amax * bmax;
-            let lo: i64 = min4_i64(p1, p2, p3, p4);
-            let hi: i64 = max4_i64(p1, p2, p3, p4);
+            let lo: i64 = min4_i64(second_param, p2, p3, p4);
+            let hi: i64 = max4_i64(second_param, p2, p3, p4);
             match lo >= I32_MIN_I64 && hi <= I32_MAX_I64 {
                 true -> ae_range_new(lo, hi),
                 _ -> ae_range_none()
@@ -301,12 +305,12 @@ public machine ae_range_mla_i32(
 }
 
 public machine ae_range_sra_i32(
-    a: AeRange,
+    left: AeRange,
     count: u64
 ) -> AeRange {
-    let amin: i64 = a.min;
-    let amax: i64 = a.max;
-    transition a.valid && amin >= I32_MIN_I64 && amin <= I32_MAX_I64 && amax >= I32_MIN_I64 && amax <= I32_MAX_I64 && count >= 1u64 && count <= 31u64 {
+    let amin: i64 = left.min;
+    let amax: i64 = left.max;
+    transition left.valid && amin >= I32_MIN_I64 && amin <= I32_MAX_I64 && amax >= I32_MIN_I64 && amax <= I32_MAX_I64 && count >= 1u64 && count <= 31u64 {
         true -> ae_range_new(amin >> count, amax >> count),
         _ -> ae_range_none()
     }
@@ -315,14 +319,14 @@ public machine ae_range_sra_i32(
 // Sound `i16x8` saturating add/sub check: returns `true` iff exact `add`/`sub`
 // cannot overflow signed `i16` (`[-32768, 32767]`).
 public machine ae_range_add_fits_i16(
-    a: AeRange,
-    b: AeRange
+    left: AeRange,
+    right: AeRange
 ) -> bool8 {
-    let amin: i64 = a.min;
-    let amax: i64 = a.max;
-    let bmin: i64 = b.min;
-    let bmax: i64 = b.max;
-    transition a.valid && b.valid && amin >= I16_MIN_I64 && amin <= I16_MAX_I64 && amax >= I16_MIN_I64 && amax <= I16_MAX_I64 && bmin >= I16_MIN_I64
+    let amin: i64 = left.min;
+    let amax: i64 = left.max;
+    let bmin: i64 = right.min;
+    let bmax: i64 = right.max;
+    transition left.valid && right.valid && amin >= I16_MIN_I64 && amin <= I16_MAX_I64 && amax >= I16_MIN_I64 && amax <= I16_MAX_I64 && bmin >= I16_MIN_I64
             && bmin <= I16_MAX_I64 && bmax >= I16_MIN_I64 && bmax <= I16_MAX_I64 {
         true -> (amin + bmin) >= I16_MIN_I64 && (amax + bmax) <= I16_MAX_I64,
         _ -> false
@@ -330,14 +334,14 @@ public machine ae_range_add_fits_i16(
 }
 
 public machine ae_range_sub_fits_i16(
-    a: AeRange,
-    b: AeRange
+    left: AeRange,
+    right: AeRange
 ) -> bool8 {
-    let amin: i64 = a.min;
-    let amax: i64 = a.max;
-    let bmin: i64 = b.min;
-    let bmax: i64 = b.max;
-    transition a.valid && b.valid && amin >= I16_MIN_I64 && amin <= I16_MAX_I64 && amax >= I16_MIN_I64 && amax <= I16_MAX_I64 && bmin >= I16_MIN_I64
+    let amin: i64 = left.min;
+    let amax: i64 = left.max;
+    let bmin: i64 = right.min;
+    let bmax: i64 = right.max;
+    transition left.valid && right.valid && amin >= I16_MIN_I64 && amin <= I16_MAX_I64 && amax >= I16_MIN_I64 && amax <= I16_MAX_I64 && bmin >= I16_MIN_I64
             && bmin <= I16_MAX_I64 && bmax >= I16_MIN_I64 && bmax <= I16_MAX_I64 {
         true -> (amin - bmax) >= I16_MIN_I64 && (amax - bmin) <= I16_MAX_I64,
         _ -> false
@@ -349,26 +353,26 @@ public machine ae_lookup_vr_param(
     ranges: @|vr|::MachineValueRanges,
     target: u64
 ) -> AeRange {
-    let n: u64 = match ranges.param_count <= |vr|::VR_MAX_PARAMS {
+    let count: u64 = match ranges.param_count <= |vr|::VR_MAX_PARAMS {
         true -> ranges.param_count,
         _ -> |vr|::VR_MAX_PARAMS
     };
-    scan_p(ranges, target, 0u64, n)
+    scan_p(ranges, target, 0u64, count)
 
     machine scan_p(
         ranges: @|vr|::MachineValueRanges,
         target: u64,
-        idx: u64,
-        n: u64
+        index: u64,
+        count: u64
     ) -> AeRange
-        requires idx <= |vr|::VR_MAX_PARAMS, n <= |vr|::VR_MAX_PARAMS
-        terminates by (|vr|::VR_MAX_PARAMS - idx) {
-        transition idx < n && idx < |vr|::VR_MAX_PARAMS {
+        requires index <= |vr|::VR_MAX_PARAMS, count <= |vr|::VR_MAX_PARAMS
+        terminates by (|vr|::VR_MAX_PARAMS - index) {
+        transition index < count && index < |vr|::VR_MAX_PARAMS {
             true -> {
-                let row: |vr|::ParamRangeEntry = ranges.params[idx];
+                let row: |vr|::ParamRangeEntry = ranges.params[index];
                 match row.value_id == target && row.has_range {
                     true -> ae_range_from_vr(|vr|::OptValueRange { some: true, value: row.range }),
-                    _ -> scan_p(ranges, target, idx + 1u64, n)
+                    _ -> scan_p(ranges, target, index + 1u64, count)
                 }
             },
             _ -> ae_range_none()

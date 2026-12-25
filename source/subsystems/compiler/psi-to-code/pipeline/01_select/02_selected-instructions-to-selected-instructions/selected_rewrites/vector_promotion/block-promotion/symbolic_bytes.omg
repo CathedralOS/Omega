@@ -216,16 +216,16 @@ public machine sign_fill_for_byte(
 }
 
 public machine extend_sym_word(
-    src: SymWord8,
+    source: SymWord8,
     keep_bytes: u8,
     is_signed: bool8
 ) -> SymWord8
     requires keep_bytes == 1u8 || keep_bytes == 2u8 || keep_bytes == 4u8 {
-    let sign_byte: SymByte = sym_word_get(src, keep_bytes - 1u8);
+    let sign_byte: SymByte = sym_word_get(source, keep_bytes - 1u8);
     let fill: SymByte = sign_fill_for_byte(sign_byte, is_signed);
     match keep_bytes == 1u8 {
         true -> SymWord8 {
-                b0: src.b0,
+                b0: source.b0,
                 b1: fill,
                 b2: fill,
                 b3: fill,
@@ -237,8 +237,8 @@ public machine extend_sym_word(
         false ->
             match keep_bytes == 2u8 {
                 true -> SymWord8 {
-                        b0: src.b0,
-                        b1: src.b1,
+                        b0: source.b0,
+                        b1: source.b1,
                         b2: fill,
                         b3: fill,
                         b4: fill,
@@ -247,10 +247,10 @@ public machine extend_sym_word(
                         b7: fill
                     },
                 false -> SymWord8 {
-                        b0: src.b0,
-                        b1: src.b1,
-                        b2: src.b2,
-                        b3: src.b3,
+                        b0: source.b0,
+                        b1: source.b1,
+                        b2: source.b2,
+                        b3: source.b3,
                         b4: fill,
                         b5: fill,
                         b6: fill,
@@ -261,7 +261,7 @@ public machine extend_sym_word(
 }
 
 machine shifted_lane_byte(
-    src: SymWord8,
+    source: SymWord8,
     shift_direction: u8,
     byte_shift: u8,
     lane_index: u8,
@@ -272,41 +272,41 @@ machine shifted_lane_byte(
     match shift_direction == SHIFT_DIR_LEFT {
         true ->
             match lane_index >= byte_shift {
-                true -> sym_word_get(src, lane_index - byte_shift),
+                true -> sym_word_get(source, lane_index - byte_shift),
                 false -> sym_const(0u8)
             },
         false ->
             match lane_index < 8u8 - byte_shift {
-                true -> sym_word_get(src, lane_index + byte_shift),
+                true -> sym_word_get(source, lane_index + byte_shift),
                 false -> right_fill
             }
     }
 }
 
 public machine shift_bytes_const(
-    src: SymWord8,
+    source: SymWord8,
     shift_direction: u8,
     shift_bits: u8
 ) -> OptionalSymWord8 {
     match shift_direction > SHIFT_DIR_RIGHT_SIGNED || shift_bits >= 64u8 || (shift_bits % 8u8) != 0u8 {
-        true -> OptionalSymWord8 { is_some: false, word: src },
+        true -> OptionalSymWord8 { is_some: false, word: source },
         false -> {
             let byte_shift: u8 = shift_bits / 8u8;
             let right_fill: SymByte = match shift_direction == SHIFT_DIR_RIGHT_SIGNED {
-                true -> sign_fill_for_byte(src.b7, true),
+                true -> sign_fill_for_byte(source.b7, true),
                 false -> sym_const(0u8)
             };
             OptionalSymWord8 {
                 is_some: true,
                 word: SymWord8 {
-                    b0: shifted_lane_byte(src, shift_direction, byte_shift, 0u8, right_fill),
-                    b1: shifted_lane_byte(src, shift_direction, byte_shift, 1u8, right_fill),
-                    b2: shifted_lane_byte(src, shift_direction, byte_shift, 2u8, right_fill),
-                    b3: shifted_lane_byte(src, shift_direction, byte_shift, 3u8, right_fill),
-                    b4: shifted_lane_byte(src, shift_direction, byte_shift, 4u8, right_fill),
-                    b5: shifted_lane_byte(src, shift_direction, byte_shift, 5u8, right_fill),
-                    b6: shifted_lane_byte(src, shift_direction, byte_shift, 6u8, right_fill),
-                    b7: shifted_lane_byte(src, shift_direction, byte_shift, 7u8, right_fill)
+                    b0: shifted_lane_byte(source, shift_direction, byte_shift, 0u8, right_fill),
+                    b1: shifted_lane_byte(source, shift_direction, byte_shift, 1u8, right_fill),
+                    b2: shifted_lane_byte(source, shift_direction, byte_shift, 2u8, right_fill),
+                    b3: shifted_lane_byte(source, shift_direction, byte_shift, 3u8, right_fill),
+                    b4: shifted_lane_byte(source, shift_direction, byte_shift, 4u8, right_fill),
+                    b5: shifted_lane_byte(source, shift_direction, byte_shift, 5u8, right_fill),
+                    b6: shifted_lane_byte(source, shift_direction, byte_shift, 6u8, right_fill),
+                    b7: shifted_lane_byte(source, shift_direction, byte_shift, 7u8, right_fill)
                 }
             }
         }
@@ -334,19 +334,19 @@ machine and_mask_lane(
 }
 
 public machine bitwise_and_mask_bytes(
-    src: SymWord8,
+    source: SymWord8,
     mask: u64,
     dst_vreg: u32
 ) -> SymWord8 {
     SymWord8 {
-        b0: and_mask_lane(src.b0, (mask & 255u64) as u8, dst_vreg, 0u8),
-        b1: and_mask_lane(src.b1, ((mask >> 8u64) & 255u64) as u8, dst_vreg, 1u8),
-        b2: and_mask_lane(src.b2, ((mask >> 16u64) & 255u64) as u8, dst_vreg, 2u8),
-        b3: and_mask_lane(src.b3, ((mask >> 24u64) & 255u64) as u8, dst_vreg, 3u8),
-        b4: and_mask_lane(src.b4, ((mask >> 32u64) & 255u64) as u8, dst_vreg, 4u8),
-        b5: and_mask_lane(src.b5, ((mask >> 40u64) & 255u64) as u8, dst_vreg, 5u8),
-        b6: and_mask_lane(src.b6, ((mask >> 48u64) & 255u64) as u8, dst_vreg, 6u8),
-        b7: and_mask_lane(src.b7, ((mask >> 56u64) & 255u64) as u8, dst_vreg, 7u8)
+        b0: and_mask_lane(source.b0, (mask & 255u64) as u8, dst_vreg, 0u8),
+        b1: and_mask_lane(source.b1, ((mask >> 8u64) & 255u64) as u8, dst_vreg, 1u8),
+        b2: and_mask_lane(source.b2, ((mask >> 16u64) & 255u64) as u8, dst_vreg, 2u8),
+        b3: and_mask_lane(source.b3, ((mask >> 24u64) & 255u64) as u8, dst_vreg, 3u8),
+        b4: and_mask_lane(source.b4, ((mask >> 32u64) & 255u64) as u8, dst_vreg, 4u8),
+        b5: and_mask_lane(source.b5, ((mask >> 40u64) & 255u64) as u8, dst_vreg, 5u8),
+        b6: and_mask_lane(source.b6, ((mask >> 48u64) & 255u64) as u8, dst_vreg, 6u8),
+        b7: and_mask_lane(source.b7, ((mask >> 56u64) & 255u64) as u8, dst_vreg, 7u8)
     }
 }
 

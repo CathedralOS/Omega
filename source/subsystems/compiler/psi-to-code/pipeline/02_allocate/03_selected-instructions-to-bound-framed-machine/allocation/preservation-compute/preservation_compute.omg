@@ -195,27 +195,27 @@ machine sort_u16_heapsort(
 }
 
 machine dedup_u16_loop(
-    buf: @mutable [u16],
-    len: u64,
+    buffer: @mutable [u16],
+    byte_length: u64,
     read_idx: u64,
     write_idx: u64
 ) -> u64
-    requires len <= buf.length && read_idx <= len && write_idx <= read_idx
-    ensures result <= len
-    terminates by len - read_idx {
-    transition (read_idx < len) {
+    requires byte_length <= buffer.length && read_idx <= byte_length && write_idx <= read_idx
+    ensures result <= byte_length
+    terminates by byte_length - read_idx {
+    transition (read_idx < byte_length) {
         false -> write_idx,
         true -> {
-            let v: u16 = buf[read_idx];
+            let value: u16 = buffer[read_idx];
             let is_dup: bool8 = match write_idx > 0u64 {
-                true -> buf[write_idx - 1u64] == v,
+                true -> buffer[write_idx - 1u64] == value,
                 false -> false
             };
             match is_dup {
-                true -> dedup_u16_loop(buf, len, read_idx + 1u64, write_idx),
+                true -> dedup_u16_loop(buffer, byte_length, read_idx + 1u64, write_idx),
                 false -> {
-                    buf[write_idx] = v;
-                    dedup_u16_loop(buf, len, read_idx + 1u64, write_idx + 1u64)
+                    buffer[write_idx] = value;
+                    dedup_u16_loop(buffer, byte_length, read_idx + 1u64, write_idx + 1u64)
                 }
             }
         }
@@ -224,15 +224,15 @@ machine dedup_u16_loop(
 
 machine build_filter_loop(
     callee_saved: @[u16],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     low_mask: u64,
     high_out: @mutable [u16],
     high_len: u64
 ) -> CalleeSavedFilter
-    requires len <= callee_saved.length && idx <= len && high_len <= high_out.length
-    terminates by len - idx {
-    transition (idx < len) {
+    requires byte_length <= callee_saved.length && index <= byte_length && high_len <= high_out.length
+    terminates by byte_length - index {
+    transition (index < byte_length) {
         false -> {
             match high_len > 1u64 {
                 true -> {
@@ -244,14 +244,14 @@ machine build_filter_loop(
             }
         },
         true -> {
-            let u: u16 = callee_saved[idx];
-            match u < 64u16 {
-                true -> build_filter_loop(callee_saved, len, idx + 1u64, low_mask | (1u64 << (u as u64)), high_out, high_len),
+            let unit_value: u16 = callee_saved[index];
+            match unit_value < 64u16 {
+                true -> build_filter_loop(callee_saved, byte_length, index + 1u64, low_mask | (1u64 << (unit_value as u64)), high_out, high_len),
                 false -> {
                     match high_len < high_out.length {
                         true -> {
-                            high_out[high_len] = u;
-                            build_filter_loop(callee_saved, len, idx + 1u64, low_mask, high_out, high_len + 1u64)
+                            high_out[high_len] = unit_value;
+                            build_filter_loop(callee_saved, byte_length, index + 1u64, low_mask, high_out, high_len + 1u64)
                         },
                         false -> CalleeSavedFilter { low_mask: low_mask, high_count: high_len, overflow: true }
                     }
@@ -263,37 +263,37 @@ machine build_filter_loop(
 
 public machine build_callee_saved_filter(
     callee_saved: @[u16],
-    len: u64,
+    byte_length: u64,
     high_out: @mutable [u16]
 ) -> CalleeSavedFilter
-    requires len <= callee_saved.length {
-    build_filter_loop(callee_saved, len, 0u64, 0u64, high_out, 0u64)
+    requires byte_length <= callee_saved.length {
+    build_filter_loop(callee_saved, byte_length, 0u64, 0u64, high_out, 0u64)
 }
 
 machine binary_search_u16_span(
-    buf: @[u16],
+    buffer: @[u16],
     target: u16,
     lo: u64,
     span: u64
 ) -> bool8
-    requires lo <= buf.length && span <= buf.length - lo
+    requires lo <= buffer.length && span <= buffer.length - lo
     terminates by span {
     match span == 0u64 {
         true -> false,
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < buf.length - lo {
+            match half <= span_m1 && half < buffer.length - lo {
                 false -> false,
                 true -> {
                     let mid: u64 = lo + half;
-                    let v: u16 = buf[mid];
-                    match v == target {
+                    let value: u16 = buffer[mid];
+                    match value == target {
                         true -> true,
                         false -> {
-                            match v < target {
-                                true -> binary_search_u16_span(buf, target, mid + 1u64, span_m1 - half),
-                                false -> binary_search_u16_span(buf, target, lo, half)
+                            match value < target {
+                                true -> binary_search_u16_span(buffer, target, mid + 1u64, span_m1 - half),
+                                false -> binary_search_u16_span(buffer, target, lo, half)
                             }
                         }
                     }
@@ -410,36 +410,36 @@ machine sort_homes_heapsort(
 }
 
 machine copy_homes_loop(
-    src: @[HomeRow],
+    source: @[HomeRow],
     start: u64,
     count: u64,
-    idx: u64,
-    dst: @mutable [HomeRow]
+    index: u64,
+    destination: @mutable [HomeRow]
 )
-    requires start <= src.length && count <= src.length - start && count <= dst.length && idx <= count
-    terminates by count - idx {
-    transition (idx < count) {
+    requires start <= source.length && count <= source.length - start && count <= destination.length && index <= count
+    terminates by count - index {
+    transition (index < count) {
         false -> {},
         true -> {
-            dst[idx] = src[start + idx];
-            copy_homes_loop(src, start, count, idx + 1u64, dst)
+            destination[index] = source[start + index];
+            copy_homes_loop(source, start, count, index + 1u64, destination)
         }
     }
 }
 
 machine has_dup_home_loop(
     homes: @[HomeRow],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= homes.length && idx <= len
-    terminates by len - idx {
-    transition (len > 1u64 && idx < len - 1u64) {
+    requires byte_length <= homes.length && index <= byte_length
+    terminates by byte_length - index {
+    transition (byte_length > 1u64 && index < byte_length - 1u64) {
         false -> false,
         true -> {
-            match homes[idx].virtual_register == homes[idx + 1u64].virtual_register {
+            match homes[index].virtual_register == homes[index + 1u64].virtual_register {
                 true -> true,
-                false -> has_dup_home_loop(homes, len, idx + 1u64)
+                false -> has_dup_home_loop(homes, byte_length, index + 1u64)
             }
         }
     }
@@ -462,11 +462,11 @@ machine find_home_span(
                 false -> homes.length,
                 true -> {
                     let mid: u64 = lo + half;
-                    let cur: u32 = homes[mid].virtual_register;
-                    match cur == vreg {
+                    let current: u32 = homes[mid].virtual_register;
+                    match current == vreg {
                         true -> mid,
                         false -> {
-                            match cur < vreg {
+                            match current < vreg {
                                 true -> find_home_span(homes, vreg, mid + 1u64, span_m1 - half),
                                 false -> find_home_span(homes, vreg, lo, half)
                             }
@@ -494,16 +494,16 @@ machine lookup_home_index(
 machine find_view_loop(
     views: @[PhysicalViewRow],
     view_id: u16,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= views.length
-    terminates by views.length - idx {
-    transition (idx < views.length) {
+    requires index <= views.length
+    terminates by views.length - index {
+    transition (index < views.length) {
         false -> views.length,
         true -> {
-            match views[idx].view_id == view_id {
-                true -> idx,
-                false -> find_view_loop(views, view_id, idx + 1u64)
+            match views[index].view_id == view_id {
+                true -> index,
+                false -> find_view_loop(views, view_id, index + 1u64)
             }
         }
     }
@@ -522,15 +522,15 @@ machine lookup_view_index(
 
 machine views_are_identity_loop(
     views: @[PhysicalViewRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= views.length
-    terminates by views.length - idx {
-    transition (idx < views.length) {
+    requires index <= views.length
+    terminates by views.length - index {
+    transition (index < views.length) {
         false -> true,
         true ->
-            match (views[idx].view_id as u64) == idx {
-                true -> views_are_identity_loop(views, idx + 1u64),
+            match (views[index].view_id as u64) == index {
+                true -> views_are_identity_loop(views, index + 1u64),
                 false -> false
             }
     }
@@ -538,15 +538,15 @@ machine views_are_identity_loop(
 
 machine views_have_unique_ids_loop(
     views: @[PhysicalViewRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= views.length
-    terminates by views.length - idx {
-    transition (idx < views.length) {
+    requires index <= views.length
+    terminates by views.length - index {
+    transition (index < views.length) {
         false -> true,
         true ->
-            match find_view_loop(views, views[idx].view_id, idx + 1u64) == views.length {
-                true -> views_have_unique_ids_loop(views, idx + 1u64),
+            match find_view_loop(views, views[index].view_id, index + 1u64) == views.length {
+                true -> views_have_unique_ids_loop(views, index + 1u64),
                 false -> false
             }
     }
@@ -556,16 +556,16 @@ machine unit_recorded_loop(
     units: @[u16],
     count: u64,
     target: u16,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= units.length && idx <= count
-    terminates by count - idx {
-    transition (idx < count) {
+    requires count <= units.length && index <= count
+    terminates by count - index {
+    transition (index < count) {
         false -> false,
         true -> {
-            match units[idx] == target {
+            match units[index] == target {
                 true -> true,
-                false -> unit_recorded_loop(units, count, target, idx + 1u64)
+                false -> unit_recorded_loop(units, count, target, index + 1u64)
             }
         }
     }
@@ -581,7 +581,7 @@ public data ScanCounts [copy] {
 machine scan_unit_slice_loop(
     writes: @[u16],
     write_end: u64,
-    idx: u64,
+    index: u64,
     filter: CalleeSavedFilter,
     high_units: @[u16],
     fn_index: u32,
@@ -595,9 +595,9 @@ machine scan_unit_slice_loop(
     witness_out: @mutable [WitnessRow],
     fn_units_out: @mutable [u16]
 ) -> ScanCounts
-    requires write_end <= writes.length && idx <= write_end && counts.witness_count <= witness_out.length && counts.fn_unit_count <= fn_units_out.length
-    terminates by write_end - idx {
-    transition (idx < write_end) {
+    requires write_end <= writes.length && index <= write_end && counts.witness_count <= witness_out.length && counts.fn_unit_count <= fn_units_out.length
+    terminates by write_end - index {
+    transition (index < write_end) {
         false -> counts,
         true -> {
             match counts.write_count >= 1000000000000u64 {
@@ -609,14 +609,14 @@ machine scan_unit_slice_loop(
                         fn_unit_count: counts.fn_unit_count
                     },
                 false -> {
-                    let u: u16 = writes[idx];
+                    let unit_value: u16 = writes[index];
                     let next_writes: u64 = counts.write_count + 1u64;
-                    match is_callee_saved(filter, high_units, u) {
+                    match is_callee_saved(filter, high_units, unit_value) {
                         false ->
                             scan_unit_slice_loop(
                                 writes,
                                 write_end,
-                                idx + 1u64,
+                                index + 1u64,
                                 filter,
                                 high_units,
                                 fn_index,
@@ -647,7 +647,7 @@ machine scan_unit_slice_loop(
                                 false -> {
                                     witness_out[counts.witness_count] = WitnessRow {
                                         function_index: fn_index,
-                                        unit: u,
+                                        unit: unit_value,
                                         kind: kind,
                                         block_id: block_id,
                                         instruction_id: inst_id,
@@ -655,13 +655,13 @@ machine scan_unit_slice_loop(
                                         virtual_register: vreg,
                                         home_view: home_view
                                     };
-                                    let already: bool8 = unit_recorded_loop(fn_units_out, counts.fn_unit_count, u, 0u64);
+                                    let already: bool8 = unit_recorded_loop(fn_units_out, counts.fn_unit_count, unit_value, 0u64);
                                     match already {
                                         true ->
                                             scan_unit_slice_loop(
                                                 writes,
                                                 write_end,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 filter,
                                                 high_units,
                                                 fn_index,
@@ -690,11 +690,11 @@ machine scan_unit_slice_loop(
                                                         fn_unit_count: counts.fn_unit_count
                                                     },
                                                 false -> {
-                                                    fn_units_out[counts.fn_unit_count] = u;
+                                                    fn_units_out[counts.fn_unit_count] = unit_value;
                                                     scan_unit_slice_loop(
                                                         writes,
                                                         write_end,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         filter,
                                                         high_units,
                                                         fn_index,
@@ -769,9 +769,9 @@ machine scan_operands_loop(
                         fn_unit_count: counts.fn_unit_count
                     },
                 false -> {
-                    let op: OperandRow = operands[op_idx];
+                    let operation: OperandRow = operands[op_idx];
                     let next_ops: u64 = counts.operand_count + 1u64;
-                    match op.access != ACCESS_USE && op.access != ACCESS_DEF && op.access != ACCESS_USE_DEF {
+                    match operation.access != ACCESS_USE && operation.access != ACCESS_DEF && operation.access != ACCESS_USE_DEF {
                         true ->
                             InstCounts {
                                 status: PRES_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW,
@@ -781,7 +781,7 @@ machine scan_operands_loop(
                                 fn_unit_count: counts.fn_unit_count
                             },
                         false ->
-                            match op.access == ACCESS_USE {
+                            match operation.access == ACCESS_USE {
                                 true ->
                                     scan_operands_loop(
                                         operands,
@@ -805,7 +805,7 @@ machine scan_operands_loop(
                                         fn_units_out
                                     ),
                                 false -> {
-                                    let h_pos: u64 = lookup_home_index(sorted_homes, home_count, op.virtual_register);
+                                    let h_pos: u64 = lookup_home_index(sorted_homes, home_count, operation.virtual_register);
                                     match h_pos < home_count && h_pos < sorted_homes.length {
                                         false ->
                                             InstCounts {
@@ -817,8 +817,8 @@ machine scan_operands_loop(
                                             },
                                         true -> {
                                             let home: HomeRow = sorted_homes[h_pos];
-                                            let fixed_ok: bool8 = !op.has_fixed_view || op.fixed_view_id == home.view_id;
-                                            match home.class_id != op.class_id || !fixed_ok {
+                                            let fixed_ok: bool8 = !operation.has_fixed_view || operation.fixed_view_id == home.view_id;
+                                            match home.class_id != operation.class_id || !fixed_ok {
                                                 true ->
                                                     InstCounts {
                                                         status: PRES_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW,
@@ -840,7 +840,7 @@ machine scan_operands_loop(
                                                             },
                                                         true -> {
                                                             let view: PhysicalViewRow = views[v_pos];
-                                                            match view.class_id != op.class_id {
+                                                            match view.class_id != operation.class_id {
                                                                 true ->
                                                                     InstCounts {
                                                                         status: PRES_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW,
@@ -892,10 +892,10 @@ machine scan_operands_loop(
                                                                                         high_units,
                                                                                         fn_index,
                                                                                         WITNESS_OPERAND_DEF,
-                                                                                        op.block_id,
-                                                                                        op.instruction_id,
-                                                                                        op.operand_ordinal,
-                                                                                        op.virtual_register,
+                                                                                        operation.block_id,
+                                                                                        operation.instruction_id,
+                                                                                        operation.operand_ordinal,
+                                                                                        operation.virtual_register,
                                                                                         home.view_id,
                                                                                         ScanCounts {
                                                                                             status: PRES_OK,
@@ -1247,8 +1247,8 @@ machine walk_functions_loop(
             }
         },
         true -> {
-            let f: FunctionRow = functions[fn_idx];
-            match f.machine_id != f.home_machine_id {
+            let function: FunctionRow = functions[fn_idx];
+            match function.machine_id != function.home_machine_id {
                 true ->
                     PreservationResult {
                         status: PRES_ERR_HOME_ROSTER_MISMATCH,
@@ -1268,7 +1268,7 @@ machine walk_functions_loop(
                         }
                     },
                 false -> {
-                    match f.home_start <= f.home_end && f.home_end <= homes.length {
+                    match function.home_start <= function.home_end && function.home_end <= homes.length {
                         false ->
                             PreservationResult {
                                 status: PRES_ERR_CAPACITY_EXCEEDED,
@@ -1288,8 +1288,8 @@ machine walk_functions_loop(
                                 }
                             },
                         true -> {
-                            let h_count: u64 = f.home_end - f.home_start;
-                            match h_count <= home_scratch.length && h_count <= homes.length - f.home_start {
+                            let h_count: u64 = function.home_end - function.home_start;
+                            match h_count <= home_scratch.length && h_count <= homes.length - function.home_start {
                                 false ->
                                     PreservationResult {
                                         status: PRES_ERR_CAPACITY_EXCEEDED,
@@ -1311,7 +1311,7 @@ machine walk_functions_loop(
                                 true -> {
                                     match h_count > 0u64 {
                                         true -> {
-                                            copy_homes_loop(homes, f.home_start, h_count, 0u64, home_scratch);
+                                            copy_homes_loop(homes, function.home_start, h_count, 0u64, home_scratch);
                                         },
                                         false -> {}
                                     };
@@ -1343,7 +1343,7 @@ machine walk_functions_loop(
                                             },
                                         false -> {
                                             // Exact-control hardware-entry asm machines incur zero compiler-inserted preservation slots.
-                                            match f.is_hardware_entry {
+                                            match function.is_hardware_entry {
                                                 true ->
                                                     walk_functions_loop(
                                                         functions,
@@ -1368,8 +1368,8 @@ machine walk_functions_loop(
                                                         fn_units_scratch
                                                     ),
                                                 false -> {
-                                                    match f.inst_start <= f.inst_end && f.inst_end <= insts.length && block_total <= 1000000000000u64
-                                                            && f.block_count <= 1000000000000u64 && fn_idx <= 4294967295u64 {
+                                                    match function.inst_start <= function.inst_end && function.inst_end <= insts.length && block_total <= 1000000000000u64
+                                                            && function.block_count <= 1000000000000u64 && fn_idx <= 4294967295u64 {
                                                         false ->
                                                             PreservationResult {
                                                                 status: PRES_ERR_CAPACITY_EXCEEDED,
@@ -1391,8 +1391,8 @@ machine walk_functions_loop(
                                                         true -> {
                                                             let fs: FnScanState = scan_instructions_loop(
                                                                 insts,
-                                                                f.inst_end,
-                                                                f.inst_start,
+                                                                function.inst_end,
+                                                                function.inst_start,
                                                                 operands,
                                                                 implicit_units,
                                                                 home_scratch,
@@ -1427,7 +1427,7 @@ machine walk_functions_loop(
                                                                     PreservationResult {
                                                                         status: fail_status,
                                                                         function_count: fn_idx,
-                                                                        block_count: block_total + f.block_count,
+                                                                        block_count: block_total + function.block_count,
                                                                         instruction_count: fs.instruction_count,
                                                                         operand_count: fs.operand_count,
                                                                         write_count: fs.write_count,
@@ -1455,7 +1455,7 @@ machine walk_functions_loop(
                                                                         view_write_units,
                                                                         filter,
                                                                         high_units,
-                                                                        block_total + f.block_count,
+                                                                        block_total + function.block_count,
                                                                         fs.instruction_count,
                                                                         fs.operand_count,
                                                                         fs.write_count,
@@ -1582,7 +1582,7 @@ public machine derive_callee_saved_requirements(
                                                 usage: zero_usage
                                             },
                                         false -> {
-                                            let res: PreservationResult = walk_functions_loop(
+                                            let outcome: PreservationResult = walk_functions_loop(
                                                 functions,
                                                 selected_fn_count,
                                                 0u64,
@@ -1604,20 +1604,20 @@ public machine derive_callee_saved_requirements(
                                                 witness_out,
                                                 fn_units_scratch
                                             );
-                                            match res.status == PRES_OK && res.usage.commits > max_commits_budget {
+                                            match outcome.status == PRES_OK && outcome.usage.commits > max_commits_budget {
                                                 true ->
                                                     PreservationResult {
                                                         status: PRES_ERR_BUDGET_EXCEEDED,
-                                                        function_count: res.function_count,
-                                                        block_count: res.block_count,
-                                                        instruction_count: res.instruction_count,
-                                                        operand_count: res.operand_count,
-                                                        write_count: res.write_count,
-                                                        witness_count: res.witness_count,
-                                                        modified_unit_count: res.modified_unit_count,
-                                                        usage: res.usage
+                                                        function_count: outcome.function_count,
+                                                        block_count: outcome.block_count,
+                                                        instruction_count: outcome.instruction_count,
+                                                        operand_count: outcome.operand_count,
+                                                        write_count: outcome.write_count,
+                                                        witness_count: outcome.witness_count,
+                                                        modified_unit_count: outcome.modified_unit_count,
+                                                        usage: outcome.usage
                                                     },
-                                                false -> res
+                                                false -> outcome
                                             }
                                         }
                                     }
@@ -1634,15 +1634,15 @@ public machine derive_callee_saved_requirements(
 machine u16_span_sorted_loop(
     values: @[u16],
     end: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires end <= values.length && idx >= 1u64 && idx <= end
-    terminates by end - idx {
-    transition idx < end {
+    requires end <= values.length && index >= 1u64 && index <= end
+    terminates by end - index {
+    transition index < end {
         false -> true,
         true ->
-            match values[idx - 1u64] <= values[idx] {
-                true -> u16_span_sorted_loop(values, end, idx + 1u64),
+            match values[index - 1u64] <= values[index] {
+                true -> u16_span_sorted_loop(values, end, index + 1u64),
                 false -> false
             }
     }

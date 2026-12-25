@@ -375,12 +375,12 @@ machine summary_site_bsearch_step(
 
 public machine reachable_summary_site_lookup(
     invocations: @[ReachableInvocationSummary],
-    len: u64,
+    byte_length: u64,
     caller: u32,
     site: u64
 ) -> LookupResult
-    requires len <= invocations.length {
-    match len == 0u64 {
+    requires byte_length <= invocations.length {
+    match byte_length == 0u64 {
         true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
         false -> {
             let first_caller: u32 = invocations[0u64].caller;
@@ -391,7 +391,7 @@ public machine reachable_summary_site_lookup(
                     match caller == first_caller && site == first_site {
                         true -> LookupResult { status: LOOKUP_FOUND, index: 0u64 },
                         false -> {
-                            let last_pos: u64 = len - 1u64;
+                            let last_pos: u64 = byte_length - 1u64;
                             let last_caller: u32 = invocations[last_pos].caller;
                             let last_site: u64 = invocations[last_pos].site;
                             match caller > last_caller || (caller == last_caller && site > last_site) {
@@ -508,29 +508,29 @@ machine scan_summary_caller_operation(
 
 public machine reachable_summary_operation_lookup(
     invocations: @[ReachableInvocationSummary],
-    len: u64,
+    byte_length: u64,
     caller: u32,
     operation: u32
 ) -> LookupResult
-    requires len <= invocations.length {
-    match len == 0u64 {
+    requires byte_length <= invocations.length {
+    match byte_length == 0u64 {
         true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
         false -> {
             let first_caller: u32 = invocations[0u64].caller;
-            let last_caller: u32 = invocations[len - 1u64].caller;
+            let last_caller: u32 = invocations[byte_length - 1u64].caller;
             match caller < first_caller || caller > last_caller {
                 true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
                 false -> {
                     let start_index: u64 = match caller == first_caller {
                         true -> 0u64,
                         false ->
-                            match len == 2u64 {
+                            match byte_length == 2u64 {
                                 true -> 1u64,
-                                false -> summary_caller_partition_point(invocations, 1u64, len - 1u64, caller)
+                                false -> summary_caller_partition_point(invocations, 1u64, byte_length - 1u64, caller)
                             }
                     };
-                    transition start_index <= len {
-                        true -> scan_summary_caller_operation(invocations, start_index, len, caller, operation, false, 0u64),
+                    transition start_index <= byte_length {
+                        true -> scan_summary_caller_operation(invocations, start_index, byte_length, caller, operation, false, 0u64),
                         false -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 }
                     }
                 }

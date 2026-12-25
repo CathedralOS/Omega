@@ -48,13 +48,13 @@ public machine x86_encode_scalar_call_template(
 }
 
 public machine x86_rex(
-    w: bool8,
-    r: u8,
-    x: u8,
-    b: u8
+    width: bool8,
+    range_value: u8,
+    first_value: u8,
+    byte: u8
 ) -> u8
-    requires r < 16u8 && x < 16u8 && b < 16u8 {
-    |sfe|::rex(w, r, x, b)
+    requires range_value < 16u8 && first_value < 16u8 && byte < 16u8 {
+    |sfe|::rex(width, range_value, first_value, byte)
 }
 
 public machine x86_assemble_labeled_stream_into(
@@ -134,14 +134,14 @@ public machine x86_check_callback_destinations(
 }
 
 public machine x86_encode_materialize_i64(
-    dst: u8,
+    destination: u8,
     bits: u64,
     self_clear_zero: bool8,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
-    requires dst < 16u8
+    requires destination < 16u8
     ensures result.next_len <= out.length {
-    |sff|::encode_materialize_i64(dst, bits, self_clear_zero, out)
+    |sff|::encode_materialize_i64(destination, bits, self_clear_zero, out)
 }
 
 public machine x86_gpr_register_code_of_view(
@@ -155,13 +155,13 @@ public machine x86_encode_ordinary_memory(
     kind: u8,
     width: u8,
     base: u8,
-    reg: u8,
+    register: u8,
     byte_offset: u32,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
-    requires base < 16u8 && reg < 16u8
+    requires base < 16u8 && register < 16u8
     ensures result.next_len <= out.length {
-    |mbl|::encode_ordinary_memory(kind, width, base, reg, byte_offset, out)
+    |mbl|::encode_ordinary_memory(kind, width, base, register, byte_offset, out)
 }
 
 public machine x86_validate_return_home(

@@ -362,16 +362,16 @@ machine is_raw_narrow_load(
 
 machine maybe_collapse_u8_to_word(
     dag: @mutable [WideningDagNode],
-    idx: u64,
+    index: u64,
     in0: u64
 )
-    requires idx < dag.length {
-    transition in0 < idx {
+    requires index < dag.length {
+    transition in0 < index {
         true ->
             match dag[in0].node_kind == NODE_WIDENING && dag[in0].widen_op == WIDEN_OP_EXTEND && dag[in0].extension == EXT_UNSIGNED_BYTE {
                 true -> {
                     let bytes_idx: u64 = dag[in0].in0;
-                    dag[idx] = make_extend_node(EXT_UNSIGNED_BYTE_TO_WORD, bytes_idx);
+                    dag[index] = make_extend_node(EXT_UNSIGNED_BYTE_TO_WORD, bytes_idx);
                 },
                 false -> {}
             },
@@ -382,26 +382,26 @@ machine maybe_collapse_u8_to_word(
 machine select_forward_pass(
     dag: @mutable [WideningDagNode],
     dag_len: u64,
-    idx: u64,
+    index: u64,
     width: u8,
     caps: u32,
     allow_fused: bool8
 ) -> bool8
-    requires dag_len <= dag.length && idx <= dag_len
-    terminates by dag_len - idx {
-    transition idx < dag_len {
+    requires dag_len <= dag.length && index <= dag_len
+    terminates by dag_len - index {
+    transition index < dag_len {
         false -> true,
         true -> {
-            let nk: u8 = dag[idx].node_kind;
-            let wop: u8 = dag[idx].widen_op;
-            let ext: u8 = dag[idx].extension;
-            let in0: u64 = dag[idx].in0;
-            let in1: u64 = dag[idx].in1;
-            let bop: u8 = dag[idx].bin_op;
+            let nk: u8 = dag[index].node_kind;
+            let wop: u8 = dag[index].widen_op;
+            let ext: u8 = dag[index].extension;
+            let in0: u64 = dag[index].in0;
+            let in1: u64 = dag[index].in1;
+            let bop: u8 = dag[index].bin_op;
             match !allow_fused && nk == NODE_WIDENING && wop == WIDEN_OP_EXTEND && ext == EXT_SIGNED_HALFWORD {
                 true -> {
-                    maybe_collapse_u8_to_word(dag, idx, in0);
-                    select_forward_pass(dag, dag_len, idx + 1u64, width, caps, allow_fused)
+                    maybe_collapse_u8_to_word(dag, index, in0);
+                    select_forward_pass(dag, dag_len, index + 1u64, width, caps, allow_fused)
                 },
                 false ->
                     match nk == NODE_BINARY {
@@ -417,7 +417,7 @@ machine select_forward_pass(
                                                     let fused: WideningFuseResult = widening_try_fuse(@dag[..], dag_len, bop, in0, in1);
                                                     match fused.matched && widening_instruction_supported(fused.widen_op, fused.extension, caps) {
                                                         true -> {
-                                                            dag[idx] = WideningDagNode {
+                                                            dag[index] = WideningDagNode {
                                                                 node_kind: NODE_WIDENING,
                                                                 lane_bytes: 0u8,
                                                                 bin_op: BIN_OTHER,
@@ -433,12 +433,12 @@ machine select_forward_pass(
                                                 },
                                                 false -> {}
                                             };
-                                            select_forward_pass(dag, dag_len, idx + 1u64, width, caps, allow_fused)
+                                            select_forward_pass(dag, dag_len, index + 1u64, width, caps, allow_fused)
                                         }
                                     }
                             }
                         },
-                        false -> select_forward_pass(dag, dag_len, idx + 1u64, width, caps, allow_fused)
+                        false -> select_forward_pass(dag, dag_len, index + 1u64, width, caps, allow_fused)
                     }
             }
         }
@@ -448,15 +448,15 @@ machine select_forward_pass(
 machine clear_live_loop(
     live: @mutable [bool8],
     dag_len: u64,
-    idx: u64
+    index: u64
 )
-    requires dag_len <= live.length && idx <= dag_len
-    terminates by dag_len - idx {
-    transition idx < dag_len {
+    requires dag_len <= live.length && index <= dag_len
+    terminates by dag_len - index {
+    transition index < dag_len {
         false -> {},
         true -> {
-            live[idx] = false;
-            clear_live_loop(live, dag_len, idx + 1u64)
+            live[index] = false;
+            clear_live_loop(live, dag_len, index + 1u64)
         }
     }
 }
@@ -525,16 +525,16 @@ machine backward_liveness_loop(
     transition remaining == 0u64 {
         true -> BackwardLivenessResult { ok: true, live_count: live_count },
         false -> {
-            let idx: u64 = remaining - 1u64;
-            match live[idx] {
+            let index: u64 = remaining - 1u64;
+            match live[index] {
                 true -> {
-                    mark_node_inputs_live(@dag[idx], dag_len, live);
-                    backward_liveness_loop(dag, dag_len, idx, live, live_count + 1u64)
+                    mark_node_inputs_live(@dag[index], dag_len, live);
+                    backward_liveness_loop(dag, dag_len, index, live, live_count + 1u64)
                 },
                 false ->
-                    match dag[idx].node_kind == NODE_LOAD {
+                    match dag[index].node_kind == NODE_LOAD {
                         true -> BackwardLivenessResult { ok: false, live_count: 0u64 },
-                        false -> backward_liveness_loop(dag, dag_len, idx, live, live_count)
+                        false -> backward_liveness_loop(dag, dag_len, index, live, live_count)
                     }
             }
         }
@@ -558,25 +558,25 @@ machine compact_live_dag_loop(
     dag_len: u64,
     live: @[bool8],
     positions: @mutable [u64],
-    idx: u64,
+    index: u64,
     retained: u64
 ) -> u64
     requires dag_len <= dag.length && dag_len <= live.length && dag_len <= positions.length
-    requires idx <= dag_len && retained <= idx
-    terminates by dag_len - idx {
-    transition idx < dag_len {
+    requires index <= dag_len && retained <= index
+    terminates by dag_len - index {
+    transition index < dag_len {
         false -> retained,
         true ->
-            match live[idx] {
+            match live[index] {
                 true -> {
-                    let nk: u8 = dag[idx].node_kind;
-                    let lb: u8 = dag[idx].lane_bytes;
-                    let bo: u8 = dag[idx].bin_op;
-                    let wo: u8 = dag[idx].widen_op;
-                    let ex: u8 = dag[idx].extension;
-                    let raw0: u64 = dag[idx].in0;
-                    let raw1: u64 = dag[idx].in1;
-                    let raw2: u64 = dag[idx].in2;
+                    let nk: u8 = dag[index].node_kind;
+                    let lb: u8 = dag[index].lane_bytes;
+                    let bo: u8 = dag[index].bin_op;
+                    let wo: u8 = dag[index].widen_op;
+                    let ex: u8 = dag[index].extension;
+                    let raw0: u64 = dag[index].in0;
+                    let raw1: u64 = dag[index].in1;
+                    let raw2: u64 = dag[index].in2;
                     let new_in0: u64 = match nk == NODE_BINARY || nk == NODE_SIGN_EXTEND || nk == NODE_WIDENING {
                         true -> lookup_pos_if_in_bounds(raw0, dag_len, @positions[..]),
                         false -> raw0
@@ -589,7 +589,7 @@ machine compact_live_dag_loop(
                         true -> lookup_pos_if_in_bounds(raw2, dag_len, @positions[..]),
                         false -> raw2
                     };
-                    positions[idx] = retained;
+                    positions[index] = retained;
                     dag[retained] = WideningDagNode {
                         node_kind: nk,
                         lane_bytes: lb,
@@ -600,11 +600,11 @@ machine compact_live_dag_loop(
                         in1: new_in1,
                         in2: new_in2
                     };
-                    compact_live_dag_loop(dag, dag_len, live, positions, idx + 1u64, retained + 1u64)
+                    compact_live_dag_loop(dag, dag_len, live, positions, index + 1u64, retained + 1u64)
                 },
                 false -> {
-                    positions[idx] = 0u64;
-                    compact_live_dag_loop(dag, dag_len, live, positions, idx + 1u64, retained)
+                    positions[index] = 0u64;
+                    compact_live_dag_loop(dag, dag_len, live, positions, index + 1u64, retained)
                 }
             }
     }

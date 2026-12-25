@@ -81,19 +81,19 @@ public machine parse_file_qualifier_alias(
 
     machine find_close(
         text: @[u8],
-        idx: u64
+        index: u64
     ) -> |cu|::TextSpan
-        requires idx >= 1u64 && idx <= text.length
+        requires index >= 1u64 && index <= text.length
         ensures result.start <= 1u64 && result.len <= text.length
         reaches none
-        terminates by text.length - idx {
-        transition idx < text.length {
+        terminates by text.length - index {
+        transition index < text.length {
             true ->
-                match text[idx] == 124u8 {
+                match text[index] == 124u8 {
                     true ->
-                        match idx > 1u64 {
+                        match index > 1u64 {
                             true -> {
-                                let after: u64 = idx + 1u64;
+                                let after: u64 = index + 1u64;
                                 let valid_suffix: bool8 = match after == text.length {
                                     true -> true,
                                     _ -> {
@@ -102,13 +102,13 @@ public machine parse_file_qualifier_alias(
                                     }
                                 };
                                 match valid_suffix {
-                                    true -> |cu|::TextSpan { start: 1u64, len: idx - 1u64 },
+                                    true -> |cu|::TextSpan { start: 1u64, len: index - 1u64 },
                                     _ -> |cu|::TextSpan { start: 0u64, len: 0u64 }
                                 }
                             },
                             _ -> |cu|::TextSpan { start: 0u64, len: 0u64 }
                         },
-                    _ -> find_close(text, idx + 1u64)
+                    _ -> find_close(text, index + 1u64)
                 },
             _ -> |cu|::TextSpan { start: 0u64, len: 0u64 }
         }
@@ -117,13 +117,13 @@ public machine parse_file_qualifier_alias(
 
 machine span_bytes_eq(
     pool: @[u8],
-    a: |cu|::TextSpan,
-    b: |cu|::TextSpan
+    left: |cu|::TextSpan,
+    right: |cu|::TextSpan
 ) -> bool8
     reaches none {
-    match a.len == b.len && a.start <= MAX_TEXT_POOL && a.len <= MAX_TEXT_POOL && a.start + a.len <= pool.length && b.start <= MAX_TEXT_POOL && b.len <= MAX_TEXT_POOL
-            && b.start + b.len <= pool.length {
-        true -> cmp(pool, a.start, b.start, a.len, 0u64),
+    match left.len == right.len && left.start <= MAX_TEXT_POOL && left.len <= MAX_TEXT_POOL && left.start + left.len <= pool.length && right.start <= MAX_TEXT_POOL
+            && right.len <= MAX_TEXT_POOL && right.start + right.len <= pool.length {
+        true -> cmp(pool, left.start, right.start, left.len, 0u64),
         _ -> false
     }
 
@@ -131,21 +131,21 @@ machine span_bytes_eq(
         pool: @[u8],
         a_start: u64,
         b_start: u64,
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires idx <= len
+        requires index <= byte_length
             && a_start <= MAX_TEXT_POOL
             && b_start <= MAX_TEXT_POOL
-            && len <= MAX_TEXT_POOL
-            && a_start + len <= pool.length
-            && b_start + len <= pool.length
+            && byte_length <= MAX_TEXT_POOL
+            && a_start + byte_length <= pool.length
+            && b_start + byte_length <= pool.length
         reaches none
-        terminates by len - idx {
+        terminates by byte_length - index {
         transition {
-            idx >= len -> true,
-            pool[a_start + idx] != pool[b_start + idx] -> false,
-            _ -> cmp(pool, a_start, b_start, len, idx + 1u64)
+            index >= byte_length -> true,
+            pool[a_start + index] != pool[b_start + index] -> false,
+            _ -> cmp(pool, a_start, b_start, byte_length, index + 1u64)
         }
     }
 }
@@ -165,16 +165,16 @@ public machine collect_file_qualifiers(
         pool: @[u8],
         source_id: u64,
         alias: |cu|::TextSpan,
-        pos: u64
+        position: u64
     ) -> bool8
-        requires count <= out.length && pos <= count
-        terminates by count - pos {
-        transition pos < count {
+        requires count <= out.length && position <= count
+        terminates by count - position {
+        transition position < count {
             true -> {
-                let hit: FileQualifierHit = out[pos];
+                let hit: FileQualifierHit = out[position];
                 match hit.source_span.source_id.index == source_id && span_bytes_eq(pool, hit.alias, alias) {
                     true -> true,
-                    _ -> already_seen(out, count, pool, source_id, alias, pos + 1u64)
+                    _ -> already_seen(out, count, pool, source_id, alias, position + 1u64)
                 }
             },
             _ -> false
@@ -185,15 +185,15 @@ public machine collect_file_qualifiers(
         names: @[ProductOperandName],
         pool: @[u8],
         out: @mutable [FileQualifierHit],
-        idx: u64,
+        entry_index: u64,
         written: u64
     ) -> u64
-        requires idx <= names.length && written <= out.length
+        requires entry_index <= names.length && written <= out.length
         ensures result <= out.length
-        terminates by names.length - idx {
-        transition idx < names.length && written < out.length {
+        terminates by names.length - entry_index {
+        transition entry_index < names.length && written < out.length {
             true -> {
-                let name: ProductOperandName = names[idx];
+                let name: ProductOperandName = names[entry_index];
                 match name.text.len > 0u64 && name.text.start <= MAX_TEXT_POOL && name.text.len <= MAX_TEXT_POOL && name.text.start + name.text.len <= pool.length {
                     true -> {
                         let end: u64 = name.text.start + name.text.len;
@@ -202,17 +202,17 @@ public machine collect_file_qualifiers(
                             true -> {
                                 let abs_alias: |cu|::TextSpan = |cu|::TextSpan { start: name.text.start + rel.start, len: rel.len };
                                 match already_seen(out, written, pool, name.source_span.source_id.index, abs_alias, 0u64) {
-                                    true -> scan(names, pool, out, idx + 1u64, written),
+                                    true -> scan(names, pool, out, entry_index + 1u64, written),
                                     _ -> {
                                         out[written] = FileQualifierHit { source_span: name.source_span, alias: abs_alias };
-                                        scan(names, pool, out, idx + 1u64, written + 1u64)
+                                        scan(names, pool, out, entry_index + 1u64, written + 1u64)
                                     }
                                 }
                             },
-                            _ -> scan(names, pool, out, idx + 1u64, written)
+                            _ -> scan(names, pool, out, entry_index + 1u64, written)
                         }
                     },
-                    _ -> scan(names, pool, out, idx + 1u64, written)
+                    _ -> scan(names, pool, out, entry_index + 1u64, written)
                 }
             },
             _ -> written
@@ -249,14 +249,14 @@ public machine authored_operand_span(
     machine scan_names(
         leading: |st|::SourceSpan,
         names: @[ProductOperandName],
-        idx: u64,
+        index: u64,
         cur_end: u64
     ) -> u64
-        requires idx <= names.length
+        requires index <= names.length
         reaches none
-        terminates by names.length - idx {
-        transition idx < names.length {
-            true -> scan_names(leading, names, idx + 1u64, extend_end(leading, names[idx].source_span, cur_end)),
+        terminates by names.length - index {
+        transition index < names.length {
+            true -> scan_names(leading, names, index + 1u64, extend_end(leading, names[index].source_span, cur_end)),
             _ -> cur_end
         }
     }
@@ -264,14 +264,14 @@ public machine authored_operand_span(
     machine scan_spans(
         leading: |st|::SourceSpan,
         spans: @[|st|::SourceSpan],
-        idx: u64,
+        index: u64,
         cur_end: u64
     ) -> u64
-        requires idx <= spans.length
+        requires index <= spans.length
         reaches none
-        terminates by spans.length - idx {
-        transition idx < spans.length {
-            true -> scan_spans(leading, spans, idx + 1u64, extend_end(leading, spans[idx], cur_end)),
+        terminates by spans.length - index {
+        transition index < spans.length {
+            true -> scan_spans(leading, spans, index + 1u64, extend_end(leading, spans[index], cur_end)),
             _ -> cur_end
         }
     }

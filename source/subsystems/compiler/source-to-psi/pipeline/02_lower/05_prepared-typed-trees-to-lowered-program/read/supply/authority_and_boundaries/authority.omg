@@ -224,18 +224,18 @@ public const MAX_AUTH_RECORDS: u64 = 1048576u64;
 const AUTH_MEASURE_STRIDE: u64 = 1048577u64;
 
 machine zero_bool_slice(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires count <= buffer.length
+    requires index <= count
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            buf[idx] = false;
-            zero_bool_slice(buf, count, idx + 1u64)
+            buffer[index] = false;
+            zero_bool_slice(buffer, count, index + 1u64)
         }
     }
 }
@@ -243,17 +243,17 @@ machine zero_bool_slice(
 machine authorized_domains_loop(
     domains: @[u64],
     count: u64,
-    idx: u64,
+    index: u64,
     access: u64,
     domain_table: @[DomainInfo]
 ) -> u64
-    requires idx <= domains.length
-    terminates by domains.length - idx {
-    match idx < count && idx < domains.length {
+    requires index <= domains.length
+    terminates by domains.length - index {
+    match index < count && index < domains.length {
         true -> {
-            let d: u64 = domains[idx];
-            let planned: bool8 = match d < domain_table.length {
-                true -> domain_table[d].issuance == issuance_planned(),
+            let depth: u64 = domains[index];
+            let planned: bool8 = match depth < domain_table.length {
+                true -> domain_table[depth].issuance == issuance_planned(),
                 false -> false
             };
             match planned {
@@ -266,7 +266,7 @@ machine authorized_domains_loop(
                                 false -> err_planned_read()
                             }
                     },
-                false -> authorized_domains_loop(domains, count, idx + 1u64, access, domain_table)
+                false -> authorized_domains_loop(domains, count, index + 1u64, access, domain_table)
             }
         },
         false -> auth_ok()
@@ -288,21 +288,21 @@ public machine authorized_domains(
 machine push_fields_rep_loop(
     fields: @[ValueDesc],
     count: u64,
-    idx: u64,
+    index: u64,
     pending: @mutable [ValueDesc],
     sp: @mutable u64
 ) -> bool8
-    requires idx <= fields.length
-    terminates by fields.length - idx {
-    match idx < count && idx < fields.length {
+    requires index <= fields.length
+    terminates by fields.length - index {
+    match index < count && index < fields.length {
         true -> {
-            let cur: u64 = $sp;
-            match cur < pending.length {
+            let current: u64 = $sp;
+            match current < pending.length {
                 false -> false,
                 true -> {
-                    pending[cur] = fields[idx];
-                    $sp = cur + 1u64;
-                    push_fields_rep_loop(fields, count, idx + 1u64, pending, sp)
+                    pending[current] = fields[index];
+                    $sp = current + 1u64;
+                    push_fields_rep_loop(fields, count, index + 1u64, pending, sp)
                 }
             }
         },
@@ -311,39 +311,39 @@ machine push_fields_rep_loop(
 }
 
 machine expand_rep_read_record(
-    rec: RecordShapeDesc,
+    record: RecordShapeDesc,
     domain_table: @[DomainInfo],
     pending: @mutable [ValueDesc],
     sp: @mutable u64
 ) -> u64 {
-    let k: u64 = rec.shape_kind;
-    match k == shape_record() || k == shape_sum() {
+    let key: u64 = record.shape_kind;
+    match key == shape_record() || key == shape_sum() {
         true ->
-            match push_fields_rep_loop(@rec.field_values[..], rec.field_count, 0u64, pending, sp) {
+            match push_fields_rep_loop(@record.field_values[..], record.field_count, 0u64, pending, sp) {
                 true -> auth_ok(),
                 false -> err_capacity()
             },
         false ->
-            match k == shape_fixed_array() || k == shape_element_view() {
+            match key == shape_fixed_array() || key == shape_element_view() {
                 true -> {
-                    let cur: u64 = $sp;
-                    match cur < pending.length {
+                    let current: u64 = $sp;
+                    match current < pending.length {
                         false -> err_capacity(),
                         true -> {
-                            pending[cur] = rec.element_value;
-                            $sp = cur + 1u64;
+                            pending[current] = record.element_value;
+                            $sp = current + 1u64;
                             auth_ok()
                         }
                     }
                 },
                 false ->
-                    match k == shape_atomic_cell() {
-                        true -> authorized_domains(@rec.atomic_domains[..], rec.atomic_domain_count, access_read(), domain_table),
+                    match key == shape_atomic_cell() {
+                        true -> authorized_domains(@record.atomic_domains[..], record.atomic_domain_count, access_read(), domain_table),
                         false ->
-                            match k == shape_opaque() {
+                            match key == shape_opaque() {
                                 true -> err_opaque_rep_read(),
                                 false ->
-                                    match k == shape_type_param() || k == shape_reference() {
+                                    match key == shape_type_param() || key == shape_reference() {
                                         true -> err_unserved_rep_read(),
                                         false -> auth_ok()
                                     }
@@ -436,20 +436,20 @@ public machine representation_read_authorized_into(
 machine check_zero_domains_loop(
     domains: @[u64],
     count: u64,
-    idx: u64,
+    index: u64,
     contained: bool8,
     is_establishment: bool8,
     domain_table: @[DomainInfo]
 ) -> u64
-    requires idx <= domains.length
-    terminates by domains.length - idx {
-    match idx < count && idx < domains.length {
+    requires index <= domains.length
+    terminates by domains.length - index {
+    match index < count && index < domains.length {
         true -> {
-            let d: u64 = domains[idx];
-            let st: u64 = match d < domain_table.length {
+            let depth: u64 = domains[index];
+            let st: u64 = match depth < domain_table.length {
                 false -> auth_ok(),
                 true -> {
-                    let info: DomainInfo = domain_table[d];
+                    let info: DomainInfo = domain_table[depth];
                     match is_establishment {
                         true ->
                             match !contained && info.has_predicates {
@@ -470,7 +470,7 @@ machine check_zero_domains_loop(
             };
             match st != auth_ok() {
                 true -> st,
-                false -> check_zero_domains_loop(domains, count, idx + 1u64, contained, is_establishment, domain_table)
+                false -> check_zero_domains_loop(domains, count, index + 1u64, contained, is_establishment, domain_table)
             }
         },
         false -> auth_ok()
@@ -480,15 +480,15 @@ machine check_zero_domains_loop(
 machine any_field_fails_empty_bytes_loop(
     flags: @[bool8],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= flags.length
-    terminates by flags.length - idx {
-    match idx < count && idx < flags.length {
+    requires index <= flags.length
+    terminates by flags.length - index {
+    match index < count && index < flags.length {
         true ->
-            match !flags[idx] {
+            match !flags[index] {
                 true -> true,
-                false -> any_field_fails_empty_bytes_loop(flags, count, idx + 1u64)
+                false -> any_field_fails_empty_bytes_loop(flags, count, index + 1u64)
             },
         false -> false
     }
@@ -497,21 +497,21 @@ machine any_field_fails_empty_bytes_loop(
 machine any_domain_fails_empty_bytes_loop(
     domains: @[u64],
     count: u64,
-    idx: u64,
+    index: u64,
     domain_table: @[DomainInfo]
 ) -> bool8
-    requires idx <= domains.length
-    terminates by domains.length - idx {
-    match idx < count && idx < domains.length {
+    requires index <= domains.length
+    terminates by domains.length - index {
+    match index < count && index < domains.length {
         true -> {
-            let d: u64 = domains[idx];
-            let fail: bool8 = match d < domain_table.length {
-                true -> !domain_table[d].byte_pred_holds_empty,
+            let depth: u64 = domains[index];
+            let fail: bool8 = match depth < domain_table.length {
+                true -> !domain_table[depth].byte_pred_holds_empty,
                 false -> false
             };
             match fail {
                 true -> true,
-                false -> any_domain_fails_empty_bytes_loop(domains, count, idx + 1u64, domain_table)
+                false -> any_domain_fails_empty_bytes_loop(domains, count, index + 1u64, domain_table)
             }
         },
         false -> false
@@ -521,21 +521,21 @@ machine any_domain_fails_empty_bytes_loop(
 machine push_zero_fields_loop(
     fields: @[ValueDesc],
     count: u64,
-    idx: u64,
+    index: u64,
     pending: @mutable [ZeroItem],
     sp: @mutable u64
 ) -> bool8
-    requires idx <= fields.length
-    terminates by fields.length - idx {
-    match idx < count && idx < fields.length {
+    requires index <= fields.length
+    terminates by fields.length - index {
+    match index < count && index < fields.length {
         true -> {
-            let cur: u64 = $sp;
-            match cur < pending.length {
+            let current: u64 = $sp;
+            match current < pending.length {
                 false -> false,
                 true -> {
-                    pending[cur] = ZeroItem { value: fields[idx], contained: true };
-                    $sp = cur + 1u64;
-                    push_zero_fields_loop(fields, count, idx + 1u64, pending, sp)
+                    pending[current] = ZeroItem { value: fields[index], contained: true };
+                    $sp = current + 1u64;
+                    push_zero_fields_loop(fields, count, index + 1u64, pending, sp)
                 }
             }
         },
@@ -544,68 +544,68 @@ machine push_zero_fields_loop(
 }
 
 machine expand_missing_zero_record(
-    v: ValueDesc,
-    rec: RecordShapeDesc,
+    entry_value: ValueDesc,
+    record: RecordShapeDesc,
     domain_table: @[DomainInfo],
     pending: @mutable [ZeroItem],
     sp: @mutable u64
 ) -> u64 {
-    match rec.has_erased_zero_case {
+    match record.has_erased_zero_case {
         true -> err_zero_erased_witness(),
         false -> {
-            let k: u64 = rec.shape_kind;
-            match k == shape_type_param() {
+            let key: u64 = record.shape_kind;
+            match key == shape_type_param() {
                 true -> err_zero_rigid(),
                 false ->
-                    match k == shape_opaque() {
+                    match key == shape_opaque() {
                         true -> err_zero_opaque(),
                         false ->
-                            match k == shape_record() || k == shape_sum() {
+                            match key == shape_record() || key == shape_sum() {
                                 true ->
-                                    match any_field_fails_empty_bytes_loop(@rec.field_byte_pred_holds_empty[..], rec.field_count, 0u64) {
+                                    match any_field_fails_empty_bytes_loop(@record.field_byte_pred_holds_empty[..], record.field_count, 0u64) {
                                         true -> err_zero_nonempty_bytes(),
                                         false ->
-                                            match push_zero_fields_loop(@rec.field_values[..], rec.field_count, 0u64, pending, sp) {
+                                            match push_zero_fields_loop(@record.field_values[..], record.field_count, 0u64, pending, sp) {
                                                 true -> auth_ok(),
                                                 false -> err_capacity()
                                             }
                                     },
                                 false ->
-                                    match k == shape_fixed_array() {
+                                    match key == shape_fixed_array() {
                                         true ->
-                                            match !rec.array_zero_length {
+                                            match !record.array_zero_length {
                                                 false -> auth_ok(),
                                                 true -> {
-                                                    let cur: u64 = $sp;
-                                                    match cur < pending.length {
+                                                    let current: u64 = $sp;
+                                                    match current < pending.length {
                                                         false -> err_capacity(),
                                                         true -> {
-                                                            pending[cur] = ZeroItem { value: rec.element_value, contained: false };
-                                                            $sp = cur + 1u64;
+                                                            pending[current] = ZeroItem { value: record.element_value, contained: false };
+                                                            $sp = current + 1u64;
                                                             auth_ok()
                                                         }
                                                     }
                                                 }
                                             },
                                         false ->
-                                            match k == shape_element_view() {
+                                            match key == shape_element_view() {
                                                 true ->
-                                                    match rec.element_view_access == view_access_none() || rec.element_view_access == view_access_shared() {
+                                                    match record.element_view_access == view_access_none() || record.element_view_access == view_access_shared() {
                                                         true -> auth_ok(),
                                                         false -> err_zero_mutable_view()
                                                     },
                                                 false ->
-                                                    match k == shape_reference() {
+                                                    match key == shape_reference() {
                                                         true -> err_zero_reference(),
                                                         false ->
-                                                            match k == shape_byte_seq() {
+                                                            match key == shape_byte_seq() {
                                                                 true ->
-                                                                    match rec.byte_seq_borrowed && !rec.byte_seq_shared_readable {
+                                                                    match record.byte_seq_borrowed && !record.byte_seq_shared_readable {
                                                                         true -> err_zero_borrowed_bytes(),
                                                                         false ->
                                                                             match any_domain_fails_empty_bytes_loop(
-                                                                                    @v.domains[..],
-                                                                                    v.domain_count,
+                                                                                    @entry_value.domains[..],
+                                                                                    entry_value.domain_count,
                                                                                     0u64,
                                                                                     domain_table
                                                                                 ) {
@@ -647,16 +647,23 @@ machine missing_zero_loop(
             let top: u64 = cur_sp - 1u64;
             $sp = top;
             let item: ZeroItem = pending[top];
-            let v: ValueDesc = item.value;
-            let record_id: u64 = v.record_id;
-            let dst: u64 = check_zero_domains_loop(@v.domains[..], v.domain_count, 0u64, item.contained, is_establishment, domain_table);
-            match dst != auth_ok() {
-                true -> dst,
+            let entry_value: ValueDesc = item.value;
+            let record_id: u64 = entry_value.record_id;
+            let destination: u64 = check_zero_domains_loop(
+                @entry_value.domains[..],
+                entry_value.domain_count,
+                0u64,
+                item.contained,
+                is_establishment,
+                domain_table
+            );
+            match destination != auth_ok() {
+                true -> destination,
                 false ->
-                    match v.is_callable {
+                    match entry_value.is_callable {
                         true -> err_zero_callable(),
                         false ->
-                            match !v.is_record || record_id >= records.length {
+                            match !entry_value.is_record || record_id >= records.length {
                                 true -> missing_zero_loop(is_establishment, domain_table, records, pending, sp, top, visited, rem_unvisited),
                                 false -> {
                                     let cbit: u64 = match item.contained {
@@ -675,7 +682,7 @@ machine missing_zero_loop(
                                                         false -> {
                                                             visited[slot] = true;
                                                             let next_rem: u64 = rem_unvisited - 1u64;
-                                                            let st: u64 = expand_missing_zero_record(v, records[record_id], domain_table, pending, sp);
+                                                            let st: u64 = expand_missing_zero_record(entry_value, records[record_id], domain_table, pending, sp);
                                                             match st != auth_ok() {
                                                                 true -> st,
                                                                 false -> {
@@ -719,9 +726,9 @@ public machine check_zero_established_into(
     // Fast path for non-record values: no worklist required.
     match !root.is_record {
         true -> {
-            let dst: u64 = check_zero_domains_loop(@root.domains[..], root.domain_count, 0u64, false, is_establishment, domain_table);
-            match dst != auth_ok() {
-                true -> dst,
+            let destination: u64 = check_zero_domains_loop(@root.domains[..], root.domain_count, 0u64, false, is_establishment, domain_table);
+            match destination != auth_ok() {
+                true -> destination,
                 false ->
                     match root.is_callable {
                         true -> err_zero_callable(),
@@ -745,26 +752,26 @@ public machine check_zero_established_into(
 machine domain_needs_field_construction_loop(
     domains: @[u64],
     count: u64,
-    idx: u64,
+    index: u64,
     contained: bool8,
     is_scalar: bool8,
     domain_table: @[DomainInfo]
 ) -> bool8
-    requires idx <= domains.length
-    terminates by domains.length - idx {
-    match idx < count && idx < domains.length {
+    requires index <= domains.length
+    terminates by domains.length - index {
+    match index < count && index < domains.length {
         true -> {
-            let d: u64 = domains[idx];
-            let needs: bool8 = match d < domain_table.length {
+            let depth: u64 = domains[index];
+            let needs: bool8 = match depth < domain_table.length {
                 false -> false,
                 true -> {
-                    let info: DomainInfo = domain_table[d];
+                    let info: DomainInfo = domain_table[depth];
                     info.issuance != issuance_unrestricted() || info.has_prerequisites || (!contained && (info.has_predicates || is_scalar))
                 }
             };
             match needs {
                 true -> true,
-                false -> domain_needs_field_construction_loop(domains, count, idx + 1u64, contained, is_scalar, domain_table)
+                false -> domain_needs_field_construction_loop(domains, count, index + 1u64, contained, is_scalar, domain_table)
             }
         },
         false -> false
@@ -782,19 +789,19 @@ public machine zero_needs_field_construction(
             match !root.is_record || root.record_id >= records.length {
                 true -> false,
                 false -> {
-                    let rec: RecordShapeDesc = records[root.record_id];
-                    let k: u64 = rec.shape_kind;
-                    match k == shape_record() || k == shape_sum() {
-                        true -> any_field_needs_construction_loop(@rec.field_values[..], rec.field_count, 0u64, domain_table),
+                    let record: RecordShapeDesc = records[root.record_id];
+                    let key: u64 = record.shape_kind;
+                    match key == shape_record() || key == shape_sum() {
+                        true -> any_field_needs_construction_loop(@record.field_values[..], record.field_count, 0u64, domain_table),
                         false ->
-                            match k == shape_fixed_array() {
+                            match key == shape_fixed_array() {
                                 true ->
                                     domain_needs_field_construction_loop(
-                                        @rec.element_value.domains[..],
-                                        rec.element_value.domain_count,
+                                        @record.element_value.domains[..],
+                                        record.element_value.domain_count,
                                         0u64,
                                         false,
-                                        !rec.element_value.is_record,
+                                        !record.element_value.is_record,
                                         domain_table
                                     ),
                                 false -> false
@@ -808,17 +815,17 @@ public machine zero_needs_field_construction(
 machine any_field_needs_construction_loop(
     fields: @[ValueDesc],
     count: u64,
-    idx: u64,
+    index: u64,
     domain_table: @[DomainInfo]
 ) -> bool8
-    requires idx <= fields.length
-    terminates by fields.length - idx {
-    match idx < count && idx < fields.length {
+    requires index <= fields.length
+    terminates by fields.length - index {
+    match index < count && index < fields.length {
         true -> {
-            let f: ValueDesc = fields[idx];
-            match domain_needs_field_construction_loop(@f.domains[..], f.domain_count, 0u64, true, !f.is_record, domain_table) {
+            let field_value: ValueDesc = fields[index];
+            match domain_needs_field_construction_loop(@field_value.domains[..], field_value.domain_count, 0u64, true, !field_value.is_record, domain_table) {
                 true -> true,
-                false -> any_field_needs_construction_loop(fields, count, idx + 1u64, domain_table)
+                false -> any_field_needs_construction_loop(fields, count, index + 1u64, domain_table)
             }
         },
         false -> false

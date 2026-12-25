@@ -106,35 +106,35 @@ public machine complete_section_name_table(
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> |cb|::OptU64
     reaches none {
-    match a <= 18446744073709551615u64 - b {
-        true -> |cb|::OptU64 { some: true, value: a + b },
+    match left <= 18446744073709551615u64 - right {
+        true -> |cb|::OptU64 { some: true, value: left + right },
         false -> |cb|::OptU64 { some: false, value: 0u64 }
     }
 }
 
 machine abs_diff_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
     reaches none {
-    match a >= b {
-        true -> a - b,
-        false -> b - a
+    match left >= right {
+        true -> left - right,
+        false -> right - left
     }
 }
 
 machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
     reaches none {
-    match a >= b {
-        true -> a,
-        false -> b
+    match left >= right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -183,13 +183,13 @@ machine align_pow2_fast(
             match (align & mask) != 0u64 {
                 true -> |cb|::OptU64 { some: false, value: 0u64 },
                 false -> {
-                    let rem: u64 = cursor & mask;
-                    match rem == 0u64 {
+                    let remaining: u64 = cursor & mask;
+                    match remaining == 0u64 {
                         true -> |cb|::OptU64 { some: true, value: cursor },
                         false ->
-                            match rem >= align {
+                            match remaining >= align {
                                 true -> |cb|::OptU64 { some: false, value: 0u64 },
-                                false -> checked_add_u64(cursor, align - rem)
+                                false -> checked_add_u64(cursor, align - remaining)
                             }
                     }
                 }
@@ -200,14 +200,14 @@ machine align_pow2_fast(
 
 machine place_one_section(
     sections: @mutable [PlannedSection],
-    idx: u64,
+    index: u64,
     cursor: u64,
     allocated: bool8
 ) -> |cb|::OptU64
-    requires idx < sections.length
+    requires index < sections.length
     reaches none {
-    let align: u64 = sections[idx].alignment;
-    let sz: u64 = sections[idx].byte_size;
+    let align: u64 = sections[index].alignment;
+    let size: u64 = sections[index].byte_size;
     let aligned: |cb|::OptU64 = align_pow2_fast(cursor, align);
     match !aligned.some {
         true -> |cb|::OptU64 { some: false, value: 0u64 },
@@ -216,12 +216,12 @@ machine place_one_section(
                 true -> checked_add_u64(|se|::IMAGE_BASE, aligned.value),
                 false -> |cb|::OptU64 { some: true, value: 0u64 }
             };
-            let end_opt: |cb|::OptU64 = checked_add_u64(aligned.value, sz);
+            let end_opt: |cb|::OptU64 = checked_add_u64(aligned.value, size);
             match !vaddr_opt.some || !end_opt.some {
                 true -> |cb|::OptU64 { some: false, value: 0u64 },
                 false -> {
-                    sections[idx].file_offset = aligned.value;
-                    sections[idx].virtual_address = vaddr_opt.value;
+                    sections[index].file_offset = aligned.value;
+                    sections[index].virtual_address = vaddr_opt.value;
                     end_opt
                 }
             }
@@ -448,38 +448,38 @@ public machine plan_dynamic_layout_with_call_sites(
     }
 
     machine place_if(
-        cur: |cb|::OptU64,
+        current: |cb|::OptU64,
         sections: @mutable [PlannedSection],
-        idx: u64,
+        index: u64,
         allocated: bool8
     ) -> |cb|::OptU64
-        requires idx < sections.length
+        requires index < sections.length
         reaches none {
-        match cur.some {
-            false -> cur,
-            true -> place_one_section(sections, idx, cur.value, allocated)
+        match current.some {
+            false -> current,
+            true -> place_one_section(sections, index, current.value, allocated)
         }
     }
 
     machine align_if(
-        cur: |cb|::OptU64,
+        current: |cb|::OptU64,
         align: u64
     ) -> |cb|::OptU64
         reaches none {
-        match cur.some {
-            false -> cur,
-            true -> align_pow2_fast(cur.value, align)
+        match current.some {
+            false -> current,
+            true -> align_pow2_fast(current.value, align)
         }
     }
 
     machine add_if(
-        cur: |cb|::OptU64,
+        current: |cb|::OptU64,
         delta: u64
     ) -> |cb|::OptU64
         reaches none {
-        match cur.some {
-            false -> cur,
-            true -> checked_add_u64(cur.value, delta)
+        match current.some {
+            false -> current,
+            true -> checked_add_u64(current.value, delta)
         }
     }
 }
@@ -616,15 +616,15 @@ public machine validate_abi_and_envelopes(
         plt_vaddr: u64,
         plt_last: u64,
         sites: @[u64],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= sites.length
-        terminates by sites.length - idx
+        requires index <= sites.length
+        terminates by sites.length - index
         reaches none {
-        transition idx < sites.length {
+        transition index < sites.length {
             false -> ENVELOPE_OK,
             true -> {
-                let src_opt: |cb|::OptU64 = checked_add_u64(t_addr, sites[idx]);
+                let src_opt: |cb|::OptU64 = checked_add_u64(t_addr, sites[index]);
                 transition !src_opt.some {
                     true -> ENVELOPE_ERR_CALL_SITE_ENVELOPE,
                     false -> {
@@ -636,7 +636,7 @@ public machine validate_abi_and_envelopes(
                         };
                         match ok {
                             false -> ENVELOPE_ERR_CALL_SITE_ENVELOPE,
-                            true -> check_call_sites(x64, t_addr, plt_vaddr, plt_last, sites, idx + 1u64)
+                            true -> check_call_sites(x64, t_addr, plt_vaddr, plt_last, sites, index + 1u64)
                         }
                     }
                 }

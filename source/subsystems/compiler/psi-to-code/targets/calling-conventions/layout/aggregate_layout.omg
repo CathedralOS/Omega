@@ -39,10 +39,10 @@ public data ConventionalSumLayoutHeader [copy] {
 }
 
 machine fail_sum(
-    err: u8
+    failure: u8
 ) -> ConventionalSumLayoutHeader {
     ConventionalSumLayoutHeader {
-        error: err,
+        error: failure,
         shape: |voc|::shape_integer(0u32, 0u16),
         tag_byte_offset: 0u32,
         tag_shape: |voc|::shape_integer(0u32, 0u16),
@@ -56,9 +56,9 @@ machine fail_sum(
 }
 
 machine map_geom_error(
-    err: u8
+    error: u8
 ) -> u8 {
-    match err {
+    match error {
         1u8 -> AGG_LAYOUT_ERR_EMPTY_CASE_SET,
         2u8 -> AGG_LAYOUT_ERR_ZERO_ALIGNMENT,
         3u8 -> AGG_LAYOUT_ERR_SIZE_OVERFLOW,
@@ -131,8 +131,8 @@ machine shapes_to_storage_geometries(
     terminates by shapes.length - shape_index {
     transition shape_index < shapes.length {
         true -> {
-            let s: |voc|::ValueShape = shapes[shape_index];
-            out[shape_index] = |geom|::storage_geometry(s.byte_size as u64, s.alignment as u64);
+            let state: |voc|::ValueShape = shapes[shape_index];
+            out[shape_index] = |geom|::storage_geometry(state.byte_size as u64, state.alignment as u64);
             shapes_to_storage_geometries(shapes, out, shape_index + 1u64)
         },
         false -> done()
@@ -152,11 +152,11 @@ machine pack_native_fields(
     terminates by shapes.length - field_index {
     transition field_index < shapes.length {
         true -> {
-            let off: u64 = offsets[field_index];
-            transition off > 4294967295u64 {
+            let offset: u64 = offsets[field_index];
+            transition offset > 4294967295u64 {
                 true -> AGG_LAYOUT_ERR_SIZE_OVERFLOW,
                 false -> {
-                    out[field_index] = PackedFieldLayout { shape: shapes[field_index], byte_offset: off as u32 };
+                    out[field_index] = PackedFieldLayout { shape: shapes[field_index], byte_offset: offset as u32 };
                     pack_native_fields(shapes, offsets, out, field_index + 1u64)
                 }
             }

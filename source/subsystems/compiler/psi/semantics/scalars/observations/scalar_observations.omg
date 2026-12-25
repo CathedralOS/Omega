@@ -228,10 +228,10 @@ public machine bool_scalar(
 }
 
 public machine scalar_type_eq(
-    a: ScalarType,
-    b: ScalarType
+    left: ScalarType,
+    right: ScalarType
 ) -> bool8 {
-    a.kind == b.kind && a.bits == b.bits && a.is_signed == b.is_signed && a.is_address == b.is_address
+    left.kind == right.kind && left.bits == right.bits && left.is_signed == right.is_signed && left.is_address == right.is_address
 }
 
 public machine is_u64_count(
@@ -248,25 +248,25 @@ public machine access_is_readable_borrow(
 
 machine find_application(
     entries: @[ScalarApplicationEntry],
-    idx: u64,
+    index: u64,
     id: u64,
     found: u64
 ) -> u64
-    requires idx <= entries.length && found <= entries.length
+    requires index <= entries.length && found <= entries.length
     ensures result <= entries.length
-    terminates by entries.length - idx {
-    transition (idx == entries.length) {
+    terminates by entries.length - index {
+    transition (index == entries.length) {
         true -> found,
         false -> {
-            let hit: bool8 = entries[idx].application_id == id;
+            let hit: bool8 = entries[index].application_id == id;
             transition (hit && found < entries.length) {
                 true -> entries.length,
                 false -> {
                     let next: u64 = match hit {
-                        true -> idx,
+                        true -> index,
                         false -> found
                     };
-                    find_application(entries, idx + 1u64, id, next)
+                    find_application(entries, index + 1u64, id, next)
                 }
             }
         }
@@ -296,8 +296,8 @@ public machine scalar_application_read_equation(
             }
         },
         false -> {
-            let idx: u64 = find_application(entries, 0u64, application_id, entries.length);
-            transition (idx >= entries.length) {
+            let index: u64 = find_application(entries, 0u64, application_id, entries.length);
+            transition (index >= entries.length) {
                 true -> {
                     ReadEquationResult {
                         ok: false,
@@ -309,7 +309,7 @@ public machine scalar_application_read_equation(
                     }
                 },
                 false -> {
-                    let declared: ScalarType = entries[idx].carrier;
+                    let declared: ScalarType = entries[index].carrier;
                     transition (!result_has_scalar || !scalar_type_eq(result_carrier, declared)) {
                         true -> {
                             ReadEquationResult {
@@ -346,8 +346,8 @@ public machine layout_observation_bound(
     application_id: u64,
     subject_carrier: ScalarType
 ) -> AlignmentBoundFact {
-    let idx: u64 = find_application(entries, 0u64, application_id, entries.length);
-    transition (idx >= entries.length) {
+    let index: u64 = find_application(entries, 0u64, application_id, entries.length);
+    transition (index >= entries.length) {
         true -> {
             AlignmentBoundFact {
                 has_fact: false,
@@ -357,7 +357,7 @@ public machine layout_observation_bound(
             }
         },
         false -> {
-            let entry: ScalarApplicationEntry = entries[idx];
+            let entry: ScalarApplicationEntry = entries[index];
             transition (entry.measurement != LAYOUT_ALIGNMENT || subject_carrier.kind != SCALAR_INTEGER || !scalar_type_eq(entry.carrier, subject_carrier)) {
                 true -> {
                     AlignmentBoundFact {
@@ -386,7 +386,7 @@ public machine storage_alignment_proposition(
     subject_carrier: ScalarType,
     minimum: u64,
     has_cap: bool8,
-    cap: u64
+    capacity: u64
 ) -> AlignmentBoundFact {
     transition (!is_u64_count(subject_carrier)) {
         true -> {
@@ -398,13 +398,13 @@ public machine storage_alignment_proposition(
             }
         },
         false -> {
-            transition (has_cap && cap >= minimum) {
+            transition (has_cap && capacity >= minimum) {
                 true -> {
                     AlignmentBoundFact {
                         has_fact: true,
                         minimum: minimum,
                         has_maximum: true,
-                        maximum: cap
+                        maximum: capacity
                     }
                 },
                 false -> {
@@ -456,25 +456,25 @@ public machine structural_observation_bound(
 
 machine find_producer(
     producers: @[PlaceProducer],
-    idx: u64,
+    index: u64,
     id: u64,
     found: u64
 ) -> u64
-    requires idx <= producers.length && found <= producers.length
+    requires index <= producers.length && found <= producers.length
     ensures result <= producers.length
-    terminates by producers.length - idx {
-    transition (idx == producers.length) {
+    terminates by producers.length - index {
+    transition (index == producers.length) {
         true -> found,
         false -> {
-            let hit: bool8 = producers[idx].place_id == id;
+            let hit: bool8 = producers[index].place_id == id;
             transition (hit && found < producers.length) {
                 true -> producers.length,
                 false -> {
                     let next: u64 = match hit {
-                        true -> idx,
+                        true -> index,
                         false -> found
                     };
-                    find_producer(producers, idx + 1u64, id, next)
+                    find_producer(producers, index + 1u64, id, next)
                 }
             }
         }
@@ -482,14 +482,14 @@ machine find_producer(
 }
 
 machine sat_inc_u64(
-    x: u64
+    first_value: u64
 ) -> u64 {
-    transition (x < 18446744073709551615u64) {
+    transition (first_value < 18446744073709551615u64) {
         true -> {
-            x + 1u64
+            first_value + 1u64
         },
         false -> {
-            x
+            first_value
         }
     }
 }
@@ -505,9 +505,9 @@ public machine known_storage_alignment(
 }
 
 machine baseline(
-    cap: u64
+    capacity: u64
 ) -> StorageAlignment {
-    StorageAlignment { fresh: false, minimum: 1u64, maximum: cap }
+    StorageAlignment { fresh: false, minimum: 1u64, maximum: capacity }
 }
 
 machine fresh_bounds(
@@ -610,11 +610,11 @@ machine walk_alignment(
     remaining: u64
 ) -> StorageAlignment
     terminates by remaining {
-    let idx: u64 = find_producer(producers, 0u64, place, producers.length);
-    transition (remaining == 0u64 || place == 0u64 || idx >= producers.length || start > path.length) {
+    let index: u64 = find_producer(producers, 0u64, place, producers.length);
+    transition (remaining == 0u64 || place == 0u64 || index >= producers.length || start > path.length) {
         true -> baseline(location.cap),
         false -> {
-            match forwarding(producers[idx].operation, @path[..], start) {
+            match forwarding(producers[index].operation, @path[..], start) {
                 Forward::Origin { base_alignment } -> fresh_bounds(location, base_alignment),
                 Forward::Stop -> baseline(location.cap),
                 Forward::Continue { source, cursor } -> {
@@ -650,15 +650,15 @@ public machine storage_alignment_bounds(
 
 machine find_unique_type_slice_loop(
     types: @[TypeDecl],
-    idx: u64,
+    index: u64,
     type_id: u64,
     found_idx: u64,
     hits: u64
 ) -> u64
-    requires idx <= types.length && found_idx <= types.length && hits <= idx
+    requires index <= types.length && found_idx <= types.length && hits <= index
     ensures result <= types.length
-    terminates by types.length - idx {
-    transition (idx == types.length) {
+    terminates by types.length - index {
+    transition (index == types.length) {
         true -> {
             transition (hits == 1u64) {
                 true -> {
@@ -670,19 +670,19 @@ machine find_unique_type_slice_loop(
             }
         },
         false -> {
-            transition (types[idx].type_id == type_id) {
+            transition (types[index].type_id == type_id) {
                 true -> {
                     transition (hits >= 1u64) {
                         true -> {
                             types.length
                         },
                         false -> {
-                            find_unique_type_slice_loop(types, idx + 1u64, type_id, idx, hits + 1u64)
+                            find_unique_type_slice_loop(types, index + 1u64, type_id, index, hits + 1u64)
                         }
                     }
                 },
                 false -> {
-                    find_unique_type_slice_loop(types, idx + 1u64, type_id, found_idx, hits)
+                    find_unique_type_slice_loop(types, index + 1u64, type_id, found_idx, hits)
                 }
             }
         }
@@ -691,17 +691,17 @@ machine find_unique_type_slice_loop(
 
 machine find_unique_field_slice_loop(
     fields: @[FieldDecl],
-    idx: u64,
+    index: u64,
     owner_type_id: u64,
     case_id: u64,
     field_id: u64,
     found_idx: u64,
     hits: u64
 ) -> u64
-    requires idx <= fields.length && found_idx <= fields.length && hits <= idx
+    requires index <= fields.length && found_idx <= fields.length && hits <= index
     ensures result <= fields.length
-    terminates by fields.length - idx {
-    transition (idx == fields.length) {
+    terminates by fields.length - index {
+    transition (index == fields.length) {
         true -> {
             transition (hits == 1u64) {
                 true -> {
@@ -713,7 +713,7 @@ machine find_unique_field_slice_loop(
             }
         },
         false -> {
-            let row: FieldDecl = fields[idx];
+            let row: FieldDecl = fields[index];
             transition (row.owner_type_id == owner_type_id && row.case_id == case_id && row.field_id == field_id) {
                 true -> {
                     transition (hits >= 1u64) {
@@ -721,12 +721,12 @@ machine find_unique_field_slice_loop(
                             fields.length
                         },
                         false -> {
-                            find_unique_field_slice_loop(fields, idx + 1u64, owner_type_id, case_id, field_id, idx, hits + 1u64)
+                            find_unique_field_slice_loop(fields, index + 1u64, owner_type_id, case_id, field_id, index, hits + 1u64)
                         }
                     }
                 },
                 false -> {
-                    find_unique_field_slice_loop(fields, idx + 1u64, owner_type_id, case_id, field_id, found_idx, hits)
+                    find_unique_field_slice_loop(fields, index + 1u64, owner_type_id, case_id, field_id, found_idx, hits)
                 }
             }
         }
@@ -735,24 +735,24 @@ machine find_unique_field_slice_loop(
 
 machine has_case_slice_loop(
     fields: @[FieldDecl],
-    idx: u64,
+    index: u64,
     owner_type_id: u64,
     case_id: u64
 ) -> bool8
-    requires idx <= fields.length
-    terminates by fields.length - idx {
-    transition (idx == fields.length) {
+    requires index <= fields.length
+    terminates by fields.length - index {
+    transition (index == fields.length) {
         true -> {
             false
         },
         false -> {
-            let row: FieldDecl = fields[idx];
+            let row: FieldDecl = fields[index];
             transition (row.owner_type_id == owner_type_id && row.case_id == case_id) {
                 true -> {
                     true
                 },
                 false -> {
-                    has_case_slice_loop(fields, idx + 1u64, owner_type_id, case_id)
+                    has_case_slice_loop(fields, index + 1u64, owner_type_id, case_id)
                 }
             }
         }
@@ -793,8 +793,8 @@ machine step_alignment(
         false -> {
             transition (st.target_kind == TARGET_DECL) {
                 true -> {
-                    let idx: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
-                    transition (idx >= types.length) {
+                    let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
+                    transition (index >= types.length) {
                         true -> {
                             fail_walk(st)
                         },
@@ -902,13 +902,13 @@ machine step_extent(
                     step_extent_bytes(st, st.byte_carrier, st.byte_access)
                 },
                 false -> {
-                    let idx: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
-                    transition (idx >= types.length) {
+                    let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
+                    transition (index >= types.length) {
                         true -> {
                             fail_walk(st)
                         },
                         false -> {
-                            let decl: TypeDecl = types[idx];
+                            let decl: TypeDecl = types[index];
                             transition (decl.shape == SHAPE_ELEMENT_VIEW) {
                                 true -> {
                                     transition (!readable_view_access(decl.access)) {
@@ -964,13 +964,13 @@ machine step_referent(
             fail_walk(st)
         },
         false -> {
-            let idx: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
-            transition (idx >= types.length) {
+            let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
+            transition (index >= types.length) {
                 true -> {
                     fail_walk(st)
                 },
                 false -> {
-                    let decl: TypeDecl = types[idx];
+                    let decl: TypeDecl = types[index];
                     transition (decl.shape != SHAPE_REFERENCE || !access_is_readable_borrow(decl.access)) {
                         true -> {
                             fail_walk(st)
@@ -1013,13 +1013,13 @@ machine step_case(
             fail_walk(st)
         },
         false -> {
-            let idx: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
-            transition (idx >= types.length) {
+            let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
+            transition (index >= types.length) {
                 true -> {
                     fail_walk(st)
                 },
                 false -> {
-                    let decl: TypeDecl = types[idx];
+                    let decl: TypeDecl = types[index];
                     let is_sum: bool8 = decl.shape == SHAPE_SUM || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
                     transition (!is_sum || !has_case_slice_loop(fields, 0u64, st.decl_id, case_id)) {
                         true -> {
@@ -1186,13 +1186,13 @@ machine step_field(
                     resolve_field_row(fields, st, st.active_case_id, field_id, is_last)
                 },
                 false -> {
-                    let idx: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
-                    transition (idx >= types.length) {
+                    let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
+                    transition (index >= types.length) {
                         true -> {
                             fail_walk(st)
                         },
                         false -> {
-                            let decl: TypeDecl = types[idx];
+                            let decl: TypeDecl = types[index];
                             let is_rec: bool8 = decl.shape == SHAPE_RECORD || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
                             transition (!is_rec) {
                                 true -> {
@@ -1262,13 +1262,13 @@ machine step_index(
                     step_index_bytes(st, st.byte_carrier, st.byte_access, st.byte_capacity, is_fixed, proj.target_id)
                 },
                 false -> {
-                    let idx: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
-                    transition (idx >= types.length) {
+                    let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
+                    transition (index >= types.length) {
                         true -> {
                             fail_walk(st)
                         },
                         false -> {
-                            let decl: TypeDecl = types[idx];
+                            let decl: TypeDecl = types[index];
                             transition (decl.shape == SHAPE_FIXED_ARRAY) {
                                 true -> {
                                     transition (decl.has_literal_length && is_fixed && proj.target_id >= decl.array_length) {
@@ -1352,20 +1352,20 @@ machine walk_read_path(
     types: @[TypeDecl],
     fields: @[FieldDecl],
     path: @[ReadProjection],
-    pos: u64,
+    position: u64,
     st: WalkState
 ) -> WalkState
-    requires pos <= path.length
-    terminates by path.length - pos {
-    transition (!st.ok || st.done_early || pos == path.length) {
+    requires position <= path.length
+    terminates by path.length - position {
+    transition (!st.ok || st.done_early || position == path.length) {
         true -> {
             st
         },
         false -> {
-            let proj: ReadProjection = path[pos];
-            let is_last: bool8 = pos + 1u64 == path.length;
+            let proj: ReadProjection = path[position];
+            let is_last: bool8 = position + 1u64 == path.length;
             let next: WalkState = dispatch_projection(types, fields, st, proj, is_last);
-            walk_read_path(types, fields, path, pos + 1u64, next)
+            walk_read_path(types, fields, path, position + 1u64, next)
         }
     }
 }
@@ -1501,13 +1501,13 @@ public machine scalar_read_endpoint(
                     scalar_endpoint(final_st, final_st.scalar, false, 0u64)
                 },
                 false -> {
-                    let idx: u64 = find_unique_type_slice_loop(types, 0u64, final_st.decl_id, types.length, 0u64);
-                    transition (final_st.target_kind != TARGET_DECL || idx >= types.length) {
+                    let index: u64 = find_unique_type_slice_loop(types, 0u64, final_st.decl_id, types.length, 0u64);
+                    transition (final_st.target_kind != TARGET_DECL || index >= types.length) {
                         true -> {
                             no_endpoint()
                         },
                         false -> {
-                            let decl: TypeDecl = types[idx];
+                            let decl: TypeDecl = types[index];
                             transition (decl.shape == SHAPE_PRIMITIVE_SCALAR) {
                                 true -> {
                                     scalar_endpoint(final_st, decl.scalar, true, decl.type_id)

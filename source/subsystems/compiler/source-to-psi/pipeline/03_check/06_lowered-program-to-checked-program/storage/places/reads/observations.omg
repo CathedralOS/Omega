@@ -142,14 +142,14 @@ machine scan_writes_rev_overlap_step(
     match cursor > begin {
         false -> |sel|::NO_ID,
         true -> {
-            let idx: u64 = cursor - 1u64;
-            let row: WriteLogEntry = log[idx];
+            let index: u64 = cursor - 1u64;
+            let row: WriteLogEntry = log[index];
             match has_start_exclusive && row.position <= start_exclusive {
                 true -> |sel|::NO_ID,
                 false ->
                     match row.position <= end_inclusive && (row.payload_overlap_mask & watched_payload_mask) != 0u64 {
                         true -> row.operation_id,
-                        false -> scan_writes_rev_overlap_step(log, begin, idx, has_start_exclusive, start_exclusive, end_inclusive, watched_payload_mask)
+                        false -> scan_writes_rev_overlap_step(log, begin, index, has_start_exclusive, start_exclusive, end_inclusive, watched_payload_mask)
                     }
             }
         }
@@ -175,23 +175,23 @@ public machine find_local_overlapping_write_rev(
 machine clear_visited_step(
     visited: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires count <= visited.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> count,
         true -> {
-            visited[idx] = false;
-            clear_visited_step(visited, count, idx + 1u64)
+            visited[index] = false;
+            clear_visited_step(visited, count, index + 1u64)
         }
     }
 }
 
 machine push_predecessors_step(
     preds: @[u64],
-    pos: u64,
+    position: u64,
     end: u64,
     block_count: u64,
     visited: @mutable [bool8],
@@ -199,27 +199,27 @@ machine push_predecessors_step(
     pending_len: u64
 ) -> PushPredsResult
     requires end <= preds.length
-    requires pos <= end
+    requires position <= end
     requires block_count <= visited.length
     requires pending_len <= pending.length
     ensures result.len <= pending.length
-    terminates by end - pos {
-    match pos < end {
+    terminates by end - position {
+    match position < end {
         false -> PushPredsResult { ok: true, len: pending_len },
         true -> {
-            let pred: u64 = preds[pos];
+            let pred: u64 = preds[position];
             match pred < block_count && pred < visited.length {
                 false -> PushPredsResult { ok: false, len: pending_len },
                 true ->
                     match visited[pred] {
-                        true -> push_predecessors_step(preds, pos + 1u64, end, block_count, visited, pending, pending_len),
+                        true -> push_predecessors_step(preds, position + 1u64, end, block_count, visited, pending, pending_len),
                         false ->
                             match pending_len < pending.length {
                                 false -> PushPredsResult { ok: false, len: pending_len },
                                 true -> {
                                     visited[pred] = true;
                                     pending[pending_len] = PendingVisit { block_id: pred, end_pos: |sel|::NO_ID };
-                                    push_predecessors_step(preds, pos + 1u64, end, block_count, visited, pending, pending_len + 1u64)
+                                    push_predecessors_step(preds, position + 1u64, end, block_count, visited, pending, pending_len + 1u64)
                                 }
                             }
                     }
@@ -253,16 +253,16 @@ machine payloads_unchanged_walk_step(
                 true -> false,
                 false -> {
                     let pop_idx: u64 = pending_len - 1u64;
-                    let cur: PendingVisit = pending[pop_idx];
-                    let stops_at_producer: bool8 = has_producer && cur.block_id == producer_block && cur.end_pos >= producer_pos;
+                    let current: PendingVisit = pending[pop_idx];
+                    let stops_at_producer: bool8 = has_producer && current.block_id == producer_block && current.end_pos >= producer_pos;
                     let start_exclusive: u64 = match stops_at_producer {
                         true -> producer_pos,
                         false -> 0u64
                     };
-                    let begin: u64 = lower_bound_block_writes(log, 0u64, 0u64, log.length, log.length, cur.block_id);
-                    let end: u64 = upper_bound_block_writes(log, 0u64, 0u64, log.length, log.length, cur.block_id);
+                    let begin: u64 = lower_bound_block_writes(log, 0u64, 0u64, log.length, log.length, current.block_id);
+                    let end: u64 = upper_bound_block_writes(log, 0u64, 0u64, log.length, log.length, current.block_id);
                     let conflict_op: u64 = match begin <= end {
-                        true -> scan_writes_rev_overlap_step(log, begin, end, stops_at_producer, start_exclusive, cur.end_pos, watched_payload_mask),
+                        true -> scan_writes_rev_overlap_step(log, begin, end, stops_at_producer, start_exclusive, current.end_pos, watched_payload_mask),
                         false -> |sel|::NO_ID
                     };
                     match conflict_op != |sel|::NO_ID {
@@ -285,11 +285,11 @@ machine payloads_unchanged_walk_step(
                                         steps_left - 1u64
                                     ),
                                 false ->
-                                    match cur.block_id < block_count {
+                                    match current.block_id < block_count {
                                         false -> false,
                                         true -> {
-                                            let p_start: u64 = pred_offsets[cur.block_id];
-                                            let p_end: u64 = pred_offsets[cur.block_id + 1u64];
+                                            let p_start: u64 = pred_offsets[current.block_id];
+                                            let p_end: u64 = pred_offsets[current.block_id + 1u64];
                                             match p_start <= p_end && p_end <= preds.length {
                                                 false -> false,
                                                 true -> {

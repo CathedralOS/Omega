@@ -16,39 +16,39 @@ public data ProviderEmitResult [copy] {
 }
 
 machine zero_range(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     start: u64,
     end: u64
 )
-    requires start <= end && end <= dst.length
+    requires start <= end && end <= destination.length
     reaches none {
-    loop (dst, start, end)
+    loop (destination, start, end)
 
     machine loop(
-        dst: @mutable [u8],
-        i: u64,
+        destination: @mutable [u8],
+        index: u64,
         end: u64
     )
-        requires i <= end && end <= dst.length
+        requires index <= end && end <= destination.length
         reaches none
-        terminates by end - i {
-        match end >= 8u64 && i <= end - 8u64 {
+        terminates by end - index {
+        match end >= 8u64 && index <= end - 8u64 {
             true -> {
-                dst[i] = 0u8;
-                dst[i + 1u64] = 0u8;
-                dst[i + 2u64] = 0u8;
-                dst[i + 3u64] = 0u8;
-                dst[i + 4u64] = 0u8;
-                dst[i + 5u64] = 0u8;
-                dst[i + 6u64] = 0u8;
-                dst[i + 7u64] = 0u8;
-                loop (dst, i + 8u64, end)
+                destination[index] = 0u8;
+                destination[index + 1u64] = 0u8;
+                destination[index + 2u64] = 0u8;
+                destination[index + 3u64] = 0u8;
+                destination[index + 4u64] = 0u8;
+                destination[index + 5u64] = 0u8;
+                destination[index + 6u64] = 0u8;
+                destination[index + 7u64] = 0u8;
+                loop (destination, index + 8u64, end)
             },
             false ->
-                match i < end {
+                match index < end {
                     true -> {
-                        dst[i] = 0u8;
-                        loop (dst, i + 1u64, end)
+                        destination[index] = 0u8;
+                        loop (destination, index + 1u64, end)
                     },
                     false -> {}
                 }
@@ -57,33 +57,33 @@ machine zero_range(
 }
 
 machine copy_at(
-    src: @[u8],
-    dst: @mutable [u8],
-    pos: u64
+    source: @[u8],
+    destination: @mutable [u8],
+    position: u64
 )
-    requires src.length <= dst.length && pos <= dst.length - src.length
+    requires source.length <= destination.length && position <= destination.length - source.length
     reaches none {
-    loop (src, dst, pos, 0u64)
+    loop (source, destination, position, 0u64)
 
     machine loop(
-        src: @[u8],
-        dst: @mutable [u8],
+        source: @[u8],
+        destination: @mutable [u8],
         dst_pos: u64,
-        i: u64
+        index: u64
     )
-        requires i <= src.length && dst_pos <= dst.length
+        requires index <= source.length && dst_pos <= destination.length
         reaches none
-        terminates by src.length - i {
-        match src.length >= 8u64 && i <= src.length - 8u64 && dst.length >= 8u64 && dst_pos <= dst.length - 8u64 {
+        terminates by source.length - index {
+        match source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && dst_pos <= destination.length - 8u64 {
             true -> {
-                |byte_obs|::store_u64_le(dst, dst_pos, |byte_obs|::load_u64_le(src, i));
-                loop (src, dst, dst_pos + 8u64, i + 8u64)
+                |byte_obs|::store_u64_le(destination, dst_pos, |byte_obs|::load_u64_le(source, index));
+                loop (source, destination, dst_pos + 8u64, index + 8u64)
             },
             false ->
-                match i < src.length && dst_pos < dst.length {
+                match index < source.length && dst_pos < destination.length {
                     true -> {
-                        dst[dst_pos] = src[i];
-                        loop (src, dst, dst_pos + 1u64, i + 1u64)
+                        destination[dst_pos] = source[index];
+                        loop (source, destination, dst_pos + 1u64, index + 1u64)
                     },
                     false -> {}
                 }
@@ -92,49 +92,49 @@ machine copy_at(
 }
 
 machine put_u16(
-    dst: @mutable [u8],
-    off: u64,
-    v: u16
+    destination: @mutable [u8],
+    offset: u64,
+    value: u16
 )
-    requires dst.length >= 2u64 && off <= dst.length - 2u64
+    requires destination.length >= 2u64 && offset <= destination.length - 2u64
     reaches none {
-    dst[off] = (v & 0xffu16) as u8;
-    dst[off + 1u64] = ((v >> 8u16) & 0xffu16) as u8;
+    destination[offset] = (value & 0xffu16) as u8;
+    destination[offset + 1u64] = ((value >> 8u16) & 0xffu16) as u8;
 }
 
 machine put_u32(
-    dst: @mutable [u8],
-    off: u64,
-    v: u32
+    destination: @mutable [u8],
+    offset: u64,
+    value: u32
 )
-    requires dst.length >= 4u64 && off <= dst.length - 4u64
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64
     reaches none {
-    dst[off] = (v & 0xffu32) as u8;
-    dst[off + 1u64] = ((v >> 8u32) & 0xffu32) as u8;
-    dst[off + 2u64] = ((v >> 16u32) & 0xffu32) as u8;
-    dst[off + 3u64] = ((v >> 24u32) & 0xffu32) as u8;
+    destination[offset] = (value & 0xffu32) as u8;
+    destination[offset + 1u64] = ((value >> 8u32) & 0xffu32) as u8;
+    destination[offset + 2u64] = ((value >> 16u32) & 0xffu32) as u8;
+    destination[offset + 3u64] = ((value >> 24u32) & 0xffu32) as u8;
 }
 
 machine put_u64(
-    dst: @mutable [u8],
-    off: u64,
-    v: u64
+    destination: @mutable [u8],
+    offset: u64,
+    value: u64
 )
-    requires dst.length >= 8u64 && off <= dst.length - 8u64
+    requires destination.length >= 8u64 && offset <= destination.length - 8u64
     reaches none {
-    dst[off] = (v & 0xffu64) as u8;
-    dst[off + 1u64] = ((v >> 8u64) & 0xffu64) as u8;
-    dst[off + 2u64] = ((v >> 16u64) & 0xffu64) as u8;
-    dst[off + 3u64] = ((v >> 24u64) & 0xffu64) as u8;
-    dst[off + 4u64] = ((v >> 32u64) & 0xffu64) as u8;
-    dst[off + 5u64] = ((v >> 40u64) & 0xffu64) as u8;
-    dst[off + 6u64] = ((v >> 48u64) & 0xffu64) as u8;
-    dst[off + 7u64] = ((v >> 56u64) & 0xffu64) as u8;
+    destination[offset] = (value & 0xffu64) as u8;
+    destination[offset + 1u64] = ((value >> 8u64) & 0xffu64) as u8;
+    destination[offset + 2u64] = ((value >> 16u64) & 0xffu64) as u8;
+    destination[offset + 3u64] = ((value >> 24u64) & 0xffu64) as u8;
+    destination[offset + 4u64] = ((value >> 32u64) & 0xffu64) as u8;
+    destination[offset + 5u64] = ((value >> 40u64) & 0xffu64) as u8;
+    destination[offset + 6u64] = ((value >> 48u64) & 0xffu64) as u8;
+    destination[offset + 7u64] = ((value >> 56u64) & 0xffu64) as u8;
 }
 
 machine write_section_raw(
     pe: @mutable [u8],
-    off: u64,
+    offset: u64,
     name: @[u8],
     virtual_size: u32,
     virtual_address: u32,
@@ -142,21 +142,21 @@ machine write_section_raw(
     raw_pointer: u32,
     flags: u32
 )
-    requires name.length == 8u64 && pe.length >= 40u64 && off <= pe.length - 40u64
+    requires name.length == 8u64 && pe.length >= 40u64 && offset <= pe.length - 40u64
     reaches none {
-    pe[off] = name[0];
-    pe[off + 1u64] = name[1];
-    pe[off + 2u64] = name[2];
-    pe[off + 3u64] = name[3];
-    pe[off + 4u64] = name[4];
-    pe[off + 5u64] = name[5];
-    pe[off + 6u64] = name[6];
-    pe[off + 7u64] = name[7];
-    put_u32(pe, off + 8u64, virtual_size);
-    put_u32(pe, off + 12u64, virtual_address);
-    put_u32(pe, off + 16u64, raw_size);
-    put_u32(pe, off + 20u64, raw_pointer);
-    put_u32(pe, off + 36u64, flags);
+    pe[offset] = name[0];
+    pe[offset + 1u64] = name[1];
+    pe[offset + 2u64] = name[2];
+    pe[offset + 3u64] = name[3];
+    pe[offset + 4u64] = name[4];
+    pe[offset + 5u64] = name[5];
+    pe[offset + 6u64] = name[6];
+    pe[offset + 7u64] = name[7];
+    put_u32(pe, offset + 8u64, virtual_size);
+    put_u32(pe, offset + 12u64, virtual_address);
+    put_u32(pe, offset + 16u64, raw_size);
+    put_u32(pe, offset + 20u64, raw_pointer);
+    put_u32(pe, offset + 36u64, flags);
 }
 
 // Emits `omega_host.dll` into `out` from pre-encoded `make_bytes` (`inet_makeaddr`)
@@ -179,10 +179,10 @@ public machine emit_windows_internet_provider(
                 false -> {
                     let text_rva_make: u32 = 4096u32;
                     let text_rva_host: u32 = 4096u32 + (make_bytes.length as u32);
-                    let rem: u64 = text_len & 511u64;
-                    let text_raw_len: u64 = match rem == 0u64 {
+                    let remaining: u64 = text_len & 511u64;
+                    let text_raw_len: u64 = match remaining == 0u64 {
                         true -> text_len,
-                        false -> text_len + (512u64 - rem)
+                        false -> text_len + (512u64 - remaining)
                     };
                     let rdata_file_off: u64 = 512u64 + text_raw_len;
                     let total_size: u64 = rdata_file_off + PROVIDER_RDATA_RAW_LEN;

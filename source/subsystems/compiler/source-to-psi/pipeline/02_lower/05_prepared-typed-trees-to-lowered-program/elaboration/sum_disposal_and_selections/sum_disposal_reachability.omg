@@ -106,27 +106,27 @@ public machine propagate_case_cleanup_types_csr(
     machine verify_dense_and_seed_csr(
         ts: @[StructuralTypeSummary],
         flags: @mutable [bool8],
-        idx: u64,
+        index: u64,
         saw_seed: bool8
     ) -> u32
-        requires ts.length <= flags.length && idx <= ts.length
-        terminates by ts.length - idx {
-        transition idx == ts.length {
+        requires ts.length <= flags.length && index <= ts.length
+        terminates by ts.length - index {
+        transition index == ts.length {
             true ->
                 match saw_seed {
                     true -> 2u32,
                     false -> 1u32
                 },
             false -> {
-                let decl: StructuralTypeSummary = ts[idx];
-                match (decl.type_identifier as u64) != idx + 1u64 {
+                let decl: StructuralTypeSummary = ts[index];
+                match (decl.type_identifier as u64) != index + 1u64 {
                     true -> 0u32,
                     false -> {
                         let is_sum_or_mixed: bool8 = decl.shape_kind == SHAPE_SUM || decl.shape_kind == SHAPE_MIXED;
                         let needs_component_cleanup: bool8 = (decl.no_code_affine_cleanup == false) || (decl.descriptor_cleanup == false);
                         let is_direct_seed: bool8 = is_sum_or_mixed && (decl.has_nominal_cleanup == false) && needs_component_cleanup;
-                        flags[idx] = is_direct_seed;
-                        verify_dense_and_seed_csr(ts, flags, idx + 1u64, saw_seed || is_direct_seed)
+                        flags[index] = is_direct_seed;
+                        verify_dense_and_seed_csr(ts, flags, index + 1u64, saw_seed || is_direct_seed)
                     }
                 }
             }
@@ -137,19 +137,19 @@ public machine propagate_case_cleanup_types_csr(
         fs: @[StructuralFieldEdge],
         type_count: u64,
         field_offset: u64,
-        rem: u64
+        remaining: u64
     ) -> bool8
-        terminates by rem {
-        transition rem == 0u64 || field_offset >= fs.length {
+        terminates by remaining {
+        transition remaining == 0u64 || field_offset >= fs.length {
             true -> false,
             false -> {
                 let field: StructuralFieldEdge = fs[field_offset];
                 match (field.is_erased == false) && field.is_structural_child {
-                    false -> field_span_has_missing_child(fs, type_count, field_offset + 1u64, rem - 1u64),
+                    false -> field_span_has_missing_child(fs, type_count, field_offset + 1u64, remaining - 1u64),
                     true ->
                         match field.child_type_identifier == 0u32 || ((field.child_type_identifier - 1u32) as u64) >= type_count {
                             true -> true,
-                            false -> field_span_has_missing_child(fs, type_count, field_offset + 1u64, rem - 1u64)
+                            false -> field_span_has_missing_child(fs, type_count, field_offset + 1u64, remaining - 1u64)
                         }
                 }
             }
@@ -187,17 +187,17 @@ public machine propagate_case_cleanup_types_csr(
     }
 
     machine zero_u64_slice(
-        buf: @mutable [u64],
+        buffer: @mutable [u64],
         count: u64,
-        i: u64
+        index: u64
     )
-        requires count <= buf.length && i <= count
-        terminates by count - i {
-        transition i < count {
+        requires count <= buffer.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                buf[i] = 0u64;
-                zero_u64_slice(buf, count, i + 1u64)
+                buffer[index] = 0u64;
+                zero_u64_slice(buffer, count, index + 1u64)
             }
         }
     }
@@ -207,33 +207,33 @@ public machine propagate_case_cleanup_types_csr(
         type_count: u64,
         deg: @mutable [u64],
         field_offset: u64,
-        rem: u64,
+        remaining: u64,
         total: u64,
-        cap: u64
+        capacity: u64
     ) -> u64
         requires type_count <= deg.length
-        terminates by rem {
-        transition rem == 0u64 || field_offset >= fs.length || total > cap {
+        terminates by remaining {
+        transition remaining == 0u64 || field_offset >= fs.length || total > capacity {
             true -> total,
             false -> {
                 let field: StructuralFieldEdge = fs[field_offset];
                 match (field.is_erased == false) && field.is_structural_child && field.child_type_identifier != 0u32 {
-                    false -> count_field_degrees(fs, type_count, deg, field_offset + 1u64, rem - 1u64, total, cap),
+                    false -> count_field_degrees(fs, type_count, deg, field_offset + 1u64, remaining - 1u64, total, capacity),
                     true -> {
                         let child_slot: u64 = (field.child_type_identifier - 1u32) as u64;
                         match child_slot < type_count {
-                            false -> count_field_degrees(fs, type_count, deg, field_offset + 1u64, rem - 1u64, total, cap),
+                            false -> count_field_degrees(fs, type_count, deg, field_offset + 1u64, remaining - 1u64, total, capacity),
                             true -> {
                                 let cur_d: u64 = deg[child_slot];
-                                match cur_d < cap && total < cap {
+                                match cur_d < capacity && total < capacity {
                                     true -> {
                                         deg[child_slot] = cur_d + 1u64;
-                                        count_field_degrees(fs, type_count, deg, field_offset + 1u64, rem - 1u64, total + 1u64, cap)
+                                        count_field_degrees(fs, type_count, deg, field_offset + 1u64, remaining - 1u64, total + 1u64, capacity)
                                     },
                                     false ->
-                                        match cap < 18446744073709551615u64 {
-                                            true -> cap + 1u64,
-                                            false -> cap
+                                        match capacity < 18446744073709551615u64 {
+                                            true -> capacity + 1u64,
+                                            false -> capacity
                                         }
                                 }
                             }
@@ -249,10 +249,10 @@ public machine propagate_case_cleanup_types_csr(
         type_count: u64,
         deg: @mutable [u64],
         after_fields: u64,
-        cap: u64
+        capacity: u64
     ) -> u64
         requires type_count <= deg.length {
-        match decl.shape_kind == SHAPE_FIXED_ARRAY && decl.array_element_type != 0u32 && after_fields <= cap {
+        match decl.shape_kind == SHAPE_FIXED_ARRAY && decl.array_element_type != 0u32 && after_fields <= capacity {
             false -> after_fields,
             true -> {
                 let elem_slot: u64 = (decl.array_element_type - 1u32) as u64;
@@ -260,15 +260,15 @@ public machine propagate_case_cleanup_types_csr(
                     false -> after_fields,
                     true -> {
                         let cur_d: u64 = deg[elem_slot];
-                        match cur_d < cap && after_fields < cap {
+                        match cur_d < capacity && after_fields < capacity {
                             true -> {
                                 deg[elem_slot] = cur_d + 1u64;
                                 after_fields + 1u64
                             },
                             false ->
-                                match cap < 18446744073709551615u64 {
-                                    true -> cap + 1u64,
-                                    false -> cap
+                                match capacity < 18446744073709551615u64 {
+                                    true -> capacity + 1u64,
+                                    false -> capacity
                                 }
                         }
                     }
@@ -284,20 +284,20 @@ public machine propagate_case_cleanup_types_csr(
         deg: @mutable [u64],
         parent_slot: u64,
         total: u64,
-        cap: u64
+        capacity: u64
     ) -> u64
         requires ts.length <= flags.length && ts.length <= deg.length && parent_slot <= ts.length
         terminates by ts.length - parent_slot {
-        transition parent_slot == ts.length || total > cap {
+        transition parent_slot == ts.length || total > capacity {
             true -> total,
             false ->
                 match flags[parent_slot] {
-                    true -> count_reverse_degrees(ts, fs, flags, deg, parent_slot + 1u64, total, cap),
+                    true -> count_reverse_degrees(ts, fs, flags, deg, parent_slot + 1u64, total, capacity),
                     false -> {
                         let decl: StructuralTypeSummary = ts[parent_slot];
-                        let after_fields: u64 = count_field_degrees(fs, ts.length, deg, decl.field_start as u64, decl.field_count as u64, total, cap);
-                        let after_array: u64 = count_array_degree(decl, ts.length, deg, after_fields, cap);
-                        count_reverse_degrees(ts, fs, flags, deg, parent_slot + 1u64, after_array, cap)
+                        let after_fields: u64 = count_field_degrees(fs, ts.length, deg, decl.field_start as u64, decl.field_count as u64, total, capacity);
+                        let after_array: u64 = count_array_degree(decl, ts.length, deg, after_fields, capacity);
+                        count_reverse_degrees(ts, fs, flags, deg, parent_slot + 1u64, after_array, capacity)
                     }
                 }
         }
@@ -305,26 +305,26 @@ public machine propagate_case_cleanup_types_csr(
 
     machine build_csr_offsets(
         offs: @mutable [u64],
-        cur: @mutable [u64],
+        current: @mutable [u64],
         type_count: u64,
-        idx: u64,
+        index: u64,
         running: u64,
-        cap: u64
+        capacity: u64
     ) -> bool8
-        requires type_count < offs.length && type_count <= cur.length && idx <= type_count && running <= cap
-        terminates by type_count - idx {
-        transition idx == type_count {
+        requires type_count < offs.length && type_count <= current.length && index <= type_count && running <= capacity
+        terminates by type_count - index {
+        transition index == type_count {
             true -> {
                 offs[type_count] = running;
                 true
             },
             false -> {
-                let d: u64 = cur[idx];
-                offs[idx] = running;
-                cur[idx] = running;
-                match d <= cap - running {
+                let depth: u64 = current[index];
+                offs[index] = running;
+                current[index] = running;
+                match depth <= capacity - running {
                     false -> false,
-                    true -> build_csr_offsets(offs, cur, type_count, idx + 1u64, running + d, cap)
+                    true -> build_csr_offsets(offs, current, type_count, index + 1u64, running + depth, capacity)
                 }
             }
         }
@@ -334,14 +334,14 @@ public machine propagate_case_cleanup_types_csr(
         fs: @[StructuralFieldEdge],
         type_count: u64,
         parent_slot: u64,
-        cur: @mutable [u64],
+        current: @mutable [u64],
         targets: @mutable [u64],
         field_offset: u64,
-        rem: u64
+        remaining: u64
     )
-        requires type_count <= cur.length
-        terminates by rem {
-        transition rem == 0u64 || field_offset >= fs.length {
+        requires type_count <= current.length
+        terminates by remaining {
+        transition remaining == 0u64 || field_offset >= fs.length {
             true -> {},
             false -> {
                 let field: StructuralFieldEdge = fs[field_offset];
@@ -352,11 +352,11 @@ public machine propagate_case_cleanup_types_csr(
                         match child_slot < type_count {
                             false -> {},
                             true -> {
-                                let pos: u64 = cur[child_slot];
-                                match pos < targets.length {
+                                let position: u64 = current[child_slot];
+                                match position < targets.length {
                                     true -> {
-                                        targets[pos] = parent_slot;
-                                        cur[child_slot] = pos + 1u64;
+                                        targets[position] = parent_slot;
+                                        current[child_slot] = position + 1u64;
                                     },
                                     false -> {}
                                 };
@@ -364,7 +364,7 @@ public machine propagate_case_cleanup_types_csr(
                         };
                     }
                 };
-                scatter_field_edges(fs, type_count, parent_slot, cur, targets, field_offset + 1u64, rem - 1u64)
+                scatter_field_edges(fs, type_count, parent_slot, current, targets, field_offset + 1u64, remaining - 1u64)
             }
         }
     }
@@ -373,11 +373,11 @@ public machine propagate_case_cleanup_types_csr(
         ts: @[StructuralTypeSummary],
         fs: @[StructuralFieldEdge],
         flags: @[bool8],
-        cur: @mutable [u64],
+        current: @mutable [u64],
         targets: @mutable [u64],
         parent_slot: u64
     )
-        requires ts.length <= flags.length && ts.length <= cur.length && parent_slot <= ts.length
+        requires ts.length <= flags.length && ts.length <= current.length && parent_slot <= ts.length
         terminates by ts.length - parent_slot {
         transition parent_slot == ts.length {
             true -> {},
@@ -386,7 +386,7 @@ public machine propagate_case_cleanup_types_csr(
                     true -> {},
                     false -> {
                         let decl: StructuralTypeSummary = ts[parent_slot];
-                        scatter_field_edges(fs, ts.length, parent_slot, cur, targets, decl.field_start as u64, decl.field_count as u64);
+                        scatter_field_edges(fs, ts.length, parent_slot, current, targets, decl.field_start as u64, decl.field_count as u64);
                         match decl.shape_kind == SHAPE_FIXED_ARRAY && decl.array_element_type != 0u32 {
                             false -> {},
                             true -> {
@@ -394,11 +394,11 @@ public machine propagate_case_cleanup_types_csr(
                                 match elem_slot < ts.length {
                                     false -> {},
                                     true -> {
-                                        let pos: u64 = cur[elem_slot];
-                                        match pos < targets.length {
+                                        let position: u64 = current[elem_slot];
+                                        match position < targets.length {
                                             true -> {
-                                                targets[pos] = parent_slot;
-                                                cur[elem_slot] = pos + 1u64;
+                                                targets[position] = parent_slot;
+                                                current[elem_slot] = position + 1u64;
                                             },
                                             false -> {}
                                         };
@@ -408,7 +408,7 @@ public machine propagate_case_cleanup_types_csr(
                         };
                     }
                 };
-                scatter_reverse_edges(ts, fs, flags, cur, targets, parent_slot + 1u64)
+                scatter_reverse_edges(ts, fs, flags, current, targets, parent_slot + 1u64)
             }
         }
     }
@@ -416,24 +416,24 @@ public machine propagate_case_cleanup_types_csr(
     machine seed_worklist_csr(
         flags: @[bool8],
         type_count: u64,
-        idx: u64,
+        index: u64,
         wl: @mutable [u64],
         tail: u64
     ) -> u64
-        requires type_count <= flags.length && type_count <= wl.length && idx <= type_count && tail <= type_count
+        requires type_count <= flags.length && type_count <= wl.length && index <= type_count && tail <= type_count
         ensures result <= type_count
-        terminates by type_count - idx {
-        transition idx == type_count {
+        terminates by type_count - index {
+        transition index == type_count {
             true -> tail,
             false -> {
-                let next_tail: u64 = match flags[idx] && tail < type_count {
+                let next_tail: u64 = match flags[index] && tail < type_count {
                     true -> {
-                        wl[tail] = idx;
+                        wl[tail] = index;
                         tail + 1u64
                     },
                     false -> tail
                 };
-                seed_worklist_csr(flags, type_count, idx + 1u64, wl, next_tail)
+                seed_worklist_csr(flags, type_count, index + 1u64, wl, next_tail)
             }
         }
     }

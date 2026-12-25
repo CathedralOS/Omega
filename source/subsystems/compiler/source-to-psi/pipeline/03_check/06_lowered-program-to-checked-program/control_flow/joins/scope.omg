@@ -107,10 +107,10 @@ public data JoinedPredicateResult [copy] {
 
 // O(1) dominance check: `a` dominates `b` iff `a.enter <= b.enter && b.exit <= a.exit`.
 public machine dom_dominates(
-    a: DomInterval,
-    b: DomInterval
+    left: DomInterval,
+    right: DomInterval
 ) -> bool8 {
-    a.enter <= b.enter && b.exit <= a.exit
+    left.enter <= right.enter && right.exit <= left.exit
 }
 
 // 1:1 port of `scope::arrival`.
@@ -158,16 +158,16 @@ public machine arrival_for_edge(
 machine predicate_row_step(
     inv_blocks: @[u64],
     block: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= inv_blocks.length
-    terminates by inv_blocks.length - idx {
-    match idx < inv_blocks.length {
+    requires index <= inv_blocks.length
+    terminates by inv_blocks.length - index {
+    match index < inv_blocks.length {
         false -> INVALID_ID,
         true ->
-            match inv_blocks[idx] == block {
-                true -> idx,
-                false -> predicate_row_step(inv_blocks, block, idx + 1u64)
+            match inv_blocks[index] == block {
+                true -> index,
+                false -> predicate_row_step(inv_blocks, block, index + 1u64)
             }
     }
 }
@@ -273,18 +273,18 @@ public machine available_value(
 }
 
 machine contains_u64(
-    arr: @[u64],
+    array: @[u64],
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= arr.length
-    terminates by arr.length - idx {
-    match idx < arr.length {
+    requires index <= array.length
+    terminates by array.length - index {
+    match index < array.length {
         false -> false,
         true ->
-            match arr[idx] == target {
+            match array[index] == target {
                 true -> true,
-                false -> contains_u64(arr, target, idx + 1u64)
+                false -> contains_u64(array, target, index + 1u64)
             }
     }
 }
@@ -506,30 +506,30 @@ public machine in_scope_into(
 }
 
 machine u64_asc_is_sorted(
-    arr: @[u64],
+    array: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= arr.length
-    requires idx >= 1u64
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= array.length
+    requires index >= 1u64
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match arr[idx - 1u64] <= arr[idx] {
+            match array[index - 1u64] <= array[index] {
                 false -> false,
-                true -> u64_asc_is_sorted(arr, count, idx + 1u64)
+                true -> u64_asc_is_sorted(array, count, index + 1u64)
             }
     }
 }
 
 machine sift_down_u64_asc(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     heap_count: u64,
     root_index: u64
 )
-    requires heap_count <= arr.length && root_index < heap_count
+    requires heap_count <= array.length && root_index < heap_count
     terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -540,19 +540,19 @@ machine sift_down_u64_asc(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_count - (tail_count - 1u64);
-                    match arr[left_child] < arr[right_child] {
+                    match array[left_child] < array[right_child] {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_count - largest_child < heap_count - root_index && arr[root_index] < arr[largest_child] {
+            transition heap_count - largest_child < heap_count - root_index && array[root_index] < array[largest_child] {
                 true -> {
-                    let saved_root: u64 = arr[root_index];
-                    arr[root_index] = arr[largest_child];
-                    arr[largest_child] = saved_root;
-                    sift_down_u64_asc(arr, heap_count, largest_child)
+                    let saved_root: u64 = array[root_index];
+                    array[root_index] = array[largest_child];
+                    array[largest_child] = saved_root;
+                    sift_down_u64_asc(array, heap_count, largest_child)
                 },
                 false -> {}
             }
@@ -561,83 +561,83 @@ machine sift_down_u64_asc(
 }
 
 machine build_u64_asc_heap(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     heap_count: u64,
     remaining: u64
 )
-    requires heap_count <= arr.length
+    requires heap_count <= array.length
     requires remaining <= heap_count
     terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_u64_asc(arr, heap_count, root);
-            build_u64_asc_heap(arr, heap_count, root)
+            sift_down_u64_asc(array, heap_count, root);
+            build_u64_asc_heap(array, heap_count, root)
         }
     }
 }
 
 machine drain_u64_asc_heap(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     remaining: u64
 )
-    requires remaining <= arr.length
+    requires remaining <= array.length
     terminates by remaining {
     transition remaining > 1u64 {
         false -> {},
         true -> {
             let last: u64 = remaining - 1u64;
-            let top: u64 = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = top;
-            sift_down_u64_asc(arr, last, 0u64);
-            drain_u64_asc_heap(arr, last)
+            let top: u64 = array[0u64];
+            array[0u64] = array[last];
+            array[last] = top;
+            sift_down_u64_asc(array, last, 0u64);
+            drain_u64_asc_heap(array, last)
         }
     }
 }
 
 machine sort_u64_asc(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     _idx: u64,
     count: u64
 )
-    requires count <= arr.length {
+    requires count <= array.length {
     match count <= 1u64 {
         true -> {},
         false ->
-            match u64_asc_is_sorted(@arr[..], count, 1u64) {
+            match u64_asc_is_sorted(@array[..], count, 1u64) {
                 true -> {},
                 false -> {
-                    build_u64_asc_heap(arr, count, count / 2u64);
-                    drain_u64_asc_heap(arr, count);
+                    build_u64_asc_heap(array, count, count / 2u64);
+                    drain_u64_asc_heap(array, count);
                 }
             }
     }
 }
 
 machine dedup_u64_sorted(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     read_at: u64,
     write_at: u64,
     count: u64
 ) -> u64
-    requires read_at <= count && write_at <= read_at && count <= arr.length
+    requires read_at <= count && write_at <= read_at && count <= array.length
     ensures result <= count
     terminates by count - read_at {
     match read_at < count {
         false -> write_at,
         true -> {
-            let val: u64 = arr[read_at];
+            let value: u64 = array[read_at];
             let dup: bool8 = match write_at > 0u64 {
-                true -> arr[write_at - 1u64] == val,
+                true -> array[write_at - 1u64] == value,
                 false -> false
             };
             match dup {
-                true -> dedup_u64_sorted(arr, read_at + 1u64, write_at, count),
+                true -> dedup_u64_sorted(array, read_at + 1u64, write_at, count),
                 false -> {
-                    arr[write_at] = val;
-                    dedup_u64_sorted(arr, read_at + 1u64, write_at + 1u64, count)
+                    array[write_at] = value;
+                    dedup_u64_sorted(array, read_at + 1u64, write_at + 1u64, count)
                 }
             }
         }
@@ -1044,16 +1044,16 @@ public machine factor_joined_predicate_into(
 machine find_rename_target(
     renaming: @[RenamePair],
     val_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= renaming.length
-    terminates by renaming.length - idx {
-    match idx < renaming.length {
+    requires index <= renaming.length
+    terminates by renaming.length - index {
+    match index < renaming.length {
         false -> val_id,
         true ->
-            match renaming[idx].from_val == val_id {
-                true -> renaming[idx].to_val,
-                false -> find_rename_target(renaming, val_id, idx + 1u64)
+            match renaming[index].from_val == val_id {
+                true -> renaming[index].to_val,
+                false -> find_rename_target(renaming, val_id, index + 1u64)
             }
     }
 }

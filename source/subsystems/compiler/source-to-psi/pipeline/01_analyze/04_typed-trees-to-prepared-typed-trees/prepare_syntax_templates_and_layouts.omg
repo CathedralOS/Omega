@@ -646,12 +646,13 @@ machine static_arity(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u32 {
     let base: u64 = (parameters.start.arena_index as u64) -| 1;
-    let n: u64 = parameters.count as u64;
+    let total_count: u64 = parameters.count as u64;
     transition {
-        symbol == 0 || (symbol as u64) > prepared.runtime_formals.length || n == 0 || parameters.start.arena_index == 0 -> parameters.count,
-        base > tables.generics.types.length || n > tables.generics.types.length - base || base + n >(tables.generics.type_count as u64) -> parameters.count,
+        symbol == 0 || (symbol as u64) > prepared.runtime_formals.length || total_count == 0 || parameters.start.arena_index == 0 -> parameters.count,
+        base > tables.generics.types.length || total_count > tables.generics.types.length - base || base + total_count >(tables.generics.type_count as u64) ->
+            parameters.count,
         _ -> {
-            let all_values: bool8 = record_values(@tables.generics, resolved, symbol, base, n, true, prepared);
+            let all_values: bool8 = record_values(@tables.generics, resolved, symbol, base, total_count, true, prepared);
             match all_values {
                 true -> {
                     prepared.runtime_formals[(symbol - 1) as u64] = parameters.count;
@@ -668,16 +669,16 @@ machine static_arity(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         symbol: u32,
         base: u64,
-        n: u64,
+        count: u64,
         all_so_far: bool8,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> bool8
-        requires base <= page.types.length && n <= page.types.length - base
-        terminates by n {
-        transition n == 0 {
+        requires base <= page.types.length && count <= page.types.length - base
+        terminates by count {
+        transition count == 0 {
             true -> all_so_far,
             false -> {
-                let decl_idx: u64 = base + n - 1;
+                let decl_idx: u64 = base + count - 1;
                 let is_val: bool8 = page.types[decl_idx].kind in |decl|::TypeParameterKind::Value;
                 match is_val && decl_idx <= 4294967295u64 {
                     true -> {
@@ -692,7 +693,7 @@ machine static_arity(
                     },
                     false -> {}
                 };
-                record_values(page, resolved, symbol, base, n - 1, all_so_far && is_val, prepared)
+                record_values(page, resolved, symbol, base, count - 1, all_so_far && is_val, prepared)
             }
         }
     }

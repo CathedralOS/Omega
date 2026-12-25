@@ -26,11 +26,11 @@ public machine case_flow_copies_equal_into(
 public machine case_flow_copies_normalize_into(
     locs: @mutable [u64],
     labels: @mutable [u64],
-    len: u64,
+    length: u64,
     groups: u64,
     scratch: @mutable [u64]
 ) -> |cr|::CopyPartitionSummary {
-    |cr|::copies_normalize_into(locs, labels, len, groups, scratch)
+    |cr|::copies_normalize_into(locs, labels, length, groups, scratch)
 }
 
 public machine case_flow_copies_meet_into(
@@ -66,33 +66,33 @@ public machine case_flow_copies_meet_into(
 public machine case_flow_flat_result_cases_get_fact_slices(
     root_type: u64,
     facts: @[|frc|::ResultFactEntry],
-    len: u64,
+    length: u64,
     path: |cr|::CompactPath
 ) -> |frc|::FactLookup
     reaches none {
-    |frc|::flat_result_cases_get_fact_slices(root_type, facts, len, path)
+    |frc|::flat_result_cases_get_fact_slices(root_type, facts, length, path)
 }
 
 public machine case_flow_flat_result_cases_insert_fact_slices(
     root_type: u64,
     facts: @mutable [|frc|::ResultFactEntry],
-    len: u64,
+    length: u64,
     path: |cr|::CompactPath,
     case_mask: u64
 ) -> |frc|::FactInsertSliceResult
     reaches none {
-    |frc|::flat_result_cases_insert_fact_slices(root_type, facts, len, path, case_mask)
+    |frc|::flat_result_cases_insert_fact_slices(root_type, facts, length, path, case_mask)
 }
 
 public machine case_flow_flat_result_cases_excludes_payload_slices(
     cases_root_type: u64,
     facts: @[|frc|::ResultFactEntry],
-    len: u64,
+    length: u64,
     root_type: u64,
     path: |cr|::CompactPath
 ) -> bool8
     reaches none {
-    |frc|::flat_result_cases_excludes_payload_slices(cases_root_type, facts, len, root_type, path)
+    |frc|::flat_result_cases_excludes_payload_slices(cases_root_type, facts, length, root_type, path)
 }
 
 public machine case_flow_flat_result_cases_join_slices(

@@ -4,27 +4,27 @@
 use language-core/machine/scratch_registers.omg as sr;
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none {
-    transition a.length != b.length {
+    transition left_slice.length != bytes.length {
         true -> false,
-        false -> cmp(a, b, 0u64)
+        false -> cmp(left_slice, bytes, 0u64)
     }
 
     machine cmp(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         byte_index: u64
     ) -> bool8
-        requires a.length == b.length, byte_index <= a.length
+        requires left_slice.length == bytes.length, byte_index <= left_slice.length
         reaches none
-        terminates by a.length - byte_index {
+        terminates by left_slice.length - byte_index {
         transition {
-            byte_index >= a.length -> true,
-            a[byte_index] != b[byte_index] -> false,
-            _ -> cmp(a, b, byte_index + 1u64)
+            byte_index >= left_slice.length -> true,
+            left_slice[byte_index] != bytes[byte_index] -> false,
+            _ -> cmp(left_slice, bytes, byte_index + 1u64)
         }
     }
 }
@@ -329,23 +329,23 @@ public machine regop_with_sub(
 }
 
 public machine regop_same(
-    a: AsmRegisterOperation,
-    b: AsmRegisterOperation
+    left: AsmRegisterOperation,
+    right: AsmRegisterOperation
 ) -> bool8
     reaches none {
-    a.kind == b.kind && a.sub == b.sub
+    left.kind == right.kind && left.sub == right.sub
 }
 
 public machine regop_catalog_tag(
-    op: AsmRegisterOperation
+    operation: AsmRegisterOperation
 ) -> u16
     reaches none {
-    let sub16: u16 = op.sub as u16;
-    match op.kind {
+    let sub16: u16 = operation.sub as u16;
+    match operation.kind {
         0u8 -> 0x400u16,
         1u8 -> 0x403u16,
         2u8 ->
-            match op.sub == INT_CTRL_DISABLE {
+            match operation.sub == INT_CTRL_DISABLE {
                 true -> 0x401u16,
                 false -> 0x402u16
             },
@@ -372,7 +372,7 @@ public machine regop_catalog_tag(
         23u8 -> 0x700u16 | sub16,
         24u8 -> 0x506u16,
         25u8 ->
-            match op.sub != PREFETCH_TEMPORAL {
+            match operation.sub != PREFETCH_TEMPORAL {
                 true -> 0x508u16,
                 false -> 0x507u16
             },
@@ -612,11 +612,11 @@ public machine regop_from_intrinsic_name(
 }
 
 public machine regop_requires_service_authority(
-    op: AsmRegisterOperation
+    operation: AsmRegisterOperation
 ) -> bool8
     reaches none {
-    let exempt: bool8 = op.kind == 3u8 || (op.kind == 4u8 && op.sub == SYSREG_RFLAGS) || op.kind == 15u8 || op.kind == 22u8 || op.kind == 24u8
-        || op.kind == 25u8 || op.kind == 26u8 || op.kind == 27u8;
+    let exempt: bool8 = operation.kind == 3u8 || (operation.kind == 4u8 && operation.sub == SYSREG_RFLAGS) || operation.kind == 15u8 || operation.kind == 22u8
+        || operation.kind == 24u8 || operation.kind == 25u8 || operation.kind == 26u8 || operation.kind == 27u8;
     !exempt
 }
 
@@ -626,10 +626,10 @@ public data CarrierResult [copy] {
 }
 
 public machine regop_result_carrier(
-    op: AsmRegisterOperation
+    operation: AsmRegisterOperation
 ) -> CarrierResult
     reaches none {
-    match op.kind {
+    match operation.kind {
         4u8 -> CarrierResult { found: true, carrier: CARRIER_U64 },
         6u8 -> CarrierResult { found: true, carrier: CARRIER_U8 },
         8u8 -> CarrierResult { found: true, carrier: CARRIER_U16 },
@@ -647,10 +647,10 @@ public machine regop_result_carrier(
 }
 
 public machine regop_input_count(
-    op: AsmRegisterOperation
+    operation: AsmRegisterOperation
 ) -> u64
     reaches none {
-    match op.kind {
+    match operation.kind {
         5u8 -> 1u64,
         6u8 -> 1u64,
         7u8 -> 2u64,
@@ -665,7 +665,7 @@ public machine regop_input_count(
         17u8 -> 5u64,
         19u8 -> 4u64,
         21u8 ->
-            match op.sub {
+            match operation.sub {
                 0u8 -> 5u64,
                 1u8 -> 2u64,
                 2u8 -> 6u64,
@@ -679,17 +679,17 @@ public machine regop_input_count(
 }
 
 public machine regop_target_applicability(
-    op: AsmRegisterOperation
+    operation: AsmRegisterOperation
 ) -> u8
     reaches none {
-    match op.kind {
+    match operation.kind {
         3u8 ->
-            match op.sub >= FENCE_AARCH64_LOAD {
+            match operation.sub >= FENCE_AARCH64_LOAD {
                 true -> |sr|::ASM_TARGET_AARCH64,
                 false -> |sr|::ASM_TARGET_X86_64
             },
-        4u8 -> sysreg_target_applicability(op.sub),
-        5u8 -> sysreg_target_applicability(op.sub),
+        4u8 -> sysreg_target_applicability(operation.sub),
+        5u8 -> sysreg_target_applicability(operation.sub),
         24u8 -> |sr|::ASM_TARGET_ANY,
         25u8 -> |sr|::ASM_TARGET_ANY,
         27u8 -> |sr|::ASM_TARGET_AARCH64,
@@ -698,12 +698,12 @@ public machine regop_target_applicability(
 }
 
 public machine regop_is_admitted(
-    op: AsmRegisterOperation
+    operation: AsmRegisterOperation
 ) -> bool8
     reaches none {
     // Some subcodes alias another catalog entry when packed. Require the exact operation.
-    let decoded: AsmRegisterOpResult = regop_from_catalog_tag(regop_catalog_tag(op));
-    decoded.found && regop_same(decoded.op, op)
+    let decoded: AsmRegisterOpResult = regop_from_catalog_tag(regop_catalog_tag(operation));
+    decoded.found && regop_same(decoded.op, operation)
 }
 
 // --- Architectural x86-64 Hardware-Entry & Privilege/FXSAVE Predicates ------

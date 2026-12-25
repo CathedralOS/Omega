@@ -48,17 +48,17 @@ public data StructuralUseOutcome [copy] {
 machine surviving_home_loop(
     views: @[AllocatableViewRow],
     excluded_mask: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= views.length
-    terminates by views.length - idx {
-    match idx < views.length {
+    requires index <= views.length
+    terminates by views.length - index {
+    match index < views.length {
         false -> false,
         true -> {
-            let v: AllocatableViewRow = views[idx];
-            match v.allocatable && (v.unit_mask & excluded_mask) == 0u64 {
+            let value: AllocatableViewRow = views[index];
+            match value.allocatable && (value.unit_mask & excluded_mask) == 0u64 {
                 true -> true,
-                false -> surviving_home_loop(views, excluded_mask, idx + 1u64)
+                false -> surviving_home_loop(views, excluded_mask, index + 1u64)
             }
         }
     }
@@ -77,23 +77,34 @@ machine scan_crossed_writes_loop(
     class_units_mask: u64,
     base_excluded_mask: u64,
     end_limit: u64,
-    idx: u64,
+    index: u64,
     open: bool8,
     written_mask: u64,
     out_crossed: @mutable [u64],
     written_count: u64
 ) -> u64
-    requires end_limit <= insts.length && idx <= end_limit && written_count <= idx && end_limit <= out_crossed.length
+    requires end_limit <= insts.length && index <= end_limit && written_count <= index && end_limit <= out_crossed.length
     ensures result <= end_limit
-    terminates by end_limit - idx {
-    match idx < end_limit {
+    terminates by end_limit - index {
+    match index < end_limit {
         false -> written_count,
         true -> {
-            let inst: InstUnitSummary = insts[idx];
+            let inst: InstUnitSummary = insts[index];
             let next_open: bool8 = open || inst.is_unpinned_use;
             match inst.is_redefinition {
                 true ->
-                    scan_crossed_writes_loop(views, insts, class_units_mask, base_excluded_mask, end_limit, idx + 1u64, false, 0u64, out_crossed, written_count),
+                    scan_crossed_writes_loop(
+                        views,
+                        insts,
+                        class_units_mask,
+                        base_excluded_mask,
+                        end_limit,
+                        index + 1u64,
+                        false,
+                        0u64,
+                        out_crossed,
+                        written_count
+                    ),
                 false -> {
                     let writes_class: bool8 = (inst.written_unit_mask & class_units_mask) != 0u64;
                     match !next_open || !writes_class {
@@ -104,7 +115,7 @@ machine scan_crossed_writes_loop(
                                 class_units_mask,
                                 base_excluded_mask,
                                 end_limit,
-                                idx + 1u64,
+                                index + 1u64,
                                 next_open,
                                 written_mask,
                                 out_crossed,
@@ -114,14 +125,14 @@ machine scan_crossed_writes_loop(
                             let trial_mask: u64 = written_mask | inst.written_unit_mask;
                             match surviving_home_exists_mask(views, base_excluded_mask | trial_mask) {
                                 true -> {
-                                    out_crossed[written_count] = idx;
+                                    out_crossed[written_count] = index;
                                     scan_crossed_writes_loop(
                                         views,
                                         insts,
                                         class_units_mask,
                                         base_excluded_mask,
                                         end_limit,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         true,
                                         trial_mask,
                                         out_crossed,
@@ -135,7 +146,7 @@ machine scan_crossed_writes_loop(
                                         class_units_mask,
                                         base_excluded_mask,
                                         end_limit,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         false,
                                         0u64,
                                         out_crossed,
@@ -181,29 +192,29 @@ public machine collect_crossed_unit_writes(
 }
 
 machine binary_search_u64_span(
-    buf: @[u64],
+    buffer: @[u64],
     target: u64,
     lo: u64,
     span: u64
 ) -> bool8
-    requires lo <= buf.length && span <= buf.length - lo
+    requires lo <= buffer.length && span <= buffer.length - lo
     terminates by span {
     match span == 0u64 {
         true -> false,
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < buf.length - lo {
+            match half <= span_m1 && half < buffer.length - lo {
                 false -> false,
                 true -> {
                     let mid: u64 = lo + half;
-                    let cur: u64 = buf[mid];
-                    match cur == target {
+                    let current: u64 = buffer[mid];
+                    match current == target {
                         true -> true,
                         false -> {
-                            match cur < target {
-                                true -> binary_search_u64_span(buf, target, mid + 1u64, span_m1 - half),
-                                false -> binary_search_u64_span(buf, target, lo, half)
+                            match current < target {
+                                true -> binary_search_u64_span(buffer, target, mid + 1u64, span_m1 - half),
+                                false -> binary_search_u64_span(buffer, target, lo, half)
                             }
                         }
                     }
@@ -218,17 +229,17 @@ machine build_span_closes_loop(
     class_units_mask: u64,
     crossed: @[u64],
     crossed_len: u64,
-    idx: u64,
+    index: u64,
     out_closes: @mutable [u64],
     written: u64
 ) -> u64
-    requires crossed_len <= crossed.length && insts.length <= out_closes.length && idx <= insts.length && written <= idx
+    requires crossed_len <= crossed.length && insts.length <= out_closes.length && index <= insts.length && written <= index
     ensures result <= insts.length
-    terminates by insts.length - idx {
-    match idx < insts.length {
+    terminates by insts.length - index {
+    match index < insts.length {
         false -> written,
         true -> {
-            let inst: InstUnitSummary = insts[idx];
+            let inst: InstUnitSummary = insts[index];
             let closes_here: bool8 = match inst.is_redefinition {
                 true -> true,
                 false ->
@@ -237,47 +248,47 @@ machine build_span_closes_loop(
                         false ->
                             match crossed_len == 0u64 {
                                 true -> true,
-                                false -> !binary_search_u64_span(crossed, idx, 0u64, crossed_len)
+                                false -> !binary_search_u64_span(crossed, index, 0u64, crossed_len)
                             }
                     }
             };
             match closes_here {
                 true -> {
-                    out_closes[written] = idx;
-                    build_span_closes_loop(insts, class_units_mask, crossed, crossed_len, idx + 1u64, out_closes, written + 1u64)
+                    out_closes[written] = index;
+                    build_span_closes_loop(insts, class_units_mask, crossed, crossed_len, index + 1u64, out_closes, written + 1u64)
                 },
-                false -> build_span_closes_loop(insts, class_units_mask, crossed, crossed_len, idx + 1u64, out_closes, written)
+                false -> build_span_closes_loop(insts, class_units_mask, crossed, crossed_len, index + 1u64, out_closes, written)
             }
         }
     }
 }
 
 machine is_strictly_ascending_u64_loop(
-    buf: @[u64],
-    len: u64,
-    idx: u64
+    buffer: @[u64],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= buf.length
-    requires idx >= 1u64 && idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= buffer.length
+    requires index >= 1u64 && index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> true,
         true ->
-            match buf[idx - 1u64] < buf[idx] {
-                true -> is_strictly_ascending_u64_loop(buf, len, idx + 1u64),
+            match buffer[index - 1u64] < buffer[index] {
+                true -> is_strictly_ascending_u64_loop(buffer, byte_length, index + 1u64),
                 false -> false
             }
     }
 }
 
 machine is_strictly_ascending_u64(
-    buf: @[u64],
-    len: u64
+    buffer: @[u64],
+    byte_length: u64
 ) -> bool8
-    requires len <= buf.length {
-    match len <= 1u64 {
+    requires byte_length <= buffer.length {
+    match byte_length <= 1u64 {
         true -> true,
-        false -> is_strictly_ascending_u64_loop(buf, len, 1u64)
+        false -> is_strictly_ascending_u64_loop(buffer, byte_length, 1u64)
     }
 }
 
@@ -311,17 +322,17 @@ public machine next_chunk_width(
     offset: u32
 ) -> u8
     requires offset <= byte_size {
-    let rem: u32 = byte_size - offset;
-    match rem >= 8u32 {
+    let remaining: u32 = byte_size - offset;
+    match remaining >= 8u32 {
         true -> 8u8,
         false -> {
-            match rem >= 4u32 {
+            match remaining >= 4u32 {
                 true -> 4u8,
                 false -> {
-                    match rem >= 2u32 {
+                    match remaining >= 2u32 {
                         true -> 2u8,
                         false -> {
-                            match rem >= 1u32 {
+                            match remaining >= 1u32 {
                                 true -> 1u8,
                                 false -> 0u8
                             }
@@ -339,7 +350,7 @@ machine verify_chunk_loads_loop(
     place_id: u32,
     source_byte_offset: u32,
     byte_size: u32,
-    idx: u64,
+    index: u64,
     cur_offset: u32,
     matched: u64,
     has_first: bool8,
@@ -349,9 +360,9 @@ machine verify_chunk_loads_loop(
     has_last_close: bool8,
     last_close: u64
 ) -> StructuralUseOutcome
-    requires idx <= records.length && cur_offset <= byte_size && matched <= idx
-    terminates by records.length - idx {
-    match idx < records.length {
+    requires index <= records.length && cur_offset <= byte_size && matched <= index
+    terminates by records.length - index {
+    match index < records.length {
         false -> {
             match cur_offset == byte_size && has_first {
                 false -> StructuralUseOutcome {
@@ -373,8 +384,8 @@ machine verify_chunk_loads_loop(
             }
         },
         true -> {
-            let rec: ChunkLoadRecord = records[idx];
-            let in_window: bool8 = rec.edge_id == edge_id && rec.place_id == place_id && rec.byte_offset >= source_byte_offset && rec.byte_offset - source_byte_offset < byte_size;
+            let record: ChunkLoadRecord = records[index];
+            let in_window: bool8 = record.edge_id == edge_id && record.place_id == place_id && record.byte_offset >= source_byte_offset && record.byte_offset - source_byte_offset < byte_size;
             match in_window {
                 false ->
                     verify_chunk_loads_loop(
@@ -383,7 +394,7 @@ machine verify_chunk_loads_loop(
                         place_id,
                         source_byte_offset,
                         byte_size,
-                        idx + 1u64,
+                        index + 1u64,
                         cur_offset,
                         matched,
                         has_first,
@@ -394,7 +405,7 @@ machine verify_chunk_loads_loop(
                         last_close
                     ),
                 true -> {
-                    match !is_valid_load_kind(rec.load_kind) {
+                    match !is_valid_load_kind(record.load_kind) {
                         true -> StructuralUseOutcome {
                                 valid: false,
                                 dedicated_reload: false,
@@ -402,9 +413,9 @@ machine verify_chunk_loads_loop(
                                 first_pos: 0u64
                             },
                         false ->
-                            match rec.load_kind == LOAD_KIND_COPY_BYTES {
+                            match record.load_kind == LOAD_KIND_COPY_BYTES {
                                 true -> {
-                                    match cur_offset == 0u32 && rec.byte_offset == source_byte_offset && rec.byte_count == byte_size {
+                                    match cur_offset == 0u32 && record.byte_offset == source_byte_offset && record.byte_count == byte_size {
                                         false -> StructuralUseOutcome {
                                                 valid: false,
                                                 dedicated_reload: false,
@@ -412,9 +423,9 @@ machine verify_chunk_loads_loop(
                                                 first_pos: 0u64
                                             },
                                         true -> {
-                                            let next_first: u64 = match has_first && first_pos < rec.inst_pos {
+                                            let next_first: u64 = match has_first && first_pos < record.inst_pos {
                                                 true -> first_pos,
-                                                false -> rec.inst_pos
+                                                false -> record.inst_pos
                                             };
                                             verify_chunk_loads_loop(
                                                 records,
@@ -422,12 +433,12 @@ machine verify_chunk_loads_loop(
                                                 place_id,
                                                 source_byte_offset,
                                                 byte_size,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 byte_size,
                                                 matched + 1u64,
                                                 true,
                                                 next_first,
-                                                any_pinned || rec.pinned,
+                                                any_pinned || record.pinned,
                                                 shared_reload,
                                                 has_last_close,
                                                 last_close
@@ -436,7 +447,7 @@ machine verify_chunk_loads_loop(
                                     }
                                 },
                                 false -> {
-                                    match !rec.uses_victim_addr {
+                                    match !record.uses_victim_addr {
                                         true ->
                                             verify_chunk_loads_loop(
                                                 records,
@@ -444,7 +455,7 @@ machine verify_chunk_loads_loop(
                                                 place_id,
                                                 source_byte_offset,
                                                 byte_size,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 cur_offset,
                                                 matched,
                                                 has_first,
@@ -457,8 +468,8 @@ machine verify_chunk_loads_loop(
                                         false -> {
                                             let width: u8 = next_chunk_width(byte_size, cur_offset);
                                             let width32: u32 = width as u32;
-                                            match width > 0u8 && rec.load_kind == width && rec.byte_count == width32 && rec.byte_offset >= source_byte_offset
-                                                    && rec.byte_offset - source_byte_offset == cur_offset && width32 <= byte_size - cur_offset {
+                                            match width > 0u8 && record.load_kind == width && record.byte_count == width32 && record.byte_offset >= source_byte_offset
+                                                    && record.byte_offset - source_byte_offset == cur_offset && width32 <= byte_size - cur_offset {
                                                 false -> StructuralUseOutcome {
                                                         valid: false,
                                                         dedicated_reload: false,
@@ -466,9 +477,9 @@ machine verify_chunk_loads_loop(
                                                         first_pos: 0u64
                                                     },
                                                 true -> {
-                                                    let next_first: u64 = match has_first && first_pos < rec.inst_pos {
+                                                    let next_first: u64 = match has_first && first_pos < record.inst_pos {
                                                         true -> first_pos,
-                                                        false -> rec.inst_pos
+                                                        false -> record.inst_pos
                                                     };
                                                     verify_chunk_loads_loop(
                                                         records,
@@ -476,12 +487,12 @@ machine verify_chunk_loads_loop(
                                                         place_id,
                                                         source_byte_offset,
                                                         byte_size,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         cur_offset + width32,
                                                         matched + 1u64,
                                                         true,
                                                         next_first,
-                                                        any_pinned || rec.pinned,
+                                                        any_pinned || record.pinned,
                                                         shared_reload,
                                                         has_last_close,
                                                         last_close
@@ -631,22 +642,22 @@ public data SparseSliceOutcome [copy] {
 
 machine sparse_ranges_valid_loop(
     block_ranges: @[SparseBlockRange],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= block_ranges.length
-    terminates by block_ranges.length - idx {
-    match idx < block_ranges.length {
+    requires index <= block_ranges.length
+    terminates by block_ranges.length - index {
+    match index < block_ranges.length {
         false -> true,
         true -> {
-            let cur: SparseBlockRange = block_ranges[idx];
-            match cur.start_offset <= cur.end_offset {
+            let current: SparseBlockRange = block_ranges[index];
+            match current.start_offset <= current.end_offset {
                 false -> false,
                 true ->
-                    match idx > 0u64 {
-                        false -> sparse_ranges_valid_loop(block_ranges, idx + 1u64),
+                    match index > 0u64 {
+                        false -> sparse_ranges_valid_loop(block_ranges, index + 1u64),
                         true ->
-                            match block_ranges[idx - 1u64].block_index < cur.block_index {
-                                true -> sparse_ranges_valid_loop(block_ranges, idx + 1u64),
+                            match block_ranges[index - 1u64].block_index < current.block_index {
+                                true -> sparse_ranges_valid_loop(block_ranges, index + 1u64),
                                 false -> false
                             }
                     }
@@ -761,18 +772,18 @@ machine validate_block_inst_offsets_loop(
     offsets: @[u32],
     inst_count: u64,
     block_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires block_count < offsets.length && idx <= block_count
-    terminates by block_count - idx {
-    transition idx < block_count {
+    requires block_count < offsets.length && index <= block_count
+    terminates by block_count - index {
+    transition index < block_count {
         false -> true,
         true -> {
-            let start: u64 = offsets[idx] as u64;
-            let end: u64 = offsets[idx + 1u64] as u64;
+            let start: u64 = offsets[index] as u64;
+            let end: u64 = offsets[index + 1u64] as u64;
             match start <= end && end <= inst_count {
                 false -> false,
-                true -> validate_block_inst_offsets_loop(offsets, inst_count, block_count, idx + 1u64)
+                true -> validate_block_inst_offsets_loop(offsets, inst_count, block_count, index + 1u64)
             }
         }
     }
@@ -781,23 +792,23 @@ machine validate_block_inst_offsets_loop(
 machine validate_use_blocks_ascending_loop(
     use_blocks: @[u32],
     block_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= use_blocks.length
-    terminates by use_blocks.length - idx {
-    transition idx < use_blocks.length {
+    requires index <= use_blocks.length
+    terminates by use_blocks.length - index {
+    transition index < use_blocks.length {
         false -> true,
         true -> {
-            let cur: u64 = use_blocks[idx] as u64;
-            match cur < block_count {
+            let current: u64 = use_blocks[index] as u64;
+            match current < block_count {
                 false -> false,
                 true ->
-                    match idx == 0u64 {
-                        true -> validate_use_blocks_ascending_loop(use_blocks, block_count, idx + 1u64),
+                    match index == 0u64 {
+                        true -> validate_use_blocks_ascending_loop(use_blocks, block_count, index + 1u64),
                         false ->
-                            match (use_blocks[idx - 1u64] as u64) < cur {
+                            match (use_blocks[index - 1u64] as u64) < current {
                                 false -> false,
-                                true -> validate_use_blocks_ascending_loop(use_blocks, block_count, idx + 1u64)
+                                true -> validate_use_blocks_ascending_loop(use_blocks, block_count, index + 1u64)
                             }
                     }
             }
@@ -808,28 +819,28 @@ machine validate_use_blocks_ascending_loop(
 machine scan_meta_flags_loop(
     block_meta: @[ReloadSpanBlockMeta],
     block_count: u64,
-    idx: u64,
+    index: u64,
     any_flex: bool8,
     any_redef: bool8,
     any_struct: bool8
 ) -> MetaFlagsSummary
-    requires block_count <= block_meta.length && idx <= block_count
-    terminates by block_count - idx {
-    transition idx < block_count {
+    requires block_count <= block_meta.length && index <= block_count
+    terminates by block_count - index {
+    transition index < block_count {
         false -> MetaFlagsSummary {
                 any_flexible: any_flex,
                 any_redef: any_redef,
                 any_structural: any_struct
             },
         true -> {
-            let m: ReloadSpanBlockMeta = block_meta[idx];
+            let mask: ReloadSpanBlockMeta = block_meta[index];
             scan_meta_flags_loop(
                 block_meta,
                 block_count,
-                idx + 1u64,
-                any_flex || m.flexible_use,
-                any_redef || m.has_redefinition,
-                any_struct || m.has_structural
+                index + 1u64,
+                any_flex || mask.flexible_use,
+                any_redef || mask.has_redefinition,
+                any_struct || mask.has_structural
             )
         }
     }
@@ -839,16 +850,16 @@ machine fill_shared_reload_loop(
     block_meta: @[ReloadSpanBlockMeta],
     block_count: u64,
     base_surviving_home: bool8,
-    idx: u64,
+    index: u64,
     shared_reload_out: @mutable [bool8]
 )
-    requires block_count <= block_meta.length && block_count <= shared_reload_out.length && idx <= block_count
-    terminates by block_count - idx {
-    transition idx < block_count {
+    requires block_count <= block_meta.length && block_count <= shared_reload_out.length && index <= block_count
+    terminates by block_count - index {
+    transition index < block_count {
         false -> {},
         true -> {
-            shared_reload_out[idx] = block_meta[idx].flexible_use && base_surviving_home;
-            fill_shared_reload_loop(block_meta, block_count, base_surviving_home, idx + 1u64, shared_reload_out)
+            shared_reload_out[index] = block_meta[index].flexible_use && base_surviving_home;
+            fill_shared_reload_loop(block_meta, block_count, base_surviving_home, index + 1u64, shared_reload_out)
         }
     }
 }
@@ -863,17 +874,17 @@ machine build_block_span_closes_into_loop(
     class_units_mask: u64,
     crossed: @[u64],
     crossed_len: u64,
-    idx: u64,
+    index: u64,
     out_closes: @mutable [u64],
     write_pos: u64
 ) -> SpanCloseWriteOutcome
-    requires crossed_len <= crossed.length && idx <= insts.length && write_pos <= out_closes.length
+    requires crossed_len <= crossed.length && index <= insts.length && write_pos <= out_closes.length
     ensures result.next_pos <= out_closes.length
-    terminates by insts.length - idx {
-    transition idx < insts.length {
+    terminates by insts.length - index {
+    transition index < insts.length {
         false -> SpanCloseWriteOutcome { ok: true, next_pos: write_pos },
         true -> {
-            let inst: InstUnitSummary = insts[idx];
+            let inst: InstUnitSummary = insts[index];
             let closes_here: bool8 = match inst.is_redefinition {
                 true -> true,
                 false ->
@@ -882,7 +893,7 @@ machine build_block_span_closes_into_loop(
                         false ->
                             match crossed_len == 0u64 {
                                 true -> true,
-                                false -> !binary_search_u64_span(crossed, idx, 0u64, crossed_len)
+                                false -> !binary_search_u64_span(crossed, index, 0u64, crossed_len)
                             }
                     }
             };
@@ -891,12 +902,12 @@ machine build_block_span_closes_into_loop(
                     transition write_pos < out_closes.length {
                         false -> SpanCloseWriteOutcome { ok: false, next_pos: write_pos },
                         true -> {
-                            out_closes[write_pos] = idx;
-                            build_block_span_closes_into_loop(insts, class_units_mask, crossed, crossed_len, idx + 1u64, out_closes, write_pos + 1u64)
+                            out_closes[write_pos] = index;
+                            build_block_span_closes_into_loop(insts, class_units_mask, crossed, crossed_len, index + 1u64, out_closes, write_pos + 1u64)
                         }
                     }
                 },
-                false -> build_block_span_closes_into_loop(insts, class_units_mask, crossed, crossed_len, idx + 1u64, out_closes, write_pos)
+                false -> build_block_span_closes_into_loop(insts, class_units_mask, crossed, crossed_len, index + 1u64, out_closes, write_pos)
             }
         }
     }
@@ -994,12 +1005,12 @@ machine plan_reload_spans_use_blocks_loop(
                 span_close_item_count: item_count
             },
         true -> {
-            let b: u64 = use_blocks[use_idx] as u64;
-            transition b < block_count && b + 1u64 < block_inst_offsets.length {
+            let right: u64 = use_blocks[use_idx] as u64;
+            transition right < block_count && right + 1u64 < block_inst_offsets.length {
                 false -> invalid_reload_span_plan(),
                 true -> {
-                    let meta: ReloadSpanBlockMeta = block_meta[b];
-                    let is_shared: bool8 = shared_reload[b];
+                    let meta: ReloadSpanBlockMeta = block_meta[right];
+                    let is_shared: bool8 = shared_reload[right];
                     match !is_shared && !meta.has_redefinition && !meta.has_structural {
                         true ->
                             plan_reload_spans_use_blocks_loop(
@@ -1023,8 +1034,8 @@ machine plan_reload_spans_use_blocks_loop(
                                 item_count
                             ),
                         false -> {
-                            let start: u64 = block_inst_offsets[b] as u64;
-                            let end: u64 = block_inst_offsets[b + 1u64] as u64;
+                            let start: u64 = block_inst_offsets[right] as u64;
+                            let end: u64 = block_inst_offsets[right + 1u64] as u64;
                             transition start <= end && end <= insts.length {
                                 false -> invalid_reload_span_plan(),
                                 true -> {
@@ -1074,7 +1085,7 @@ machine plan_reload_spans_use_blocks_loop(
                                                         false -> invalid_reload_span_plan(),
                                                         true -> {
                                                             span_close_ranges_out[range_count] = SparseBlockRange {
-                                                                block_index: b,
+                                                                block_index: right,
                                                                 start_offset: item_count,
                                                                 end_offset: next_item_count
                                                             };
@@ -1193,16 +1204,16 @@ public const DOM_UNREACHED: u32 = 4294967295u32;
 machine fill_bool_slice_loop(
     flags: @mutable [bool8],
     count: u64,
-    val: bool8,
-    idx: u64
+    value: bool8,
+    index: u64
 )
-    requires count <= flags.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= flags.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            flags[idx] = val;
-            fill_bool_slice_loop(flags, count, val, idx + 1u64)
+            flags[index] = value;
+            fill_bool_slice_loop(flags, count, value, index + 1u64)
         }
     }
 }
@@ -1354,12 +1365,12 @@ public machine compute_call_boundary_reachability_into(
             true -> {},
             false -> {
                 let top: u64 = sp - 1u64;
-                let blk: u64 = worklist[top];
-                let next_sp: u64 = match blk < block_count {
+                let block: u64 = worklist[top];
+                let next_sp: u64 = match block < block_count {
                     false -> top,
                     true ->
-                        match !block_has_clobber[blk] {
-                            true -> push_block_succs(blk, block_count, succ_offsets, succ_targets, visited, worklist, top),
+                        match !block_has_clobber[block] {
+                            true -> push_block_succs(block, block_count, succ_offsets, succ_targets, visited, worklist, top),
                             false -> top
                         }
                 };
@@ -1425,10 +1436,10 @@ public machine compute_call_boundary_reachability_into(
             true -> {},
             false -> {
                 let top: u64 = sp - 1u64;
-                let blk: u64 = worklist[top];
-                let next_sp: u64 = match blk < block_count {
+                let block: u64 = worklist[top];
+                let next_sp: u64 = match block < block_count {
                     false -> top,
-                    true -> push_block_succs(blk, block_count, succ_offsets, succ_targets, visited, worklist, top)
+                    true -> push_block_succs(block, block_count, succ_offsets, succ_targets, visited, worklist, top)
                 };
                 drain_all(block_count, succ_offsets, succ_targets, visited, worklist, next_sp, budget - 1u64)
             }
@@ -1440,18 +1451,18 @@ public machine compute_call_boundary_reachability_into(
         call_free_entry: @[bool8],
         via_clobber_entry: @[bool8],
         strictly_call_free: @mutable [bool8],
-        idx: u64
+        index: u64
     )
         requires block_count <= call_free_entry.length
             && block_count <= via_clobber_entry.length
             && block_count <= strictly_call_free.length
-            && idx <= block_count
-        terminates by block_count - idx {
-        transition idx < block_count {
+            && index <= block_count
+        terminates by block_count - index {
+        transition index < block_count {
             false -> {},
             true -> {
-                strictly_call_free[idx] = call_free_entry[idx] && !via_clobber_entry[idx];
-                compute_strictly_loop(block_count, call_free_entry, via_clobber_entry, strictly_call_free, idx + 1u64)
+                strictly_call_free[index] = call_free_entry[index] && !via_clobber_entry[index];
+                compute_strictly_loop(block_count, call_free_entry, via_clobber_entry, strictly_call_free, index + 1u64)
             }
         }
     }
@@ -1478,19 +1489,19 @@ public machine has_any_natural_loop_backedge_euler(
         block_count: u64,
         dom_tin: @[u32],
         dom_tout: @[u32],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires block_count <= dom_tin.length && block_count <= dom_tout.length && idx <= block_count
-        terminates by block_count - idx {
-        transition idx < block_count {
+        requires block_count <= dom_tin.length && block_count <= dom_tout.length && index <= block_count
+        terminates by block_count - index {
+        transition index < block_count {
             false -> true,
             true -> {
-                let tin: u32 = dom_tin[idx];
-                let tout: u32 = dom_tout[idx];
+                let tin: u32 = dom_tin[index];
+                let tout: u32 = dom_tout[index];
                 let tin_u: bool8 = tin == DOM_UNREACHED;
                 let tout_u: bool8 = tout == DOM_UNREACHED;
                 match (tin_u == tout_u) && (tin_u || tin <= tout) {
-                    true -> euler_intervals_valid(block_count, dom_tin, dom_tout, idx + 1u64),
+                    true -> euler_intervals_valid(block_count, dom_tin, dom_tout, index + 1u64),
                     false -> false
                 }
             }

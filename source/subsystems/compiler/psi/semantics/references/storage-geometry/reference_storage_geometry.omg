@@ -86,28 +86,28 @@ public data GeometryResult [copy] {
 }
 
 machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a >= b {
-        true -> a,
-        false -> b
+    match left >= right {
+        true -> left,
+        false -> right
     }
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> U64Option {
-    let added: |checked_arith|::CheckedU64 = |checked_arith|::checked_add_u64(a, b);
+    let added: |checked_arith|::CheckedU64 = |checked_arith|::checked_add_u64(left, right);
     U64Option { valid: added.ok, value: added.value }
 }
 
 machine checked_mul_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> U64Option {
-    let product: |checked_arith|::CheckedU64 = |checked_arith|::checked_mul_u64(a, b);
+    let product: |checked_arith|::CheckedU64 = |checked_arith|::checked_mul_u64(left, right);
     U64Option { valid: product.ok, value: product.value }
 }
 
@@ -123,8 +123,8 @@ public machine align_up(
             match added.valid {
                 false -> U64Option { valid: false, value: 0u64 },
                 true -> {
-                    let q: u64 = added.value / alignment;
-                    checked_mul_u64(q, alignment)
+                    let quotient: u64 = added.value / alignment;
+                    checked_mul_u64(quotient, alignment)
                 }
             }
         }
@@ -217,10 +217,10 @@ public machine authored_field_extent(
 // --- Contiguous sum-byte initialization check (reusing one scratch buffer) ---
 
 machine span_less(
-    a: ByteSpanRow,
-    b: ByteSpanRow
+    left: ByteSpanRow,
+    buffer: ByteSpanRow
 ) -> bool8 {
-    a.start < b.start || (a.start == b.start && a.end < b.end)
+    left.start < buffer.start || (left.start == buffer.start && left.end < buffer.end)
 }
 
 machine copy_spans_loop(
@@ -241,17 +241,17 @@ machine copy_spans_loop(
 
 machine spans_non_decreasing_loop(
     spans: @[ByteSpanRow],
-    len: u64,
+    byte_length: u64,
     index: u64
 ) -> bool8
-    requires len <= spans.length && index <= len
-    terminates by len - index {
-    match index < len {
+    requires byte_length <= spans.length && index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> true,
         true ->
             match index > 0u64 && span_less(spans[index], spans[index - 1u64]) {
                 true -> false,
-                false -> spans_non_decreasing_loop(spans, len, index + 1u64)
+                false -> spans_non_decreasing_loop(spans, byte_length, index + 1u64)
             }
     }
 }
@@ -282,9 +282,9 @@ machine sift_down_spans_loop(
             match best > root && end - best < end - root && span_less(spans[root], spans[best]) {
                 false -> {},
                 true -> {
-                    let tmp: ByteSpanRow = spans[root];
+                    let temporary: ByteSpanRow = spans[root];
                     spans[root] = spans[best];
-                    spans[best] = tmp;
+                    spans[best] = temporary;
                     sift_down_spans_loop(spans, best, end)
                 }
             }
@@ -294,17 +294,17 @@ machine sift_down_spans_loop(
 
 machine build_spans_heap_loop(
     spans: @mutable [ByteSpanRow],
-    len: u64,
+    byte_length: u64,
     next_start: u64
 )
-    requires len <= spans.length && next_start <= len
+    requires byte_length <= spans.length && next_start <= byte_length
     terminates by next_start {
     match next_start == 0u64 {
         true -> {},
         false -> {
             let root: u64 = next_start - 1u64;
-            sift_down_spans_loop(spans, root, len);
-            build_spans_heap_loop(spans, len, root)
+            sift_down_spans_loop(spans, root, byte_length);
+            build_spans_heap_loop(spans, byte_length, root)
         }
     }
 }
@@ -334,11 +334,11 @@ machine sort_spans_into(
 )
     requires source.length <= sorted.length {
     copy_spans_loop(source, sorted, 0u64);
-    let len: u64 = source.length;
-    match len > 1u64 && !spans_non_decreasing_loop(@sorted[..], len, 1u64) {
+    let byte_length: u64 = source.length;
+    match byte_length > 1u64 && !spans_non_decreasing_loop(@sorted[..], byte_length, 1u64) {
         true -> {
-            build_spans_heap_loop(sorted, len, len / 2u64);
-            drain_spans_heap_loop(sorted, len);
+            build_spans_heap_loop(sorted, byte_length, byte_length / 2u64);
+            drain_spans_heap_loop(sorted, byte_length);
         },
         false -> {}
     }
@@ -470,16 +470,16 @@ public machine readable_record_byte_recast_allowed(
 // --- Iterative symbolic layout traversal (layout_is_symbolic_indexed) ---
 
 machine clear_u64_loop(
-    buf: @mutable [u64],
-    idx: u64
+    buffer: @mutable [u64],
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = 0u64;
-            clear_u64_loop(buf, idx + 1u64)
+            buffer[index] = 0u64;
+            clear_u64_loop(buffer, index + 1u64)
         }
     }
 }
@@ -621,16 +621,16 @@ public machine layout_is_symbolic(
 
 machine packed_fields_finish_loop(
     edges: @[TypeEdgeRow],
-    idx: u64,
+    index: u64,
     end: u64,
     node_size: @[u64],
     node_align: @[u64],
     cur_size: u64,
     cur_align: u64
 ) -> GeometryResult
-    requires idx <= end && end <= edges.length && node_size.length == node_align.length
-    terminates by end - idx {
-    match idx < end {
+    requires index <= end && end <= edges.length && node_size.length == node_align.length
+    terminates by end - index {
+    match index < end {
         false -> {
             let final_size: U64Option = align_up(cur_size, cur_align);
             match final_size.valid {
@@ -647,9 +647,9 @@ machine packed_fields_finish_loop(
             }
         },
         true -> {
-            let edge: TypeEdgeRow = edges[idx];
+            let edge: TypeEdgeRow = edges[index];
             match edge.is_erased {
-                true -> packed_fields_finish_loop(edges, idx + 1u64, end, node_size, node_align, cur_size, cur_align),
+                true -> packed_fields_finish_loop(edges, index + 1u64, end, node_size, node_align, cur_size, cur_align),
                 false ->
                     match edge.child_node < node_size.length {
                         false -> GeometryResult {
@@ -678,7 +678,7 @@ machine packed_fields_finish_loop(
                                         true ->
                                             packed_fields_finish_loop(
                                                 edges,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 end,
                                                 node_size,
                                                 node_align,
@@ -775,7 +775,7 @@ machine geom_step_array_node(
     nodes_len: u64,
     edges_len: u64,
     node: TypeNodeRow,
-    cur: u64,
+    current: u64,
     top: u64,
     cursor: u64,
     state: @mutable [u64],
@@ -788,7 +788,7 @@ machine geom_step_array_node(
     stack_rem: u64
 ) -> GeomStepOut
     requires state.length == node_size.length && state.length == node_align.length
-    requires cur < state.length
+    requires current < state.length
     requires stack_node.length == stack_cursor.length
     requires top < stack_len && stack_len <= stack_node.length
     requires edges_len <= 1000000u64
@@ -811,9 +811,9 @@ machine geom_step_array_node(
                     match total.valid {
                         false -> geom_step_stop(GEOM_ERR_OVERFLOW),
                         true -> {
-                            node_size[cur] = total.value;
-                            node_align[cur] = node_align[child];
-                            state [cur] = 2u64;
+                            node_size[current] = total.value;
+                            node_align[current] = node_align[child];
+                            state [current] = 2u64;
                             geom_step_continue(top, unvisited, stack_rem - 1u64)
                         }
                     }
@@ -827,7 +827,7 @@ machine geom_step_packed_node(
     nodes_len: u64,
     edges: @[TypeEdgeRow],
     node: TypeNodeRow,
-    cur: u64,
+    current: u64,
     top: u64,
     cursor: u64,
     state: @mutable [u64],
@@ -840,7 +840,7 @@ machine geom_step_packed_node(
     stack_rem: u64
 ) -> GeomStepOut
     requires state.length == node_size.length && state.length == node_align.length
-    requires cur < state.length
+    requires current < state.length
     requires stack_node.length == stack_cursor.length
     requires top < stack_len && stack_len <= stack_node.length
     requires edges.length <= 1000000u64
@@ -861,9 +861,9 @@ machine geom_step_packed_node(
             match finished.status != GEOM_OK {
                 true -> geom_step_stop(finished.status),
                 false -> {
-                    node_size[cur] = finished.byte_size;
-                    node_align[cur] = finished.byte_alignment;
-                    state [cur] = 2u64;
+                    node_size[current] = finished.byte_size;
+                    node_align[current] = finished.byte_alignment;
+                    state [current] = 2u64;
                     geom_step_continue(top, unvisited, stack_rem - 1u64)
                 }
             }
@@ -904,23 +904,23 @@ machine geom_dfs_loop(
         stack_rem == 0u64 -> GEOM_ERR_UNRESOLVED,
         _ -> {
             let top: u64 = stack_len - 1u64;
-            let cur: u64 = stack_node[top];
+            let current: u64 = stack_node[top];
             let cursor: u64 = stack_cursor[top];
-            match cur < nodes.length && cur < state.length {
+            match current < nodes.length && current < state.length {
                 false -> GEOM_ERR_MISSING,
                 true -> {
-                    let node: TypeNodeRow = nodes[cur];
+                    let node: TypeNodeRow = nodes[current];
                     let step: GeomStepOut = match node.kind {
                         0u64 -> {
-                            node_size[cur] = node.leaf_size;
-                            node_align[cur] = node.leaf_align;
-                            state [cur] = 2u64;
+                            node_size[current] = node.leaf_size;
+                            node_align[current] = node.leaf_align;
+                            state [current] = 2u64;
                             geom_step_continue(top, unvisited, stack_rem - 1u64)
                         },
                         2u64 -> {
-                            node_size[cur] = node.leaf_size;
-                            node_align[cur] = node.leaf_align;
-                            state [cur] = 2u64;
+                            node_size[current] = node.leaf_size;
+                            node_align[current] = node.leaf_align;
+                            state [current] = 2u64;
                             geom_step_continue(top, unvisited, stack_rem - 1u64)
                         },
                         3u64 ->
@@ -928,7 +928,7 @@ machine geom_dfs_loop(
                                 nodes.length,
                                 edges.length,
                                 node,
-                                cur,
+                                current,
                                 top,
                                 cursor,
                                 state,
@@ -945,7 +945,7 @@ machine geom_dfs_loop(
                                 nodes.length,
                                 edges,
                                 node,
-                                cur,
+                                current,
                                 top,
                                 cursor,
                                 state,

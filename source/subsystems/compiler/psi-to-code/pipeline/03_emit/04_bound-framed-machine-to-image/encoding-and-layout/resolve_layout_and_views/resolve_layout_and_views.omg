@@ -161,19 +161,19 @@ machine sum_row_counts_loop(
     per_function_rows: @[u64],
     index: u64,
     count: u64,
-    acc: u64
+    accumulator: u64
 ) -> CheckedRowSum
     requires index <= count
     requires count <= per_function_rows.length
     terminates by count - index {
     match index < count {
-        false -> CheckedRowSum { overflow: false, total: acc },
+        false -> CheckedRowSum { overflow: false, total: accumulator },
         true -> {
             let row_count: u64 = per_function_rows[index];
-            let headroom: u64 = 0xffffffffffffffffu64 - acc;
+            let headroom: u64 = 0xffffffffffffffffu64 - accumulator;
             match row_count > headroom {
                 true -> CheckedRowSum { overflow: true, total: 0u64 },
-                false -> sum_row_counts_loop(per_function_rows, index + 1u64, count, acc + row_count)
+                false -> sum_row_counts_loop(per_function_rows, index + 1u64, count, accumulator + row_count)
             }
         }
     }
@@ -389,34 +389,34 @@ public machine verify_aarch64_branch_targets(
 }
 
 machine scan_cstr_len_loop(
-    buf: @[u8],
+    buffer: @[u8],
     start: u64,
-    pos: u64,
+    position: u64,
     buf_len: u64
 ) -> u64
-    requires start <= pos
-    requires pos <= buf_len
-    requires buf_len <= buf.length
-    terminates by buf_len - pos {
-    match pos < buf_len {
+    requires start <= position
+    requires position <= buf_len
+    requires buf_len <= buffer.length
+    terminates by buf_len - position {
+    match position < buf_len {
         false -> 0xffffffffffffffffu64,
         true ->
-            match buf[pos] {
-                0u8 -> pos - start,
-                _ -> scan_cstr_len_loop(buf, start, pos + 1u64, buf_len)
+            match buffer[position] {
+                0u8 -> position - start,
+                _ -> scan_cstr_len_loop(buffer, start, position + 1u64, buf_len)
             }
     }
 }
 
 machine populate_descriptors_loop(
-    buf: @[u8],
+    buffer: @[u8],
     buf_len: u64,
     ptrs: @[u64],
     index: u64,
     count: u64,
     descriptors: @mutable [ArgDescriptor]
 ) -> bool8
-    requires buf_len <= buf.length
+    requires buf_len <= buffer.length
     requires index <= count
     requires count <= ptrs.length
     requires count <= descriptors.length
@@ -428,12 +428,12 @@ machine populate_descriptors_loop(
             match start >= buf_len {
                 true -> false,
                 false -> {
-                    let scanned: u64 = scan_cstr_len_loop(buf, start, start, buf_len);
+                    let scanned: u64 = scan_cstr_len_loop(buffer, start, start, buf_len);
                     match scanned == 0xffffffffffffffffu64 {
                         true -> false,
                         false -> {
                             descriptors[index] = ArgDescriptor { ptr: start, len: scanned };
-                            populate_descriptors_loop(buf, buf_len, ptrs, index + 1u64, count, descriptors)
+                            populate_descriptors_loop(buffer, buf_len, ptrs, index + 1u64, count, descriptors)
                         }
                     }
                 }

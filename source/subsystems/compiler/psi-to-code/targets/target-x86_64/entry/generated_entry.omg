@@ -66,12 +66,12 @@ data LoopOut [copy] {
 
 machine empty_effects(
 ) -> InstEffects {
-    let z: |na|::MachineRegister = |na|::reg_x86_gpr(0u8);
+    let third_value: |na|::MachineRegister = |na|::reg_x86_gpr(0u8);
     InstEffects {
         reads_count: 0u8,
-        reads: [z, z, z, z],
+        reads: [third_value, third_value, third_value, third_value],
         writes_count: 0u8,
-        writes: [z, z],
+        writes: [third_value, third_value],
         used: |voc|::mstate_set_empty(),
         clobbered: |voc|::mstate_set_empty()
     }
@@ -81,50 +81,50 @@ machine make_reg(
     code: u8,
     is_vec: bool8
 ) -> |na|::MachineRegister {
-    let c: u8 = code & 15u8;
+    let byte: u8 = code & 15u8;
     transition is_vec {
-        true -> |na|::reg_x86_xmm(c),
-        false -> |na|::reg_x86_gpr(c)
+        true -> |na|::reg_x86_xmm(byte),
+        false -> |na|::reg_x86_gpr(byte)
     }
 }
 
 machine eff_add_read(
-    e: InstEffects,
+    entry: InstEffects,
     code: u8,
     is_vec: bool8
 ) -> InstEffects {
-    let reg: |na|::MachineRegister = make_reg(code, is_vec);
+    let register: |na|::MachineRegister = make_reg(code, is_vec);
     let sp_bit: |voc|::MachineStateSet = match !is_vec && (code & 15u8) == 4u8 {
         true -> |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER) },
         false -> |voc|::mstate_set_empty()
     };
-    let next_used: |voc|::MachineStateSet = |voc|::mstate_set_union(e.used, sp_bit);
-    mutable r: [|na|::MachineRegister; 4] = e.reads;
-    let next_rc: u8 = match e.reads_count < 4u8 {
+    let next_used: |voc|::MachineStateSet = |voc|::mstate_set_union(entry.used, sp_bit);
+    mutable reg_value: [|na|::MachineRegister; 4] = entry.reads;
+    let next_rc: u8 = match entry.reads_count < 4u8 {
         true -> {
-            e.reads_count + 1u8
+            entry.reads_count + 1u8
         },
-        false -> e.reads_count
+        false -> entry.reads_count
     };
-    write_slot(@mutable r[..], e.reads_count, reg);
+    write_slot(@mutable reg_value[..], entry.reads_count, register);
     InstEffects {
         reads_count: next_rc,
-        reads: r,
-        writes_count: e.writes_count,
-        writes: e.writes,
+        reads: reg_value,
+        writes_count: entry.writes_count,
+        writes: entry.writes,
         used: next_used,
-        clobbered: e.clobbered
+        clobbered: entry.clobbered
     }
 
     machine write_slot(
-        arr: @mutable [|na|::MachineRegister],
-        idx: u8,
-        val: |na|::MachineRegister
+        array: @mutable [|na|::MachineRegister],
+        index: u8,
+        value: |na|::MachineRegister
     )
-        requires arr.length == 4u64 {
-        transition idx < 4u8 {
+        requires array.length == 4u64 {
+        transition index < 4u8 {
             true -> {
-                arr[idx as u64] = val;
+                array[index as u64] = value;
             },
             false -> {}
         }
@@ -132,42 +132,42 @@ machine eff_add_read(
 }
 
 machine eff_add_write(
-    e: InstEffects,
+    entry: InstEffects,
     code: u8,
     is_vec: bool8
 ) -> InstEffects {
-    let reg: |na|::MachineRegister = make_reg(code, is_vec);
+    let register: |na|::MachineRegister = make_reg(code, is_vec);
     let sp_bit: |voc|::MachineStateSet = match !is_vec && (code & 15u8) == 4u8 {
         true -> |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER) },
         false -> |voc|::mstate_set_empty()
     };
-    let next_clob: |voc|::MachineStateSet = |voc|::mstate_set_union(e.clobbered, sp_bit);
-    mutable w: [|na|::MachineRegister; 2] = e.writes;
-    let next_wc: u8 = match e.writes_count < 2u8 {
+    let next_clob: |voc|::MachineStateSet = |voc|::mstate_set_union(entry.clobbered, sp_bit);
+    mutable width: [|na|::MachineRegister; 2] = entry.writes;
+    let next_wc: u8 = match entry.writes_count < 2u8 {
         true -> {
-            e.writes_count + 1u8
+            entry.writes_count + 1u8
         },
-        false -> e.writes_count
+        false -> entry.writes_count
     };
-    write_slot(@mutable w[..], e.writes_count, reg);
+    write_slot(@mutable width[..], entry.writes_count, register);
     InstEffects {
-        reads_count: e.reads_count,
-        reads: e.reads,
+        reads_count: entry.reads_count,
+        reads: entry.reads,
         writes_count: next_wc,
-        writes: w,
-        used: e.used,
+        writes: width,
+        used: entry.used,
         clobbered: next_clob
     }
 
     machine write_slot(
-        arr: @mutable [|na|::MachineRegister],
-        idx: u8,
-        val: |na|::MachineRegister
+        array: @mutable [|na|::MachineRegister],
+        index: u8,
+        value: |na|::MachineRegister
     )
-        requires arr.length == 2u64 {
-        transition idx < 2u8 {
+        requires array.length == 2u64 {
+        transition index < 2u8 {
             true -> {
-                arr[idx as u64] = val;
+                array[index as u64] = value;
             },
             false -> {}
         }
@@ -175,77 +175,77 @@ machine eff_add_write(
 }
 
 machine eff_add_state(
-    e: InstEffects,
+    entry: InstEffects,
     state_tag: u8,
     is_write: bool8
 ) -> InstEffects {
     let bit: |voc|::MachineStateSet = |voc|::MachineStateSet { bits: |voc|::mstate_bit(state_tag) };
-    let next_used: |voc|::MachineStateSet = |voc|::mstate_set_union(e.used, bit);
+    let next_used: |voc|::MachineStateSet = |voc|::mstate_set_union(entry.used, bit);
     let next_clob: |voc|::MachineStateSet = match is_write {
-        true -> |voc|::mstate_set_union(e.clobbered, bit),
-        false -> e.clobbered
+        true -> |voc|::mstate_set_union(entry.clobbered, bit),
+        false -> entry.clobbered
     };
     InstEffects {
-        reads_count: e.reads_count,
-        reads: e.reads,
-        writes_count: e.writes_count,
-        writes: e.writes,
+        reads_count: entry.reads_count,
+        reads: entry.reads,
+        writes_count: entry.writes_count,
+        writes: entry.writes,
         used: next_used,
         clobbered: next_clob
     }
 }
 
 machine eff_add_flags(
-    e: InstEffects
+    entry: InstEffects
 ) -> InstEffects {
-    eff_add_state(e, |voc|::MSTATE_FLAGS, true)
+    eff_add_state(entry, |voc|::MSTATE_FLAGS, true)
 }
 
 machine eff_add_addr(
-    e: InstEffects,
-    op: OperandDecode
+    entry: InstEffects,
+    operation: OperandDecode
 ) -> InstEffects {
-    let e1: InstEffects = match op.addr_count >= 1u8 {
-        true -> eff_add_read(e, op.addr0, false),
-        false -> e
+    let e1: InstEffects = match operation.addr_count >= 1u8 {
+        true -> eff_add_read(entry, operation.addr0, false),
+        false -> entry
     };
-    let e2: InstEffects = match op.addr_count >= 2u8 {
-        true -> eff_add_read(e1, op.addr1, false),
+    let e2: InstEffects = match operation.addr_count >= 2u8 {
+        true -> eff_add_read(e1, operation.addr1, false),
         false -> e1
     };
-    match op.relative {
+    match operation.relative {
         true -> eff_add_state(e2, |voc|::MSTATE_INSTRUCTION_POINTER, false),
         false -> e2
     }
 }
 
 machine eff_read_op(
-    e: InstEffects,
-    op: OperandDecode
+    entry: InstEffects,
+    operation: OperandDecode
 ) -> InstEffects {
-    let e1: InstEffects = match op.has_reg {
-        true -> eff_add_read(e, op.reg, false),
-        false -> e
+    let e1: InstEffects = match operation.has_reg {
+        true -> eff_add_read(entry, operation.reg, false),
+        false -> entry
     };
-    eff_add_addr(e1, op)
+    eff_add_addr(e1, operation)
 }
 
 machine eff_write_op(
-    e: InstEffects,
-    op: OperandDecode
+    entry: InstEffects,
+    operation: OperandDecode
 ) -> InstEffects {
-    let e1: InstEffects = match op.has_reg {
-        true -> eff_add_write(e, op.reg, false),
-        false -> e
+    let e1: InstEffects = match operation.has_reg {
+        true -> eff_add_write(entry, operation.reg, false),
+        false -> entry
     };
-    eff_add_addr(e1, op)
+    eff_add_addr(e1, operation)
 }
 
 machine fail_one(
-    err: u8
+    failure: u8
 ) -> OneInstRes {
     OneInstRes {
-        error: err,
+        error: failure,
         length: 0u64,
         effects: empty_effects(),
         control_kind: |pl|::GEN_CTRL_FALL_THROUGH,
@@ -257,11 +257,11 @@ machine fail_one(
 
 machine decode_operand(
     bytes: @[u8],
-    pos: u64,
+    position: u64,
     rex: u8
 ) -> OperandDecode
-    requires pos <= 16u64 {
-    transition pos >= bytes.length {
+    requires position <= 16u64 {
+    transition position >= bytes.length {
         true -> OperandDecode {
                 ok: false,
                 has_reg: false,
@@ -270,10 +270,10 @@ machine decode_operand(
                 addr0: 0u8,
                 addr1: 0u8,
                 relative: false,
-                end: pos
+                end: position
             },
         false -> {
-            let modrm: u8 = bytes[pos];
+            let modrm: u8 = bytes[position];
             let mode: u8 = modrm >> 6u8;
             let rm: u8 = modrm & 7u8;
             transition mode == 3u8 {
@@ -286,21 +286,21 @@ machine decode_operand(
                         addr0: 0u8,
                         addr1: 0u8,
                         relative: false,
-                        end: pos + 1u64
+                        end: position + 1u64
                     },
-                false -> decode_mem(bytes, pos, mode, rm, rex)
+                false -> decode_mem(bytes, position, mode, rm, rex)
             }
         }
     }
 
     machine decode_mem(
         bytes: @[u8],
-        pos: u64,
+        position: u64,
         mode: u8,
         rm: u8,
         rex: u8
     ) -> OperandDecode
-        requires pos <= 16u64 && pos < bytes.length {
+        requires position <= 16u64 && position < bytes.length {
         let base_disp: u64 = match mode {
             1u8 -> 1u64,
             2u8 -> 4u64,
@@ -308,7 +308,7 @@ machine decode_operand(
         };
         transition rm == 4u8 {
             true -> {
-                transition pos + 1u64 >= bytes.length {
+                transition position + 1u64 >= bytes.length {
                     true -> OperandDecode {
                             ok: false,
                             has_reg: false,
@@ -317,22 +317,23 @@ machine decode_operand(
                             addr0: 0u8,
                             addr1: 0u8,
                             relative: false,
-                            end: pos
+                            end: position
                         },
                     false -> {
-                        let sib: u8 = bytes[pos + 1u64];
-                        let idx: u8 = (sib >> 3u8) & 7u8;
+                        let sib: u8 = bytes[position + 1u64];
+                        let index: u8 = (sib >> 3u8) & 7u8;
                         let base: u8 = sib & 7u8;
-                        let has_idx: bool8 = idx != 4u8 || (rex & 2u8) != 0u8;
-                        let idx_reg: u8 = idx | (((rex >> 1u8) & 1u8) << 3u8);
+                        let has_idx: bool8 = index != 4u8 || (rex & 2u8) != 0u8;
+                        let idx_reg: u8 = index | (((rex >> 1u8) & 1u8) << 3u8);
                         let no_base: bool8 = mode == 0u8 && base == 5u8;
                         let disp: u64 = match no_base {
                             true -> 4u64,
                             false -> base_disp
                         };
-                        let end_pos: u64 = pos + 2u64 + disp;
+                        let end_pos: u64 = position + 2u64 + disp;
                         transition end_pos > bytes.length {
-                            true -> OperandDecode {
+                            true ->
+                                OperandDecode {
                                     ok: false,
                                     has_reg: false,
                                     reg: 0u8,
@@ -340,7 +341,7 @@ machine decode_operand(
                                     addr0: 0u8,
                                     addr1: 0u8,
                                     relative: false,
-                                    end: pos
+                                    end: position
                                 },
                             false -> {
                                 let base_reg: u8 = base | ((rex & 1u8) << 3u8);
@@ -353,7 +354,7 @@ machine decode_operand(
                                         }
                                     }
                                 };
-                                let a0: u8 = match has_idx {
+                                let first_arg: u8 = match has_idx {
                                     true -> idx_reg,
                                     false -> base_reg
                                 };
@@ -362,7 +363,7 @@ machine decode_operand(
                                     has_reg: false,
                                     reg: 0u8,
                                     addr_count: ac,
-                                    addr0: a0,
+                                    addr0: first_arg,
                                     addr1: base_reg,
                                     relative: false,
                                     end: end_pos
@@ -378,7 +379,7 @@ machine decode_operand(
                     true -> 4u64,
                     false -> base_disp
                 };
-                let end_pos: u64 = pos + 1u64 + disp;
+                let end_pos: u64 = position + 1u64 + disp;
                 transition end_pos > bytes.length {
                     true -> OperandDecode {
                             ok: false,
@@ -388,7 +389,7 @@ machine decode_operand(
                             addr0: 0u8,
                             addr1: 0u8,
                             relative: false,
-                            end: pos
+                            end: position
                         },
                     false -> {
                         let ac: u8 = match is_rel {
@@ -417,26 +418,26 @@ machine decode_common(
     offset: u64
 ) -> OneInstRes
     requires offset <= 4294967295u64 {
-    let d: |ib|::DecodedInst = |ib|::decode_one(bytes);
-    transition !d.ok || d.length > 16u64 {
+    let depth: |ib|::DecodedInst = |ib|::decode_one(bytes);
+    transition !depth.ok || depth.length > 16u64 {
         true -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE),
-        false -> map_common(d, offset)
+        false -> map_common(depth, offset)
     }
 
     machine finish_common(
-        len: u64,
-        e: InstEffects,
+        byte_length: u64,
+        entry: InstEffects,
         ctrl: u8,
         target: i64,
         cond: bool8
     ) -> OneInstRes {
         let e2: InstEffects = match ctrl != |pl|::GEN_CTRL_FALL_THROUGH {
-            true -> eff_add_state(e, |voc|::MSTATE_INSTRUCTION_POINTER, true),
-            false -> e
+            true -> eff_add_state(entry, |voc|::MSTATE_INSTRUCTION_POINTER, true),
+            false -> entry
         };
         OneInstRes {
             error: X86_GEN_OK,
-            length: len,
+            length: byte_length,
             effects: e2,
             control_kind: ctrl,
             target_byte_offset: target,
@@ -446,143 +447,158 @@ machine decode_common(
     }
 
     machine map_common(
-        d: |ib|::DecodedInst,
+        depth: |ib|::DecodedInst,
         offset: u64
     ) -> OneInstRes
-        requires offset <= 4294967295u64 && d.length <= 16u64 {
+        requires offset <= 4294967295u64 && depth.length <= 16u64 {
         let e0: InstEffects = empty_effects();
-        transition d.kind {
-            35u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
-            32u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
-            28u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
-            33u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
-            29u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
-            30u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
-            31u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
-            34u8 -> finish_common(d.length, eff_add_write(e0, d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+        transition depth.kind {
+            35u8 ->
+                finish_common(depth.length, eff_add_write(eff_add_read(e0, depth.reg_a, false), depth.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            32u8 ->
+                finish_common(depth.length, eff_add_write(eff_add_read(e0, depth.reg_a, false), depth.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            28u8 ->
+                finish_common(depth.length, eff_add_write(eff_add_read(e0, depth.reg_a, false), depth.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            33u8 ->
+                finish_common(depth.length, eff_add_write(eff_add_read(e0, depth.reg_a, false), depth.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            29u8 ->
+                finish_common(depth.length, eff_add_write(eff_add_read(e0, depth.reg_a, false), depth.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            30u8 ->
+                finish_common(depth.length, eff_add_write(eff_add_read(e0, depth.reg_a, false), depth.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            31u8 ->
+                finish_common(depth.length, eff_add_write(eff_add_read(e0, depth.reg_a, false), depth.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            34u8 -> finish_common(depth.length, eff_add_write(e0, depth.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
             37u8 ->
-                finish_common(d.length, eff_add_flags(eff_add_read(eff_add_read(e0, d.reg_a, false), d.reg_b, false)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
-            38u8 -> finish_common(d.length, eff_add_flags(eff_add_read(e0, d.reg_a, false)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
-            11u8 -> finish_common(d.length, eff_add_flags(eff_add_read(e0, d.reg_a, false)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
-            36u8 -> finish_common(d.length, eff_add_flags(eff_add_read(e0, d.reg_a, false)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
-            12u8 -> finish_common(d.length, eff_add_flags(eff_add_read(e0, 0u8, false)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+                finish_common(
+                    depth.length,
+                    eff_add_flags(eff_add_read(eff_add_read(e0, depth.reg_a, false), depth.reg_b, false)),
+                    |pl|::GEN_CTRL_FALL_THROUGH,
+                    0i64,
+                    false
+                ),
+            38u8 -> finish_common(depth.length, eff_add_flags(eff_add_read(e0, depth.reg_a, false)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            11u8 -> finish_common(depth.length, eff_add_flags(eff_add_read(e0, depth.reg_a, false)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            36u8 -> finish_common(depth.length, eff_add_flags(eff_add_read(e0, depth.reg_a, false)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            12u8 -> finish_common(depth.length, eff_add_flags(eff_add_read(e0, 0u8, false)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
             25u8 ->
                 finish_common(
-                    d.length,
-                    eff_add_flags(eff_add_write(eff_add_read(eff_add_read(e0, d.reg_a, false), d.reg_b, false), d.reg_b, false)),
+                    depth.length,
+                    eff_add_flags(eff_add_write(eff_add_read(eff_add_read(e0, depth.reg_a, false), depth.reg_b, false), depth.reg_b, false)),
                     |pl|::GEN_CTRL_FALL_THROUGH,
                     0i64,
                     false
                 ),
             40u8 ->
                 finish_common(
-                    d.length,
-                    eff_add_flags(eff_add_write(eff_add_read(eff_add_read(e0, d.reg_a, false), d.reg_b, false), d.reg_b, false)),
+                    depth.length,
+                    eff_add_flags(eff_add_write(eff_add_read(eff_add_read(e0, depth.reg_a, false), depth.reg_b, false), depth.reg_b, false)),
                     |pl|::GEN_CTRL_FALL_THROUGH,
                     0i64,
                     false
                 ),
             26u8 ->
                 finish_common(
-                    d.length,
-                    eff_add_flags(eff_add_write(eff_add_read(eff_add_read(e0, d.reg_a, false), d.reg_b, false), d.reg_b, false)),
+                    depth.length,
+                    eff_add_flags(eff_add_write(eff_add_read(eff_add_read(e0, depth.reg_a, false), depth.reg_b, false), depth.reg_b, false)),
                     |pl|::GEN_CTRL_FALL_THROUGH,
                     0i64,
                     false
                 ),
             54u8 ->
                 finish_common(
-                    d.length,
-                    eff_add_flags(eff_add_write(eff_add_read(eff_add_read(e0, d.reg_a, false), d.reg_b, false), d.reg_b, false)),
+                    depth.length,
+                    eff_add_flags(eff_add_write(eff_add_read(eff_add_read(e0, depth.reg_a, false), depth.reg_b, false), depth.reg_b, false)),
                     |pl|::GEN_CTRL_FALL_THROUGH,
                     0i64,
                     false
                 ),
             41u8 ->
                 finish_common(
-                    d.length,
-                    eff_add_flags(eff_add_write(eff_add_read(eff_add_read(e0, d.reg_a, false), d.reg_b, false), d.reg_b, false)),
+                    depth.length,
+                    eff_add_flags(eff_add_write(eff_add_read(eff_add_read(e0, depth.reg_a, false), depth.reg_b, false), depth.reg_b, false)),
                     |pl|::GEN_CTRL_FALL_THROUGH,
                     0i64,
                     false
                 ),
             13u8 ->
                 finish_common(
-                    d.length,
-                    eff_add_flags(eff_add_write(eff_add_read(e0, d.reg_b, false), d.reg_b, false)),
+                    depth.length,
+                    eff_add_flags(eff_add_write(eff_add_read(e0, depth.reg_b, false), depth.reg_b, false)),
                     |pl|::GEN_CTRL_FALL_THROUGH,
                     0i64,
                     false
                 ),
             39u8 -> {
-                let e1: InstEffects = eff_add_read(e0, d.reg_a, false);
-                let e2: InstEffects = match d.has_index {
-                    true -> eff_add_read(e1, d.index_reg, false),
+                let e1: InstEffects = eff_add_read(e0, depth.reg_a, false);
+                let e2: InstEffects = match depth.has_index {
+                    true -> eff_add_read(e1, depth.index_reg, false),
                     false -> e1
                 };
-                finish_common(d.length, eff_add_write(e2, d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false)
+                finish_common(depth.length, eff_add_write(e2, depth.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false)
             },
-            47u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
-            48u8 -> finish_common(d.length, eff_add_read(eff_add_read(e0, d.reg_a, false), d.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            47u8 ->
+                finish_common(depth.length, eff_add_write(eff_add_read(e0, depth.reg_a, false), depth.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
+            48u8 ->
+                finish_common(depth.length, eff_add_read(eff_add_read(e0, depth.reg_a, false), depth.reg_b, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false),
             5u8 ->
                 finish_common(
-                    d.length,
+                    depth.length,
                     eff_add_state(e0, |voc|::MSTATE_FLAGS, false),
                     |pl|::GEN_CTRL_BRANCH,
-                    (offset as i64) + (d.length as i64) + (d.disp_i32 as i64),
+                    (offset as i64) + (depth.length as i64) + (depth.disp_i32 as i64),
                     true
                 ),
             6u8 ->
                 finish_common(
-                    d.length,
+                    depth.length,
                     eff_add_state(e0, |voc|::MSTATE_FLAGS, false),
                     |pl|::GEN_CTRL_BRANCH,
-                    (offset as i64) + (d.length as i64) + (d.disp_i32 as i64),
+                    (offset as i64) + (depth.length as i64) + (depth.disp_i32 as i64),
                     true
                 ),
             8u8 ->
                 finish_common(
-                    d.length,
+                    depth.length,
                     eff_add_state(e0, |voc|::MSTATE_FLAGS, false),
                     |pl|::GEN_CTRL_BRANCH,
-                    (offset as i64) + (d.length as i64) + (d.disp_i32 as i64),
+                    (offset as i64) + (depth.length as i64) + (depth.disp_i32 as i64),
                     true
                 ),
             9u8 ->
                 finish_common(
-                    d.length,
+                    depth.length,
                     eff_add_state(e0, |voc|::MSTATE_FLAGS, false),
                     |pl|::GEN_CTRL_BRANCH,
-                    (offset as i64) + (d.length as i64) + (d.disp_i32 as i64),
+                    (offset as i64) + (depth.length as i64) + (depth.disp_i32 as i64),
                     true
                 ),
             10u8 ->
                 finish_common(
-                    d.length,
+                    depth.length,
                     eff_add_state(e0, |voc|::MSTATE_FLAGS, false),
                     |pl|::GEN_CTRL_BRANCH,
-                    (offset as i64) + (d.length as i64) + (d.disp_i32 as i64),
+                    (offset as i64) + (depth.length as i64) + (depth.disp_i32 as i64),
                     true
                 ),
-            7u8 -> finish_common(d.length, e0, |pl|::GEN_CTRL_BRANCH, (offset as i64) + (d.length as i64) + (d.disp_i32 as i64), false),
-            2u8 -> finish_common(d.length, eff_add_flags(e0), |pl|::GEN_CTRL_STOP, 0i64, false),
-            1u8 -> finish_common(d.length, e0, |pl|::GEN_CTRL_STOP, 0i64, false),
-            55u8 -> finish_common(d.length, eff_add_write(eff_add_read(e0, 4u8, false), 4u8, false), |pl|::GEN_CTRL_RETURN, 0i64, false),
+            7u8 -> finish_common(depth.length, e0, |pl|::GEN_CTRL_BRANCH, (offset as i64) + (depth.length as i64) + (depth.disp_i32 as i64), false),
+            2u8 -> finish_common(depth.length, eff_add_flags(e0), |pl|::GEN_CTRL_STOP, 0i64, false),
+            1u8 -> finish_common(depth.length, e0, |pl|::GEN_CTRL_STOP, 0i64, false),
+            55u8 -> finish_common(depth.length, eff_add_write(eff_add_read(e0, 4u8, false), 4u8, false), |pl|::GEN_CTRL_RETURN, 0i64, false),
             _ -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE)
         }
     }
 }
 
 machine u8_to_i64_signed(
-    b: u8
+    byte: u8
 ) -> i64
     ensures result >= -128i64 && result <= 127i64 {
-    transition b <= 127u8 {
+    transition byte <= 127u8 {
         true -> {
-            b as i64
+            byte as i64
         },
         false -> {
-            let neg: u8 = 255u8 - b;
+            let neg: u8 = 255u8 - byte;
             -((neg as i64) + 1i64)
         }
     }
@@ -702,7 +718,7 @@ machine decode_instruction(
     machine ok_one(
         bytes_len: u64,
         end_cur: u64,
-        e: InstEffects,
+        entry: InstEffects,
         ctrl: u8,
         target: i64,
         cond: bool8,
@@ -714,7 +730,7 @@ machine decode_instruction(
                 OneInstRes {
                     error: X86_GEN_OK,
                     length: end_cur,
-                    effects: e,
+                    effects: entry,
                     control_kind: ctrl,
                     target_byte_offset: target,
                     conditional: cond,
@@ -757,11 +773,11 @@ machine decode_instruction(
                             false -> {
                                 transition opcode >= 80u8 && opcode <= 95u8 && !has_legacy && (rex == 0u8 || rex == 65u8) {
                                     true -> {
-                                        let r: u8 = (opcode & 7u8) | ((rex & 1u8) << 3u8);
+                                        let range_value: u8 = (opcode & 7u8) | ((rex & 1u8) << 3u8);
                                         let e1: InstEffects = eff_add_write(eff_add_read(e0, 4u8, false), 4u8, false);
                                         let e2: InstEffects = match opcode < 88u8 {
-                                            true -> eff_add_read(e1, r, false),
-                                            false -> eff_add_write(e1, r, false)
+                                            true -> eff_add_read(e1, range_value, false),
+                                            false -> eff_add_write(e1, range_value, false)
                                         };
                                         ok_one(bytes.length, c3, e2, |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
                                     },
@@ -871,8 +887,16 @@ machine decode_instruction(
                         transition has_legacy {
                             true -> fail_one(X86_GEN_ERR_UNSUPPORTED_PREFIX),
                             false -> {
-                                let r: u8 = (second & 7u8) | ((rex & 1u8) << 3u8);
-                                ok_one(bytes.length, c4, eff_add_write(eff_add_read(e0, r, false), r, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
+                                let range_value: u8 = (second & 7u8) | ((rex & 1u8) << 3u8);
+                                ok_one(
+                                    bytes.length,
+                                    c4,
+                                    eff_add_write(eff_add_read(e0, range_value, false), range_value, false),
+                                    |pl|::GEN_CTRL_FALL_THROUGH,
+                                    0i64,
+                                    false,
+                                    0u32
+                                )
                             }
                         }
                     },
@@ -881,53 +905,53 @@ machine decode_instruction(
                             true -> fail_one(X86_GEN_ERR_TRUNCATED),
                             false -> {
                                 let modrm: u8 = bytes[c4];
-                                let reg: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) << 3u8);
+                                let register: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) << 3u8);
                                 let grp: u8 = (modrm >> 3u8) & 7u8;
-                                let op: OperandDecode = decode_operand(bytes, c4, rex);
-                                transition !op.ok {
+                                let operation: OperandDecode = decode_operand(bytes, c4, rex);
+                                transition !operation.ok {
                                     true -> fail_one(X86_GEN_ERR_TRUNCATED),
                                     false -> {
-                                        transition second == 1u8 && !op.has_reg && grp <= 3u8 {
+                                        transition second == 1u8 && !operation.has_reg && grp <= 3u8 {
                                             true ->
                                                 ok_one(
                                                     bytes.length,
-                                                    op.end,
-                                                    eff_add_state(eff_add_addr(e0, op), |voc|::MSTATE_CONTROL_STATE, grp >= 2u8),
+                                                    operation.end,
+                                                    eff_add_state(eff_add_addr(e0, operation), |voc|::MSTATE_CONTROL_STATE, grp >= 2u8),
                                                     |pl|::GEN_CTRL_FALL_THROUGH,
                                                     0i64,
                                                     false,
                                                     0u32
                                                 ),
                                             false -> {
-                                                transition second == 0u8 && op.has_reg && (grp == 1u8 || grp == 3u8) {
+                                                transition second == 0u8 && operation.has_reg && (grp == 1u8 || grp == 3u8) {
                                                     true -> {
                                                         let e1: InstEffects = match grp == 1u8 {
-                                                            true -> eff_add_state(eff_write_op(e0, op), |voc|::MSTATE_CONTROL_STATE, false),
-                                                            false -> eff_add_state(eff_read_op(e0, op), |voc|::MSTATE_CONTROL_STATE, true)
+                                                            true -> eff_add_state(eff_write_op(e0, operation), |voc|::MSTATE_CONTROL_STATE, false),
+                                                            false -> eff_add_state(eff_read_op(e0, operation), |voc|::MSTATE_CONTROL_STATE, true)
                                                         };
-                                                        ok_one(bytes.length, op.end, e1, |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
+                                                        ok_one(bytes.length, operation.end, e1, |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
                                                     },
                                                     false -> {
-                                                        transition (second == 16u8 || second == 17u8) && !op.has_reg && (!has_legacy || legacy == 242u8
+                                                        transition (second == 16u8 || second == 17u8) && !operation.has_reg && (!has_legacy || legacy == 242u8
                                                                 || legacy == 243u8) {
                                                             true -> {
-                                                                let e1: InstEffects = eff_add_addr(e0, op);
+                                                                let e1: InstEffects = eff_add_addr(e0, operation);
                                                                 let e2: InstEffects = match second == 16u8 {
-                                                                    true -> eff_add_write(e1, reg, true),
-                                                                    false -> eff_add_read(e1, reg, true)
+                                                                    true -> eff_add_write(e1, register, true),
+                                                                    false -> eff_add_read(e1, register, true)
                                                                 };
-                                                                ok_one(bytes.length, op.end, e2, |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
+                                                                ok_one(bytes.length, operation.end, e2, |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
                                                             },
                                                             false -> {
                                                                 transition second == 182u8 || second == 183u8 {
                                                                     true -> {
-                                                                        transition second == 182u8 && rex == 0u8 && op.has_reg && op.reg >= 4u8 {
+                                                                        transition second == 182u8 && rex == 0u8 && operation.has_reg && operation.reg >= 4u8 {
                                                                             true -> fail_one(X86_GEN_ERR_HIGH_BYTE_REG),
                                                                             false ->
                                                                                 ok_one(
                                                                                     bytes.length,
-                                                                                    op.end,
-                                                                                    eff_add_write(eff_read_op(e0, op), reg, false),
+                                                                                    operation.end,
+                                                                                    eff_add_write(eff_read_op(e0, operation), register, false),
                                                                                     |pl|::GEN_CTRL_FALL_THROUGH,
                                                                                     0i64,
                                                                                     false,
@@ -970,16 +994,16 @@ machine decode_instruction(
                     true -> fail_one(X86_GEN_ERR_TRUNCATED),
                     false -> {
                         let modrm: u8 = bytes[c3];
-                        let reg: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) << 3u8);
+                        let register: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) << 3u8);
                         let grp: u8 = (modrm >> 3u8) & 7u8;
-                        let op: OperandDecode = decode_operand(bytes, c3, rex);
-                        transition !op.ok || op.end > 16u64 {
+                        let operation: OperandDecode = decode_operand(bytes, c3, rex);
+                        transition !operation.ok || operation.end > 16u64 {
                             true -> fail_one(X86_GEN_ERR_TRUNCATED),
                             false -> {
-                                transition rex == 0u8 && ((opcode == 136u8 && reg >= 4u8) || ((opcode == 136u8 || opcode == 128u8) && op.has_reg
-                                        && op.reg >= 4u8)) {
+                                transition rex == 0u8 && ((opcode == 136u8 && register >= 4u8) || ((opcode == 136u8 || opcode == 128u8) && operation.has_reg
+                                        && operation.reg >= 4u8)) {
                                     true -> fail_one(X86_GEN_ERR_HIGH_BYTE_REG),
-                                    false -> apply_modrm_alu(bytes.length, opcode, reg, grp, op, imm_bytes)
+                                    false -> apply_modrm_alu(bytes.length, opcode, register, grp, operation, imm_bytes)
                                 }
                             }
                         }
@@ -992,28 +1016,40 @@ machine decode_instruction(
     machine apply_modrm_alu(
         bytes_len: u64,
         opcode: u8,
-        reg: u8,
+        register: u8,
         grp: u8,
-        op: OperandDecode,
+        operation: OperandDecode,
         imm_bytes: u64
     ) -> OneInstRes
-        requires op.end <= 16u64 && imm_bytes <= 4u64 {
+        requires operation.end <= 16u64 && imm_bytes <= 4u64 {
         let e0: InstEffects = empty_effects();
         transition opcode {
-            137u8 -> ok_one(bytes_len, op.end, eff_write_op(eff_add_read(e0, reg, false), op), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
-            136u8 -> ok_one(bytes_len, op.end, eff_write_op(eff_add_read(e0, reg, false), op), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
-            139u8 -> ok_one(bytes_len, op.end, eff_add_write(eff_read_op(e0, op), reg, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
+            137u8 ->
+                ok_one(bytes_len, operation.end, eff_write_op(eff_add_read(e0, register, false), operation), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
+            136u8 ->
+                ok_one(bytes_len, operation.end, eff_write_op(eff_add_read(e0, register, false), operation), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
+            139u8 ->
+                ok_one(bytes_len, operation.end, eff_add_write(eff_read_op(e0, operation), register, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
             141u8 -> {
-                transition op.has_reg {
+                transition operation.has_reg {
                     true -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE),
-                    false -> ok_one(bytes_len, op.end, eff_add_write(eff_add_addr(e0, op), reg, false), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
+                    false ->
+                        ok_one(
+                            bytes_len,
+                            operation.end,
+                            eff_add_write(eff_add_addr(e0, operation), register, false),
+                            |pl|::GEN_CTRL_FALL_THROUGH,
+                            0i64,
+                            false,
+                            0u32
+                        )
                 }
             },
             1u8 ->
                 ok_one(
                     bytes_len,
-                    op.end,
-                    eff_write_op(eff_add_flags(eff_read_op(eff_add_read(e0, reg, false), op)), op),
+                    operation.end,
+                    eff_write_op(eff_add_flags(eff_read_op(eff_add_read(e0, register, false), operation)), operation),
                     |pl|::GEN_CTRL_FALL_THROUGH,
                     0i64,
                     false,
@@ -1022,34 +1058,61 @@ machine decode_instruction(
             9u8 ->
                 ok_one(
                     bytes_len,
-                    op.end,
-                    eff_write_op(eff_add_flags(eff_read_op(eff_add_read(e0, reg, false), op)), op),
+                    operation.end,
+                    eff_write_op(eff_add_flags(eff_read_op(eff_add_read(e0, register, false), operation)), operation),
                     |pl|::GEN_CTRL_FALL_THROUGH,
                     0i64,
                     false,
                     0u32
                 ),
-            57u8 -> ok_one(bytes_len, op.end, eff_add_flags(eff_read_op(eff_add_read(e0, reg, false), op)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
-            133u8 -> ok_one(bytes_len, op.end, eff_add_flags(eff_read_op(eff_add_read(e0, reg, false), op)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
-            128u8 -> apply_imm_group(bytes_len, opcode, grp, op, imm_bytes),
-            129u8 -> apply_imm_group(bytes_len, opcode, grp, op, imm_bytes),
-            131u8 -> apply_imm_group(bytes_len, opcode, grp, op, imm_bytes),
+            57u8 ->
+                ok_one(
+                    bytes_len,
+                    operation.end,
+                    eff_add_flags(eff_read_op(eff_add_read(e0, register, false), operation)),
+                    |pl|::GEN_CTRL_FALL_THROUGH,
+                    0i64,
+                    false,
+                    0u32
+                ),
+            133u8 ->
+                ok_one(
+                    bytes_len,
+                    operation.end,
+                    eff_add_flags(eff_read_op(eff_add_read(e0, register, false), operation)),
+                    |pl|::GEN_CTRL_FALL_THROUGH,
+                    0i64,
+                    false,
+                    0u32
+                ),
+            128u8 -> apply_imm_group(bytes_len, opcode, grp, operation, imm_bytes),
+            129u8 -> apply_imm_group(bytes_len, opcode, grp, operation, imm_bytes),
+            131u8 -> apply_imm_group(bytes_len, opcode, grp, operation, imm_bytes),
             193u8 -> {
                 transition grp == 4u8 || grp == 5u8 || grp == 7u8 {
                     true ->
-                        ok_one(bytes_len, op.end + 1u64, eff_add_flags(eff_write_op(eff_read_op(e0, op), op)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
+                        ok_one(
+                            bytes_len,
+                            operation.end + 1u64,
+                            eff_add_flags(eff_write_op(eff_read_op(e0, operation), operation)),
+                            |pl|::GEN_CTRL_FALL_THROUGH,
+                            0i64,
+                            false,
+                            0u32
+                        ),
                     false -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE)
                 }
             },
             199u8 -> {
                 transition grp == 0u8 {
-                    true -> ok_one(bytes_len, op.end + imm_bytes, eff_write_op(e0, op), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
+                    true -> ok_one(bytes_len, operation.end + imm_bytes, eff_write_op(e0, operation), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
                     false -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE)
                 }
             },
             247u8 -> {
                 transition grp == 0u8 {
-                    true -> ok_one(bytes_len, op.end + imm_bytes, eff_add_flags(eff_read_op(e0, op)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
+                    true ->
+                        ok_one(bytes_len, operation.end + imm_bytes, eff_add_flags(eff_read_op(e0, operation)), |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32),
                     false -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE)
                 }
             },
@@ -1061,22 +1124,22 @@ machine decode_instruction(
         bytes_len: u64,
         opcode: u8,
         grp: u8,
-        op: OperandDecode,
+        operation: OperandDecode,
         imm_bytes: u64
     ) -> OneInstRes
-        requires op.end <= 16u64 && imm_bytes <= 4u64 {
+        requires operation.end <= 16u64 && imm_bytes <= 4u64 {
         transition grp == 0u8 || grp == 4u8 || grp == 5u8 || grp == 7u8 {
             true -> {
-                let e1: InstEffects = eff_add_flags(eff_read_op(empty_effects(), op));
+                let e1: InstEffects = eff_add_flags(eff_read_op(empty_effects(), operation));
                 let e2: InstEffects = match grp != 7u8 {
-                    true -> eff_write_op(e1, op),
+                    true -> eff_write_op(e1, operation),
                     false -> e1
                 };
                 let step: u64 = match opcode == 129u8 {
                     true -> imm_bytes,
                     false -> 1u64
                 };
-                ok_one(bytes_len, op.end + step, e2, |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
+                ok_one(bytes_len, operation.end + step, e2, |pl|::GEN_CTRL_FALL_THROUGH, 0i64, false, 0u32)
             },
             false -> fail_one(X86_GEN_ERR_UNSUPPORTED_OPCODE)
         }
@@ -1132,11 +1195,11 @@ public machine decode_x86_64_generated_entry(
     }
 
     machine fail_dec(
-        err: u8,
+        failure: u8,
         ev_err: u8
     ) -> X86GeneratedEntryDecode {
         X86GeneratedEntryDecode {
-            error: err,
+            error: failure,
             evidence_error: ev_err,
             inst_count: 0u64,
             reads_count: 0u64,
@@ -1147,21 +1210,21 @@ public machine decode_x86_64_generated_entry(
     }
 
     machine append_regs(
-        src: @[|na|::MachineRegister],
+        source: @[|na|::MachineRegister],
         count: u64,
-        dst: @mutable [|na|::MachineRegister],
-        pos: u64,
+        destination: @mutable [|na|::MachineRegister],
+        position: u64,
         reg_index: u64
     ) -> u64
-        requires count <= src.length && reg_index <= count && pos <= dst.length
-        ensures result <= dst.length
+        requires count <= source.length && reg_index <= count && position <= destination.length
+        ensures result <= destination.length
         terminates by count - reg_index {
-        transition reg_index < count && pos < dst.length {
+        transition reg_index < count && position < destination.length {
             true -> {
-                dst[pos] = src[reg_index];
-                append_regs(src, count, dst, pos + 1u64, reg_index + 1u64)
+                destination[position] = source[reg_index];
+                append_regs(source, count, destination, position + 1u64, reg_index + 1u64)
             },
-            false -> pos
+            false -> position
         }
     }
 
@@ -1232,8 +1295,8 @@ public machine decode_x86_64_generated_entry(
                                                             || one.field_byte_offset != body_call_field);
                                                         transition is_local_call {
                                                             true -> {
-                                                                let f: u64 = one.field_byte_offset as u64;
-                                                                transition bytes.length < 4u64 || f > bytes.length - 4u64 {
+                                                                let field_value: u64 = one.field_byte_offset as u64;
+                                                                transition bytes.length < 4u64 || field_value > bytes.length - 4u64 {
                                                                     true -> LoopOut {
                                                                             error: X86_GEN_ERR_TRUNCATED,
                                                                             inst_len: inst_len,
@@ -1241,10 +1304,10 @@ public machine decode_x86_64_generated_entry(
                                                                         },
                                                                     false -> {
                                                                         let raw: u32 = |cb|::u32_from_le_bytes(
-                                                                            bytes[f],
-                                                                            bytes[f + 1u64],
-                                                                            bytes[f + 2u64],
-                                                                            bytes[f + 3u64]
+                                                                            bytes[field_value],
+                                                                            bytes[field_value + 1u64],
+                                                                            bytes[field_value + 2u64],
+                                                                            bytes[field_value + 3u64]
                                                                         );
                                                                         let target: i64 = (one.field_byte_offset as i64) + 4i64 + u32_to_i64_signed(raw);
                                                                         insts_out[inst_len] = |pl|::GeneratedEntryInstruction {

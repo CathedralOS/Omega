@@ -72,17 +72,17 @@ machine join(
     transition {
         left >= links.length || right >= links.length -> false,
         _ -> {
-            let a: u64 = representative(links, left);
-            let b: u64 = representative(links, right);
+            let left_value: u64 = representative(links, left);
+            let second: u64 = representative(links, right);
             transition {
-                a >= links.length || b >= links.length -> false,
+                left_value >= links.length || second >= links.length -> false,
                 _ -> {
-                    let first: u64 = match a < b {
-                        true -> a,
-                        false -> b
+                    let first: u64 = match left_value < second {
+                        true -> left_value,
+                        false -> second
                     };
-                    links[a] = first;
-                    links[b] = first;
+                    links[left_value] = first;
+                    links[second] = first;
                     true
                 }
             }
@@ -114,30 +114,30 @@ machine compare(
 }
 
 machine same_rule(
-    a: |evidence|::ProofNode,
-    b: |evidence|::ProofNode,
+    first: |evidence|::ProofNode,
+    second: |evidence|::ProofNode,
     left: u64,
     right: u64,
     children: @[u64],
     links: @mutable [u64]
 ) -> bool8 {
     transition {
-        a.rule_kind > |evidence|::RULE_INT_MATH_REMAINDER_ZERO || a.rule_kind != b.rule_kind -> false,
-        a.conclusion_id != b.conclusion_id || a.aux0 != b.aux0 || a.aux1 != b.aux1 -> false,
-        a.children_len != b.children_len -> false,
-        |evidence|::is_leaf_rule(a.rule_kind) -> leaf(a) && leaf(b),
-        a.children_start > children.length || a.children_len > children.length - a.children_start -> false,
-        b.children_start > children.length || b.children_len > children.length - b.children_start -> false,
-        !optional(links, a.child0, b.child0, left, right) -> false,
-        !optional(links, a.child1, b.child1, left, right) -> false,
-        !optional(links, a.child2, b.child2, left, right) -> false,
+        first.rule_kind > |evidence|::RULE_INT_MATH_REMAINDER_ZERO || first.rule_kind != second.rule_kind -> false,
+        first.conclusion_id != second.conclusion_id || first.aux0 != second.aux0 || first.aux1 != second.aux1 -> false,
+        first.children_len != second.children_len -> false,
+        |evidence|::is_leaf_rule(first.rule_kind) -> leaf(first) && leaf(second),
+        first.children_start > children.length || first.children_len > children.length - first.children_start -> false,
+        second.children_start > children.length || second.children_len > children.length - second.children_start -> false,
+        !optional(links, first.child0, second.child0, left, right) -> false,
+        !optional(links, first.child1, second.child1, left, right) -> false,
+        !optional(links, first.child2, second.child2, left, right) -> false,
         _ ->
             premises(
                 links,
                 left,
                 right,
-                @children[a.children_start..a.children_start + a.children_len],
-                @children[b.children_start..b.children_start + b.children_len],
+                @children[first.children_start..first.children_start + first.children_len],
+                @children[second.children_start..second.children_start + second.children_len],
                 0
             )
     }
@@ -151,14 +151,14 @@ machine leaf(
 
 machine optional(
     links: @mutable [u64],
-    a: u64,
-    b: u64,
+    first: u64,
+    second: u64,
     left: u64,
     right: u64
 ) -> bool8 {
     transition {
-        a == |evidence|::NO_CHILD || b == |evidence|::NO_CHILD -> a == b,
-        _ -> a < left && b < right && join(links, a, b)
+        first == |evidence|::NO_CHILD || second == |evidence|::NO_CHILD -> first == second,
+        _ -> first < left && second < right && join(links, first, second)
     }
 }
 
@@ -166,17 +166,17 @@ machine premises(
     links: @mutable [u64],
     left: u64,
     right: u64,
-    a: @[u64],
-    b: @[u64],
+    left_slice: @[u64],
+    bytes: @[u64],
     index: u64
 ) -> bool8
-    requires index <= a.length
-    terminates by a.length - index {
+    requires index <= left_slice.length
+    terminates by left_slice.length - index {
     transition {
-        a.length != b.length -> false,
-        index == a.length -> true,
-        a[index] >= left || b[index] >= right -> false,
-        !join(links, a[index], b[index]) -> false,
-        _ -> premises(links, left, right, a, b, index + 1)
+        left_slice.length != bytes.length -> false,
+        index == left_slice.length -> true,
+        left_slice[index] >= left || bytes[index] >= right -> false,
+        !join(links, left_slice[index], bytes[index]) -> false,
+        _ -> premises(links, left, right, left_slice, bytes, index + 1)
     }
 }

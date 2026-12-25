@@ -84,16 +84,16 @@ public data JoinedSpanResult [copy] {
 machine contains_u64_step(
     values: @[u64],
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= values.length
-    terminates by values.length - idx {
-    match idx >= values.length {
+    requires index <= values.length
+    terminates by values.length - index {
+    match index >= values.length {
         true -> false,
         false -> {
-            match values[idx] == target {
+            match values[index] == target {
                 true -> true,
-                false -> contains_u64_step(values, target, idx + 1u64)
+                false -> contains_u64_step(values, target, index + 1u64)
             }
         }
     }
@@ -136,27 +136,27 @@ machine binary_search_u64_step(
 
 public machine lower_bound_u64(
     sorted: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64
 ) -> u64
-    requires len <= sorted.length
-    ensures result <= len {
-    binary_search_u64_step(sorted, target, len, 0u64, len)
+    requires byte_length <= sorted.length
+    ensures result <= byte_length {
+    binary_search_u64_step(sorted, target, byte_length, 0u64, byte_length)
 }
 
 machine shift_right_step(
-    buf: @mutable [u64],
-    pos: u64,
+    buffer: @mutable [u64],
+    position: u64,
     cursor: u64
 ) -> u64
-    requires pos <= cursor && cursor < buf.length
-    terminates by cursor - pos {
-    match cursor <= pos {
-        true -> pos,
+    requires position <= cursor && cursor < buffer.length
+    terminates by cursor - position {
+    match cursor <= position {
+        true -> position,
         false -> {
             let prev: u64 = cursor - 1u64;
-            buf[cursor] = buf[prev];
-            shift_right_step(buf, pos, prev)
+            buffer[cursor] = buffer[prev];
+            shift_right_step(buffer, position, prev)
         }
     }
 }
@@ -167,50 +167,50 @@ machine shift_right_step(
     Returns the new length (unchanged if already present or capacity reached).
 */
 public machine insert_sorted_unique(
-    buf: @mutable [u64],
-    len: u64,
+    buffer: @mutable [u64],
+    byte_length: u64,
     value: u64
 ) -> u64
-    requires len <= buf.length
-    ensures result <= buf.length {
-    match len == 0u64 {
+    requires byte_length <= buffer.length
+    ensures result <= buffer.length {
+    match byte_length == 0u64 {
         true ->
-            match len < buf.length {
+            match byte_length < buffer.length {
                 true -> {
-                    buf[0u64] = value;
+                    buffer[0u64] = value;
                     1u64
                 },
                 false -> 0u64
             },
         false -> {
-            let last: u64 = buf[len - 1u64];
+            let last: u64 = buffer[byte_length - 1u64];
             match last < value {
                 true ->
-                    match len < buf.length {
+                    match byte_length < buffer.length {
                         true -> {
-                            buf[len] = value;
-                            len + 1u64
+                            buffer[byte_length] = value;
+                            byte_length + 1u64
                         },
-                        false -> len
+                        false -> byte_length
                     },
                 false ->
                     match last == value {
-                        true -> len,
+                        true -> byte_length,
                         false -> {
-                            let pos: u64 = lower_bound_u64(buf, len, value);
-                            let already_present: bool8 = match pos < len {
-                                true -> buf[pos] == value,
+                            let position: u64 = lower_bound_u64(buffer, byte_length, value);
+                            let already_present: bool8 = match position < byte_length {
+                                true -> buffer[position] == value,
                                 false -> false
                             };
                             match already_present {
-                                true -> len,
+                                true -> byte_length,
                                 false ->
-                                    match len < buf.length {
-                                        false -> len,
+                                    match byte_length < buffer.length {
+                                        false -> byte_length,
                                         true -> {
-                                            let _: u64 = shift_right_step(buf, pos, len);
-                                            buf[pos] = value;
-                                            len + 1u64
+                                            let _: u64 = shift_right_step(buffer, position, byte_length);
+                                            buffer[position] = value;
+                                            byte_length + 1u64
                                         }
                                     }
                             }
@@ -287,21 +287,21 @@ public machine validate_alias_application(
 
 machine has_requires_contract_step(
     contracts: @[ContractKind],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= contracts.length
-    terminates by contracts.length - idx {
-    match idx >= contracts.length {
+    requires index <= contracts.length
+    terminates by contracts.length - index {
+    match index >= contracts.length {
         true -> false,
         false -> {
-            let kind: ContractKind = contracts[idx];
+            let kind: ContractKind = contracts[index];
             let is_req: bool8 = match kind {
                 ContractKind::Requires -> true,
                 _ -> false
             };
             match is_req {
                 true -> true,
-                false -> has_requires_contract_step(contracts, idx + 1u64)
+                false -> has_requires_contract_step(contracts, index + 1u64)
             }
         }
     }
@@ -309,21 +309,21 @@ machine has_requires_contract_step(
 
 machine has_value_binder_step(
     binders: @[BinderKind],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= binders.length
-    terminates by binders.length - idx {
-    match idx >= binders.length {
+    requires index <= binders.length
+    terminates by binders.length - index {
+    match index >= binders.length {
         true -> false,
         false -> {
-            let kind: BinderKind = binders[idx];
+            let kind: BinderKind = binders[index];
             let is_val: bool8 = match kind {
                 BinderKind::ValueBinder -> true,
                 _ -> false
             };
             match is_val {
                 true -> true,
-                false -> has_value_binder_step(binders, idx + 1u64)
+                false -> has_value_binder_step(binders, index + 1u64)
             }
         }
     }
@@ -346,21 +346,21 @@ public machine admit_callable_binders(
 
 machine push_if_present(
     pending: @mutable [u64],
-    len: u64,
+    byte_length: u64,
     present: bool8,
     value: u64
 ) -> u64
-    requires len <= pending.length
+    requires byte_length <= pending.length
     ensures result <= pending.length {
     match present {
-        false -> len,
+        false -> byte_length,
         true -> {
-            match len < pending.length {
+            match byte_length < pending.length {
                 true -> {
-                    pending[len] = value;
-                    len + 1u64
+                    pending[byte_length] = value;
+                    byte_length + 1u64
                 },
-                false -> len
+                false -> byte_length
             }
         }
     }
@@ -399,8 +399,8 @@ machine mark_header_worklist_step(
                                         false -> {}
                                     };
                                     let node: TypeRefNode = nodes[node_id];
-                                    let p1: u64 = push_if_present(pending, top_idx, node.has_primary, node.primary_child);
-                                    let p2: u64 = push_if_present(pending, p1, node.has_secondary, node.secondary_child);
+                                    let second_param: u64 = push_if_present(pending, top_idx, node.has_primary, node.primary_child);
+                                    let p2: u64 = push_if_present(pending, second_param, node.has_secondary, node.secondary_child);
                                     let p3: u64 = push_if_present(pending, p2, node.has_alias_origin, node.alias_origin);
                                     mark_header_worklist_step(nodes, pending, p3, seen, new_seen_len, marked, budget - 1u64)
                                 }
@@ -426,53 +426,53 @@ data PushChildState [copy] {
 
 machine dt_all_false_loop(
     marked: @[bool8],
-    idx: u64,
+    index: u64,
     limit: u64
 ) -> bool8
-    requires limit <= marked.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= marked.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> true,
         true ->
-            match marked[idx] {
+            match marked[index] {
                 true -> false,
-                false -> dt_all_false_loop(marked, idx + 1u64, limit)
+                false -> dt_all_false_loop(marked, index + 1u64, limit)
             }
     }
 }
 
 machine dt_clear_bools_loop(
     marked: @mutable [bool8],
-    idx: u64,
+    index: u64,
     limit: u64
 )
-    requires limit <= marked.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= marked.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> {},
         true -> {
-            marked[idx] = false;
-            dt_clear_bools_loop(marked, idx + 1u64, limit)
+            marked[index] = false;
+            dt_clear_bools_loop(marked, index + 1u64, limit)
         }
     }
 }
 
 machine dt_u64_strictly_ascending(
     values: @[u64],
-    idx: u64,
-    len: u64
+    index: u64,
+    byte_length: u64
 ) -> bool8
-    requires len <= values.length && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= values.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> true,
         true -> {
-            let next: u64 = idx + 1u64;
-            match next < len {
+            let next: u64 = index + 1u64;
+            match next < byte_length {
                 false -> true,
                 true ->
-                    match values[idx] < values[next] {
-                        true -> dt_u64_strictly_ascending(values, next, len),
+                    match values[index] < values[next] {
+                        true -> dt_u64_strictly_ascending(values, next, byte_length),
                         false -> false
                     }
             }
@@ -506,9 +506,9 @@ machine dt_sift_down_u64(
             transition heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
                 false -> {},
                 true -> {
-                    let tmp: u64 = values[root_index];
+                    let temporary: u64 = values[root_index];
                     values[root_index] = values[largest_child];
-                    values[largest_child] = tmp;
+                    values[largest_child] = temporary;
                     dt_sift_down_u64(values, largest_child, heap_size)
                 }
             }
@@ -519,16 +519,16 @@ machine dt_sift_down_u64(
 machine dt_heapify_u64(
     values: @mutable [u64],
     next_count: u64,
-    len: u64
+    byte_length: u64
 )
-    requires len <= values.length && next_count <= len
+    requires byte_length <= values.length && next_count <= byte_length
     terminates by next_count {
     transition next_count == 0u64 {
         true -> {},
         false -> {
             let root: u64 = next_count - 1u64;
-            dt_sift_down_u64(values, root, len);
-            dt_heapify_u64(values, root, len)
+            dt_sift_down_u64(values, root, byte_length);
+            dt_heapify_u64(values, root, byte_length)
         }
     }
 }
@@ -554,16 +554,16 @@ machine dt_drain_heap_u64(
 
 machine dt_sort_u64_slice(
     values: @mutable [u64],
-    len: u64
+    byte_length: u64
 )
-    requires len <= values.length {
-    transition len > 1u64 {
+    requires byte_length <= values.length {
+    transition byte_length > 1u64 {
         true ->
-            match dt_u64_strictly_ascending(@values[..], 0u64, len) {
+            match dt_u64_strictly_ascending(@values[..], 0u64, byte_length) {
                 true -> {},
                 false -> {
-                    dt_heapify_u64(values, len / 2u64, len);
-                    dt_drain_heap_u64(values, len);
+                    dt_heapify_u64(values, byte_length / 2u64, byte_length);
+                    dt_drain_heap_u64(values, byte_length);
                 }
             },
         false -> {}
@@ -676,13 +676,13 @@ public machine mark_header_references_checked(
                             marked[root_id] = true;
                             pending[0u64] = root_id;
                             seen[0u64] = root_id;
-                            let res: HeaderMarkResult = mark_header_push_marked_step(nodes, pending, 1u64, seen, 1u64, marked, nodes.length);
-                            match res.ok {
+                            let outcome: HeaderMarkResult = mark_header_push_marked_step(nodes, pending, 1u64, seen, 1u64, marked, nodes.length);
+                            match outcome.ok {
                                 true -> {
-                                    dt_sort_u64_slice(seen, res.visited_count);
-                                    res
+                                    dt_sort_u64_slice(seen, outcome.visited_count);
+                                    outcome
                                 },
-                                false -> res
+                                false -> outcome
                             }
                         }
                     }
@@ -795,20 +795,20 @@ public machine classify_static_operand(
 
 machine join_source_spans_step(
     segments: @[SourcePathSpan],
-    idx: u64,
+    index: u64,
     source_id: u32,
     start: u64,
     end: u64
 ) -> JoinedSpanResult
-    requires idx <= segments.length
-    terminates by segments.length - idx {
-    match idx >= segments.length {
+    requires index <= segments.length
+    terminates by segments.length - index {
+    match index >= segments.length {
         true -> JoinedSpanResult { valid: true, source_id: source_id, start: start, end: end },
         false -> {
-            let seg: SourcePathSpan = segments[idx];
+            let seg: SourcePathSpan = segments[index];
             match seg.source_id != source_id {
                 true -> JoinedSpanResult { valid: false, source_id: source_id, start: start, end: end },
-                false -> join_source_spans_step(segments, idx + 1u64, source_id, start, seg.end)
+                false -> join_source_spans_step(segments, index + 1u64, source_id, start, seg.end)
             }
         }
     }

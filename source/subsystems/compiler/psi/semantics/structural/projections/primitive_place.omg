@@ -97,20 +97,28 @@ public machine preceding_collection_length(
         transition remaining == 0 {
             true -> 0,
             false -> {
-                let op: LengthOperation = operations[remaining - 1];
-                let same: bool8 = match op.operand {
+                let operation: LengthOperation = operations[remaining - 1];
+                let same: bool8 = match operation.operand {
                     LengthOperand::View { access } ->
-                        access in |capabilities|::StructuralAccess::SharedBorrow && |path|::structural_paths_select_same_location(segments, op.path, prefix),
+                        access in |capabilities|::StructuralAccess::SharedBorrow && |path|::structural_paths_select_same_location(
+                            segments,
+                            operation.path,
+                            prefix
+                        ),
                     LengthOperand::ByteField { field as selected } ->
                         selected != 0 && selected == field && prefix.len > 0 && last_step(segments, prefix.start + prefix.len).kind == |path|::SP_SEG_FIELD
-                            && |path|::structural_paths_select_same_location(segments, op.path, |path|::PathSpan { start: prefix.start, len: prefix.len - 1 }),
+                            && |path|::structural_paths_select_same_location(
+                            segments,
+                            operation.path,
+                            |path|::PathSpan { start: prefix.start, len: prefix.len - 1 }
+                        ),
                     LengthOperand::Other -> false
                 };
                 transition {
-                    op.operand in LengthOperand::Other -> 0,
-                    op.place != root || !same -> scan(operations, segments, root, prefix, field, remaining - 1),
-                    !count_type(op.result_type) -> 0,
-                    _ -> op.result
+                    operation.operand in LengthOperand::Other -> 0,
+                    operation.place != root || !same -> scan(operations, segments, root, prefix, field, remaining - 1),
+                    !count_type(operation.result_type) -> 0,
+                    _ -> operation.result
                 }
             }
         }

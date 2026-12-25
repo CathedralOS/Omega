@@ -99,25 +99,25 @@ machine family_path_covers_loop(
     segs: @[PathSegmentRow],
     pat_start: u64,
     act_start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> bool8
-    requires off <= len
-    terminates by len - off {
-    match off == len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> true,
         false ->
-            match pat_start <= segs.length && off < segs.length - pat_start && act_start <= segs.length && off < segs.length - act_start {
+            match pat_start <= segs.length && offset < segs.length - pat_start && act_start <= segs.length && offset < segs.length - act_start {
                 false -> false,
                 true -> {
-                    let pi: u64 = pat_start + off;
-                    let ai: u64 = act_start + off;
-                    let p: PathSegmentRow = segs[pi];
-                    let a: PathSegmentRow = segs[ai];
-                    let same: bool8 = (p.kind == a.kind && p.value == a.value) || (p.kind == SEG_ALL_ELEMENTS && a.kind == SEG_FIXED_INDEX);
+                    let pi: u64 = pat_start + offset;
+                    let ai: u64 = act_start + offset;
+                    let path: PathSegmentRow = segs[pi];
+                    let left: PathSegmentRow = segs[ai];
+                    let same: bool8 = (path.kind == left.kind && path.value == left.value) || (path.kind == SEG_ALL_ELEMENTS && left.kind == SEG_FIXED_INDEX);
                     match same {
                         false -> false,
-                        true -> family_path_covers_loop(segs, pat_start, act_start, len, off + 1u64)
+                        true -> family_path_covers_loop(segs, pat_start, act_start, byte_length, offset + 1u64)
                     }
                 }
             }
@@ -139,15 +139,15 @@ machine count_covering_declared_loop(
     segs: @[PathSegmentRow],
     declared: @[PathSliceRow],
     leaf: PathSliceRow,
-    idx: u64,
+    index: u64,
     hits: u64
 ) -> u64
-    requires idx <= declared.length
-    terminates by declared.length - idx {
-    match idx == declared.length {
+    requires index <= declared.length
+    terminates by declared.length - index {
+    match index == declared.length {
         true -> hits,
         false -> {
-            let next_hits: u64 = match family_path_covers(segs, declared[idx], leaf) {
+            let next_hits: u64 = match family_path_covers(segs, declared[index], leaf) {
                 true ->
                     match hits < 2u64 {
                         true -> hits + 1u64,
@@ -155,7 +155,7 @@ machine count_covering_declared_loop(
                     },
                 false -> hits
             };
-            count_covering_declared_loop(segs, declared, leaf, idx + 1u64, next_hits)
+            count_covering_declared_loop(segs, declared, leaf, index + 1u64, next_hits)
         }
     }
 }
@@ -164,16 +164,16 @@ machine check_each_leaf_unique_loop(
     segs: @[PathSegmentRow],
     declared: @[PathSliceRow],
     leaves: @[PathSliceRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= leaves.length
-    terminates by leaves.length - idx {
-    match idx == leaves.length {
+    requires index <= leaves.length
+    terminates by leaves.length - index {
+    match index == leaves.length {
         true -> true,
         false ->
-            match count_covering_declared_loop(segs, declared, leaves[idx], 0u64, 0u64) == 1u64 {
+            match count_covering_declared_loop(segs, declared, leaves[index], 0u64, 0u64) == 1u64 {
                 false -> false,
-                true -> check_each_leaf_unique_loop(segs, declared, leaves, idx + 1u64)
+                true -> check_each_leaf_unique_loop(segs, declared, leaves, index + 1u64)
             }
     }
 }
@@ -182,16 +182,16 @@ machine any_leaf_covered_by_loop(
     segs: @[PathSegmentRow],
     pattern: PathSliceRow,
     leaves: @[PathSliceRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= leaves.length
-    terminates by leaves.length - idx {
-    match idx == leaves.length {
+    requires index <= leaves.length
+    terminates by leaves.length - index {
+    match index == leaves.length {
         true -> false,
         false ->
-            match family_path_covers(segs, pattern, leaves[idx]) {
+            match family_path_covers(segs, pattern, leaves[index]) {
                 true -> true,
-                false -> any_leaf_covered_by_loop(segs, pattern, leaves, idx + 1u64)
+                false -> any_leaf_covered_by_loop(segs, pattern, leaves, index + 1u64)
             }
     }
 }
@@ -200,16 +200,16 @@ machine check_each_declared_used_loop(
     segs: @[PathSegmentRow],
     declared: @[PathSliceRow],
     leaves: @[PathSliceRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= declared.length
-    terminates by declared.length - idx {
-    match idx == declared.length {
+    requires index <= declared.length
+    terminates by declared.length - index {
+    match index == declared.length {
         true -> true,
         false ->
-            match any_leaf_covered_by_loop(segs, declared[idx], leaves, 0u64) {
+            match any_leaf_covered_by_loop(segs, declared[index], leaves, 0u64) {
                 false -> false,
-                true -> check_each_declared_used_loop(segs, declared, leaves, idx + 1u64)
+                true -> check_each_declared_used_loop(segs, declared, leaves, index + 1u64)
             }
     }
 }
@@ -277,17 +277,17 @@ machine has_dup_dest_before_loop(
     dest_param: u64,
     path_hash: u64,
     limit: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= limit && limit <= outputs.length
-    terminates by limit - idx {
-    match idx == limit {
+    requires index <= limit && limit <= outputs.length
+    terminates by limit - index {
+    match index == limit {
         true -> false,
         false -> {
-            let o: BoundaryRefOutputRow = outputs[idx];
-            match o.dest_param == dest_param && o.path_hash == path_hash {
+            let offset: BoundaryRefOutputRow = outputs[index];
+            match offset.dest_param == dest_param && offset.path_hash == path_hash {
                 true -> true,
-                false -> has_dup_dest_before_loop(outputs, dest_param, path_hash, limit, idx + 1u64)
+                false -> has_dup_dest_before_loop(outputs, dest_param, path_hash, limit, index + 1u64)
             }
         }
     }
@@ -297,22 +297,22 @@ machine has_dup_dep_before_loop(
     deps: @[BoundaryDepRow],
     start: u64,
     limit: u64,
-    off: u64,
+    offset: u64,
     target: BoundaryDepRow
 ) -> bool8
-    requires off <= limit
-    terminates by limit - off {
-    match off == limit {
+    requires offset <= limit
+    terminates by limit - offset {
+    match offset == limit {
         true -> false,
         false ->
-            match start <= deps.length && off < deps.length - start {
+            match start <= deps.length && offset < deps.length - start {
                 false -> true,
                 true -> {
-                    let idx: u64 = start + off;
-                    let d: BoundaryDepRow = deps[idx];
-                    match d.kind == target.kind && d.argument_index == target.argument_index && d.path_hash == target.path_hash && d.access == target.access {
+                    let index: u64 = start + offset;
+                    let depth: BoundaryDepRow = deps[index];
+                    match depth.kind == target.kind && depth.argument_index == target.argument_index && depth.path_hash == target.path_hash && depth.access == target.access {
                         true -> true,
-                        false -> has_dup_dep_before_loop(deps, start, limit, off + 1u64, target)
+                        false -> has_dup_dep_before_loop(deps, start, limit, offset + 1u64, target)
                     }
                 }
             }
@@ -323,42 +323,42 @@ machine check_output_deps_loop(
     param_accesses: @[u64],
     deps: @[BoundaryDepRow],
     start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> u64
-    requires off <= len
-    terminates by len - off {
-    match off == len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> ERR_OK,
         false ->
-            match start <= deps.length && off < deps.length - start {
+            match start <= deps.length && offset < deps.length - start {
                 false -> ERR_BAD_DEP_PARAM,
                 true -> {
-                    let idx: u64 = start + off;
-                    let d: BoundaryDepRow = deps[idx];
-                    match has_dup_dep_before_loop(deps, start, off, 0u64, d) {
+                    let index: u64 = start + offset;
+                    let depth: BoundaryDepRow = deps[index];
+                    match has_dup_dep_before_loop(deps, start, offset, 0u64, depth) {
                         true -> ERR_DUP_DEP,
                         false ->
-                            match d.argument_index < param_accesses.length {
+                            match depth.argument_index < param_accesses.length {
                                 false -> ERR_BAD_DEP_PARAM,
                                 true -> {
-                                    let p_acc: u64 = param_accesses[d.argument_index];
-                                    match d.kind == DEP_REFERENT {
+                                    let p_acc: u64 = param_accesses[depth.argument_index];
+                                    match depth.kind == DEP_REFERENT {
                                         true ->
-                                            match d.access == ACCESS_OWNED || p_acc != d.access {
+                                            match depth.access == ACCESS_OWNED || p_acc != depth.access {
                                                 true -> ERR_DEP_ACCESS_MISMATCH,
-                                                false -> check_output_deps_loop(param_accesses, deps, start, len, off + 1u64)
+                                                false -> check_output_deps_loop(param_accesses, deps, start, byte_length, offset + 1u64)
                                             },
                                         false ->
-                                            match d.kind == DEP_STORED {
+                                            match depth.kind == DEP_STORED {
                                                 false -> ERR_DEP_ACCESS_MISMATCH,
                                                 true ->
                                                     match p_acc == ACCESS_WRITE_ONLY_BORROW {
                                                         true -> ERR_DEP_WRITE_ONLY_READ,
                                                         false ->
-                                                            match d.leaf_valid {
+                                                            match depth.leaf_valid {
                                                                 false -> ERR_BAD_LEAF,
-                                                                true -> check_output_deps_loop(param_accesses, deps, start, len, off + 1u64)
+                                                                true -> check_output_deps_loop(param_accesses, deps, start, byte_length, offset + 1u64)
                                                             }
                                                     }
                                             }
@@ -375,34 +375,34 @@ machine check_ref_outputs_loop(
     param_accesses: @[u64],
     outputs: @[BoundaryRefOutputRow],
     deps: @[BoundaryDepRow],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= outputs.length
-    terminates by outputs.length - idx {
-    match idx == outputs.length {
+    requires index <= outputs.length
+    terminates by outputs.length - index {
+    match index == outputs.length {
         true -> ERR_OK,
         false -> {
-            let o: BoundaryRefOutputRow = outputs[idx];
-            match has_dup_dest_before_loop(outputs, o.dest_param, o.path_hash, idx, 0u64) {
+            let offset: BoundaryRefOutputRow = outputs[index];
+            match has_dup_dest_before_loop(outputs, offset.dest_param, offset.path_hash, index, 0u64) {
                 true -> ERR_DUP_DESTINATION,
                 false ->
-                    match o.dest_param < param_accesses.length {
+                    match offset.dest_param < param_accesses.length {
                         false -> ERR_BAD_DEP_PARAM,
                         true -> {
-                            let dest_acc: u64 = param_accesses[o.dest_param];
+                            let dest_acc: u64 = param_accesses[offset.dest_param];
                             match dest_acc == ACCESS_MUTABLE_BORROW || dest_acc == ACCESS_WRITE_ONLY_BORROW {
                                 false -> ERR_NONWRITABLE_DEST,
                                 true ->
-                                    match o.leaf_valid {
+                                    match offset.leaf_valid {
                                         false -> ERR_BAD_LEAF,
                                         true ->
-                                            match o.dep_len == 0u64 {
+                                            match offset.dep_len == 0u64 {
                                                 true -> ERR_EMPTY_DEPS,
                                                 false -> {
-                                                    let ds: u64 = check_output_deps_loop(param_accesses, deps, o.dep_start, o.dep_len, 0u64);
+                                                    let ds: u64 = check_output_deps_loop(param_accesses, deps, offset.dep_start, offset.dep_len, 0u64);
                                                     match ds != ERR_OK {
                                                         true -> ds,
-                                                        false -> check_ref_outputs_loop(param_accesses, outputs, deps, idx + 1u64)
+                                                        false -> check_ref_outputs_loop(param_accesses, outputs, deps, index + 1u64)
                                                     }
                                                 }
                                             }
@@ -443,14 +443,14 @@ public machine validate_declared_reference_outputs(
 machine check_lifetime_inputs_loop(
     param_accesses: @[u64],
     inputs: @[BoundaryDepRow],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= inputs.length
-    terminates by inputs.length - idx {
-    match idx == inputs.length {
+    requires index <= inputs.length
+    terminates by inputs.length - index {
+    match index == inputs.length {
         true -> ERR_OK,
         false -> {
-            let inp: BoundaryDepRow = inputs[idx];
+            let inp: BoundaryDepRow = inputs[index];
             match inp.argument_index < param_accesses.length {
                 false -> ERR_BAD_DEP_PARAM,
                 true -> {
@@ -459,7 +459,7 @@ machine check_lifetime_inputs_loop(
                         true ->
                             match inp.access == ACCESS_OWNED || p_acc != inp.access {
                                 true -> ERR_DEP_ACCESS_MISMATCH,
-                                false -> check_lifetime_inputs_loop(param_accesses, inputs, idx + 1u64)
+                                false -> check_lifetime_inputs_loop(param_accesses, inputs, index + 1u64)
                             },
                         false ->
                             match inp.kind == DEP_STORED {
@@ -470,7 +470,7 @@ machine check_lifetime_inputs_loop(
                                         false ->
                                             match inp.leaf_valid {
                                                 false -> ERR_DEP_ACCESS_MISMATCH,
-                                                true -> check_lifetime_inputs_loop(param_accesses, inputs, idx + 1u64)
+                                                true -> check_lifetime_inputs_loop(param_accesses, inputs, index + 1u64)
                                             }
                                     }
                             }
@@ -530,29 +530,29 @@ machine anchor_admits_origin_loop(
     anchors: @[ProviderAnchorRow],
     origin: ProviderOriginRow,
     output_access: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= anchors.length
-    terminates by anchors.length - idx {
-    match idx == anchors.length {
+    requires index <= anchors.length
+    terminates by anchors.length - index {
+    match index == anchors.length {
         true -> false,
         false -> {
-            let a: ProviderAnchorRow = anchors[idx];
+            let left: ProviderAnchorRow = anchors[index];
             let ok: bool8 = match origin.kind == ORIGIN_PARAM {
                 true ->
-                    a.kind == ORIGIN_PARAM && a.position == origin.position && a.path_hash == origin.path_hash && access_admits_referent(
+                    left.kind == ORIGIN_PARAM && left.position == origin.position && left.path_hash == origin.path_hash && access_admits_referent(
                         output_access,
-                        a.access
+                        left.access
                     ),
                 false ->
                     match origin.kind == ORIGIN_INCOMING_SLOT {
-                        true -> a.kind == ORIGIN_INCOMING_SLOT && a.position == origin.position && a.path_hash == origin.path_hash,
+                        true -> left.kind == ORIGIN_INCOMING_SLOT && left.position == origin.position && left.path_hash == origin.path_hash,
                         false -> false
                     }
             };
             match ok {
                 true -> true,
-                false -> anchor_admits_origin_loop(anchors, origin, output_access, idx + 1u64)
+                false -> anchor_admits_origin_loop(anchors, origin, output_access, index + 1u64)
             }
         }
     }
@@ -562,16 +562,16 @@ machine check_provider_origins_loop(
     anchors: @[ProviderAnchorRow],
     origins: @[ProviderOriginRow],
     output_access: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= origins.length
-    terminates by origins.length - idx {
-    match idx == origins.length {
+    requires index <= origins.length
+    terminates by origins.length - index {
+    match index == origins.length {
         true -> ERR_OK,
         false ->
-            match anchor_admits_origin_loop(anchors, origins[idx], output_access, 0u64) {
+            match anchor_admits_origin_loop(anchors, origins[index], output_access, 0u64) {
                 false -> ERR_OUTPUT_EXCEEDS_ANCHORS,
-                true -> check_provider_origins_loop(anchors, origins, output_access, idx + 1u64)
+                true -> check_provider_origins_loop(anchors, origins, output_access, index + 1u64)
             }
     }
 }

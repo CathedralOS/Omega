@@ -60,59 +60,59 @@ public machine classify_invocation_argument_slot(
 
 machine order_contains_loop(
     order: @[u64],
-    idx: u64,
+    index: u64,
     needle: u64
 ) -> bool8
-    requires idx <= order.length
-    terminates by order.length - idx {
-    match idx >= order.length {
+    requires index <= order.length
+    terminates by order.length - index {
+    match index >= order.length {
         true -> false,
         false ->
-            match order[idx] == needle {
+            match order[index] == needle {
                 true -> true,
-                false -> order_contains_loop(order, idx + 1u64, needle)
+                false -> order_contains_loop(order, index + 1u64, needle)
             }
     }
 }
 
 machine all_operands_in_order_loop(
     operands: @[ArgRegPair],
-    idx: u64,
+    index: u64,
     order: @[u64]
 ) -> bool8
-    requires idx <= operands.length
-    terminates by operands.length - idx {
-    match idx >= operands.length {
+    requires index <= operands.length
+    terminates by operands.length - index {
+    match index >= operands.length {
         true -> true,
         false ->
-            match order_contains_loop(order, 0u64, operands[idx].arg_index) {
+            match order_contains_loop(order, 0u64, operands[index].arg_index) {
                 false -> false,
-                true -> all_operands_in_order_loop(operands, idx + 1u64, order)
+                true -> all_operands_in_order_loop(operands, index + 1u64, order)
             }
     }
 }
 
 machine emit_matching_arg_regs_loop(
     operands: @[ArgRegPair],
-    idx: u64,
+    index: u64,
     target_arg: u64,
     out_regs: @mutable [u64],
     out_len: u64
 ) -> u64
-    requires idx <= operands.length && out_len <= out_regs.length
-    terminates by operands.length - idx {
-    match idx >= operands.length {
+    requires index <= operands.length && out_len <= out_regs.length
+    terminates by operands.length - index {
+    match index >= operands.length {
         true -> out_len,
         false -> {
-            let p: ArgRegPair = operands[idx];
-            let next_len: u64 = match p.arg_index == target_arg && out_len < out_regs.length {
+            let position: ArgRegPair = operands[index];
+            let next_len: u64 = match position.arg_index == target_arg && out_len < out_regs.length {
                 true -> {
-                    out_regs[out_len] = p.vreg;
+                    out_regs[out_len] = position.vreg;
                     out_len + 1u64
                 },
                 false -> out_len
             };
-            emit_matching_arg_regs_loop(operands, idx + 1u64, target_arg, out_regs, next_len)
+            emit_matching_arg_regs_loop(operands, index + 1u64, target_arg, out_regs, next_len)
         }
     }
 }
@@ -291,32 +291,32 @@ public machine classify_aggregate_return_kind(
 machine shift_right_loop(
     operands: @mutable [u64],
     insert_pos: u64,
-    cur: u64
+    current: u64
 )
-    requires insert_pos <= cur && cur < operands.length
-    terminates by cur - insert_pos {
-    match cur <= insert_pos {
+    requires insert_pos <= current && current < operands.length
+    terminates by current - insert_pos {
+    match current <= insert_pos {
         true -> {},
         false -> {
-            operands[cur] = operands[cur - 1u64];
-            shift_right_loop(operands, insert_pos, cur - 1u64)
+            operands[current] = operands[current - 1u64];
+            shift_right_loop(operands, insert_pos, current - 1u64)
         }
     }
 }
 
 public machine insert_dispatch_before_results(
     operands: @mutable [u64],
-    len: u64,
+    byte_length: u64,
     result_count: u64,
     dispatch_reg: u64
 ) -> u64 {
-    match len < operands.length && result_count <= len {
-        false -> len,
+    match byte_length < operands.length && result_count <= byte_length {
+        false -> byte_length,
         true -> {
-            let insert_pos: u64 = len - result_count;
-            shift_right_loop(operands, insert_pos, len);
+            let insert_pos: u64 = byte_length - result_count;
+            shift_right_loop(operands, insert_pos, byte_length);
             operands[insert_pos] = dispatch_reg;
-            len + 1u64
+            byte_length + 1u64
         }
     }
 }

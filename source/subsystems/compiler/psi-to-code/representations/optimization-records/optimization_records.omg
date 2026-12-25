@@ -26,10 +26,10 @@ public machine opt_emission_cost_zero(
 }
 
 public machine opt_emission_cost_eq(
-    a: |em|::EmissionCost,
-    b: |em|::EmissionCost
+    left: |em|::EmissionCost,
+    right: |em|::EmissionCost
 ) -> bool8 {
-    |em|::emission_cost_eq(a, b)
+    |em|::emission_cost_eq(left, right)
 }
 
 // 3. identities.omg

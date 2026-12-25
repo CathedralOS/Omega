@@ -136,7 +136,7 @@ public machine primitive_float_binary_format(
 }
 
 machine copy_bytes_loop(
-    src: @[u8],
+    source: @[u8],
     src_start: u64,
     remaining: u64,
     out: @mutable [u8],
@@ -145,11 +145,11 @@ machine copy_bytes_loop(
     requires written <= out.length
     ensures result <= out.length
     terminates by remaining {
-    match remaining == 0u64 || src_start >= src.length || written == out.length {
+    match remaining == 0u64 || src_start >= source.length || written == out.length {
         true -> written,
         false -> {
-            out[written] = src[src_start];
-            copy_bytes_loop(src, src_start + 1u64, remaining - 1u64, out, written + 1u64)
+            out[written] = source[src_start];
+            copy_bytes_loop(source, src_start + 1u64, remaining - 1u64, out, written + 1u64)
         }
     }
 }
@@ -174,18 +174,18 @@ machine write_joined_spans_loop(
     pool: @[u8],
     spans: @[TextSpan],
     sep_double_colon: bool8,
-    idx: u64,
+    index: u64,
     out: @mutable [u8],
     written: u64
 ) -> u64
-    requires idx <= spans.length
+    requires index <= spans.length
     requires written <= out.length
     ensures result <= out.length
-    terminates by spans.length - idx {
-    match idx == spans.length {
+    terminates by spans.length - index {
+    match index == spans.length {
         true -> written,
         false -> {
-            let after_sep: u64 = match idx > 0u64 {
+            let after_sep: u64 = match index > 0u64 {
                 false -> written,
                 true ->
                     match sep_double_colon {
@@ -193,9 +193,9 @@ machine write_joined_spans_loop(
                         false -> push_byte(out, written, 44u8)
                     }
             };
-            let span: TextSpan = spans[idx];
+            let span: TextSpan = spans[index];
             let next_w: u64 = copy_bytes_loop(pool, span.start as u64, span.len as u64, out, after_sep);
-            write_joined_spans_loop(pool, spans, sep_double_colon, idx + 1u64, out, next_w)
+            write_joined_spans_loop(pool, spans, sep_double_colon, index + 1u64, out, next_w)
         }
     }
 }
@@ -211,16 +211,7 @@ public machine write_boundary_operator_identity(
     ensures result <= out.length {
     // Prefix: "operator::"
     let prefix: [u8; 10] = [
-        111u8,
-        112u8,
-        101u8,
-        114u8,
-        97u8,
-        116u8,
-        111u8,
-        114u8,
-        58u8,
-        58u8
+        111u8, 112u8, 101u8, 114u8, 97u8, 116u8, 111u8, 114u8, 58u8, 58u8
     ];
     let w0: u64 = copy_bytes_loop(@prefix[..], 0u64, 10u64, out, 0u64);
     let w1: u64 = write_joined_spans_loop(pool, path_spans, true, 0u64, out, w0);

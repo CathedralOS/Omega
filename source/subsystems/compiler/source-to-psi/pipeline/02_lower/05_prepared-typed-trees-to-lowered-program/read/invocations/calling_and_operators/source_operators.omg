@@ -74,8 +74,8 @@ machine collect_or_loop(
             match nid < nodes.length {
                 false -> collect_or_loop(nodes, work, top, out_ors, out_len, steps_left - 1u64),
                 true -> {
-                    let n: DisjExprNode = nodes[nid];
-                    match !n.is_or {
+                    let count: DisjExprNode = nodes[nid];
+                    match !count.is_or {
                         true -> collect_or_loop(nodes, work, top, out_ors, out_len, steps_left - 1u64),
                         false -> {
                             let next_out: u64 = match out_len < out_ors.length {
@@ -85,16 +85,16 @@ machine collect_or_loop(
                                 },
                                 false -> out_len
                             };
-                            let sp1: u64 = match n.left_valid && top < work.length {
+                            let sp1: u64 = match count.left_valid && top < work.length {
                                 true -> {
-                                    work[top] = n.left;
+                                    work[top] = count.left;
                                     top + 1u64
                                 },
                                 false -> top
                             };
-                            let sp2: u64 = match n.right_valid && sp1 < work.length {
+                            let sp2: u64 = match count.right_valid && sp1 < work.length {
                                 true -> {
-                                    work[sp1] = n.right;
+                                    work[sp1] = count.right;
                                     sp1 + 1u64
                                 },
                                 false -> sp1
@@ -118,8 +118,8 @@ public machine collect_vacuous_or_nodes(
     match root < nodes.length {
         false -> 0u64,
         true -> {
-            let r: DisjExprNode = nodes[root];
-            match !r.is_or {
+            let range_value: DisjExprNode = nodes[root];
+            match !range_value.is_or {
                 true -> 0u64,
                 false ->
                     match work.length == 0u64 {
@@ -197,27 +197,27 @@ data SelectionScanResult [copy] {
 
 machine scan_selections_loop(
     selections: @[AuthoredSelectionRow],
-    idx: u64,
+    index: u64,
     saw_operator: bool8,
     pending: bool8
 ) -> SelectionScanResult
-    requires idx <= selections.length
-    terminates by selections.length - idx {
-    match idx < selections.length {
+    requires index <= selections.length
+    terminates by selections.length - index {
+    match index < selections.length {
         false -> SelectionScanResult { status: OP_OK, saw_operator: saw_operator, pending: pending },
         true -> {
-            let sel: AuthoredSelectionRow = selections[idx];
+            let sel: AuthoredSelectionRow = selections[index];
             match sel.kind != SEL_KIND_OPERATOR {
-                true -> scan_selections_loop(selections, idx + 1u64, saw_operator, pending),
+                true -> scan_selections_loop(selections, index + 1u64, saw_operator, pending),
                 false ->
                     match sel.target == TGT_LATE_BOUND {
-                        true -> scan_selections_loop(selections, idx + 1u64, true, true),
+                        true -> scan_selections_loop(selections, index + 1u64, true, true),
                         false ->
                             match sel.target == TGT_BUILTIN {
-                                true -> scan_selections_loop(selections, idx + 1u64, true, pending),
+                                true -> scan_selections_loop(selections, index + 1u64, true, pending),
                                 false ->
                                     match sel.target == TGT_CORE_INT && sel.core_int_valid {
-                                        true -> scan_selections_loop(selections, idx + 1u64, true, pending),
+                                        true -> scan_selections_loop(selections, index + 1u64, true, pending),
                                         false -> SelectionScanResult { status: OP_FOREIGN, saw_operator: true, pending: pending }
                                     }
                             }

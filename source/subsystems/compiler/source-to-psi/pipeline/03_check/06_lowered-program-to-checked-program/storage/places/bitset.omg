@@ -53,19 +53,19 @@ machine low_bits_mask(
 }
 
 machine fill_u64_range(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     start: u64,
     end: u64,
     value: u64
 )
-    requires end <= buf.length
+    requires end <= buffer.length
     requires start <= end
     terminates by end - start {
     match start == end {
         true -> {},
         false -> {
-            buf[start] = value;
-            fill_u64_range(buf, start + 1u64, end, value)
+            buffer[start] = value;
+            fill_u64_range(buffer, start + 1u64, end, value)
         }
     }
 }

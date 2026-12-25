@@ -15,19 +15,19 @@ public data JoinSchemasSliceResult [copy] {
 }
 
 machine row_key_lt(
-    a: ServiceSchemaRow,
-    b: ServiceSchemaRow
+    left: ServiceSchemaRow,
+    right: ServiceSchemaRow
 ) -> bool8
     reaches none {
-    a.declaration < b.declaration || (a.declaration == b.declaration && a.application < b.application)
+    left.declaration < right.declaration || (left.declaration == right.declaration && left.application < right.application)
 }
 
 machine row_key_eq(
-    a: ServiceSchemaRow,
-    b: ServiceSchemaRow
+    left: ServiceSchemaRow,
+    right: ServiceSchemaRow
 ) -> bool8
     reaches none {
-    a.declaration == b.declaration && a.application == b.application
+    left.declaration == right.declaration && left.application == right.application
 }
 
 machine copy_rows_step(
@@ -58,18 +58,18 @@ machine copy_rows_step(
 
 machine rows_sorted_step(
     rows: @[ServiceSchemaRow],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= rows.length && idx >= 1u64 && idx <= len
+    requires byte_length <= rows.length && index >= 1u64 && index <= byte_length
     reaches none
-    terminates by len - idx {
-    transition idx < len {
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> true,
         true ->
-            match row_key_lt(rows[idx], rows[idx - 1u64]) {
+            match row_key_lt(rows[index], rows[index - 1u64]) {
                 true -> false,
-                false -> rows_sorted_step(rows, len, idx + 1u64)
+                false -> rows_sorted_step(rows, byte_length, index + 1u64)
             }
     }
 }
@@ -99,9 +99,9 @@ machine sift_down_rows(
             };
             match largest > root && heap_len - largest < heap_len - root && row_key_lt(rows[root], rows[largest]) {
                 true -> {
-                    let tmp: ServiceSchemaRow = rows[root];
+                    let temporary: ServiceSchemaRow = rows[root];
                     rows[root] = rows[largest];
-                    rows[largest] = tmp;
+                    rows[largest] = temporary;
                     sift_down_rows(rows, largest, heap_len)
                 },
                 false -> {}
@@ -113,18 +113,18 @@ machine sift_down_rows(
 
 machine heapify_rows(
     rows: @mutable [ServiceSchemaRow],
-    len: u64,
+    byte_length: u64,
     remaining: u64
 )
-    requires len <= rows.length && remaining <= len
+    requires byte_length <= rows.length && remaining <= byte_length
     reaches none
     terminates by remaining {
     match remaining == 0u64 {
         true -> {},
         false -> {
             let root: u64 = remaining - 1u64;
-            sift_down_rows(rows, root, len);
-            heapify_rows(rows, len, root)
+            sift_down_rows(rows, root, byte_length);
+            heapify_rows(rows, byte_length, root)
         }
     }
 }
@@ -151,15 +151,15 @@ machine drain_heap_rows(
 
 machine heapsort_rows(
     rows: @mutable [ServiceSchemaRow],
-    len: u64
+    byte_length: u64
 )
-    requires len <= rows.length
+    requires byte_length <= rows.length
     reaches none {
-    match len <= 1u64 || rows_sorted_step(@rows[..], len, 1u64) {
+    match byte_length <= 1u64 || rows_sorted_step(@rows[..], byte_length, 1u64) {
         true -> {},
         false -> {
-            heapify_rows(rows, len, len / 2u64);
-            drain_heap_rows(rows, len)
+            heapify_rows(rows, byte_length, byte_length / 2u64);
+            drain_heap_rows(rows, byte_length)
         }
     }
 }

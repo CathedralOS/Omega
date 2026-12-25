@@ -138,25 +138,25 @@ public machine sch_err(
 machine find_boundary_loop(
     boundaries: @[BoundaryDeclInput],
     id: u64,
-    i: u64,
+    index: u64,
     count: u64,
     first_idx: u64
 ) -> u64
-    requires i <= boundaries.length
-    terminates by boundaries.length - i {
+    requires index <= boundaries.length
+    terminates by boundaries.length - index {
     transition id == 0u64 {
         true -> boundaries.length,
         false -> {
-            transition i < boundaries.length {
+            transition index < boundaries.length {
                 true -> {
-                    transition boundaries[i].id == id {
+                    transition boundaries[index].id == id {
                         true -> {
                             transition count == 0u64 {
-                                true -> find_boundary_loop(boundaries, id, i + 1u64, 1u64, i),
+                                true -> find_boundary_loop(boundaries, id, index + 1u64, 1u64, index),
                                 false -> boundaries.length
                             }
                         },
-                        false -> find_boundary_loop(boundaries, id, i + 1u64, count, first_idx)
+                        false -> find_boundary_loop(boundaries, id, index + 1u64, count, first_idx)
                     }
                 },
                 false ->
@@ -172,25 +172,25 @@ machine find_boundary_loop(
 machine find_service_loop(
     services: @[ServiceDeclInput],
     id: u64,
-    i: u64,
+    index: u64,
     count: u64,
     first_idx: u64
 ) -> u64
-    requires i <= services.length
-    terminates by services.length - i {
+    requires index <= services.length
+    terminates by services.length - index {
     transition id == 0u64 {
         true -> services.length,
         false -> {
-            transition i < services.length {
+            transition index < services.length {
                 true -> {
-                    transition services[i].id == id {
+                    transition services[index].id == id {
                         true -> {
                             transition count == 0u64 {
-                                true -> find_service_loop(services, id, i + 1u64, 1u64, i),
+                                true -> find_service_loop(services, id, index + 1u64, 1u64, index),
                                 false -> services.length
                             }
                         },
-                        false -> find_service_loop(services, id, i + 1u64, count, first_idx)
+                        false -> find_service_loop(services, id, index + 1u64, count, first_idx)
                     }
                 },
                 false ->
@@ -206,16 +206,16 @@ machine find_service_loop(
 machine check_param_types_nonempty_loop(
     param_types: @[u64],
     start: u64,
-    len: u64,
-    i: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires start <= param_types.length && len <= param_types.length - start && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires start <= param_types.length && byte_length <= param_types.length - start && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            transition param_types[start + i] == 0u64 {
+            transition param_types[start + index] == 0u64 {
                 true -> false,
-                false -> check_param_types_nonempty_loop(param_types, start, len, i + 1u64)
+                false -> check_param_types_nonempty_loop(param_types, start, byte_length, index + 1u64)
             }
         },
         false -> true
@@ -224,15 +224,15 @@ machine check_param_types_nonempty_loop(
 
 machine services_sorted_by_id_loop(
     services: @[ServiceDeclInput],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= services.length && i >= 1u64
-    terminates by services.length - i {
-    transition i < services.length {
+    requires index <= services.length && index >= 1u64
+    terminates by services.length - index {
+    transition index < services.length {
         true -> {
-            transition services[i].id <= services[i - 1u64].id {
+            transition services[index].id <= services[index - 1u64].id {
                 true -> false,
-                false -> services_sorted_by_id_loop(services, i + 1u64)
+                false -> services_sorted_by_id_loop(services, index + 1u64)
             }
         },
         false -> true
@@ -271,17 +271,17 @@ machine bsearch_service_by_id_loop(
 }
 
 public machine u64_nondecreasing_loop(
-    arr: @[u64],
-    len: u64,
-    i: u64
+    array: @[u64],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= arr.length && i <= len && i >= 1u64
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= array.length && index <= byte_length && index >= 1u64
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            transition arr[i] < arr[i - 1u64] {
+            transition array[index] < array[index - 1u64] {
                 true -> false,
-                false -> u64_nondecreasing_loop(arr, len, i + 1u64)
+                false -> u64_nondecreasing_loop(array, byte_length, index + 1u64)
             }
         },
         false -> true
@@ -289,17 +289,17 @@ public machine u64_nondecreasing_loop(
 }
 
 machine u64_strictly_sorted_loop(
-    arr: @[u64],
-    len: u64,
-    i: u64
+    array: @[u64],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= arr.length && i <= len && i >= 1u64
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= array.length && index <= byte_length && index >= 1u64
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            transition arr[i] <= arr[i - 1u64] {
+            transition array[index] <= array[index - 1u64] {
                 true -> false,
-                false -> u64_strictly_sorted_loop(arr, len, i + 1u64)
+                false -> u64_strictly_sorted_loop(array, byte_length, index + 1u64)
             }
         },
         false -> true
@@ -307,11 +307,11 @@ machine u64_strictly_sorted_loop(
 }
 
 machine sift_down_u64(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     root_index: u64,
     heap_size: u64
 )
-    requires heap_size <= arr.length && root_index < heap_size
+    requires heap_size <= array.length && root_index < heap_size
     terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -321,19 +321,19 @@ machine sift_down_u64(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match arr[left_child] < arr[right_child] {
+                    match array[left_child] < array[right_child] {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && arr[root_index] < arr[largest_child] {
+            transition heap_size - largest_child < heap_size - root_index && array[root_index] < array[largest_child] {
                 true -> {
-                    let saved_root: u64 = arr[root_index];
-                    arr[root_index] = arr[largest_child];
-                    arr[largest_child] = saved_root;
-                    sift_down_u64(arr, largest_child, heap_size)
+                    let saved_root: u64 = array[root_index];
+                    array[root_index] = array[largest_child];
+                    array[largest_child] = saved_root;
+                    sift_down_u64(array, largest_child, heap_size)
                 },
                 false -> {}
             }
@@ -343,52 +343,52 @@ machine sift_down_u64(
 }
 
 machine build_heap_u64(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     heap_size: u64,
     remaining_roots: u64
 )
-    requires heap_size <= arr.length && remaining_roots <= heap_size
+    requires heap_size <= array.length && remaining_roots <= heap_size
     terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         true -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_u64(arr, root_index, heap_size);
-            build_heap_u64(arr, heap_size, root_index)
+            sift_down_u64(array, root_index, heap_size);
+            build_heap_u64(array, heap_size, root_index)
         },
         false -> {}
     }
 }
 
 machine drain_heap_u64(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     heap_size: u64
 )
-    requires heap_size <= arr.length
+    requires heap_size <= array.length
     terminates by heap_size {
     transition heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
-            let saved_root: u64 = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = saved_root;
-            sift_down_u64(arr, 0u64, last_index);
-            drain_heap_u64(arr, last_index)
+            let saved_root: u64 = array[0u64];
+            array[0u64] = array[last_index];
+            array[last_index] = saved_root;
+            sift_down_u64(array, 0u64, last_index);
+            drain_heap_u64(array, last_index)
         },
         false -> {}
     }
 }
 
 public machine heapsort_u64(
-    arr: @mutable [u64],
-    len: u64
+    array: @mutable [u64],
+    byte_length: u64
 )
-    requires len <= arr.length {
-    transition len > 1u64 {
+    requires byte_length <= array.length {
+    transition byte_length > 1u64 {
         true -> {
-            transition !u64_nondecreasing_loop(@arr[..], len, 1u64) {
+            transition !u64_nondecreasing_loop(@array[..], byte_length, 1u64) {
                 true -> {
-                    build_heap_u64(arr, len, len / 2u64);
-                    drain_heap_u64(arr, len);
+                    build_heap_u64(array, byte_length, byte_length / 2u64);
+                    drain_heap_u64(array, byte_length);
                 },
                 false -> {}
             }
@@ -398,21 +398,21 @@ public machine heapsort_u64(
 }
 
 machine dedup_sorted_u64_loop(
-    arr: @mutable [u64],
-    len: u64,
+    array: @mutable [u64],
+    byte_length: u64,
     read: u64,
     write: u64
 ) -> u64
-    requires len <= arr.length && read <= len && write <= read && write >= 1u64
-    terminates by len - read {
-    transition read < len {
+    requires byte_length <= array.length && read <= byte_length && write <= read && write >= 1u64
+    terminates by byte_length - read {
+    transition read < byte_length {
         true -> {
-            let cur: u64 = arr[read];
-            transition cur == arr[write - 1u64] {
-                true -> dedup_sorted_u64_loop(arr, len, read + 1u64, write),
+            let current: u64 = array[read];
+            transition current == array[write - 1u64] {
+                true -> dedup_sorted_u64_loop(array, byte_length, read + 1u64, write),
                 false -> {
-                    arr[write] = cur;
-                    dedup_sorted_u64_loop(arr, len, read + 1u64, write + 1u64)
+                    array[write] = current;
+                    dedup_sorted_u64_loop(array, byte_length, read + 1u64, write + 1u64)
                 }
             }
         },
@@ -421,16 +421,16 @@ machine dedup_sorted_u64_loop(
 }
 
 public machine sort_and_dedup_u64(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     count: @mutable u64
 ) {
-    let n: u64 = $count;
-    transition n > 1u64 && n <= arr.length {
+    let total_count: u64 = $count;
+    transition total_count > 1u64 && total_count <= array.length {
         true -> {
-            transition !u64_strictly_sorted_loop(@arr[..], n, 1u64) {
+            transition !u64_strictly_sorted_loop(@array[..], total_count, 1u64) {
                 true -> {
-                    heapsort_u64(arr, n);
-                    $count = dedup_sorted_u64_loop(arr, n, 1u64, 1u64);
+                    heapsort_u64(array, total_count);
+                    $count = dedup_sorted_u64_loop(array, total_count, 1u64, 1u64);
                 },
                 false -> {}
             }
@@ -440,25 +440,25 @@ public machine sort_and_dedup_u64(
 }
 
 public machine binary_search_u64_loop(
-    arr: @[u64],
+    array: @[u64],
     low_index: u64,
     high_index: u64,
     target: u64
 ) -> bool8
-    requires low_index <= high_index && high_index <= arr.length
+    requires low_index <= high_index && high_index <= array.length
     terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
             transition mid_index >= low_index && mid_index < high_index {
                 true -> {
-                    let current_value: u64 = arr[mid_index];
+                    let current_value: u64 = array[mid_index];
                     transition current_value == target {
                         true -> true,
                         false -> {
                             transition target < current_value {
-                                true -> binary_search_u64_loop(arr, low_index, mid_index, target),
-                                false -> binary_search_u64_loop(arr, mid_index + 1u64, high_index, target)
+                                true -> binary_search_u64_loop(array, low_index, mid_index, target),
+                                false -> binary_search_u64_loop(array, mid_index + 1u64, high_index, target)
                             }
                         }
                     }
@@ -471,38 +471,38 @@ public machine binary_search_u64_loop(
 }
 
 public machine append_unique_u64_buffered(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     count: @mutable u64,
-    val: u64
+    value: u64
 ) -> u8 {
-    let n: u64 = $count;
-    transition n > arr.length {
+    let total_count: u64 = $count;
+    transition total_count > array.length {
         true -> SCH_ERR_CAPACITY,
         false -> {
-            transition n < arr.length {
+            transition total_count < array.length {
                 true -> {
-                    transition n > 0u64 && arr[n - 1u64] == val {
+                    transition total_count > 0u64 && array[total_count - 1u64] == value {
                         true -> SCH_OK,
                         false -> {
-                            arr[n] = val;
-                            $count = n + 1u64;
+                            array[total_count] = value;
+                            $count = total_count + 1u64;
                             SCH_OK
                         }
                     }
                 },
                 false -> {
-                    sort_and_dedup_u64(arr, count);
+                    sort_and_dedup_u64(array, count);
                     let new_n: u64 = $count;
-                    transition new_n > arr.length {
+                    transition new_n > array.length {
                         true -> SCH_ERR_CAPACITY,
                         false -> {
-                            transition binary_search_u64_loop(@arr[..], 0u64, new_n, val) {
+                            transition binary_search_u64_loop(@array[..], 0u64, new_n, value) {
                                 true -> SCH_OK,
                                 false -> {
-                                    transition new_n >= arr.length {
+                                    transition new_n >= array.length {
                                         true -> SCH_ERR_CAPACITY,
                                         false -> {
-                                            arr[new_n] = val;
+                                            array[new_n] = value;
                                             $count = new_n + 1u64;
                                             SCH_OK
                                         }
@@ -520,18 +520,18 @@ public machine append_unique_u64_buffered(
 machine resolve_service_names_loop(
     svc_ids: @[u64],
     start: u64,
-    len: u64,
-    i: u64,
+    byte_length: u64,
+    index: u64,
     services: @[ServiceDeclInput],
     services_sorted: bool8,
     out_names: @mutable [u64],
     out_count: @mutable u64
 ) -> u8
-    requires start <= svc_ids.length && len <= svc_ids.length - start && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires start <= svc_ids.length && byte_length <= svc_ids.length - start && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            let sid: u64 = svc_ids[start + i];
+            let sid: u64 = svc_ids[start + index];
             transition sid == 0u64 {
                 true -> SCH_ERR_MISSING_SERVICE,
                 false -> {
@@ -549,7 +549,17 @@ machine resolve_service_names_loop(
                                     let st: u8 = append_unique_u64_buffered(out_names, out_count, ident);
                                     transition st != SCH_OK {
                                         true -> st,
-                                        false -> resolve_service_names_loop(svc_ids, start, len, i + 1u64, services, services_sorted, out_names, out_count)
+                                        false ->
+                                            resolve_service_names_loop(
+                                                svc_ids,
+                                                start,
+                                                byte_length,
+                                                index + 1u64,
+                                                services,
+                                                services_sorted,
+                                                out_names,
+                                                out_count
+                                            )
                                     }
                                 }
                             }
@@ -563,25 +573,25 @@ machine resolve_service_names_loop(
 }
 
 machine mix_fp(
-    acc: u64,
-    v: u64
+    accumulator: u64,
+    value: u64
 ) -> u64 {
-    let lo: u64 = v & 144115188075855871u64;
-    ((acc ^ v) ^ (acc >> 13u64)) ^ (lo << 7u64)
+    let lo: u64 = value & 144115188075855871u64;
+    ((accumulator ^ value) ^ (accumulator >> 13u64)) ^ (lo << 7u64)
 }
 
 machine fold_u64_fp_loop(
-    arr: @[u64],
+    array: @[u64],
     start: u64,
-    len: u64,
-    i: u64,
-    acc: u64
+    byte_length: u64,
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires start <= arr.length && len <= arr.length - start && i <= len
-    terminates by len - i {
-    transition i < len {
-        true -> fold_u64_fp_loop(arr, start, len, i + 1u64, mix_fp(acc, arr[start + i])),
-        false -> acc
+    requires start <= array.length && byte_length <= array.length - start && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
+        true -> fold_u64_fp_loop(array, start, byte_length, index + 1u64, mix_fp(accumulator, array[start + index])),
+        false -> accumulator
     }
 }
 
@@ -738,22 +748,22 @@ public machine hosted_requirement_schema(
             transition bidx >= boundaries.length {
                 true -> sch_err(SCH_ERR_NO_REQUIREMENT),
                 false -> {
-                    let b: BoundaryDeclInput = boundaries[bidx];
-                    transition !b.has_declaration {
+                    let right: BoundaryDeclInput = boundaries[bidx];
+                    transition !right.has_declaration {
                         true -> sch_err(SCH_ERR_NO_DECLARATION),
                         false -> {
                             transition operation != HOSTED_OP_PROCESS_EXIT {
                                 true -> sch_err(SCH_ERR_UNSUPPORTED_HOSTED_OP),
                                 false -> {
-                                    let contract_bad: bool8 = b.has_contract_obligations || !b.unconditional_termination || b.has_method_arguments
-                                        || b.has_specialization || b.param_types_len != b.parameter_order_len;
+                                    let contract_bad: bool8 = right.has_contract_obligations || !right.unconditional_termination || right.has_method_arguments
+                                        || right.has_specialization || right.param_types_len != right.parameter_order_len;
                                     transition contract_bad {
                                         true -> sch_err(SCH_ERR_INCOMPLETE_CONTRACT),
                                         false -> {
-                                            transition !b.has_owning_service || b.owning_service_id == 0u64 {
+                                            transition !right.has_owning_service || right.owning_service_id == 0u64 {
                                                 true -> sch_err(SCH_ERR_NO_OWNING_SERVICE),
                                                 false -> {
-                                                    let sidx: u64 = find_service_loop(services, b.owning_service_id, 0u64, 0u64, 0u64);
+                                                    let sidx: u64 = find_service_loop(services, right.owning_service_id, 0u64, 0u64, 0u64);
                                                     transition sidx >= services.length {
                                                         true -> sch_err(SCH_ERR_NO_OWNING_SERVICE),
                                                         false -> {
@@ -762,7 +772,7 @@ public machine hosted_requirement_schema(
                                                                 true -> sch_err(SCH_ERR_INHERITED_SERVICE),
                                                                 false ->
                                                                     project_requirement_schema(
-                                                                        b,
+                                                                        right,
                                                                         services,
                                                                         param_types,
                                                                         service_ceilings,
@@ -814,18 +824,18 @@ public machine numeric_requirement_schema(
 }
 
 machine u64_in_prefix_loop(
-    arr: @[u64],
-    len: u64,
-    val: u64,
-    i: u64
+    array: @[u64],
+    byte_length: u64,
+    value: u64,
+    index: u64
 ) -> bool8
-    requires len <= arr.length && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= array.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            transition arr[i] == val {
+            transition array[index] == value {
                 true -> true,
-                false -> u64_in_prefix_loop(arr, len, val, i + 1u64)
+                false -> u64_in_prefix_loop(array, byte_length, value, index + 1u64)
             }
         },
         false -> false
@@ -848,9 +858,9 @@ machine compiler_primitive_schemas_loop(
     terminates by boundaries.length - bi {
     transition bi < boundaries.length {
         true -> {
-            let b: BoundaryDeclInput = boundaries[bi];
-            let is_hosted: bool8 = b.has_declaration && b.execution_kind == EXEC_HOSTED_PRIMITIVE;
-            let is_numeric: bool8 = b.has_declaration && b.execution_kind == EXEC_NUMERIC_PRIMITIVE;
+            let right: BoundaryDeclInput = boundaries[bi];
+            let is_hosted: bool8 = right.has_declaration && right.execution_kind == EXEC_HOSTED_PRIMITIVE;
+            let is_numeric: bool8 = right.has_declaration && right.execution_kind == EXEC_NUMERIC_PRIMITIVE;
             transition !is_hosted && !is_numeric {
                 true ->
                     compiler_primitive_schemas_loop(
@@ -867,8 +877,8 @@ machine compiler_primitive_schemas_loop(
                     ),
                 false -> {
                     let req_id: u64 = match is_hosted {
-                        true -> b.hosted_requirement_id,
-                        false -> b.id
+                        true -> right.hosted_requirement_id,
+                        false -> right.id
                     };
                     let sc: u64 = $seen_count;
                     transition sc > scratch.seen_reqs.length {
@@ -890,9 +900,9 @@ machine compiler_primitive_schemas_loop(
                                         out_count
                                     ),
                                 false -> {
-                                    let res: SchemaProjectResult = project_one_primitive_schema(
+                                    let outcome: SchemaProjectResult = project_one_primitive_schema(
                                         is_hosted,
-                                        b,
+                                        right,
                                         boundaries,
                                         services,
                                         param_types,
@@ -900,14 +910,14 @@ machine compiler_primitive_schemas_loop(
                                         sync_inv_service_ids,
                                         scratch
                                     );
-                                    transition res.status != SCH_OK {
-                                        true -> res.status,
+                                    transition outcome.status != SCH_OK {
+                                        true -> outcome.status,
                                         false -> {
                                             let oc: u64 = $out_count;
                                             transition oc >= out_schemas.length || sc >= scratch.seen_reqs.length {
                                                 true -> SCH_ERR_CAPACITY,
                                                 false -> {
-                                                    out_schemas[oc] = res.schema;
+                                                    out_schemas[oc] = outcome.schema;
                                                     $out_count = oc + 1u64;
                                                     scratch.seen_reqs[sc] = req_id;
                                                     $seen_count = sc + 1u64;
@@ -940,7 +950,7 @@ machine compiler_primitive_schemas_loop(
 
 machine project_one_primitive_schema(
     is_hosted: bool8,
-    b: BoundaryDeclInput,
+    right: BoundaryDeclInput,
     boundaries: @[BoundaryDeclInput],
     services: @[ServiceDeclInput],
     param_types: @[u64],
@@ -950,8 +960,17 @@ machine project_one_primitive_schema(
 ) -> SchemaProjectResult {
     transition is_hosted {
         true ->
-            hosted_requirement_schema(boundaries, services, param_types, service_ceilings, sync_inv_service_ids, b.hosted_op, b.hosted_requirement_id, scratch),
-        false -> numeric_requirement_schema(b, services, param_types, service_ceilings, sync_inv_service_ids, scratch)
+            hosted_requirement_schema(
+                boundaries,
+                services,
+                param_types,
+                service_ceilings,
+                sync_inv_service_ids,
+                right.hosted_op,
+                right.hosted_requirement_id,
+                scratch
+            ),
+        false -> numeric_requirement_schema(right, services, param_types, service_ceilings, sync_inv_service_ids, scratch)
     }
 }
 

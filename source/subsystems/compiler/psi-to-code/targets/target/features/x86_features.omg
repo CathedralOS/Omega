@@ -455,7 +455,7 @@ machine provider_identity(
 }
 
 machine invalid_provider(
-    err: u8,
+    failure: u8,
     err_slot: u8,
     req: X86FeatureRequirement,
     dep: X86DeploymentFeatures,
@@ -463,7 +463,7 @@ machine invalid_provider(
     r64: X86ScalarFmaDifferentialReceipt
 ) -> AdmittedX86ScalarFmaProvider {
     AdmittedX86ScalarFmaProvider {
-        error: err,
+        error: failure,
         error_slot: err_slot,
         requirement: req,
         deployment: dep,

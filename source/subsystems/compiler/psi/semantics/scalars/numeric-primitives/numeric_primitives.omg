@@ -222,27 +222,27 @@ public machine ensures_clause_count(
 machine crash_routes_match_step(
     actual: @[CrashRouteRow],
     expected: @[CrashRouteRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= actual.length
+    requires index <= actual.length
     requires actual.length == expected.length
-    terminates by actual.length - idx {
-    transition idx == actual.length {
+    terminates by actual.length - index {
+    transition index == actual.length {
         true -> true,
         false -> {
-            let a: CrashRouteRow = actual[idx];
-            let e: CrashRouteRow = expected[idx];
-            let same_basic: bool8 = a.cause == e.cause && a.guard_kind == e.guard_kind;
+            let left: CrashRouteRow = actual[index];
+            let entry: CrashRouteRow = expected[index];
+            let same_basic: bool8 = left.cause == entry.cause && left.guard_kind == entry.guard_kind;
             transition !same_basic {
                 true -> false,
                 false -> {
-                    transition a.guard_kind == GUARD_TRUTH {
-                        true -> crash_routes_match_step(actual, expected, idx + 1u64),
+                    transition left.guard_kind == GUARD_TRUTH {
+                        true -> crash_routes_match_step(actual, expected, index + 1u64),
                         false -> {
-                            let direct: bool8 = a.pred_left == e.pred_left && a.pred_right == e.pred_right;
-                            let commuted: bool8 = a.pred_commutative && e.pred_commutative && a.pred_left == e.pred_right && a.pred_right == e.pred_left;
+                            let direct: bool8 = left.pred_left == entry.pred_left && left.pred_right == entry.pred_right;
+                            let commuted: bool8 = left.pred_commutative && entry.pred_commutative && left.pred_left == entry.pred_right && left.pred_right == entry.pred_left;
                             transition direct || commuted {
-                                true -> crash_routes_match_step(actual, expected, idx + 1u64),
+                                true -> crash_routes_match_step(actual, expected, index + 1u64),
                                 false -> false
                             }
                         }
@@ -266,17 +266,17 @@ public machine crash_routes_match(
 // Mirrors `checked_float_machine_candidate`: requires unique match with verified Core decl and executable body.
 machine find_checked_candidate_step(
     rows: @[ProviderCandidateRow],
-    idx: u64,
+    index: u64,
     boundary: u32,
     provider_id: u32,
     expected_decl_id: u32,
     found_count: u64,
     found_pos: u64
 ) -> CheckedCandidateResult
-    requires idx <= rows.length
+    requires index <= rows.length
     requires found_pos <= rows.length
-    terminates by rows.length - idx {
-    transition idx == rows.length {
+    terminates by rows.length - index {
+    transition index == rows.length {
         true -> {
             transition found_count == 1u64 {
                 false -> CheckedCandidateResult { ok: false, position: 0u64 },
@@ -284,8 +284,8 @@ machine find_checked_candidate_step(
                     transition found_pos < rows.length {
                         false -> CheckedCandidateResult { ok: false, position: 0u64 },
                         true -> {
-                            let c: ProviderCandidateRow = rows[found_pos];
-                            let body_ok: bool8 = c.has_blocks && c.has_decl && c.decl_callable == c.candidate_id && c.decl_machine == expected_decl_id;
+                            let count: ProviderCandidateRow = rows[found_pos];
+                            let body_ok: bool8 = count.has_blocks && count.has_decl && count.decl_callable == count.candidate_id && count.decl_machine == expected_decl_id;
                             CheckedCandidateResult { ok: body_ok, position: found_pos }
                         }
                     }
@@ -293,14 +293,14 @@ machine find_checked_candidate_step(
             }
         },
         false -> {
-            let r: ProviderCandidateRow = rows[idx];
-            let matched: bool8 = r.boundary == boundary && r.provider_id == provider_id && r.provider_decl_id == expected_decl_id;
+            let row: ProviderCandidateRow = rows[index];
+            let matched: bool8 = row.boundary == boundary && row.provider_id == provider_id && row.provider_decl_id == expected_decl_id;
             transition matched {
-                false -> find_checked_candidate_step(rows, idx + 1u64, boundary, provider_id, expected_decl_id, found_count, found_pos),
+                false -> find_checked_candidate_step(rows, index + 1u64, boundary, provider_id, expected_decl_id, found_count, found_pos),
                 true -> {
                     transition found_count >= 1u64 {
                         true -> CheckedCandidateResult { ok: false, position: 0u64 },
-                        false -> find_checked_candidate_step(rows, idx + 1u64, boundary, provider_id, expected_decl_id, 1u64, idx)
+                        false -> find_checked_candidate_step(rows, index + 1u64, boundary, provider_id, expected_decl_id, 1u64, index)
                     }
                 }
             }

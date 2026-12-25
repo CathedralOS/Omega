@@ -297,21 +297,21 @@ machine precedes(
             crash Trap;
         },
         _ -> {
-            let a: FileKey = files[left];
-            let b: FileKey = files[right];
-            let package_order: i8 = match a.has_package && b.has_package {
-                true -> |provenance|::package_key_cmp(a.package_identity, b.package_identity),
+            let first: FileKey = files[left];
+            let second: FileKey = files[right];
+            let package_order: i8 = match first.has_package && second.has_package {
+                true -> |provenance|::package_key_cmp(first.package_identity, second.package_identity),
                 false -> 0i8
             };
             transition {
-                a.has_package != b.has_package -> !a.has_package,
+                first.has_package != second.has_package -> !first.has_package,
                 package_order != 0i8 -> package_order < 0i8,
                 _ -> {
-                    transition compare(names, a.logical_name, b.logical_name) {
+                    transition compare(names, first.logical_name, second.logical_name) {
                         |bytes|::Ordering::Less -> true,
                         |bytes|::Ordering::Greater -> false,
                         |bytes|::Ordering::Equal -> {
-                            transition compare(paths, a.path, b.path) {
+                            transition compare(paths, first.path, second.path) {
                                 |bytes|::Ordering::Less -> true,
                                 |bytes|::Ordering::Greater -> false,
                                 |bytes|::Ordering::Equal -> left < right

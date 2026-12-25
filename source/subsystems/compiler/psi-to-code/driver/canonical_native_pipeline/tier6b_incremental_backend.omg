@@ -655,49 +655,49 @@ machine tier6b_verify_and_plan_with_buffers(
     }
 
     machine decode_and_check_rows(
-        src: @[u8],
-        off: u64,
+        source: @[u8],
+        offset: u64,
         limit: u64,
         count: u64,
         max_text: u64,
         max_patches: u64,
         max_slots: u64,
-        dst: @mutable [Tier6bMachineRow],
-        idx: u64,
+        destination: @mutable [Tier6bMachineRow],
+        index: u64,
         prev_id: u64,
         have_prev: bool8
     ) -> bool8
-        requires idx <= count && count <= dst.length && off <= limit && limit <= src.length
-        terminates by count - idx {
-        transition idx >= count {
+        requires index <= count && count <= destination.length && offset <= limit && limit <= source.length
+        terminates by count - index {
+        transition index >= count {
             true -> true,
             false -> {
-                transition limit < TIER6B_ROW_BYTES || off > limit - TIER6B_ROW_BYTES {
+                transition limit < TIER6B_ROW_BYTES || offset > limit - TIER6B_ROW_BYTES {
                     true -> false,
                     false -> {
-                        let mid: u64 = get_u64_le(src, off);
-                        let abi_h: u64 = get_u64_le(src, off + 8u64);
-                        let csha: [u8; 32] = copy_bytes32(src, off + 16u64);
-                        let t_off: u64 = get_u64_le(src, off + 48u64);
-                        let t_len: u64 = get_u64_le(src, off + 56u64);
-                        let l_bytes: u64 = get_u64_le(src, off + 64u64);
-                        let l_kind: u32 = get_u32_le(src, off + 72u64);
-                        let p_start: u32 = get_u32_le(src, off + 76u64);
-                        let p_len: u32 = get_u32_le(src, off + 80u64);
-                        let s_start: u32 = get_u32_le(src, off + 84u64);
-                        let s_len: u32 = get_u32_le(src, off + 88u64);
-                        let rsv0: u32 = get_u32_le(src, off + 92u64);
-                        let enc_i: u64 = get_u64_le(src, off + 96u64);
-                        let alloc_v: u64 = get_u64_le(src, off + 104u64);
-                        let f_bytes: u64 = get_u64_le(src, off + 112u64);
-                        let rsv1: u64 = get_u64_le(src, off + 120u64);
+                        let mid: u64 = get_u64_le(source, offset);
+                        let abi_h: u64 = get_u64_le(source, offset + 8u64);
+                        let csha: [u8; 32] = copy_bytes32(source, offset + 16u64);
+                        let t_off: u64 = get_u64_le(source, offset + 48u64);
+                        let t_len: u64 = get_u64_le(source, offset + 56u64);
+                        let l_bytes: u64 = get_u64_le(source, offset + 64u64);
+                        let l_kind: u32 = get_u32_le(source, offset + 72u64);
+                        let p_start: u32 = get_u32_le(source, offset + 76u64);
+                        let p_len: u32 = get_u32_le(source, offset + 80u64);
+                        let s_start: u32 = get_u32_le(source, offset + 84u64);
+                        let s_len: u32 = get_u32_le(source, offset + 88u64);
+                        let rsv0: u32 = get_u32_le(source, offset + 92u64);
+                        let enc_i: u64 = get_u64_le(source, offset + 96u64);
+                        let alloc_v: u64 = get_u64_le(source, offset + 104u64);
+                        let f_bytes: u64 = get_u64_le(source, offset + 112u64);
+                        let rsv1: u64 = get_u64_le(source, offset + 120u64);
                         let bounds_ok: bool8 = (!have_prev || mid > prev_id) && rsv0 == 0u32 && rsv1 == 0u64 && l_kind <= 3u32 && t_off <= max_text
                             && t_len <= max_text - t_off && (p_start as u64) <= max_patches && (p_len as u64) <= max_patches - (p_start as u64)
                             && (s_start as u64) <= max_slots && (s_len as u64) <= max_slots - (s_start as u64);
                         transition !bounds_ok {
                             true -> false,
                             false -> {
-                                dst[idx] = Tier6bMachineRow {
+                                destination[index] = Tier6bMachineRow {
                                     machine_id: mid,
                                     abi_hash: abi_h,
                                     content_sha256: csha,
@@ -713,7 +713,19 @@ machine tier6b_verify_and_plan_with_buffers(
                                     allocated_vregs: alloc_v,
                                     frame_bytes: f_bytes
                                 };
-                                decode_and_check_rows(src, off + TIER6B_ROW_BYTES, limit, count, max_text, max_patches, max_slots, dst, idx + 1u64, mid, true)
+                                decode_and_check_rows(
+                                    source,
+                                    offset + TIER6B_ROW_BYTES,
+                                    limit,
+                                    count,
+                                    max_text,
+                                    max_patches,
+                                    max_slots,
+                                    destination,
+                                    index + 1u64,
+                                    mid,
+                                    true
+                                )
                             }
                         }
                     }
@@ -723,47 +735,47 @@ machine tier6b_verify_and_plan_with_buffers(
     }
 
     machine decode_patches(
-        src: @[u8],
-        off: u64,
+        source: @[u8],
+        offset: u64,
         limit: u64,
         count: u64,
-        dst: @mutable [Tier6bSavedCallPatch],
-        idx: u64
+        destination: @mutable [Tier6bSavedCallPatch],
+        index: u64
     )
-        requires idx <= count && count <= dst.length && off <= limit && limit <= src.length
-        terminates by count - idx {
-        transition idx >= count || limit < TIER6B_PATCH_BYTES || off > limit - TIER6B_PATCH_BYTES {
+        requires index <= count && count <= destination.length && offset <= limit && limit <= source.length
+        terminates by count - index {
+        transition index >= count || limit < TIER6B_PATCH_BYTES || offset > limit - TIER6B_PATCH_BYTES {
             true -> {},
             false -> {
-                dst[idx] = Tier6bSavedCallPatch {
-                    rel_offset: get_u32_le(src, off),
-                    target: get_u64_le(src, off + 4u64),
-                    owner_id: get_u32_le(src, off + 12u64),
-                    caller_live_bytes: get_u32_le(src, off + 16u64)
+                destination[index] = Tier6bSavedCallPatch {
+                    rel_offset: get_u32_le(source, offset),
+                    target: get_u64_le(source, offset + 4u64),
+                    owner_id: get_u32_le(source, offset + 12u64),
+                    caller_live_bytes: get_u32_le(source, offset + 16u64)
                 };
-                decode_patches(src, off + TIER6B_PATCH_BYTES, limit, count, dst, idx + 1u64)
+                decode_patches(source, offset + TIER6B_PATCH_BYTES, limit, count, destination, index + 1u64)
             }
         }
     }
 
     machine decode_slots(
-        src: @[u8],
-        off: u64,
+        source: @[u8],
+        offset: u64,
         limit: u64,
         count: u64,
-        dst: @mutable [Tier6bSavedSlotCall],
-        idx: u64
+        destination: @mutable [Tier6bSavedSlotCall],
+        index: u64
     )
-        requires idx <= count && count <= dst.length && off <= limit && limit <= src.length
-        terminates by count - idx {
-        transition idx >= count || limit < TIER6B_SLOT_BYTES || off > limit - TIER6B_SLOT_BYTES {
+        requires index <= count && count <= destination.length && offset <= limit && limit <= source.length
+        terminates by count - index {
+        transition index >= count || limit < TIER6B_SLOT_BYTES || offset > limit - TIER6B_SLOT_BYTES {
             true -> {},
             false -> {
-                dst[idx] = Tier6bSavedSlotCall {
-                    rel_offset: get_u32_le(src, off),
-                    import_index: get_u32_le(src, off + 4u64)
+                destination[index] = Tier6bSavedSlotCall {
+                    rel_offset: get_u32_le(source, offset),
+                    import_index: get_u32_le(source, offset + 4u64)
                 };
-                decode_slots(src, off + TIER6B_SLOT_BYTES, limit, count, dst, idx + 1u64)
+                decode_slots(source, offset + TIER6B_SLOT_BYTES, limit, count, destination, index + 1u64)
             }
         }
     }
@@ -775,34 +787,34 @@ machine tier6b_verify_and_plan_with_buffers(
         cur_digests: @[[u8; 32]],
         dirty: @[bool8],
         out_actions: @mutable [u8],
-        idx: u64,
+        index: u64,
         reused: u64
     ) -> u64
-        requires idx <= cur_summaries.length
+        requires index <= cur_summaries.length
             && cur_summaries.length == cur_digests.length
             && cur_summaries.length == dirty.length
             && cur_summaries.length <= out_actions.length
             && prior_count <= prior_rows.length
-            && reused <= idx
+            && reused <= index
         ensures result <= cur_summaries.length
-        terminates by cur_summaries.length - idx {
-        transition idx >= cur_summaries.length {
+        terminates by cur_summaries.length - index {
+        transition index >= cur_summaries.length {
             true -> reused,
             false -> {
-                let sum: @|sec6|::MachineSummary = @cur_summaries[idx];
+                let sum: @|sec6|::MachineSummary = @cur_summaries[index];
                 let hit_idx: u64 = find_prior_row(prior_rows, prior_count, sum.decl_id, 0u64, prior_count);
-                let is_match: bool8 = !dirty[idx] && hit_idx < prior_count && prior_rows[hit_idx].abi_hash == sum.abi_hash && bytes32_eq(
+                let is_match: bool8 = !dirty[index] && hit_idx < prior_count && prior_rows[hit_idx].abi_hash == sum.abi_hash && bytes32_eq(
                     @prior_rows[hit_idx].content_sha256,
-                    @cur_digests[idx]
+                    @cur_digests[index]
                 );
                 match is_match {
                     true -> {
-                        out_actions[idx] = TIER6B_ACTION_REUSE;
-                        classify_machines(prior_rows, prior_count, cur_summaries, cur_digests, dirty, out_actions, idx + 1u64, reused + 1u64)
+                        out_actions[index] = TIER6B_ACTION_REUSE;
+                        classify_machines(prior_rows, prior_count, cur_summaries, cur_digests, dirty, out_actions, index + 1u64, reused + 1u64)
                     },
                     false -> {
-                        out_actions[idx] = TIER6B_ACTION_RECOMPILE;
-                        classify_machines(prior_rows, prior_count, cur_summaries, cur_digests, dirty, out_actions, idx + 1u64, reused)
+                        out_actions[index] = TIER6B_ACTION_RECOMPILE;
+                        classify_machines(prior_rows, prior_count, cur_summaries, cur_digests, dirty, out_actions, index + 1u64, reused)
                     }
                 }
             }
@@ -812,118 +824,118 @@ machine tier6b_verify_and_plan_with_buffers(
 
 machine set_tier6b_row_at(
     rows: @mutable [Tier6bMachineRow],
-    idx: u64,
+    index: u64,
     row: Tier6bMachineRow
 ) {
-    transition idx < rows.length {
+    transition index < rows.length {
         true -> {
-            rows[idx] = row;
+            rows[index] = row;
         },
         false -> {}
     }
 }
 
 machine dyn_read_u8(
-    buf: @|dyn|::DynamicBuffer<u8>,
-    idx: u64
+    buffer: @|dyn|::DynamicBuffer<u8>,
+    index: u64
 ) -> u8 {
-    let s: @[u8] = |dyn|::as_slice::<u8>(buf);
-    transition idx < s.length {
-        true -> s[idx],
+    let slice: @[u8] = |dyn|::as_slice::<u8>(buffer);
+    transition index < slice.length {
+        true -> slice[index],
         false -> 0u8
     }
 }
 
 machine dyn_write_u8(
-    buf: @mutable |dyn|::DynamicBuffer<u8>,
-    idx: u64,
-    val: u8
+    buffer: @mutable |dyn|::DynamicBuffer<u8>,
+    index: u64,
+    value: u8
 ) {
-    let rows: @mutable [u8] = |dyn|::as_mut_slice::<u8>(buf);
-    transition idx < rows.length {
+    let rows: @mutable [u8] = |dyn|::as_mut_slice::<u8>(buffer);
+    transition index < rows.length {
         true -> {
-            rows[idx] = val;
+            rows[index] = value;
         },
         false -> {}
     }
 }
 
 machine dyn_read_row(
-    buf: @|dyn|::DynamicBuffer<Tier6bMachineRow>,
-    idx: u64
+    buffer: @|dyn|::DynamicBuffer<Tier6bMachineRow>,
+    index: u64
 ) -> Tier6bMachineRow {
-    let s: @[Tier6bMachineRow] = |dyn|::as_slice::<Tier6bMachineRow>(buf);
-    transition idx < s.length {
-        true -> s[idx],
+    let slice: @[Tier6bMachineRow] = |dyn|::as_slice::<Tier6bMachineRow>(buffer);
+    transition index < slice.length {
+        true -> slice[index],
         false -> Tier6bMachineRow { .. }
     }
 }
 
 machine dyn_read_patch(
-    buf: @|dyn|::DynamicBuffer<Tier6bSavedCallPatch>,
-    idx: u64
+    buffer: @|dyn|::DynamicBuffer<Tier6bSavedCallPatch>,
+    index: u64
 ) -> Tier6bSavedCallPatch {
-    let s: @[Tier6bSavedCallPatch] = |dyn|::as_slice::<Tier6bSavedCallPatch>(buf);
-    transition idx < s.length {
-        true -> s[idx],
+    let slice: @[Tier6bSavedCallPatch] = |dyn|::as_slice::<Tier6bSavedCallPatch>(buffer);
+    transition index < slice.length {
+        true -> slice[index],
         false -> Tier6bSavedCallPatch { .. }
     }
 }
 
 machine dyn_write_patch(
-    buf: @mutable |dyn|::DynamicBuffer<Tier6bSavedCallPatch>,
-    idx: u64,
-    val: Tier6bSavedCallPatch
+    buffer: @mutable |dyn|::DynamicBuffer<Tier6bSavedCallPatch>,
+    index: u64,
+    value: Tier6bSavedCallPatch
 ) {
-    let rows: @mutable [Tier6bSavedCallPatch] = |dyn|::as_mut_slice::<Tier6bSavedCallPatch>(buf);
-    transition idx < rows.length {
+    let rows: @mutable [Tier6bSavedCallPatch] = |dyn|::as_mut_slice::<Tier6bSavedCallPatch>(buffer);
+    transition index < rows.length {
         true -> {
-            rows[idx] = val;
+            rows[index] = value;
         },
         false -> {}
     }
 }
 
 machine dyn_read_slot(
-    buf: @|dyn|::DynamicBuffer<Tier6bSavedSlotCall>,
-    idx: u64
+    buffer: @|dyn|::DynamicBuffer<Tier6bSavedSlotCall>,
+    index: u64
 ) -> Tier6bSavedSlotCall {
-    let s: @[Tier6bSavedSlotCall] = |dyn|::as_slice::<Tier6bSavedSlotCall>(buf);
-    transition idx < s.length {
-        true -> s[idx],
+    let slice: @[Tier6bSavedSlotCall] = |dyn|::as_slice::<Tier6bSavedSlotCall>(buffer);
+    transition index < slice.length {
+        true -> slice[index],
         false -> Tier6bSavedSlotCall { .. }
     }
 }
 
 machine dyn_write_slot(
-    buf: @mutable |dyn|::DynamicBuffer<Tier6bSavedSlotCall>,
-    idx: u64,
-    val: Tier6bSavedSlotCall
+    buffer: @mutable |dyn|::DynamicBuffer<Tier6bSavedSlotCall>,
+    index: u64,
+    value: Tier6bSavedSlotCall
 ) {
-    let rows: @mutable [Tier6bSavedSlotCall] = |dyn|::as_mut_slice::<Tier6bSavedSlotCall>(buf);
-    transition idx < rows.length {
+    let rows: @mutable [Tier6bSavedSlotCall] = |dyn|::as_mut_slice::<Tier6bSavedSlotCall>(buffer);
+    transition index < rows.length {
         true -> {
-            rows[idx] = val;
+            rows[index] = value;
         },
         false -> {}
     }
 }
 
 machine dyn_copy_bytes(
-    src: @|dyn|::DynamicBuffer<u8>,
+    source: @|dyn|::DynamicBuffer<u8>,
     src_off: u64,
     count: u64,
-    dst: @mutable |dyn|::DynamicBuffer<u8>,
+    destination: @mutable |dyn|::DynamicBuffer<u8>,
     dst_off: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count
-    terminates by count - idx {
-    transition idx >= count || src_off > 18446744073709551615u64 - idx || dst_off > 18446744073709551615u64 - idx {
+    requires index <= count
+    terminates by count - index {
+    transition index >= count || src_off > 18446744073709551615u64 - index || dst_off > 18446744073709551615u64 - index {
         true -> {},
         false -> {
-            dyn_write_u8(dst, dst_off + idx, dyn_read_u8(src, src_off + idx));
-            dyn_copy_bytes(src, src_off, count, dst, dst_off, idx + 1u64)
+            dyn_write_u8(destination, dst_off + index, dyn_read_u8(source, src_off + index));
+            dyn_copy_bytes(source, src_off, count, destination, dst_off, index + 1u64)
         }
     }
 }
@@ -937,29 +949,29 @@ machine dyn_copy_reused_patches(
     dst_calls: @mutable [|physical|::PhysicalStackCall],
     dst_saved: @mutable |dyn|::DynamicBuffer<Tier6bSavedCallPatch>,
     dst_start: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> true,
         false -> {
-            transition src_start > 18446744073709551615u64 - idx || dst_start > 18446744073709551615u64 - idx {
+            transition src_start > 18446744073709551615u64 - index || dst_start > 18446744073709551615u64 - index {
                 true -> false,
                 false -> {
-                    let saved: Tier6bSavedCallPatch = dyn_read_patch(src_saved, src_start + idx);
+                    let saved: Tier6bSavedCallPatch = dyn_read_patch(src_saved, src_start + index);
                     let rel_u64: u64 = saved.rel_offset as u64;
-                    transition base_text > 4294967295u64 || rel_u64 > 4294967295u64 - base_text || dst_start + idx >= dst_offsets.length || dst_start + idx >= dst_calls.length {
+                    transition base_text > 4294967295u64 || rel_u64 > 4294967295u64 - base_text || dst_start + index >= dst_offsets.length || dst_start + index >= dst_calls.length {
                         true -> false,
                         false -> {
-                            dst_offsets[dst_start + idx] = (base_text + rel_u64) as u32;
-                            dst_calls[dst_start + idx] = |physical|::PhysicalStackCall {
+                            dst_offsets[dst_start + index] = (base_text + rel_u64) as u32;
+                            dst_calls[dst_start + index] = |physical|::PhysicalStackCall {
                                 target: saved.target,
                                 owner_id: saved.owner_id,
                                 caller_live_bytes: saved.caller_live_bytes
                             };
-                            dyn_write_patch(dst_saved, dst_start + idx, saved);
-                            dyn_copy_reused_patches(src_saved, src_start, count, base_text, dst_offsets, dst_calls, dst_saved, dst_start, idx + 1u64)
+                            dyn_write_patch(dst_saved, dst_start + index, saved);
+                            dyn_copy_reused_patches(src_saved, src_start, count, base_text, dst_offsets, dst_calls, dst_saved, dst_start, index + 1u64)
                         }
                     }
                 }
@@ -976,27 +988,27 @@ machine dyn_copy_reused_slots(
     dst_slots: @mutable [|thk|::SlotCallSite],
     dst_saved: @mutable |dyn|::DynamicBuffer<Tier6bSavedSlotCall>,
     dst_start: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> true,
         false -> {
-            transition src_start > 18446744073709551615u64 - idx || dst_start > 18446744073709551615u64 - idx {
+            transition src_start > 18446744073709551615u64 - index || dst_start > 18446744073709551615u64 - index {
                 true -> false,
                 false -> {
-                    let saved: Tier6bSavedSlotCall = dyn_read_slot(src_slots, src_start + idx);
+                    let saved: Tier6bSavedSlotCall = dyn_read_slot(src_slots, src_start + index);
                     let rel_u64: u64 = saved.rel_offset as u64;
-                    transition base_text > 4294967295u64 || rel_u64 > 4294967295u64 - base_text || dst_start + idx >= dst_slots.length {
+                    transition base_text > 4294967295u64 || rel_u64 > 4294967295u64 - base_text || dst_start + index >= dst_slots.length {
                         true -> false,
                         false -> {
-                            dst_slots[dst_start + idx] = |thk|::SlotCallSite {
+                            dst_slots[dst_start + index] = |thk|::SlotCallSite {
                                 text_offset: (base_text + rel_u64) as u32,
                                 import_index: saved.import_index
                             };
-                            dyn_write_slot(dst_saved, dst_start + idx, saved);
-                            dyn_copy_reused_slots(src_slots, src_start, count, base_text, dst_slots, dst_saved, dst_start, idx + 1u64)
+                            dyn_write_slot(dst_saved, dst_start + index, saved);
+                            dyn_copy_reused_slots(src_slots, src_start, count, base_text, dst_slots, dst_saved, dst_start, index + 1u64)
                         }
                     }
                 }
@@ -1009,16 +1021,16 @@ machine dyn_find_prior_row(
     prior_rows: @|dyn|::DynamicBuffer<Tier6bMachineRow>,
     prior_count: u64,
     machine_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= prior_count
-    terminates by prior_count - idx {
-    transition idx >= prior_count {
+    requires index <= prior_count
+    terminates by prior_count - index {
+    transition index >= prior_count {
         true -> prior_count,
         false ->
-            match dyn_read_row(prior_rows, idx).machine_id == machine_id {
-                true -> idx,
-                false -> dyn_find_prior_row(prior_rows, prior_count, machine_id, idx + 1u64)
+            match dyn_read_row(prior_rows, index).machine_id == machine_id {
+                true -> index,
+                false -> dyn_find_prior_row(prior_rows, prior_count, machine_id, index + 1u64)
             }
     }
 }
@@ -1030,27 +1042,30 @@ machine dyn_classify_machines(
     cur_digests: @[[u8; 32]],
     dirty: @[bool8],
     out_actions: @mutable |dyn|::DynamicBuffer<u8>,
-    idx: u64,
+    index: u64,
     reused: u64
 ) -> u64
-    requires idx <= cur_summaries.length && cur_summaries.length == cur_digests.length && cur_summaries.length == dirty.length && reused <= idx
+    requires index <= cur_summaries.length && cur_summaries.length == cur_digests.length && cur_summaries.length == dirty.length && reused <= index
     ensures result <= cur_summaries.length
-    terminates by cur_summaries.length - idx {
-    transition idx >= cur_summaries.length {
+    terminates by cur_summaries.length - index {
+    transition index >= cur_summaries.length {
         true -> reused,
         false -> {
-            let sum: @|sec6|::MachineSummary = @cur_summaries[idx];
+            let sum: @|sec6|::MachineSummary = @cur_summaries[index];
             let hit_idx: u64 = dyn_find_prior_row(prior_rows, prior_count, sum.decl_id, 0u64);
             let prow: Tier6bMachineRow = dyn_read_row(prior_rows, hit_idx);
-            let is_match: bool8 = !dirty[idx] && hit_idx < prior_count && prow.abi_hash == sum.abi_hash && bytes32_eq(@prow.content_sha256, @cur_digests[idx]);
+            let is_match: bool8 = !dirty[index] && hit_idx < prior_count && prow.abi_hash == sum.abi_hash && bytes32_eq(
+                @prow.content_sha256,
+                @cur_digests[index]
+            );
             match is_match {
                 true -> {
-                    dyn_write_u8(out_actions, idx, TIER6B_ACTION_REUSE);
-                    dyn_classify_machines(prior_rows, prior_count, cur_summaries, cur_digests, dirty, out_actions, idx + 1u64, reused + 1u64)
+                    dyn_write_u8(out_actions, index, TIER6B_ACTION_REUSE);
+                    dyn_classify_machines(prior_rows, prior_count, cur_summaries, cur_digests, dirty, out_actions, index + 1u64, reused + 1u64)
                 },
                 false -> {
-                    dyn_write_u8(out_actions, idx, TIER6B_ACTION_RECOMPILE);
-                    dyn_classify_machines(prior_rows, prior_count, cur_summaries, cur_digests, dirty, out_actions, idx + 1u64, reused)
+                    dyn_write_u8(out_actions, index, TIER6B_ACTION_RECOMPILE);
+                    dyn_classify_machines(prior_rows, prior_count, cur_summaries, cur_digests, dirty, out_actions, index + 1u64, reused)
                 }
             }
         }
@@ -1058,111 +1073,111 @@ machine dyn_classify_machines(
 }
 
 machine dyn_write_summary(
-    buf: @mutable |dyn|::DynamicBuffer<|sec6|::MachineSummary>,
-    idx: u64,
-    val: |sec6|::MachineSummary
+    buffer: @mutable |dyn|::DynamicBuffer<|sec6|::MachineSummary>,
+    index: u64,
+    value: |sec6|::MachineSummary
 ) {
-    let rows: @mutable [|sec6|::MachineSummary] = |dyn|::as_mut_slice::<|sec6|::MachineSummary>(buf);
-    transition idx < rows.length {
+    let rows: @mutable [|sec6|::MachineSummary] = |dyn|::as_mut_slice::<|sec6|::MachineSummary>(buffer);
+    transition index < rows.length {
         true -> {
-            rows[idx] = val;
+            rows[index] = value;
         },
         false -> {}
     }
 }
 
 machine dyn_write_digest32(
-    buf: @mutable |dyn|::DynamicBuffer<[u8; 32]>,
-    idx: u64,
-    val: [u8; 32]
+    buffer: @mutable |dyn|::DynamicBuffer<[u8; 32]>,
+    index: u64,
+    value: [u8; 32]
 ) {
-    let rows: @mutable [[u8; 32]] = |dyn|::as_mut_slice::<[u8; 32]>(buf);
-    transition idx < rows.length {
+    let rows: @mutable [[u8; 32]] = |dyn|::as_mut_slice::<[u8; 32]>(buffer);
+    transition index < rows.length {
         true -> {
-            rows[idx] = val;
+            rows[index] = value;
         },
         false -> {}
     }
 }
 
 machine dyn_write_bool8(
-    buf: @mutable |dyn|::DynamicBuffer<bool8>,
-    idx: u64,
-    val: bool8
+    buffer: @mutable |dyn|::DynamicBuffer<bool8>,
+    index: u64,
+    value: bool8
 ) {
-    let rows: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(buf);
-    transition idx < rows.length {
+    let rows: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(buffer);
+    transition index < rows.length {
         true -> {
-            rows[idx] = val;
+            rows[index] = value;
         },
         false -> {}
     }
 }
 
 machine dyn_read_summary(
-    buf: @|dyn|::DynamicBuffer<|sec6|::MachineSummary>,
-    idx: u64
+    buffer: @|dyn|::DynamicBuffer<|sec6|::MachineSummary>,
+    index: u64
 ) -> |sec6|::MachineSummary {
-    let s: @[|sec6|::MachineSummary] = |dyn|::as_slice::<|sec6|::MachineSummary>(buf);
-    transition idx < s.length {
-        true -> s[idx],
+    let slice: @[|sec6|::MachineSummary] = |dyn|::as_slice::<|sec6|::MachineSummary>(buffer);
+    transition index < slice.length {
+        true -> slice[index],
         false -> |sec6|::MachineSummary { .. }
     }
 }
 
 machine dyn_read_digest32(
-    buf: @|dyn|::DynamicBuffer<[u8; 32]>,
-    idx: u64
+    buffer: @|dyn|::DynamicBuffer<[u8; 32]>,
+    index: u64
 ) -> [u8; 32] {
     mutable zero: [u8; 32];
-    let s: @[[u8; 32]] = |dyn|::as_slice::<[u8; 32]>(buf);
-    transition idx < s.length {
-        true -> s[idx],
+    let slice: @[[u8; 32]] = |dyn|::as_slice::<[u8; 32]>(buffer);
+    transition index < slice.length {
+        true -> slice[index],
         false -> zero
     }
 }
 
 machine ensure_len_rows(
-    buf: |dyn|::DynamicBuffer<Tier6bMachineRow>,
+    byte_buffer: |dyn|::DynamicBuffer<Tier6bMachineRow>,
     needed: u64
 ) -> |dyn|::GrowOutcome<Tier6bMachineRow>
     reaches |vm|::OsPageMemory {
-    transition needed <= |dyn|::len::<Tier6bMachineRow>(@buf) {
-        true -> |dyn|::GrowOutcome::Ok { buffer: move buf },
-        false -> |dyn|::resize_zeroed::<Tier6bMachineRow>(move buf, needed)
+    transition needed <= |dyn|::len::<Tier6bMachineRow>(@byte_buffer) {
+        true -> |dyn|::GrowOutcome::Ok { buffer: move byte_buffer },
+        false -> |dyn|::resize_zeroed::<Tier6bMachineRow>(move byte_buffer, needed)
     }
 }
 
 machine ensure_len_bytes(
-    buf: |dyn|::DynamicBuffer<u8>,
+    byte_buffer: |dyn|::DynamicBuffer<u8>,
     needed: u64
 ) -> |dyn|::GrowOutcome<u8>
     reaches |vm|::OsPageMemory {
-    transition needed <= |dyn|::len::<u8>(@buf) {
-        true -> |dyn|::GrowOutcome::Ok { buffer: move buf },
-        false -> |dyn|::resize_zeroed::<u8>(move buf, needed)
+    transition needed <= |dyn|::len::<u8>(@byte_buffer) {
+        true -> |dyn|::GrowOutcome::Ok { buffer: move byte_buffer },
+        false -> |dyn|::resize_zeroed::<u8>(move byte_buffer, needed)
     }
 }
 
 machine ensure_len_patches(
-    buf: |dyn|::DynamicBuffer<Tier6bSavedCallPatch>,
+    byte_buffer: |dyn|::DynamicBuffer<Tier6bSavedCallPatch>,
     needed: u64
 ) -> |dyn|::GrowOutcome<Tier6bSavedCallPatch>
     reaches |vm|::OsPageMemory {
-    transition needed <= |dyn|::len::<Tier6bSavedCallPatch>(@buf) {
-        true -> |dyn|::GrowOutcome::Ok { buffer: move buf },
-        false -> |dyn|::resize_zeroed::<Tier6bSavedCallPatch>(move buf, needed)
+    transition needed <= |dyn|::len::<Tier6bSavedCallPatch>(@byte_buffer) {
+        true -> |dyn|::GrowOutcome::Ok { buffer: move byte_buffer },
+        false -> |dyn|::resize_zeroed::<Tier6bSavedCallPatch>(move byte_buffer, needed)
     }
 }
 
 machine ensure_len_slots(
-    buf: |dyn|::DynamicBuffer<Tier6bSavedSlotCall>,
+    byte_buffer: |dyn|::DynamicBuffer<Tier6bSavedSlotCall>,
     needed: u64
 ) -> |dyn|::GrowOutcome<Tier6bSavedSlotCall>
     reaches |vm|::OsPageMemory {
-    transition needed <= |dyn|::len::<Tier6bSavedSlotCall>(@buf) {
-        true -> |dyn|::GrowOutcome::Ok { buffer: move buf },
-        false -> |dyn|::resize_zeroed::<Tier6bSavedSlotCall>(move buf, needed)
+    transition needed <= |dyn|::len::<Tier6bSavedSlotCall>(@byte_buffer) {
+        true -> |dyn|::GrowOutcome::Ok { buffer: move byte_buffer },
+        false -> |dyn|::resize_zeroed::<Tier6bSavedSlotCall>(move byte_buffer, needed)
     }
 }
 
@@ -1394,145 +1409,158 @@ machine bytes32_eq(
     compare_idx(left, right, 0u64)
 
     machine compare_idx(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        idx: u64
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires idx <= 32u64
-        terminates by 32u64 - idx {
-        transition idx >= 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index >= 32u64 {
             true -> true,
             false ->
-                match a[idx] != b[idx] {
+                match left_slice[index] != bytes[index] {
                     true -> false,
-                    false -> compare_idx(a, b, idx + 1u64)
+                    false -> compare_idx(left_slice, bytes, index + 1u64)
                 }
         }
     }
 }
 
 machine copy_bytes_slice(
-    src: @[u8],
+    source: @[u8],
     src_off: u64,
     count: u64,
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_off: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count && src_off <= src.length && count <= src.length - src_off && dst_off <= dst.length && count <= dst.length - dst_off
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count
+        && src_off <= source.length
+        && count <= source.length - src_off
+        && dst_off <= destination.length
+        && count <= destination.length - dst_off
+    terminates by count - index {
+    transition index >= count {
         true -> {},
         false -> {
-            dst[dst_off + idx] = src[src_off + idx];
-            copy_bytes_slice(src, src_off, count, dst, dst_off, idx + 1u64)
+            destination[dst_off + index] = source[src_off + index];
+            copy_bytes_slice(source, src_off, count, destination, dst_off, index + 1u64)
         }
     }
 }
 
 machine zero_bytes_slice(
-    dst: @mutable [u8],
-    off: u64,
+    destination: @mutable [u8],
+    offset: u64,
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count && off <= dst.length && count <= dst.length - off
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count && offset <= destination.length && count <= destination.length - offset
+    terminates by count - index {
+    transition index >= count {
         true -> {},
         false -> {
-            dst[off + idx] = 0u8;
-            zero_bytes_slice(dst, off, count, idx + 1u64)
+            destination[offset + index] = 0u8;
+            zero_bytes_slice(destination, offset, count, index + 1u64)
         }
     }
 }
 
 machine put_u16_le(
-    dst: @mutable [u8],
-    off: u64,
+    destination: @mutable [u8],
+    offset: u64,
     value: u16
 )
-    requires dst.length >= 2u64 && off <= dst.length - 2u64 {
-    dst[off] = (value & 255u16) as u8;
-    dst[off + 1u64] = ((value >> 8u16) & 255u16) as u8;
+    requires destination.length >= 2u64 && offset <= destination.length - 2u64 {
+    destination[offset] = (value & 255u16) as u8;
+    destination[offset + 1u64] = ((value >> 8u16) & 255u16) as u8;
 }
 
 machine put_u32_le(
-    dst: @mutable [u8],
-    off: u64,
+    destination: @mutable [u8],
+    offset: u64,
     value: u32
 )
-    requires dst.length >= 4u64 && off <= dst.length - 4u64 {
-    dst[off] = (value & 255u32) as u8;
-    dst[off + 1u64] = ((value >> 8u32) & 255u32) as u8;
-    dst[off + 2u64] = ((value >> 16u32) & 255u32) as u8;
-    dst[off + 3u64] = ((value >> 24u32) & 255u32) as u8;
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64 {
+    destination[offset] = (value & 255u32) as u8;
+    destination[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
+    destination[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
+    destination[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
 }
 
 machine put_u64_le(
-    dst: @mutable [u8],
-    off: u64,
+    destination: @mutable [u8],
+    offset: u64,
     value: u64
 )
-    requires dst.length >= 8u64 && off <= dst.length - 8u64 {
-    dst[off] = (value & 255u64) as u8;
-    dst[off + 1u64] = ((value >> 8u64) & 255u64) as u8;
-    dst[off + 2u64] = ((value >> 16u64) & 255u64) as u8;
-    dst[off + 3u64] = ((value >> 24u64) & 255u64) as u8;
-    dst[off + 4u64] = ((value >> 32u64) & 255u64) as u8;
-    dst[off + 5u64] = ((value >> 40u64) & 255u64) as u8;
-    dst[off + 6u64] = ((value >> 48u64) & 255u64) as u8;
-    dst[off + 7u64] = ((value >> 56u64) & 255u64) as u8;
+    requires destination.length >= 8u64 && offset <= destination.length - 8u64 {
+    destination[offset] = (value & 255u64) as u8;
+    destination[offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
+    destination[offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
+    destination[offset + 3u64] = ((value >> 24u64) & 255u64) as u8;
+    destination[offset + 4u64] = ((value >> 32u64) & 255u64) as u8;
+    destination[offset + 5u64] = ((value >> 40u64) & 255u64) as u8;
+    destination[offset + 6u64] = ((value >> 48u64) & 255u64) as u8;
+    destination[offset + 7u64] = ((value >> 56u64) & 255u64) as u8;
 }
 
 machine get_u16_le(
-    src: @[u8],
-    off: u64
+    source: @[u8],
+    offset: u64
 ) -> u16
-    requires src.length >= 2u64 && off <= src.length - 2u64 {
-    |cb|::u16_from_le_bytes(src[off], src[off + 1u64])
+    requires source.length >= 2u64 && offset <= source.length - 2u64 {
+    |cb|::u16_from_le_bytes(source[offset], source[offset + 1u64])
 }
 
 machine get_u32_le(
-    src: @[u8],
-    off: u64
+    source: @[u8],
+    offset: u64
 ) -> u32
-    requires src.length >= 4u64 && off <= src.length - 4u64 {
-    |cb|::u32_from_le_bytes(src[off], src[off + 1u64], src[off + 2u64], src[off + 3u64])
+    requires source.length >= 4u64 && offset <= source.length - 4u64 {
+    |cb|::u32_from_le_bytes(source[offset], source[offset + 1u64], source[offset + 2u64], source[offset + 3u64])
 }
 
 machine get_u64_le(
-    src: @[u8],
-    off: u64
+    source: @[u8],
+    offset: u64
 ) -> u64
-    requires src.length >= 8u64 && off <= src.length - 8u64 {
-    |cb|::u64_from_le_bytes(src[off], src[off + 1u64], src[off + 2u64], src[off + 3u64], src[off + 4u64], src[off + 5u64], src[off + 6u64], src[off + 7u64])
+    requires source.length >= 8u64 && offset <= source.length - 8u64 {
+    |cb|::u64_from_le_bytes(
+        source[offset],
+        source[offset + 1u64],
+        source[offset + 2u64],
+        source[offset + 3u64],
+        source[offset + 4u64],
+        source[offset + 5u64],
+        source[offset + 6u64],
+        source[offset + 7u64]
+    )
 }
 
 machine copy_bytes32(
-    src: @[u8],
-    off: u64
+    source: @[u8],
+    offset: u64
 ) -> [u8; 32]
-    requires src.length >= 32u64 && off <= src.length - 32u64 {
+    requires source.length >= 32u64 && offset <= source.length - 32u64 {
     mutable out: [u8; 32];
-    copy_bytes_slice(src, off, 32u64, @mutable out[..], 0u64, 0u64);
+    copy_bytes_slice(source, offset, 32u64, @mutable out[..], 0u64, 0u64);
     out
 }
 
 machine all_zero(
-    src: @[u8],
-    off: u64,
+    source: @[u8],
+    offset: u64,
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count && off <= src.length && count <= src.length - off
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count && offset <= source.length && count <= source.length - offset
+    terminates by count - index {
+    transition index >= count {
         true -> true,
         false ->
-            match src[off + idx] != 0u8 {
+            match source[offset + index] != 0u8 {
                 true -> false,
-                false -> all_zero(src, off, count, idx + 1u64)
+                false -> all_zero(source, offset, count, index + 1u64)
             }
     }
 }
@@ -1566,27 +1594,27 @@ public machine tier6b_compute_selections_digest(
     |de|::dde_finish(enc)
 
     machine hash_imports(
-        d: @mutable |de|::DomainDigestEncoder,
+        depth: @mutable |de|::DomainDigestEncoder,
         table: @|publication|::ExternalImportTable,
         limit: u64,
-        idx: u64
+        index: u64
     )
-        requires idx <= limit && limit <= table.entries.length
-        terminates by limit - idx {
-        transition idx >= limit {
+        requires index <= limit && limit <= table.entries.length
+        terminates by limit - index {
+        transition index >= limit {
             true -> {},
             false -> {
-                let entry: @|publication|::ExternalImportEntry = @table.entries[idx];
-                |de|::dde_u64(d, entry.boundary_id);
-                |de|::dde_u32(d, entry.library_start);
-                |de|::dde_u32(d, entry.library_len);
-                |de|::dde_u32(d, entry.symbol_start);
-                |de|::dde_u32(d, entry.symbol_len);
-                |de|::dde_byte(d, entry.param_count);
-                |de|::dde_bool(d, entry.is_process_exit);
-                |de|::dde_bool(d, entry.is_linux_syscall);
-                |de|::dde_u32(d, entry.syscall_number);
-                hash_imports(d, table, limit, idx + 1u64)
+                let entry: @|publication|::ExternalImportEntry = @table.entries[index];
+                |de|::dde_u64(depth, entry.boundary_id);
+                |de|::dde_u32(depth, entry.library_start);
+                |de|::dde_u32(depth, entry.library_len);
+                |de|::dde_u32(depth, entry.symbol_start);
+                |de|::dde_u32(depth, entry.symbol_len);
+                |de|::dde_byte(depth, entry.param_count);
+                |de|::dde_bool(depth, entry.is_process_exit);
+                |de|::dde_bool(depth, entry.is_linux_syscall);
+                |de|::dde_u32(depth, entry.syscall_number);
+                hash_imports(depth, table, limit, index + 1u64)
             }
         }
     }
@@ -1660,76 +1688,77 @@ public machine tier6b_encode_snapshot(
     }
 
     machine write_rows(
-        src: @[Tier6bMachineRow],
-        dst: @mutable [u8],
-        off: u64,
+        source: @[Tier6bMachineRow],
+        destination: @mutable [u8],
+        offset: u64,
         limit: u64,
-        idx: u64
+        index: u64
     )
-        requires idx <= src.length && off <= limit && limit <= dst.length
-        terminates by src.length - idx {
-        transition idx >= src.length || limit < TIER6B_ROW_BYTES || off > limit - TIER6B_ROW_BYTES || dst.length < TIER6B_ROW_BYTES || off > dst.length - TIER6B_ROW_BYTES {
+        requires index <= source.length && offset <= limit && limit <= destination.length
+        terminates by source.length - index {
+        transition index >= source.length || limit < TIER6B_ROW_BYTES || offset > limit - TIER6B_ROW_BYTES || destination.length < TIER6B_ROW_BYTES
+                || offset > destination.length - TIER6B_ROW_BYTES {
             true -> {},
             false -> {
-                let row: @Tier6bMachineRow = @src[idx];
-                zero_bytes_slice(dst, off, TIER6B_ROW_BYTES, 0u64);
-                put_u64_le(dst, off, row.machine_id);
-                put_u64_le(dst, off + 8u64, row.abi_hash);
-                copy_bytes_slice(@src[idx].content_sha256[..], 0u64, 32u64, dst, off + 16u64, 0u64);
-                put_u64_le(dst, off + 48u64, row.text_offset);
-                put_u64_le(dst, off + 56u64, row.text_len);
-                put_u64_le(dst, off + 64u64, row.local_bytes);
-                put_u32_le(dst, off + 72u64, row.local_kind as u32);
-                put_u32_le(dst, off + 76u64, row.patch_start);
-                put_u32_le(dst, off + 80u64, row.patch_len);
-                put_u32_le(dst, off + 84u64, row.slot_start);
-                put_u32_le(dst, off + 88u64, row.slot_len);
-                put_u64_le(dst, off + 96u64, row.encoded_instructions);
-                put_u64_le(dst, off + 104u64, row.allocated_vregs);
-                put_u64_le(dst, off + 112u64, row.frame_bytes);
-                write_rows(src, dst, off + TIER6B_ROW_BYTES, limit, idx + 1u64)
+                let row: @Tier6bMachineRow = @source[index];
+                zero_bytes_slice(destination, offset, TIER6B_ROW_BYTES, 0u64);
+                put_u64_le(destination, offset, row.machine_id);
+                put_u64_le(destination, offset + 8u64, row.abi_hash);
+                copy_bytes_slice(@source[index].content_sha256[..], 0u64, 32u64, destination, offset + 16u64, 0u64);
+                put_u64_le(destination, offset + 48u64, row.text_offset);
+                put_u64_le(destination, offset + 56u64, row.text_len);
+                put_u64_le(destination, offset + 64u64, row.local_bytes);
+                put_u32_le(destination, offset + 72u64, row.local_kind as u32);
+                put_u32_le(destination, offset + 76u64, row.patch_start);
+                put_u32_le(destination, offset + 80u64, row.patch_len);
+                put_u32_le(destination, offset + 84u64, row.slot_start);
+                put_u32_le(destination, offset + 88u64, row.slot_len);
+                put_u64_le(destination, offset + 96u64, row.encoded_instructions);
+                put_u64_le(destination, offset + 104u64, row.allocated_vregs);
+                put_u64_le(destination, offset + 112u64, row.frame_bytes);
+                write_rows(source, destination, offset + TIER6B_ROW_BYTES, limit, index + 1u64)
             }
         }
     }
 
     machine write_patches(
-        src: @[Tier6bSavedCallPatch],
-        dst: @mutable [u8],
-        off: u64,
+        source: @[Tier6bSavedCallPatch],
+        destination: @mutable [u8],
+        offset: u64,
         limit: u64,
-        idx: u64
+        index: u64
     )
-        requires idx <= src.length && off <= limit && limit <= dst.length
-        terminates by src.length - idx {
-        transition idx >= src.length || limit < TIER6B_PATCH_BYTES || off > limit - TIER6B_PATCH_BYTES {
+        requires index <= source.length && offset <= limit && limit <= destination.length
+        terminates by source.length - index {
+        transition index >= source.length || limit < TIER6B_PATCH_BYTES || offset > limit - TIER6B_PATCH_BYTES {
             true -> {},
             false -> {
-                let patch: @Tier6bSavedCallPatch = @src[idx];
-                put_u32_le(dst, off, patch.rel_offset);
-                put_u64_le(dst, off + 4u64, patch.target);
-                put_u32_le(dst, off + 12u64, patch.owner_id);
-                put_u32_le(dst, off + 16u64, patch.caller_live_bytes);
-                write_patches(src, dst, off + TIER6B_PATCH_BYTES, limit, idx + 1u64)
+                let patch: @Tier6bSavedCallPatch = @source[index];
+                put_u32_le(destination, offset, patch.rel_offset);
+                put_u64_le(destination, offset + 4u64, patch.target);
+                put_u32_le(destination, offset + 12u64, patch.owner_id);
+                put_u32_le(destination, offset + 16u64, patch.caller_live_bytes);
+                write_patches(source, destination, offset + TIER6B_PATCH_BYTES, limit, index + 1u64)
             }
         }
     }
 
     machine write_slots(
-        src: @[Tier6bSavedSlotCall],
-        dst: @mutable [u8],
-        off: u64,
+        source: @[Tier6bSavedSlotCall],
+        destination: @mutable [u8],
+        offset: u64,
         limit: u64,
-        idx: u64
+        index: u64
     )
-        requires idx <= src.length && off <= limit && limit <= dst.length
-        terminates by src.length - idx {
-        transition idx >= src.length || limit < TIER6B_SLOT_BYTES || off > limit - TIER6B_SLOT_BYTES {
+        requires index <= source.length && offset <= limit && limit <= destination.length
+        terminates by source.length - index {
+        transition index >= source.length || limit < TIER6B_SLOT_BYTES || offset > limit - TIER6B_SLOT_BYTES {
             true -> {},
             false -> {
-                let slot: @Tier6bSavedSlotCall = @src[idx];
-                put_u32_le(dst, off, slot.rel_offset);
-                put_u32_le(dst, off + 4u64, slot.import_index);
-                write_slots(src, dst, off + TIER6B_SLOT_BYTES, limit, idx + 1u64)
+                let slot: @Tier6bSavedSlotCall = @source[index];
+                put_u32_le(destination, offset, slot.rel_offset);
+                put_u32_le(destination, offset + 4u64, slot.import_index);
+                write_slots(source, destination, offset + TIER6B_SLOT_BYTES, limit, index + 1u64)
             }
         }
     }
@@ -1738,15 +1767,15 @@ public machine tier6b_encode_snapshot(
 machine mark_all_recompile(
     actions: @mutable [u8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count && count <= actions.length
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count && count <= actions.length
+    terminates by count - index {
+    transition index >= count {
         true -> {},
         false -> {
-            actions[idx] = TIER6B_ACTION_RECOMPILE;
-            mark_all_recompile(actions, count, idx + 1u64)
+            actions[index] = TIER6B_ACTION_RECOMPILE;
+            mark_all_recompile(actions, count, index + 1u64)
         }
     }
 }
@@ -1775,23 +1804,23 @@ machine full_recompile_summary(
 }
 
 machine verify_magic(
-    src: @[u8]
+    source: @[u8]
 ) -> bool8
-    requires src.length >= 8u64 {
-    check_byte(src, 0u64)
+    requires source.length >= 8u64 {
+    check_byte(source, 0u64)
 
     machine check_byte(
         bytes: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires bytes.length >= 8u64 && idx <= 8u64
-        terminates by 8u64 - idx {
-        transition idx >= 8u64 {
+        requires bytes.length >= 8u64 && index <= 8u64
+        terminates by 8u64 - index {
+        transition index >= 8u64 {
             true -> true,
             false ->
-                match bytes[idx] != TIER6B_MAGIC[idx] {
+                match bytes[index] != TIER6B_MAGIC[index] {
                     true -> false,
-                    false -> check_byte(bytes, idx + 1u64)
+                    false -> check_byte(bytes, index + 1u64)
                 }
         }
     }
@@ -1885,31 +1914,31 @@ machine record_new_patches(
     count: u64,
     base_text: u64,
     dst_saved: @mutable [Tier6bSavedCallPatch],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count
+    requires index <= count
         && start <= abs_offsets.length
         && count <= abs_offsets.length - start
         && start <= calls.length
         && count <= calls.length - start
         && start <= dst_saved.length
         && count <= dst_saved.length - start
-    terminates by count - idx {
-    transition idx >= count {
+    terminates by count - index {
+    transition index >= count {
         true -> true,
         false -> {
-            let abs_off: u64 = abs_offsets[start + idx] as u64;
+            let abs_off: u64 = abs_offsets[start + index] as u64;
             transition abs_off < base_text || abs_off - base_text > 4294967295u64 {
                 true -> false,
                 false -> {
-                    let call: @|physical|::PhysicalStackCall = @calls[start + idx];
-                    dst_saved[start + idx] = Tier6bSavedCallPatch {
+                    let call: @|physical|::PhysicalStackCall = @calls[start + index];
+                    dst_saved[start + index] = Tier6bSavedCallPatch {
                         rel_offset: (abs_off - base_text) as u32,
                         target: call.target,
                         owner_id: call.owner_id,
                         caller_live_bytes: call.caller_live_bytes
                     };
-                    record_new_patches(abs_offsets, calls, start, count, base_text, dst_saved, idx + 1u64)
+                    record_new_patches(abs_offsets, calls, start, count, base_text, dst_saved, index + 1u64)
                 }
             }
         }
@@ -1922,23 +1951,23 @@ machine record_new_slots(
     count: u64,
     base_text: u64,
     dst_saved: @mutable [Tier6bSavedSlotCall],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count && start <= slots.length && count <= slots.length - start && start <= dst_saved.length && count <= dst_saved.length - start
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count && start <= slots.length && count <= slots.length - start && start <= dst_saved.length && count <= dst_saved.length - start
+    terminates by count - index {
+    transition index >= count {
         true -> true,
         false -> {
-            let slot: @|thk|::SlotCallSite = @slots[start + idx];
+            let slot: @|thk|::SlotCallSite = @slots[start + index];
             let abs_off: u64 = slot.text_offset as u64;
             transition abs_off < base_text || abs_off - base_text > 4294967295u64 {
                 true -> false,
                 false -> {
-                    dst_saved[start + idx] = Tier6bSavedSlotCall {
+                    dst_saved[start + index] = Tier6bSavedSlotCall {
                         rel_offset: (abs_off - base_text) as u32,
                         import_index: slot.import_index
                     };
-                    record_new_slots(slots, start, count, base_text, dst_saved, idx + 1u64)
+                    record_new_slots(slots, start, count, base_text, dst_saved, index + 1u64)
                 }
             }
         }
@@ -2601,7 +2630,7 @@ public machine tier6b_run_incremental(
                 },
             |driver|::BatchProgramBuffersOutcome::Ok { bufs as bt_raw } -> {
                 mutable bt_b: |driver|::BatchProgramBuffers = move bt_raw;
-                let res: Tier6bRunOutcome = run_with_si_bf(
+                let outcome: Tier6bRunOutcome = run_with_si_bf(
                     input,
                     ad_types,
                     ad_bindings,
@@ -2628,7 +2657,7 @@ public machine tier6b_run_incremental(
                     fn_count
                 );
                 |driver|::bt_release(move bt_b);
-                res
+                outcome
             }
         }
     }
@@ -2676,7 +2705,7 @@ public machine tier6b_run_incremental(
                 },
             |driver|::SelectedDynAlloc::Ok { bufs as si_raw } -> {
                 mutable si_b: |driver|::SelectedDynBufs = move si_raw;
-                let res: Tier6bRunOutcome = run_with_bf(
+                let outcome: Tier6bRunOutcome = run_with_bf(
                     input,
                     ad_types,
                     ad_bindings,
@@ -2704,7 +2733,7 @@ public machine tier6b_run_incremental(
                     fn_count
                 );
                 |driver|::release_selecteddynbufs(move si_b);
-                res
+                outcome
             }
         }
     }
@@ -2767,7 +2796,7 @@ public machine tier6b_run_incremental(
                 let bf_terminators: @mutable [|bound_ir|::BoundTerminatorEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundTerminatorEntry>(@mutable bf_b.terminators);
                 let bf_trapping: @mutable [|bound_ir|::TrappingInteger] = |dyn|::as_mut_slice::<|bound_ir|::TrappingInteger>(@mutable bf_b.trapping);
                 let bf_arg_rows: @mutable [|bound_ir|::CallArgument] = |dyn|::as_mut_slice::<|bound_ir|::CallArgument>(@mutable bf_b.arg_rows);
-                let res: Tier6bRunOutcome = match fn_count <= sums.length && fn_count <= digs.length && si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+                let outcome: Tier6bRunOutcome = match fn_count <= sums.length && fn_count <= digs.length && si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
                         && si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
                         && si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS && si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
                         && si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -2863,7 +2892,7 @@ public machine tier6b_run_incremental(
                         )
                 };
                 |driver|::release_bounddynbufs(move bf_b);
-                res
+                outcome
             }
         }
     }
@@ -3690,44 +3719,44 @@ public machine tier6b_summarize_admitted_input(
     }
 
     machine hash_scalar_span(
-        d: @mutable |de|::DomainDigestEncoder,
+        depth: @mutable |de|::DomainDigestEncoder,
         types: @[u8],
         start: u64,
         count: u64,
-        idx: u64
+        index: u64
     )
-        requires idx <= count
-        terminates by count - idx {
-        transition idx >= count || start >= types.length || idx >= types.length - start {
+        requires index <= count
+        terminates by count - index {
+        transition index >= count || start >= types.length || index >= types.length - start {
             true -> {},
             false -> {
-                |de|::dde_byte(d, types[start + idx]);
-                hash_scalar_span(d, types, start, count, idx + 1u64)
+                |de|::dde_byte(depth, types[start + index]);
+                hash_scalar_span(depth, types, start, count, index + 1u64)
             }
         }
     }
 
     machine hash_arg_span(
-        d: @mutable |de|::DomainDigestEncoder,
+        depth: @mutable |de|::DomainDigestEncoder,
         pool: @|abstract_ir|::CallArguments,
         ad_args: @[u32],
         start: u64,
         count: u64,
-        idx: u64
+        index: u64
     )
-        requires idx <= count
-        terminates by count - idx {
-        transition idx >= count || start >= ad_args.length || idx >= ad_args.length - start {
+        requires index <= count
+        terminates by count - index {
+        transition index >= count || start >= ad_args.length || index >= ad_args.length - start {
             true -> {},
             false -> {
-                |de|::dde_u32(d, ad_args[start + idx]);
-                hash_arg_span(d, pool, ad_args, start, count, idx + 1u64)
+                |de|::dde_u32(depth, ad_args[start + index]);
+                hash_arg_span(depth, pool, ad_args, start, count, index + 1u64)
             }
         }
     }
 
     machine hash_ops(
-        d: @mutable |de|::DomainDigestEncoder,
+        depth: @mutable |de|::DomainDigestEncoder,
         inp: @|abstract_ir|::AdmittedNativeInputProgram,
         ad_types: @[u8],
         ad_bindings: @[|abstract_ir|::ScalarBinding],
@@ -3739,41 +3768,41 @@ public machine tier6b_summarize_admitted_input(
         ad_ops: @[|abstract_ir|::AdmittedOpInput],
         op_start: u64,
         op_len: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= op_len
-        terminates by op_len - idx {
-        transition idx >= op_len {
+        requires index <= op_len
+        terminates by op_len - index {
+        transition index >= op_len {
             true -> true,
             false -> {
-                transition op_start >= ad_ops.length || idx >= ad_ops.length - op_start {
+                transition op_start >= ad_ops.length || index >= ad_ops.length - op_start {
                     true -> false,
                     false -> {
-                        let op_idx: u64 = op_start + idx;
-                        let op: @|abstract_ir|::AdmittedOpInput = @ad_ops[op_idx];
-                        |de|::dde_byte(d, op.operation_kind);
-                        |de|::dde_byte(d, op.result_scalar_type);
-                        |de|::dde_byte(d, op.register_class);
-                        |de|::dde_bool(d, op.has_immediate);
-                        |de|::dde_bool(d, op.immediate_negative);
-                        |de|::dde_u64(d, op.immediate_magnitude);
-                        |de|::dde_u64(d, op.result_value_id);
-                        |de|::dde_u64(d, op.left_value_id);
-                        |de|::dde_u64(d, op.right_value_id);
-                        |de|::dde_u64(d, op.call_target_id);
-                        |de|::dde_u32(d, op.storage_byte_offset);
-                        |de|::dde_u32(d, op.result_field_count);
-                        |de|::dde_u16(d, op.local_storage_bytes);
-                        |de|::dde_u32(d, op.arguments.start as u32);
-                        |de|::dde_u32(d, op.arguments.count as u32);
-                        hash_arg_span(d, @inp.arguments, ad_args, op.arguments.start as u64, op.arguments.count as u64, 0u64);
-                        |de|::dde_u16(d, op.literal.start);
-                        |de|::dde_u16(d, op.literal.length);
-                        let l_start: u64 = op.literal.start as u64;
-                        let l_len: u64 = op.literal.length as u64;
+                        let op_idx: u64 = op_start + index;
+                        let operation: @|abstract_ir|::AdmittedOpInput = @ad_ops[op_idx];
+                        |de|::dde_byte(depth, operation.operation_kind);
+                        |de|::dde_byte(depth, operation.result_scalar_type);
+                        |de|::dde_byte(depth, operation.register_class);
+                        |de|::dde_bool(depth, operation.has_immediate);
+                        |de|::dde_bool(depth, operation.immediate_negative);
+                        |de|::dde_u64(depth, operation.immediate_magnitude);
+                        |de|::dde_u64(depth, operation.result_value_id);
+                        |de|::dde_u64(depth, operation.left_value_id);
+                        |de|::dde_u64(depth, operation.right_value_id);
+                        |de|::dde_u64(depth, operation.call_target_id);
+                        |de|::dde_u32(depth, operation.storage_byte_offset);
+                        |de|::dde_u32(depth, operation.result_field_count);
+                        |de|::dde_u16(depth, operation.local_storage_bytes);
+                        |de|::dde_u32(depth, operation.arguments.start as u32);
+                        |de|::dde_u32(depth, operation.arguments.count as u32);
+                        hash_arg_span(depth, @inp.arguments, ad_args, operation.arguments.start as u64, operation.arguments.count as u64, 0u64);
+                        |de|::dde_u16(depth, operation.literal.start);
+                        |de|::dde_u16(depth, operation.literal.length);
+                        let l_start: u64 = operation.literal.start as u64;
+                        let l_len: u64 = operation.literal.length as u64;
                         match l_len > 0u64 && l_start <= inp.literals.bytes.length && l_len <= inp.literals.bytes.length - l_start {
                             true -> {
-                                |de|::dde_raw(d, @inp.literals.bytes[l_start..(l_start + l_len)]);
+                                |de|::dde_raw(depth, @inp.literals.bytes[l_start..(l_start + l_len)]);
                             },
                             false -> {}
                         };
@@ -3781,8 +3810,8 @@ public machine tier6b_summarize_admitted_input(
                             true -> ad_ev_idx[op_idx],
                             false -> 0u16
                         };
-                        |de|::dde_u16(d, ev_val);
-                        hash_ops(d, inp, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, op_start, op_len, idx + 1u64)
+                        |de|::dde_u16(depth, ev_val);
+                        hash_ops(depth, inp, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, op_start, op_len, index + 1u64)
                     }
                 }
             }
@@ -3790,7 +3819,7 @@ public machine tier6b_summarize_admitted_input(
     }
 
     machine hash_blocks(
-        d: @mutable |de|::DomainDigestEncoder,
+        depth: @mutable |de|::DomainDigestEncoder,
         inp: @|abstract_ir|::AdmittedNativeInputProgram,
         ad_types: @[u8],
         ad_bindings: @[|abstract_ir|::ScalarBinding],
@@ -3802,29 +3831,29 @@ public machine tier6b_summarize_admitted_input(
         ad_ops: @[|abstract_ir|::AdmittedOpInput],
         blk_start: u64,
         blk_len: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= blk_len
-        terminates by blk_len - idx {
-        transition idx >= blk_len {
+        requires index <= blk_len
+        terminates by blk_len - index {
+        transition index >= blk_len {
             true -> true,
             false -> {
-                transition blk_start >= ad_blks.length || idx >= ad_blks.length - blk_start {
+                transition blk_start >= ad_blks.length || index >= ad_blks.length - blk_start {
                     true -> false,
                     false -> {
-                        let blk: @|abstract_ir|::AdmittedBlockInput = @ad_blks[blk_start + idx];
-                        |de|::dde_u64(d, blk.block_id);
-                        |de|::dde_u64(d, blk.scalar_param_count);
-                        |de|::dde_u64(d, blk.structural_param_count);
-                        |de|::dde_byte(d, blk.terminator_kind);
-                        |de|::dde_byte(d, blk.terminator_return_kind);
-                        |de|::dde_u32(d, blk.terminator_value_id);
-                        |de|::dde_u64(d, blk.true_target_block);
-                        |de|::dde_u64(d, blk.false_target_block);
-                        |de|::dde_u32(d, blk.operations_len);
-                        hash_arg_span(d, @inp.arguments, ad_args, blk.returned_fields.start as u64, blk.returned_fields.count as u64, 0u64);
+                        let block: @|abstract_ir|::AdmittedBlockInput = @ad_blks[blk_start + index];
+                        |de|::dde_u64(depth, block.block_id);
+                        |de|::dde_u64(depth, block.scalar_param_count);
+                        |de|::dde_u64(depth, block.structural_param_count);
+                        |de|::dde_byte(depth, block.terminator_kind);
+                        |de|::dde_byte(depth, block.terminator_return_kind);
+                        |de|::dde_u32(depth, block.terminator_value_id);
+                        |de|::dde_u64(depth, block.true_target_block);
+                        |de|::dde_u64(depth, block.false_target_block);
+                        |de|::dde_u32(depth, block.operations_len);
+                        hash_arg_span(depth, @inp.arguments, ad_args, block.returned_fields.start as u64, block.returned_fields.count as u64, 0u64);
                         transition !hash_ops(
-                                d,
+                                depth,
                                 inp,
                                 ad_types,
                                 ad_bindings,
@@ -3834,14 +3863,14 @@ public machine tier6b_summarize_admitted_input(
                                 ad_fns,
                                 ad_blks,
                                 ad_ops,
-                                blk.operations_start as u64,
-                                blk.operations_len as u64,
+                                block.operations_start as u64,
+                                block.operations_len as u64,
                                 0u64
                             ) {
                             true -> false,
                             false ->
                                 hash_blocks(
-                                    d,
+                                    depth,
                                     inp,
                                     ad_types,
                                     ad_bindings,
@@ -3853,7 +3882,7 @@ public machine tier6b_summarize_admitted_input(
                                     ad_ops,
                                     blk_start,
                                     blk_len,
-                                    idx + 1u64
+                                    index + 1u64
                                 )
                         }
                     }
@@ -3872,32 +3901,32 @@ public machine tier6b_summarize_admitted_input(
         ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
         ad_blks: @[|abstract_ir|::AdmittedBlockInput],
         ad_ops: @[|abstract_ir|::AdmittedOpInput],
-        d: @mutable |de|::DomainDigestEncoder,
+        depth: @mutable |de|::DomainDigestEncoder,
         sums: @mutable |dyn|::DynamicBuffer<|sec6|::MachineSummary>,
         digs: @mutable |dyn|::DynamicBuffer<[u8; 32]>,
         dirty: @mutable |dyn|::DynamicBuffer<bool8>,
         count: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= count && count <= ad_fns.length
-        terminates by count - idx {
-        transition idx >= count {
+        requires index <= count && count <= ad_fns.length
+        terminates by count - index {
+        transition index >= count {
             true -> true,
             false -> {
-                let func: @|abstract_ir|::AdmittedFunctionInput = @ad_fns[idx];
-                |de|::dde_init(d, @TIER6B_MACHINE_ABI_DOMAIN[..]);
-                |de|::dde_u64(d, func.machine_id);
-                |de|::dde_u64(d, func.entry_block_id);
-                |de|::dde_u64(d, func.result_structural_type);
-                |de|::dde_u64(d, func.blocks_len);
-                |de|::dde_byte(d, func.assembly_target_req);
-                |de|::dde_byte(d, func.result_kind);
-                |de|::dde_byte(d, func.result_scalar_type);
-                |de|::dde_u32(d, func.parameter_types.count);
-                hash_scalar_span(d, ad_types, func.parameter_types.start as u64, func.parameter_types.count as u64, 0u64);
-                |de|::dde_u32(d, func.result_fields.count);
-                hash_scalar_span(d, ad_types, func.result_fields.start as u64, func.result_fields.count as u64, 0u64);
-                let abi_full: [u8; 32] = |de|::dde_finish(d);
+                let func: @|abstract_ir|::AdmittedFunctionInput = @ad_fns[index];
+                |de|::dde_init(depth, @TIER6B_MACHINE_ABI_DOMAIN[..]);
+                |de|::dde_u64(depth, func.machine_id);
+                |de|::dde_u64(depth, func.entry_block_id);
+                |de|::dde_u64(depth, func.result_structural_type);
+                |de|::dde_u64(depth, func.blocks_len);
+                |de|::dde_byte(depth, func.assembly_target_req);
+                |de|::dde_byte(depth, func.result_kind);
+                |de|::dde_byte(depth, func.result_scalar_type);
+                |de|::dde_u32(depth, func.parameter_types.count);
+                hash_scalar_span(depth, ad_types, func.parameter_types.start as u64, func.parameter_types.count as u64, 0u64);
+                |de|::dde_u32(depth, func.result_fields.count);
+                hash_scalar_span(depth, ad_types, func.result_fields.start as u64, func.result_fields.count as u64, 0u64);
+                let abi_full: [u8; 32] = |de|::dde_finish(depth);
                 let abi_h: u64 = |cb|::u64_from_le_bytes(
                     abi_full[0u64],
                     abi_full[1u64],
@@ -3908,10 +3937,10 @@ public machine tier6b_summarize_admitted_input(
                     abi_full[6u64],
                     abi_full[7u64]
                 );
-                |de|::dde_init(d, @TIER6B_MACHINE_BODY_DOMAIN[..]);
-                |de|::dde_u64(d, abi_h);
+                |de|::dde_init(depth, @TIER6B_MACHINE_BODY_DOMAIN[..]);
+                |de|::dde_u64(depth, abi_h);
                 transition !hash_blocks(
-                        d,
+                        depth,
                         inp,
                         ad_types,
                         ad_bindings,
@@ -3927,9 +3956,9 @@ public machine tier6b_summarize_admitted_input(
                     ) {
                     true -> false,
                     false -> {
-                        dyn_write_summary(sums, idx, |sec6|::MachineSummary { decl_id: func.machine_id, abi_hash: abi_h,.. });
-                        dyn_write_digest32(digs, idx, |de|::dde_finish(d));
-                        dyn_write_bool8(dirty, idx, false);
+                        dyn_write_summary(sums, index, |sec6|::MachineSummary { decl_id: func.machine_id, abi_hash: abi_h,.. });
+                        dyn_write_digest32(digs, index, |de|::dde_finish(depth));
+                        dyn_write_bool8(dirty, index, false);
                         summarize_loop(
                             inp,
                             ad_types,
@@ -3940,12 +3969,12 @@ public machine tier6b_summarize_admitted_input(
                             ad_fns,
                             ad_blks,
                             ad_ops,
-                            d,
+                            depth,
                             sums,
                             digs,
                             dirty,
                             count,
-                            idx + 1u64
+                            index + 1u64
                         )
                     }
                 }
@@ -4109,24 +4138,24 @@ public machine tier6b_mark_direct_callers_dirty(
     }
 
     machine decode_rows_for_mark(
-        src: @[u8],
-        off: u64,
+        source: @[u8],
+        offset: u64,
         count: u64,
-        dst: @mutable [Tier6bMachineRow],
-        idx: u64
+        destination: @mutable [Tier6bMachineRow],
+        index: u64
     ) -> bool8
-        requires idx <= count && count <= dst.length && off <= src.length
-        terminates by count - idx {
-        transition idx >= count {
+        requires index <= count && count <= destination.length && offset <= source.length
+        terminates by count - index {
+        transition index >= count {
             true -> true,
             false -> {
-                transition src.length - off < TIER6B_ROW_BYTES || off > 18446744073709551615u64 - TIER6B_ROW_BYTES {
+                transition source.length - offset < TIER6B_ROW_BYTES || offset > 18446744073709551615u64 - TIER6B_ROW_BYTES {
                     true -> false,
                     false -> {
-                        dst[idx] = Tier6bMachineRow {
-                            machine_id: get_u64_le(src, off),
-                            abi_hash: get_u64_le(src, off + 8u64),
-                            content_sha256: copy_bytes32(src, off + 16u64),
+                        destination[index] = Tier6bMachineRow {
+                            machine_id: get_u64_le(source, offset),
+                            abi_hash: get_u64_le(source, offset + 8u64),
+                            content_sha256: copy_bytes32(source, offset + 16u64),
                             text_offset: 0u64,
                             text_len: 0u64,
                             local_bytes: 0u64,
@@ -4139,7 +4168,7 @@ public machine tier6b_mark_direct_callers_dirty(
                             allocated_vregs: 0u64,
                             frame_bytes: 0u64
                         };
-                        decode_rows_for_mark(src, off + TIER6B_ROW_BYTES, count, dst, idx + 1u64)
+                        decode_rows_for_mark(source, offset + TIER6B_ROW_BYTES, count, destination, index + 1u64)
                     }
                 }
             }
@@ -4153,26 +4182,26 @@ public machine tier6b_mark_direct_callers_dirty(
         digs: @|dyn|::DynamicBuffer<[u8; 32]>,
         out_actions: @mutable |dyn|::DynamicBuffer<u8>,
         count: u64,
-        idx: u64,
+        index: u64,
         reused: u64
     ) -> u64
-        requires idx <= count && reused <= idx
-        terminates by count - idx {
-        transition idx >= count {
+        requires index <= count && reused <= index
+        terminates by count - index {
+        transition index >= count {
             true -> reused,
             false -> {
-                let sum: |sec6|::MachineSummary = dyn_read_summary(sums, idx);
+                let sum: |sec6|::MachineSummary = dyn_read_summary(sums, index);
                 let hit_idx: u64 = dyn_find_prior_row(prior_rows, p_count, sum.decl_id, 0u64);
                 let prow: Tier6bMachineRow = dyn_read_row(prior_rows, hit_idx);
-                let dig: [u8; 32] = dyn_read_digest32(digs, idx);
+                let dig: [u8; 32] = dyn_read_digest32(digs, index);
                 match hit_idx < p_count && prow.abi_hash == sum.abi_hash && bytes32_eq(@prow.content_sha256, @dig) {
                     true -> {
-                        dyn_write_u8(out_actions, idx, TIER6B_ACTION_REUSE);
-                        dyn_classify_for_mark(prior_rows, p_count, sums, digs, out_actions, count, idx + 1u64, reused + 1u64)
+                        dyn_write_u8(out_actions, index, TIER6B_ACTION_REUSE);
+                        dyn_classify_for_mark(prior_rows, p_count, sums, digs, out_actions, count, index + 1u64, reused + 1u64)
                     },
                     false -> {
-                        dyn_write_u8(out_actions, idx, TIER6B_ACTION_RECOMPILE);
-                        dyn_classify_for_mark(prior_rows, p_count, sums, digs, out_actions, count, idx + 1u64, reused)
+                        dyn_write_u8(out_actions, index, TIER6B_ACTION_RECOMPILE);
+                        dyn_classify_for_mark(prior_rows, p_count, sums, digs, out_actions, count, index + 1u64, reused)
                     }
                 }
             }
@@ -4183,16 +4212,16 @@ public machine tier6b_mark_direct_callers_dirty(
         actions: @|dyn|::DynamicBuffer<u8>,
         sums: @|dyn|::DynamicBuffer<|sec6|::MachineSummary>,
         target_id: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= sums.length
-        terminates by sums.length - idx {
-        transition idx >= |dyn|::len::<|sec6|::MachineSummary>(sums) || idx >= |dyn|::len::<u8>(actions) {
+        requires index <= sums.length
+        terminates by sums.length - index {
+        transition index >= |dyn|::len::<|sec6|::MachineSummary>(sums) || index >= |dyn|::len::<u8>(actions) {
             true -> true,
             false ->
-                match dyn_read_summary(sums, idx).decl_id == target_id {
-                    true -> dyn_read_u8(actions, idx) != TIER6B_ACTION_REUSE,
-                    false -> callee_changed(actions, sums, target_id, idx + 1u64)
+                match dyn_read_summary(sums, index).decl_id == target_id {
+                    true -> dyn_read_u8(actions, index) != TIER6B_ACTION_REUSE,
+                    false -> callee_changed(actions, sums, target_id, index + 1u64)
                 }
         }
     }
@@ -4211,18 +4240,18 @@ public machine tier6b_mark_direct_callers_dirty(
         sums: @|dyn|::DynamicBuffer<|sec6|::MachineSummary>,
         op_start: u64,
         op_len: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= op_len
-        terminates by op_len - idx {
-        transition idx >= op_len || op_start >= ad_ops.length || idx >= ad_ops.length - op_start {
+        requires index <= op_len
+        terminates by op_len - index {
+        transition index >= op_len || op_start >= ad_ops.length || index >= ad_ops.length - op_start {
             true -> false,
             false -> {
-                let op: @|abstract_ir|::AdmittedOpInput = @ad_ops[op_start + idx];
-                let hit: bool8 = op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && op.call_target_id != 0u64 && callee_changed(
+                let operation: @|abstract_ir|::AdmittedOpInput = @ad_ops[op_start + index];
+                let hit: bool8 = operation.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && operation.call_target_id != 0u64 && callee_changed(
                     actions,
                     sums,
-                    op.call_target_id,
+                    operation.call_target_id,
                     0u64
                 );
                 match hit {
@@ -4242,7 +4271,7 @@ public machine tier6b_mark_direct_callers_dirty(
                             sums,
                             op_start,
                             op_len,
-                            idx + 1u64
+                            index + 1u64
                         )
                 }
             }
@@ -4263,14 +4292,14 @@ public machine tier6b_mark_direct_callers_dirty(
         sums: @|dyn|::DynamicBuffer<|sec6|::MachineSummary>,
         blk_start: u64,
         blk_len: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= blk_len
-        terminates by blk_len - idx {
-        transition idx >= blk_len || blk_start >= ad_blks.length || idx >= ad_blks.length - blk_start {
+        requires index <= blk_len
+        terminates by blk_len - index {
+        transition index >= blk_len || blk_start >= ad_blks.length || index >= ad_blks.length - blk_start {
             true -> false,
             false -> {
-                let blk: @|abstract_ir|::AdmittedBlockInput = @ad_blks[blk_start + idx];
+                let block: @|abstract_ir|::AdmittedBlockInput = @ad_blks[blk_start + index];
                 match scan_block_ops(
                         inp,
                         ad_types,
@@ -4283,8 +4312,8 @@ public machine tier6b_mark_direct_callers_dirty(
                         ad_ops,
                         actions,
                         sums,
-                        blk.operations_start as u64,
-                        blk.operations_len as u64,
+                        block.operations_start as u64,
+                        block.operations_len as u64,
                         0u64
                     ) {
                     true -> true,
@@ -4303,7 +4332,7 @@ public machine tier6b_mark_direct_callers_dirty(
                             sums,
                             blk_start,
                             blk_len,
-                            idx + 1u64
+                            index + 1u64
                         )
                 }
             }
@@ -4324,14 +4353,14 @@ public machine tier6b_mark_direct_callers_dirty(
         sums: @|dyn|::DynamicBuffer<|sec6|::MachineSummary>,
         dirty: @mutable |dyn|::DynamicBuffer<bool8>,
         count: u64,
-        idx: u64
+        index: u64
     )
-        requires idx <= count
-        terminates by count - idx {
-        transition idx >= count || idx >= ad_fns.length || idx >= |dyn|::len::<bool8>(dirty) || idx >= |dyn|::len::<u8>(actions) {
+        requires index <= count
+        terminates by count - index {
+        transition index >= count || index >= ad_fns.length || index >= |dyn|::len::<bool8>(dirty) || index >= |dyn|::len::<u8>(actions) {
             true -> {},
             false -> {
-                match dyn_read_u8(actions, idx) == TIER6B_ACTION_REUSE && scan_fn_blocks(
+                match dyn_read_u8(actions, index) == TIER6B_ACTION_REUSE && scan_fn_blocks(
                         inp,
                         ad_types,
                         ad_bindings,
@@ -4343,16 +4372,31 @@ public machine tier6b_mark_direct_callers_dirty(
                         ad_ops,
                         actions,
                         sums,
-                        ad_fns[idx].blocks_start,
-                        ad_fns[idx].blocks_len,
+                        ad_fns[index].blocks_start,
+                        ad_fns[index].blocks_len,
                         0u64
                     ) {
                     true -> {
-                        dyn_write_bool8(dirty, idx, true);
+                        dyn_write_bool8(dirty, index, true);
                     },
                     false -> {}
                 };
-                mark_callers_loop(inp, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, actions, sums, dirty, count, idx + 1u64)
+                mark_callers_loop(
+                    inp,
+                    ad_types,
+                    ad_bindings,
+                    ad_args,
+                    ad_ev_idx,
+                    ad_ev_rows,
+                    ad_fns,
+                    ad_blks,
+                    ad_ops,
+                    actions,
+                    sums,
+                    dirty,
+                    count,
+                    index + 1u64
+                )
             }
         }
     }

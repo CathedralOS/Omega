@@ -274,15 +274,15 @@ public machine mark_dead_booleans_and_compares(
     machine clear_removed(
         removed: @mutable [bool8],
         count: u64,
-        idx: u64
+        index: u64
     )
-        requires count <= removed.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= removed.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                removed[idx] = false;
-                clear_removed(removed, count, idx + 1u64)
+                removed[index] = false;
+                clear_removed(removed, count, index + 1u64)
             }
         }
     }
@@ -303,8 +303,8 @@ public machine mark_dead_booleans_and_compares(
         transition remaining > 0u64 {
             false -> removed_count,
             true -> {
-                let idx: u64 = remaining - 1u64;
-                let inst: CleanupInst = insts[idx];
+                let index: u64 = remaining - 1u64;
+                let inst: CleanupInst = insts[index];
                 let id_idx: u64 = inst.id as u64;
                 let is_prot: bool8 = match id_idx < protected_origin.length {
                     true -> protected_origin[id_idx],
@@ -328,10 +328,10 @@ public machine mark_dead_booleans_and_compares(
                         };
                         match uses == 0u32 && !is_md && !is_prot && prov_ok {
                             true -> {
-                                removed[idx] = true;
-                                walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, nzcv_live, inc_removed)
+                                removed[index] = true;
+                                walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, index, nzcv_live, inc_removed)
                             },
-                            false -> walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, true, removed_count)
+                            false -> walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, index, true, removed_count)
                         }
                     },
                     false ->
@@ -339,10 +339,10 @@ public machine mark_dead_booleans_and_compares(
                             true ->
                                 match !nzcv_live && !is_prot && prov_ok {
                                     true -> {
-                                        removed[idx] = true;
-                                        walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, nzcv_live, inc_removed)
+                                        removed[index] = true;
+                                        walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, index, nzcv_live, inc_removed)
                                     },
-                                    false -> walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, false, removed_count)
+                                    false -> walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, index, false, removed_count)
                                 },
                             false -> {
                                 let next_live: bool8 = match inst.uses_flags {
@@ -353,7 +353,7 @@ public machine mark_dead_booleans_and_compares(
                                             false -> nzcv_live
                                         }
                                 };
-                                walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, next_live, removed_count)
+                                walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, index, next_live, removed_count)
                             }
                         }
                 }
@@ -397,20 +397,20 @@ public machine intervals_cover_range(
     machine extend_once(
         intervals: @[ByteInterval],
         covered: u64,
-        idx: u64,
+        index: u64,
         best: u64
     ) -> u64
-        requires idx <= intervals.length
-        terminates by intervals.length - idx {
-        transition idx < intervals.length {
+        requires index <= intervals.length
+        terminates by intervals.length - index {
+        transition index < intervals.length {
             false -> best,
             true -> {
-                let iv: ByteInterval = intervals[idx];
+                let iv: ByteInterval = intervals[index];
                 let next_best: u64 = match iv.start <= covered && iv.end > best {
                     true -> iv.end,
                     false -> best
                 };
-                extend_once(intervals, covered, idx + 1u64, next_best)
+                extend_once(intervals, covered, index + 1u64, next_best)
             }
         }
     }

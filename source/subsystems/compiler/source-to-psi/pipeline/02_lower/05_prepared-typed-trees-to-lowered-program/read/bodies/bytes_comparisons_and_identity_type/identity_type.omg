@@ -42,35 +42,35 @@ public data IdentityTypeCheckResult [copy] {
 
 machine in_scope_or_bindings_loop(
     scope_syms: @[u64],
-    idx: u64,
+    index: u64,
     sym: u64
 ) -> bool8
-    requires idx <= scope_syms.length
-    terminates by scope_syms.length - idx {
-    match idx >= scope_syms.length {
+    requires index <= scope_syms.length
+    terminates by scope_syms.length - index {
+    match index >= scope_syms.length {
         true -> false,
         false ->
-            match scope_syms[idx] == sym {
+            match scope_syms[index] == sym {
                 true -> true,
-                false -> in_scope_or_bindings_loop(scope_syms, idx + 1u64, sym)
+                false -> in_scope_or_bindings_loop(scope_syms, index + 1u64, sym)
             }
     }
 }
 
 machine in_type_bindings_loop(
     bindings: @[BindingRow],
-    idx: u64,
+    index: u64,
     sym: u64
 ) -> bool8
-    requires idx <= bindings.length
-    terminates by bindings.length - idx {
-    match idx >= bindings.length {
+    requires index <= bindings.length
+    terminates by bindings.length - index {
+    match index >= bindings.length {
         true -> false,
         false -> {
-            let b: BindingRow = bindings[idx];
-            match b.parameter == sym && b.is_type_binding {
+            let right: BindingRow = bindings[index];
+            match right.parameter == sym && right.is_type_binding {
                 true -> true,
-                false -> in_type_bindings_loop(bindings, idx + 1u64, sym)
+                false -> in_type_bindings_loop(bindings, index + 1u64, sym)
             }
         }
     }
@@ -84,26 +84,26 @@ data PushArgsResult [copy] {
 machine push_rev_args_loop(
     arg_refs: @[u64],
     start: u64,
-    rem: u64,
+    remaining: u64,
     stack: @mutable [u64],
     sp: u64
 ) -> PushArgsResult
-    requires start <= arg_refs.length && rem <= arg_refs.length - start
+    requires start <= arg_refs.length && remaining <= arg_refs.length - start
     requires sp <= stack.length
     ensures result.sp <= stack.length
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> PushArgsResult { sp: sp, overflow: false },
         false ->
             match sp < stack.length {
                 false -> PushArgsResult { sp: sp, overflow: true },
                 true -> {
-                    let arg_idx: u64 = start + (rem - 1u64);
+                    let arg_idx: u64 = start + (remaining - 1u64);
                     match arg_idx < arg_refs.length {
                         false -> PushArgsResult { sp: sp, overflow: true },
                         true -> {
                             stack[sp] = arg_refs[arg_idx];
-                            push_rev_args_loop(arg_refs, start, rem - 1u64, stack, sp + 1u64)
+                            push_rev_args_loop(arg_refs, start, remaining - 1u64, stack, sp + 1u64)
                         }
                     }
                 }
@@ -209,15 +209,15 @@ machine step_nested_type_ref(
     sel_idx: u64,
     prev_end: u64,
     stack: @mutable [u64],
-    cur: u64,
+    current: u64,
     next_sp: u64
 ) -> NestedStepOut
     requires sel_idx <= selections.length && next_sp <= stack.length
     ensures result.next_sel_idx <= selections.length && result.next_sp <= stack.length {
-    match cur >= refs.length {
+    match current >= refs.length {
         true -> nested_step_stop(|bc|::STATUS_FOREIGN, sel_idx),
         false -> {
-            let row: TypeRefRow = refs[cur];
+            let row: TypeRefRow = refs[current];
             match {
                 row.kind == TYREF_UNSUPPORTED -> nested_step_stop(|bc|::STATUS_UNSERVED, sel_idx),
                 !row.symbol_valid -> nested_step_stop(|bc|::STATUS_FOREIGN, sel_idx),
@@ -279,7 +279,7 @@ machine check_nested_loop(
         sp == 0u64 -> identity_check_out(|bc|::STATUS_OK, sel_idx, true),
         steps_left == 0u64 -> identity_check_out(|bc|::STATUS_FOREIGN, sel_idx, true),
         _ -> {
-            let cur: u64 = stack[sp - 1u64];
+            let current: u64 = stack[sp - 1u64];
             let next_sp: u64 = sp - 1u64;
             let step: NestedStepOut = step_nested_type_ref(
                 refs,
@@ -292,7 +292,7 @@ machine check_nested_loop(
                 sel_idx,
                 prev_end,
                 stack,
-                cur,
+                current,
                 next_sp
             );
             match !step.advance {

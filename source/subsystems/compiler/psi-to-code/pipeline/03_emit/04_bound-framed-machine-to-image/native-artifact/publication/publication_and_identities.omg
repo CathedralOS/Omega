@@ -27,27 +27,27 @@ public data EncodeResult [copy] {
 }
 
 public machine bytes32_eq_loop(
-    a: [u8; 32],
-    b: [u8; 32],
-    i: u64
+    left_slice: [u8; 32],
+    bytes: [u8; 32],
+    index: u64
 ) -> bool8
-    requires i <= 32u64
-    terminates by 32u64 - i {
-    transition i < 32u64 {
+    requires index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         true ->
-            match a[i] != b[i] {
+            match left_slice[index] != bytes[index] {
                 true -> false,
-                false -> bytes32_eq_loop(a, b, i + 1u64)
+                false -> bytes32_eq_loop(left_slice, bytes, index + 1u64)
             },
         false -> true
     }
 }
 
 public machine bytes32_eq(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    bytes32_eq_loop(a, b, 0u64)
+    bytes32_eq_loop(left_slice, bytes, 0u64)
 }
 
 // Mirrors `publication.rs::executable_container_digest`.
@@ -163,32 +163,32 @@ public machine executable_installation_evidence_digest(
 
 machine write_u64_unchecked(
     out: @mutable [u8],
-    pos: u64,
-    val: u64
+    position: u64,
+    value: u64
 )
-    requires out.length >= 8u64 && pos <= out.length - 8u64 {
-    let b: [u8; 8] = |cb|::u64_to_le_bytes(val);
-    out[pos] = b[0u64];
-    out[pos + 1u64] = b[1u64];
-    out[pos + 2u64] = b[2u64];
-    out[pos + 3u64] = b[3u64];
-    out[pos + 4u64] = b[4u64];
-    out[pos + 5u64] = b[5u64];
-    out[pos + 6u64] = b[6u64];
-    out[pos + 7u64] = b[7u64];
+    requires out.length >= 8u64 && position <= out.length - 8u64 {
+    let bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
+    out[position] = bytes[0u64];
+    out[position + 1u64] = bytes[1u64];
+    out[position + 2u64] = bytes[2u64];
+    out[position + 3u64] = bytes[3u64];
+    out[position + 4u64] = bytes[4u64];
+    out[position + 5u64] = bytes[5u64];
+    out[position + 6u64] = bytes[6u64];
+    out[position + 7u64] = bytes[7u64];
 }
 
 machine write_u32_unchecked(
     out: @mutable [u8],
-    pos: u64,
-    val: u32
+    position: u64,
+    value: u32
 )
-    requires out.length >= 4u64 && pos <= out.length - 4u64 {
-    let b: [u8; 4] = |cb|::u32_to_le_bytes(val);
-    out[pos] = b[0u64];
-    out[pos + 1u64] = b[1u64];
-    out[pos + 2u64] = b[2u64];
-    out[pos + 3u64] = b[3u64];
+    requires out.length >= 4u64 && position <= out.length - 4u64 {
+    let bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
+    out[position] = bytes[0u64];
+    out[position + 1u64] = bytes[1u64];
+    out[position + 2u64] = bytes[2u64];
+    out[position + 3u64] = bytes[3u64];
 }
 
 // Mirrors `physical/identity_bytes.rs::append_operator_occurrence_identity`.
@@ -261,60 +261,60 @@ public data SealedTableBuildResult [copy] {
 }
 
 machine copy_seals_check_strict_slice_loop(
-    src: @[SealedProviderEntry],
-    n: u64,
-    i: u64,
+    source: @[SealedProviderEntry],
+    count: u64,
+    index: u64,
     prev_hash: u64,
     strict: bool8,
-    dst: @mutable [SealedProviderEntry]
+    destination: @mutable [SealedProviderEntry]
 ) -> bool8
-    requires n <= dst.length && n == src.length && i <= n
-    terminates by n - i {
-    transition i < n {
+    requires count <= destination.length && count == source.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let cur: SealedProviderEntry = src[i];
-            dst[i] = cur;
-            let next_strict: bool8 = strict && (i == 0u64 || prev_hash < cur.req_hash);
-            copy_seals_check_strict_slice_loop(src, n, i + 1u64, cur.req_hash, next_strict, dst)
+            let current: SealedProviderEntry = source[index];
+            destination[index] = current;
+            let next_strict: bool8 = strict && (index == 0u64 || prev_hash < current.req_hash);
+            copy_seals_check_strict_slice_loop(source, count, index + 1u64, current.req_hash, next_strict, destination)
         },
         false -> strict
     }
 }
 
 machine dedup_seals_first_wins_slice(
-    dst: @mutable [SealedProviderEntry],
-    r: u64,
-    w: u64,
-    n: u64
+    destination: @mutable [SealedProviderEntry],
+    range_value: u64,
+    width: u64,
+    count: u64
 ) -> u64
-    requires n <= dst.length && r <= n && w <= r
-    ensures result <= n
-    terminates by n - r {
-    transition r < n {
+    requires count <= destination.length && range_value <= count && width <= range_value
+    ensures result <= count
+    terminates by count - range_value {
+    transition range_value < count {
         true -> {
-            let cur: SealedProviderEntry = dst[r];
-            match w > 0u64 && dst[w - 1u64].req_hash == cur.req_hash {
-                true -> dedup_seals_first_wins_slice(dst, r + 1u64, w, n),
+            let current: SealedProviderEntry = destination[range_value];
+            match width > 0u64 && destination[width - 1u64].req_hash == current.req_hash {
+                true -> dedup_seals_first_wins_slice(destination, range_value + 1u64, width, count),
                 false -> {
-                    dst[w] = cur;
-                    dedup_seals_first_wins_slice(dst, r + 1u64, w + 1u64, n)
+                    destination[width] = current;
+                    dedup_seals_first_wins_slice(destination, range_value + 1u64, width + 1u64, count)
                 }
             }
         },
-        false -> w
+        false -> width
     }
 }
 
 machine seal_order_lt(
-    src: @[SealedProviderEntry],
+    source: @[SealedProviderEntry],
     left_orig: u64,
     right_orig: u64
 ) -> bool8 {
-    match left_orig < src.length && right_orig < src.length {
+    match left_orig < source.length && right_orig < source.length {
         false -> false,
         true -> {
-            let left_hash: u64 = src[left_orig].req_hash;
-            let right_hash: u64 = src[right_orig].req_hash;
+            let left_hash: u64 = source[left_orig].req_hash;
+            let right_hash: u64 = source[right_orig].req_hash;
             match left_hash < right_hash {
                 true -> true,
                 false ->
@@ -329,22 +329,22 @@ machine seal_order_lt(
 
 machine init_seal_order_loop(
     order_scratch: @mutable [u64],
-    n: u64,
-    idx: u64
+    count: u64,
+    index: u64
 )
-    requires n <= order_scratch.length && idx <= n
-    terminates by n - idx {
-    match idx < n {
+    requires count <= order_scratch.length && index <= count
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            order_scratch[idx] = idx;
-            init_seal_order_loop(order_scratch, n, idx + 1u64)
+            order_scratch[index] = index;
+            init_seal_order_loop(order_scratch, count, index + 1u64)
         }
     }
 }
 
 machine sift_down_seal_order(
-    src: @[SealedProviderEntry],
+    source: @[SealedProviderEntry],
     order_scratch: @mutable [u64],
     heap_len: u64,
     root_index: u64
@@ -360,19 +360,19 @@ machine sift_down_seal_order(
             let best_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_len - (tail_count - 1u64);
-                    match seal_order_lt(src, order_scratch[left_child], order_scratch[right_child]) {
+                    match seal_order_lt(source, order_scratch[left_child], order_scratch[right_child]) {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_len - best_child < heap_len - root_index && seal_order_lt(src, order_scratch[root_index], order_scratch[best_child]) {
+            transition heap_len - best_child < heap_len - root_index && seal_order_lt(source, order_scratch[root_index], order_scratch[best_child]) {
                 true -> {
                     let saved: u64 = order_scratch[root_index];
                     order_scratch[root_index] = order_scratch[best_child];
                     order_scratch[best_child] = saved;
-                    sift_down_seal_order(src, order_scratch, heap_len, best_child)
+                    sift_down_seal_order(source, order_scratch, heap_len, best_child)
                 },
                 false -> {}
             }
@@ -381,7 +381,7 @@ machine sift_down_seal_order(
 }
 
 machine build_seal_order_heap(
-    src: @[SealedProviderEntry],
+    source: @[SealedProviderEntry],
     order_scratch: @mutable [u64],
     heap_len: u64,
     next_root: u64
@@ -392,14 +392,14 @@ machine build_seal_order_heap(
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            sift_down_seal_order(src, order_scratch, heap_len, root);
-            build_seal_order_heap(src, order_scratch, heap_len, root)
+            sift_down_seal_order(source, order_scratch, heap_len, root);
+            build_seal_order_heap(source, order_scratch, heap_len, root)
         }
     }
 }
 
 machine extract_seal_order_heap(
-    src: @[SealedProviderEntry],
+    source: @[SealedProviderEntry],
     order_scratch: @mutable [u64],
     heap_len: u64
 )
@@ -412,30 +412,30 @@ machine extract_seal_order_heap(
             let top: u64 = order_scratch[0u64];
             order_scratch[0u64] = order_scratch[last];
             order_scratch[last] = top;
-            sift_down_seal_order(src, order_scratch, last, 0u64);
-            extract_seal_order_heap(src, order_scratch, last)
+            sift_down_seal_order(source, order_scratch, last, 0u64);
+            extract_seal_order_heap(source, order_scratch, last)
         }
     }
 }
 
 machine scatter_seals_by_order_loop(
-    src: @[SealedProviderEntry],
-    dst: @mutable [SealedProviderEntry],
+    source: @[SealedProviderEntry],
+    destination: @mutable [SealedProviderEntry],
     order_scratch: @[u64],
-    n: u64,
-    idx: u64
+    count: u64,
+    index: u64
 ) -> bool8
-    requires n <= src.length && n <= dst.length && n <= order_scratch.length && idx <= n
-    terminates by n - idx {
-    match idx < n {
+    requires count <= source.length && count <= destination.length && count <= order_scratch.length && index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true -> {
-            let orig: u64 = order_scratch[idx];
-            match orig < n {
+            let orig: u64 = order_scratch[index];
+            match orig < count {
                 false -> false,
                 true -> {
-                    dst[idx] = src[orig];
-                    scatter_seals_by_order_loop(src, dst, order_scratch, n, idx + 1u64)
+                    destination[index] = source[orig];
+                    scatter_seals_by_order_loop(source, destination, order_scratch, count, index + 1u64)
                 }
             }
         }
@@ -445,27 +445,27 @@ machine scatter_seals_by_order_loop(
 // O(N) strictly-increasing fast-path + O(N log N) stable index-heapsort + first-wins dedup.
 // Fails closed when `src.length > dst.length` or `src.length > order_scratch.length`.
 public machine build_sealed_provider_table_slice_with_scratch(
-    src: @[SealedProviderEntry],
-    dst: @mutable [SealedProviderEntry],
+    source: @[SealedProviderEntry],
+    destination: @mutable [SealedProviderEntry],
     order_scratch: @mutable [u64]
 ) -> SealedTableBuildResult
-    ensures result.count <= dst.length {
-    let n: u64 = src.length;
-    match n <= dst.length && n <= order_scratch.length {
+    ensures result.count <= destination.length {
+    let total_count: u64 = source.length;
+    match total_count <= destination.length && total_count <= order_scratch.length {
         false -> SealedTableBuildResult { ok: false, count: 0u64 },
         true -> {
-            let already_strict: bool8 = copy_seals_check_strict_slice_loop(src, n, 0u64, 0u64, true, dst);
-            match n <= 1u64 || already_strict {
-                true -> SealedTableBuildResult { ok: true, count: n },
+            let already_strict: bool8 = copy_seals_check_strict_slice_loop(source, total_count, 0u64, 0u64, true, destination);
+            match total_count <= 1u64 || already_strict {
+                true -> SealedTableBuildResult { ok: true, count: total_count },
                 false -> {
-                    init_seal_order_loop(order_scratch, n, 0u64);
-                    build_seal_order_heap(src, order_scratch, n, n / 2u64);
-                    extract_seal_order_heap(src, order_scratch, n);
-                    match scatter_seals_by_order_loop(src, dst, @order_scratch[..], n, 0u64) {
+                    init_seal_order_loop(order_scratch, total_count, 0u64);
+                    build_seal_order_heap(source, order_scratch, total_count, total_count / 2u64);
+                    extract_seal_order_heap(source, order_scratch, total_count);
+                    match scatter_seals_by_order_loop(source, destination, @order_scratch[..], total_count, 0u64) {
                         false -> SealedTableBuildResult { ok: false, count: 0u64 },
                         true -> SealedTableBuildResult {
                                 ok: true,
-                                count: dedup_seals_first_wins_slice(dst, 0u64, 0u64, n)
+                                count: dedup_seals_first_wins_slice(destination, 0u64, 0u64, total_count)
                             }
                     }
                 }
@@ -488,8 +488,8 @@ machine lookup_seal_slice_loop(
             match half < span && half < entries.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
-                    match mid < entries.length && rem >= 1u64 {
+                    let remaining: u64 = span - half;
+                    match mid < entries.length && remaining >= 1u64 {
                         true -> {
                             let row: SealedProviderEntry = entries[mid];
                             match row.req_hash == req_hash {
@@ -498,7 +498,7 @@ machine lookup_seal_slice_loop(
                                     match row.req_hash < req_hash {
                                         true -> {
                                             let right_lo: u64 = mid + 1u64;
-                                            let right_span: u64 = rem - 1u64;
+                                            let right_span: u64 = remaining - 1u64;
                                             match right_lo <= entries.length && right_span <= entries.length - right_lo && right_span < span {
                                                 true -> lookup_seal_slice_loop(entries, req_hash, right_lo, right_span),
                                                 false -> {

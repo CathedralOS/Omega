@@ -30,8 +30,8 @@ public data DeclarationAuthorityDecision [copy] {
 
 machine zero_digest(
 ) -> [u8; 32] {
-    mutable z: [u8; 32];
-    z
+    mutable third_value: [u8; 32];
+    third_value
 }
 
 // Mirrors `declaration_authority_request(requester, owner)` in `source/compiler_evaluation.rs`.
@@ -39,27 +39,27 @@ public machine declaration_authority_request(
     requester: @DeclarationCustody,
     owner: @DeclarationCustody
 ) -> DeclarationAuthorityDecision {
-    let z: [u8; 32] = zero_digest();
+    let third_value: [u8; 32] = zero_digest();
     match requester.kind == CUSTODY_MISSING || owner.kind == CUSTODY_MISSING {
         true -> DeclarationAuthorityDecision {
                 status: AUTH_DECISION_ERR_MISSING_PROVENANCE,
-                requester: z,
-                owner: z
+                requester: third_value,
+                owner: third_value
             },
         false ->
             match requester.kind == CUSTODY_UNOWNED_USER || owner.kind == CUSTODY_UNOWNED_USER {
                 true -> DeclarationAuthorityDecision {
                         status: AUTH_DECISION_ERR_UNOWNED_USER,
-                        requester: z,
-                        owner: z
+                        requester: third_value,
+                        owner: third_value
                     },
                 false ->
                     match (requester.kind == CUSTODY_TOOLCHAIN_CONTRACT && owner.kind == CUSTODY_PACKAGE) || (requester.kind == CUSTODY_PACKAGE
                             && owner.kind == CUSTODY_TOOLCHAIN_CONTRACT) {
                         true -> DeclarationAuthorityDecision {
                                 status: AUTH_DECISION_ERR_CLOSED_CONTRACT_CROSSING,
-                                requester: z,
-                                owner: z
+                                requester: third_value,
+                                owner: third_value
                             },
                         false ->
                             match requester.kind == CUSTODY_PACKAGE && owner.kind == CUSTODY_PACKAGE {
@@ -69,7 +69,11 @@ public machine declaration_authority_request(
                                         requester: requester.package_key,
                                         owner: owner.package_key
                                     },
-                                false -> DeclarationAuthorityDecision { status: AUTH_DECISION_OK_NONE, requester: z, owner: z }
+                                false -> DeclarationAuthorityDecision {
+                                        status: AUTH_DECISION_OK_NONE,
+                                        requester: third_value,
+                                        owner: third_value
+                                    }
                             }
                     }
             }
@@ -121,10 +125,10 @@ public data FunctionFieldBinding [copy] {
 }
 
 machine span_in_bounds(
-    s: ByteSpan,
+    span: ByteSpan,
     pool_len: u64
 ) -> bool8 {
-    s.start <= pool_len && s.len <= pool_len - s.start
+    span.start <= pool_len && span.len <= pool_len - span.start
 }
 
 machine binding_domain(
@@ -138,30 +142,30 @@ public data BindingDigestResult [copy] {
 }
 
 machine bool_to_byte(
-    v: bool8
+    value: bool8
 ) -> u8 {
-    match v {
+    match value {
         true -> 1u8,
         false -> 0u8
     }
 }
 
 machine table_spans_valid(
-    t: @ParameterDescription,
+    target: @ParameterDescription,
     pool_len: u64
 ) -> bool8 {
-    match span_in_bounds(t.requirement_identity, pool_len) {
+    match span_in_bounds(target.requirement_identity, pool_len) {
         false -> false,
         true ->
-            match span_in_bounds(t.requirement_application, pool_len) {
+            match span_in_bounds(target.requirement_application, pool_len) {
                 false -> false,
                 true ->
-                    match span_in_bounds(t.parameter_identity, pool_len) {
+                    match span_in_bounds(target.parameter_identity, pool_len) {
                         false -> false,
                         true ->
-                            match span_in_bounds(t.qualified_type, pool_len) {
+                            match span_in_bounds(target.qualified_type, pool_len) {
                                 false -> false,
-                                true -> span_in_bounds(t.source_revision, pool_len)
+                                true -> span_in_bounds(target.source_revision, pool_len)
                             }
                     }
             }
@@ -169,27 +173,27 @@ machine table_spans_valid(
 }
 
 machine field_spans_valid(
-    f: @FieldInfoDescription,
+    field: @FieldInfoDescription,
     pool_len: u64
 ) -> bool8 {
-    match span_in_bounds(f.member_identity, pool_len) {
+    match span_in_bounds(field.member_identity, pool_len) {
         false -> false,
         true ->
-            match span_in_bounds(f.case_identity, pool_len) {
+            match span_in_bounds(field.case_identity, pool_len) {
                 false -> false,
                 true ->
-                    match span_in_bounds(f.owner_identity, pool_len) {
+                    match span_in_bounds(field.owner_identity, pool_len) {
                         false -> false,
                         true ->
-                            match span_in_bounds(f.owner_application, pool_len) {
+                            match span_in_bounds(field.owner_application, pool_len) {
                                 false -> false,
                                 true ->
-                                    match span_in_bounds(f.name, pool_len) {
+                                    match span_in_bounds(field.name, pool_len) {
                                         false -> false,
                                         true ->
-                                            match span_in_bounds(f.qualified_type, pool_len) {
+                                            match span_in_bounds(field.qualified_type, pool_len) {
                                                 false -> false,
-                                                true -> span_in_bounds(f.source_revision, pool_len)
+                                                true -> span_in_bounds(field.source_revision, pool_len)
                                             }
                                     }
                             }
@@ -201,12 +205,12 @@ machine field_spans_valid(
 machine feed_checked_span(
     enc: @mutable |dde|::DomainDigestEncoder,
     pool: @[u8],
-    s: ByteSpan
+    span: ByteSpan
 ) {
-    match s.start <= pool.length {
+    match span.start <= pool.length {
         true ->
-            match s.len <= pool.length - s.start {
-                true -> |dde|::dde_bytes(enc, @pool[s.start..s.start + s.len]),
+            match span.len <= pool.length - span.start {
+                true -> |dde|::dde_bytes(enc, @pool[span.start..span.start + span.len]),
                 false -> {}
             },
         false -> {}
@@ -220,12 +224,12 @@ public machine function_field_binding_identity_digest(
     binding: @FunctionFieldBinding,
     pool: @[u8]
 ) -> BindingDigestResult {
-    let z: [u8; 32] = zero_digest();
+    let third_value: [u8; 32] = zero_digest();
     match table_spans_valid(@binding.table, pool.length) {
-        false -> BindingDigestResult { ok: false, digest: z },
+        false -> BindingDigestResult { ok: false, digest: third_value },
         true ->
             match field_spans_valid(@binding.field, pool.length) {
-                false -> BindingDigestResult { ok: false, digest: z },
+                false -> BindingDigestResult { ok: false, digest: third_value },
                 true -> {
                     let dom: [u8; 32] = binding_domain();
                     |dde|::dde_init(enc, @dom[..]);

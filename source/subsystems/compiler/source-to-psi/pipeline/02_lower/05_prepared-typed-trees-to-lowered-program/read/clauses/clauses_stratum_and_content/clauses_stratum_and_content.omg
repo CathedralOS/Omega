@@ -54,9 +54,9 @@ public machine is_mathematical_data_with_scratch(
 
 public machine is_proof_machine(
     machines: @[|ps|::MachineStratumSpec],
-    idx: u64
+    index: u64
 ) -> bool8 {
-    |ps|::is_proof_machine(machines, idx)
+    |ps|::is_proof_machine(machines, index)
 }
 
 public machine generic_carrier_base_matches(

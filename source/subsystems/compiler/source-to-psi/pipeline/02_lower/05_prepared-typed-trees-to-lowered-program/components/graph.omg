@@ -128,16 +128,16 @@ public machine build_reverse_csr(
     }
 
     machine zero_offsets(
-        buf: @mutable [u32],
-        i: u64,
+        buffer: @mutable [u32],
+        index: u64,
         limit: u64
     )
-        requires limit <= buf.length && i <= limit
-        terminates by limit - i {
-        transition i < limit {
+        requires limit <= buffer.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
             true -> {
-                buf[i] = 0u32;
-                zero_offsets(buf, i + 1u64, limit)
+                buffer[index] = 0u32;
+                zero_offsets(buffer, index + 1u64, limit)
             },
             false -> {}
         }
@@ -160,11 +160,11 @@ public machine build_reverse_csr(
                 match callee < count && callee + 1u64 < caller_offsets.length {
                     false -> false,
                     true -> {
-                        let cur: u32 = caller_offsets[callee + 1u64];
-                        match cur < MAX_COMPONENT_EDGES_U32 {
+                        let current: u32 = caller_offsets[callee + 1u64];
+                        match current < MAX_COMPONENT_EDGES_U32 {
                             false -> false,
                             true -> {
-                                caller_offsets[callee + 1u64] = cur + 1u32;
+                                caller_offsets[callee + 1u64] = current + 1u32;
                                 count_incoming(count, edge_count, call_callees, caller_offsets, edge + 1u64)
                             }
                         }
@@ -179,21 +179,21 @@ public machine build_reverse_csr(
         count: u64,
         caller_offsets: @mutable [u32],
         next_slot: @mutable [u32],
-        m: u64
+        mask: u64
     )
         requires count <= MAX_COMPONENT_NODES && caller_offsets.length >= count + 1u64 && next_slot.length >= count
-        requires m <= count
-        terminates by count - m {
-        transition m < count {
+        requires mask <= count
+        terminates by count - mask {
+        transition mask < count {
             true -> {
-                let start: u32 = caller_offsets[m];
-                let delta: u32 = caller_offsets[m + 1u64];
-                next_slot[m] = start;
-                caller_offsets[m + 1u64] = match start <= 4294967295u32 - delta {
+                let start: u32 = caller_offsets[mask];
+                let delta: u32 = caller_offsets[mask + 1u64];
+                next_slot[mask] = start;
+                caller_offsets[mask + 1u64] = match start <= 4294967295u32 - delta {
                     true -> start + delta,
                     false -> 4294967295u32
                 };
-                prefix_sum(count, caller_offsets, next_slot, m + 1u64)
+                prefix_sum(count, caller_offsets, next_slot, mask + 1u64)
             },
             false -> {}
         }
@@ -219,12 +219,12 @@ public machine build_reverse_csr(
                 match callee < count && callee < next_slot.length {
                     false -> false,
                     true -> {
-                        let dst: u64 = next_slot[callee] as u64;
-                        match dst < edge_count && dst < callers.length {
+                        let destination: u64 = next_slot[callee] as u64;
+                        match destination < edge_count && destination < callers.length {
                             false -> false,
                             true -> {
-                                callers[dst] = ReverseCallSite { caller: caller as u32, site_index: site as u32 };
-                                next_slot[callee] = (dst + 1u64) as u32;
+                                callers[destination] = ReverseCallSite { caller: caller as u32, site_index: site as u32 };
+                                next_slot[callee] = (destination + 1u64) as u32;
                                 scatter_caller_edges(count, edge_count, caller, site + 1u64, end_site, call_callees, next_slot, callers)
                             }
                         }
@@ -340,16 +340,16 @@ public machine discover_components(
     machine init_buffers(
         visited: @mutable [bool8],
         machine_components: @mutable [u32],
-        i: u64,
+        index: u64,
         count: u64
     )
-        requires count <= visited.length && count <= machine_components.length && i <= count
-        terminates by count - i {
-        transition i < count {
+        requires count <= visited.length && count <= machine_components.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                visited[i] = false;
-                machine_components[i] = INVALID_COMPONENT;
-                init_buffers(visited, machine_components, i + 1u64, count)
+                visited[index] = false;
+                machine_components[index] = INVALID_COMPONENT;
+                init_buffers(visited, machine_components, index + 1u64, count)
             },
             false -> {}
         }
@@ -703,11 +703,11 @@ public machine discover_components(
                 let comp: u64 = machine_components[node_id] as u64;
                 match comp < comp_count && comp < scratch_slots.length && comp < components.length {
                     true -> {
-                        let dst: u64 = scratch_slots[comp] as u64;
-                        match dst < count && dst < members.length {
+                        let destination: u64 = scratch_slots[comp] as u64;
+                        match destination < count && destination < members.length {
                             true -> {
-                                members[dst] = node_id as u32;
-                                scratch_slots[comp] = (dst + 1u64) as u32;
+                                members[destination] = node_id as u32;
+                                scratch_slots[comp] = (destination + 1u64) as u32;
                             },
                             false -> {}
                         };
@@ -945,21 +945,21 @@ public machine unranked_cycle_member(
         machine_components: @[u32],
         members: @[u32],
         components: @[ComponentMeta],
-        pos: u64,
+        position: u64,
         end_pos: u64
     ) -> u64
         requires count <= MAX_COMPONENT_NODES && edge_count <= MAX_COMPONENT_EDGES && comp_count <= count
         requires call_offsets.length >= count + 1u64 && call_callees.length >= edge_count
         requires machine_components.length >= count && members.length >= count && components.length >= comp_count
-        requires pos <= end_pos && end_pos <= count
-        terminates by end_pos - pos {
-        transition pos < end_pos {
+        requires position <= end_pos && end_pos <= count
+        terminates by end_pos - position {
+        transition position < end_pos {
             true -> {
-                let m: u64 = members[pos] as u64;
-                let found: u64 = match m < count && m < call_offsets.length && m + 1u64 < call_offsets.length {
+                let mask: u64 = members[position] as u64;
+                let found: u64 = match mask < count && mask < call_offsets.length && mask + 1u64 < call_offsets.length {
                     true -> {
-                        let start: u64 = call_offsets[m] as u64;
-                        let end_site: u64 = call_offsets[m + 1u64] as u64;
+                        let start: u64 = call_offsets[mask] as u64;
+                        let end_site: u64 = call_offsets[mask + 1u64] as u64;
                         match start <= end_site && end_site <= edge_count && end_site <= call_callees.length {
                             true -> find_next_edge(count, comp_count, current_comp, call_callees, machine_components, components, start, end_site),
                             false -> comp_count
@@ -980,7 +980,7 @@ public machine unranked_cycle_member(
                             machine_components,
                             members,
                             components,
-                            pos + 1u64,
+                            position + 1u64,
                             end_pos
                         )
                 }

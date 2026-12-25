@@ -84,42 +84,42 @@ public data Reference [copy] {
 
 machine clear(
     facts: @mutable [RegisterFacts],
-    i: u64
+    index: u64
 )
-    requires i <= facts.length
-    terminates by facts.length - i {
-    transition i < facts.length {
+    requires index <= facts.length
+    terminates by facts.length - index {
+    transition index < facts.length {
         false -> {},
         true -> {
-            facts[i] = RegisterFacts { .. };
-            clear(facts, i + 1)
+            facts[index] = RegisterFacts { .. };
+            clear(facts, index + 1)
         }
     }
 }
 
 machine operand(
     facts: @mutable [RegisterFacts],
-    v: u64,
+    value: u64,
     access: u8,
     block_idx: u64
 ) -> bool8 {
     transition {
-        v >= facts.length -> false,
+        value >= facts.length -> false,
         access == ACCESS_USE -> {
-            match facts[v].has_use {
+            match facts[value].has_use {
                 true -> {
-                    facts[v].multiple_blocks = facts[v].multiple_blocks || facts[v].use_block != block_idx;
+                    facts[value].multiple_blocks = facts[value].multiple_blocks || facts[value].use_block != block_idx;
                 },
                 false -> {
-                    facts[v].use_block = block_idx;
-                    facts[v].has_use = true;
+                    facts[value].use_block = block_idx;
+                    facts[value].has_use = true;
                 }
             };
             true
         },
         access == ACCESS_DEF || access == ACCESS_USE_DEF -> {
-            facts[v].definitions = facts[v].definitions +| 1;
-            facts[v].external_use = facts[v].external_use || access == ACCESS_USE_DEF;
+            facts[value].definitions = facts[value].definitions +| 1;
+            facts[value].external_use = facts[value].external_use || access == ACCESS_USE_DEF;
             true
         },
         _ -> false
@@ -129,19 +129,19 @@ machine operand(
 machine instructions(
     insts: @[InstRec],
     facts: @mutable [RegisterFacts],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= insts.length
-    terminates by insts.length - i {
-    transition i < insts.length {
+    requires index <= insts.length
+    terminates by insts.length - index {
+    transition index < insts.length {
         false -> true,
         true -> {
-            let ins: InstRec = insts[i];
+            let ins: InstRec = insts[index];
             transition {
                 ins.op_count > 2 -> false,
                 ins.op_count >= 1 && !operand(facts, ins.op0, ins.op0_access, ins.block_idx) -> false,
                 ins.op_count == 2 && !operand(facts, ins.op1, ins.op1_access, ins.block_idx) -> false,
-                _ -> instructions(insts, facts, i + 1)
+                _ -> instructions(insts, facts, index + 1)
             }
         }
     }
@@ -173,42 +173,42 @@ machine effect(
 machine references(
     refs: @[Reference],
     facts: @mutable [RegisterFacts],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= refs.length
-    terminates by refs.length - i {
+    requires index <= refs.length
+    terminates by refs.length - index {
     transition {
-        i >= refs.length -> true,
-        refs[i].vreg >= facts.length -> false,
+        index >= refs.length -> true,
+        refs[index].vreg >= facts.length -> false,
         _ -> {
-            let v: u64 = refs[i].vreg;
-            let role: Role = refs[i].role;
+            let value: u64 = refs[index].vreg;
+            let role: Role = refs[index].role;
             // A block parameter can appear at its origin and on many incoming edges.
             // Entry origin and fixed view describe the same definition.
             match effect(role) {
                 Effect::EntryDef -> {
-                    match facts[v].entry_seen {
+                    match facts[value].entry_seen {
                         false -> {
-                            facts[v].entry_seen = true;
-                            facts[v].definitions = facts[v].definitions +| 1;
+                            facts[value].entry_seen = true;
+                            facts[value].definitions = facts[value].definitions +| 1;
                         },
                         true -> {}
                     }
                 },
                 Effect::ParameterDef -> {
-                    match facts[v].parameter_seen {
+                    match facts[value].parameter_seen {
                         false -> {
-                            facts[v].parameter_seen = true;
-                            facts[v].definitions = facts[v].definitions +| 1;
+                            facts[value].parameter_seen = true;
+                            facts[value].definitions = facts[value].definitions +| 1;
                         },
                         true -> {}
                     }
                 },
                 Effect::ExternalUse -> {
-                    facts[v].external_use = true;
+                    facts[value].external_use = true;
                 }
             };
-            references(refs, facts, i + 1)
+            references(refs, facts, index + 1)
         }
     }
 }
@@ -230,8 +230,8 @@ public machine collect(
 
 public machine local_use(
     facts: @[RegisterFacts],
-    v: u64,
+    value: u64,
     block_idx: u64
 ) -> bool8 {
-    v < facts.length && facts[v].has_use && !facts[v].external_use && !facts[v].multiple_blocks && facts[v].use_block == block_idx
+    value < facts.length && facts[value].has_use && !facts[value].external_use && !facts[value].multiple_blocks && facts[value].use_block == block_idx
 }

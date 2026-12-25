@@ -219,13 +219,13 @@ public machine guarantee_admits_demand(
 }
 
 public machine application_eq(
-    a: @SymbolicTargetObservationApplication,
-    b: @SymbolicTargetObservationApplication
+    left: @SymbolicTargetObservationApplication,
+    right: @SymbolicTargetObservationApplication
 ) -> bool8 {
-    a.ok == b.ok && a.projection_id == b.projection_id && a.subject_id == b.subject_id && a.projection_semantics_version == b.projection_semantics_version
-        && a.selected_profile == b.selected_profile && a.required_profile == b.required_profile && |af|::digest32_eq(
-        @a.compatibility_commitment,
-        @b.compatibility_commitment
+    left.ok == right.ok && left.projection_id == right.projection_id && left.subject_id == right.subject_id && left.projection_semantics_version == right.projection_semantics_version
+        && left.selected_profile == right.selected_profile && left.required_profile == right.required_profile && |af|::digest32_eq(
+        @left.compatibility_commitment,
+        @right.compatibility_commitment
     )
 }
 

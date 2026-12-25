@@ -23,9 +23,9 @@ public machine affine_schedule_route_verify_with_claims(
 }
 
 public machine affine_schedule_classify_activation_transfer(
-    op: u64
+    operation: u64
 ) -> u64 {
-    |prepared_owner|::classify_activation_transfer(op)
+    |prepared_owner|::classify_activation_transfer(operation)
 }
 
 public machine affine_schedule_forward_target_for_arg(

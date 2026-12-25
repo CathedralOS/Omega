@@ -60,9 +60,9 @@ machine rel32_target_matches(
 ) -> bool8
     requires field <= 4294967295u64 && field + 4u64 <= bytes.length && expected <= 9223372036854775807u64 {
     let raw: u32 = |cb|::u32_from_le_bytes(bytes[field], bytes[field + 1u64], bytes[field + 2u64], bytes[field + 3u64]);
-    let off: i64 = u32_to_i64_signed(raw);
+    let offset: i64 = u32_to_i64_signed(raw);
     let next_ip: i64 = (field + 4u64) as i64;
-    let target: i64 = next_ip + off;
+    let target: i64 = next_ip + offset;
     target == (expected as i64)
 }
 

@@ -52,28 +52,28 @@ public machine case_answer_prop_kind(
 
 machine bind_fixed_read_step(
     path: @[ReadProjStep],
-    idx: u64,
+    index: u64,
     out: @mutable [FixedSeg]
 ) -> FixedReadResult
-    requires idx <= path.length
+    requires index <= path.length
     requires path.length <= out.length
-    terminates by path.length - idx {
-    transition idx == path.length {
+    terminates by path.length - index {
+    transition index == path.length {
         true -> FixedReadResult { ok: true, len: path.length },
         false -> {
-            let step: ReadProjStep = path[idx];
+            let step: ReadProjStep = path[index];
             transition step.kind {
                 0u8 -> {
-                    out[idx] = FixedSeg { kind: SEG_REFERENT, payload: 0u64 };
-                    bind_fixed_read_step(path, idx + 1u64, out)
+                    out[index] = FixedSeg { kind: SEG_REFERENT, payload: 0u64 };
+                    bind_fixed_read_step(path, index + 1u64, out)
                 },
                 1u8 -> {
-                    out[idx] = FixedSeg { kind: SEG_STATIC, payload: step.payload };
-                    bind_fixed_read_step(path, idx + 1u64, out)
+                    out[index] = FixedSeg { kind: SEG_STATIC, payload: step.payload };
+                    bind_fixed_read_step(path, index + 1u64, out)
                 },
                 2u8 -> {
-                    out[idx] = FixedSeg { kind: SEG_FIXED_INDEX, payload: step.payload };
-                    bind_fixed_read_step(path, idx + 1u64, out)
+                    out[index] = FixedSeg { kind: SEG_FIXED_INDEX, payload: step.payload };
+                    bind_fixed_read_step(path, index + 1u64, out)
                 },
                 _ -> FixedReadResult { ok: false, len: 0u64 }
             }
@@ -83,15 +83,15 @@ machine bind_fixed_read_step(
 
 machine fixed_read_path_valid(
     path: @[ReadProjStep],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= path.length
-    terminates by path.length - idx {
-    transition idx == path.length {
+    requires index <= path.length
+    terminates by path.length - index {
+    transition index == path.length {
         true -> true,
         false -> {
-            transition path[idx].kind <= PROJ_INDEX_NONNEG {
-                true -> fixed_read_path_valid(path, idx + 1u64),
+            transition path[index].kind <= PROJ_INDEX_NONNEG {
+                true -> fixed_read_path_valid(path, index + 1u64),
                 false -> false
             }
         }
@@ -145,22 +145,22 @@ public machine canonicalize_symmetric_pair(
 }
 
 machine copy_u32_slice(
-    src: @[u32],
+    source: @[u32],
     src_idx: u64,
-    dst: @mutable [u32],
+    destination: @mutable [u32],
     dst_idx: u64
 )
-    requires src_idx <= src.length
-    requires dst_idx <= dst.length
-    terminates by src.length - src_idx {
-    transition src_idx == src.length {
+    requires src_idx <= source.length
+    requires dst_idx <= destination.length
+    terminates by source.length - src_idx {
+    transition src_idx == source.length {
         true -> {},
         false -> {
-            transition dst_idx < dst.length {
+            transition dst_idx < destination.length {
                 false -> {},
                 true -> {
-                    dst[dst_idx] = src[src_idx];
-                    copy_u32_slice(src, src_idx + 1u64, dst, dst_idx + 1u64)
+                    destination[dst_idx] = source[src_idx];
+                    copy_u32_slice(source, src_idx + 1u64, destination, dst_idx + 1u64)
                 }
             }
         }

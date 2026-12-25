@@ -351,11 +351,11 @@ machine push_expression_children(
     stack: @mutable [u32],
     base_depth: u64
 ) -> ArgPushResult {
-    let p1: ArgPushResult = push_opt_expr(node.first_child_expression, stack, base_depth);
-    match p1.overflow {
-        true -> p1,
+    let second_param: ArgPushResult = push_opt_expr(node.first_child_expression, stack, base_depth);
+    match second_param.overflow {
+        true -> second_param,
         false -> {
-            let p2: ArgPushResult = push_opt_expr(node.second_child_expression, stack, p1.stack_depth);
+            let p2: ArgPushResult = push_opt_expr(node.second_child_expression, stack, second_param.stack_depth);
             match p2.overflow {
                 true -> p2,
                 false -> {
@@ -612,11 +612,11 @@ machine drain_declaration_expressions(
     transition declaration_index < declarations.length {
         false -> walk_counters(touched_count, visited_count, retargeted_count, false),
         true -> {
-            let p0: ArgPushResult = push_opt_expr(declarations[declaration_index], stack, 0u64);
-            match p0.overflow {
+            let first_param: ArgPushResult = push_opt_expr(declarations[declaration_index], stack, 0u64);
+            match first_param.overflow {
                 true -> walk_counters(touched_count, visited_count, retargeted_count, true),
                 false -> {
-                    let step_budget: u64 = compute_drain_step_budget(p0.stack_depth, expression_table.length, stack.length);
+                    let step_budget: u64 = compute_drain_step_budget(first_param.stack_depth, expression_table.length, stack.length);
                     let step: WalkCounters = drain_expression_stack(
                         expression_table,
                         argument_table,
@@ -625,7 +625,7 @@ machine drain_declaration_expressions(
                         touched,
                         touched_count,
                         stack,
-                        p0.stack_depth,
+                        first_param.stack_depth,
                         visited_count,
                         retargeted_count,
                         step_budget

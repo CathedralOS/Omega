@@ -107,31 +107,31 @@ public machine require_static_elf_image(
 
     machine scan_phdrs(
         img: @[u8],
-        off: u64,
+        offset: u64,
         count: u64,
-        idx: u64,
+        index: u64,
         has_exec: bool8
     ) -> u8
-        requires idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires index <= count
+        terminates by count - index {
+        transition index < count {
             false ->
                 match has_exec {
                     true -> IMG_OK,
                     false -> IMG_ERR_NOT_EXECUTABLE
                 },
             true ->
-                match off <= 18446744073709551615u64 - 56u64 && off + 56u64 <= img.length {
+                match offset <= 18446744073709551615u64 - 56u64 && offset + 56u64 <= img.length {
                     false -> IMG_ERR_BAD_HEADER_LAYOUT,
                     true -> {
-                        let phdr: @[u8] = @img[off..off + 56u64];
+                        let phdr: @[u8] = @img[offset..offset + 56u64];
                         let kind: u32 = read_u32_le(@phdr[0..4]);
                         let flags: u32 = read_u32_le(@phdr[4..8]);
                         match kind == ELF_PT_INTERP {
                             true -> IMG_ERR_HAS_INTERP_OR_DLL,
                             false -> {
                                 let next_exec: bool8 = has_exec || (kind == ELF_PT_LOAD && (flags & ELF_PF_X) != 0u32);
-                                scan_phdrs(img, off + 56u64, count, idx + 1u64, next_exec)
+                                scan_phdrs(img, offset + 56u64, count, index + 1u64, next_exec)
                             }
                         }
                     }
@@ -216,17 +216,17 @@ public machine validate_safe_relative_path(
     }
 
     machine has_nul(
-        s: @[u8],
-        i: u64
+        slice: @[u8],
+        index: u64
     ) -> bool8
-        requires i <= s.length
-        terminates by s.length - i {
-        transition i < s.length {
+        requires index <= slice.length
+        terminates by slice.length - index {
+        transition index < slice.length {
             false -> false,
             true ->
-                match s[i] == 0u8 {
+                match slice[index] == 0u8 {
                     true -> true,
-                    false -> has_nul(s, i + 1u64)
+                    false -> has_nul(slice, index + 1u64)
                 }
         }
     }
@@ -249,33 +249,33 @@ public machine validate_safe_relative_path(
     }
 
     machine scan_segments(
-        s: @[u8],
+        slice: @[u8],
         seg_start: u64,
-        i: u64
+        index: u64
     ) -> u8
-        requires seg_start <= i && i <= s.length
-        terminates by s.length - i {
-        transition i < s.length {
+        requires seg_start <= index && index <= slice.length
+        terminates by slice.length - index {
+        transition index < slice.length {
             false ->
-                match segment_ok(@s[seg_start..s.length]) {
+                match segment_ok(@slice[seg_start..slice.length]) {
                     true -> PATH_OK,
                     false -> PATH_ERR_INVALID_SEGMENT
                 },
             true -> {
-                let b: u8 = s[i];
-                match b == 92u8 {
+                let byte: u8 = slice[index];
+                match byte == 92u8 {
                     true -> PATH_ERR_NOT_CANONICAL_RELATIVE,
                     false ->
-                        match b == 58u8 {
+                        match byte == 58u8 {
                             true -> PATH_ERR_INVALID_SEGMENT,
                             false ->
-                                match b == 47u8 {
+                                match byte == 47u8 {
                                     true ->
-                                        match segment_ok(@s[seg_start..i]) {
+                                        match segment_ok(@slice[seg_start..index]) {
                                             false -> PATH_ERR_INVALID_SEGMENT,
-                                            true -> scan_segments(s, i + 1u64, i + 1u64)
+                                            true -> scan_segments(slice, index + 1u64, index + 1u64)
                                         },
-                                    false -> scan_segments(s, seg_start, i + 1u64)
+                                    false -> scan_segments(slice, seg_start, index + 1u64)
                                 }
                         }
                 }

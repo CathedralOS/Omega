@@ -33,16 +33,16 @@ public machine identity_absent(
     }
 
     machine fill_zero(
-        buf: @mutable [u8],
-        idx: u64
+        buffer: @mutable [u8],
+        index: u64
     )
-        requires idx <= 32u64, buf.length == 32u64
+        requires index <= 32u64, buffer.length == 32u64
         reaches none
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true -> {
-                buf[idx] = 0u8;
-                fill_zero(buf, idx + 1u64)
+                buffer[index] = 0u8;
+                fill_zero(buffer, index + 1u64)
             },
             false -> {}
         }
@@ -60,17 +60,17 @@ public machine fingerprint_is_nonzero(
 
     machine scan(
         fp: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= 32u64, fp.length == 32u64
+        requires index <= 32u64, fp.length == 32u64
         reaches none
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             false -> false,
             true -> {
-                transition fp[idx] != 0u8 {
+                transition fp[index] != 0u8 {
                     true -> true,
-                    false -> scan(fp, idx + 1u64)
+                    false -> scan(fp, index + 1u64)
                 }
             }
         }
@@ -110,15 +110,15 @@ public machine identity_to_bytes(
     machine copy_fp(
         fp: @[u8],
         out: @mutable [u8],
-        idx: u64
+        index: u64
     )
-        requires idx <= 32u64, fp.length == 32u64, out.length == 42u64
+        requires index <= 32u64, fp.length == 32u64, out.length == 42u64
         reaches none
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true -> {
-                out[2u64 + idx] = fp[idx];
-                copy_fp(fp, out, idx + 1u64)
+                out[2u64 + index] = fp[index];
+                copy_fp(fp, out, index + 1u64)
             },
             false -> {}
         }
@@ -126,17 +126,17 @@ public machine identity_to_bytes(
 
     machine write_le_u64(
         out: @mutable [u8],
-        val: u64,
-        idx: u64
+        value: u64,
+        index: u64
     )
-        requires idx <= 8u64, out.length == 42u64
+        requires index <= 8u64, out.length == 42u64
         reaches none
-        terminates by 8u64 - idx {
-        transition idx < 8u64 {
+        terminates by 8u64 - index {
+        transition index < 8u64 {
             true -> {
-                let shift: u64 = idx * 8u64;
-                out[34u64 + idx] = ((val >> shift) & 255u64) as u8;
-                write_le_u64(out, val, idx + 1u64)
+                let shift: u64 = index * 8u64;
+                out[34u64 + index] = ((value >> shift) & 255u64) as u8;
+                write_le_u64(out, value, index + 1u64)
             },
             false -> {}
         }
@@ -164,81 +164,81 @@ public machine identity_from_bytes(
     }
 
     machine read_fp(
-        src: @[u8],
-        dst: @mutable [u8],
-        idx: u64
+        source: @[u8],
+        destination: @mutable [u8],
+        index: u64
     )
-        requires idx <= 32u64, src.length == 42u64, dst.length == 32u64
+        requires index <= 32u64, source.length == 42u64, destination.length == 32u64
         reaches none
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true -> {
-                dst[idx] = src[2u64 + idx];
-                read_fp(src, dst, idx + 1u64)
+                destination[index] = source[2u64 + index];
+                read_fp(source, destination, index + 1u64)
             },
             false -> {}
         }
     }
 
     machine read_le_u64(
-        src: @[u8],
-        idx: u64,
-        acc: u64
+        source: @[u8],
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires idx <= 8u64, src.length == 42u64
+        requires index <= 8u64, source.length == 42u64
         reaches none
-        terminates by 8u64 - idx {
-        transition idx < 8u64 {
-            false -> acc,
+        terminates by 8u64 - index {
+        transition index < 8u64 {
+            false -> accumulator,
             true -> {
-                let shift: u64 = idx * 8u64;
-                let next: u64 = acc | ((src[34u64 + idx] as u64) << shift);
-                read_le_u64(src, idx + 1u64, next)
+                let shift: u64 = index * 8u64;
+                let next: u64 = accumulator | ((source[34u64 + index] as u64) << shift);
+                read_le_u64(source, index + 1u64, next)
             }
         }
     }
 }
 
 public machine identity_equals(
-    a: MachineFunctionIdentity,
-    b: MachineFunctionIdentity
+    left: MachineFunctionIdentity,
+    right: MachineFunctionIdentity
 ) -> bool8
     reaches none {
-    a.placement_index == b.placement_index && terminal_identity_equals(a.caller, b.caller)
+    left.placement_index == right.placement_index && terminal_identity_equals(left.caller, right.caller)
 }
 
 public machine terminal_identity_equals(
-    a: TerminalPsiIdentity,
-    b: TerminalPsiIdentity
+    left: TerminalPsiIdentity,
+    right: TerminalPsiIdentity
 ) -> bool8
     reaches none {
-    a.vocabulary_marker == b.vocabulary_marker && bytes_equal(@a.program_fingerprint[..], @b.program_fingerprint[..])
+    left.vocabulary_marker == right.vocabulary_marker && bytes_equal(@left.program_fingerprint[..], @right.program_fingerprint[..])
 }
 
 public machine bytes_equal(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none {
-    transition a.length == b.length {
+    transition left_slice.length == bytes.length {
         false -> false,
-        true -> cmp(a, b, 0u64)
+        true -> cmp(left_slice, bytes, 0u64)
     }
 
     machine cmp(
-        a: @[u8],
-        b: @[u8],
-        idx: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires idx <= a.length, a.length == b.length
+        requires index <= left_slice.length, left_slice.length == bytes.length
         reaches none
-        terminates by a.length - idx {
-        transition idx < a.length {
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             false -> true,
             true -> {
-                transition a[idx] == b[idx] {
+                transition left_slice[index] == bytes[index] {
                     false -> false,
-                    true -> cmp(a, b, idx + 1u64)
+                    true -> cmp(left_slice, bytes, index + 1u64)
                 }
             }
         }

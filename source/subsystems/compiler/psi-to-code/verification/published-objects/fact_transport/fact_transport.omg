@@ -1949,37 +1949,37 @@ machine collect_field_reads_loop(
     machine_id: u64,
     rows: @[FieldReadInstruction],
     row_count: u64,
-    idx: u64,
+    index: u64,
     run_start: u64,
     out_forwarded: @mutable [ForwardedValuePair],
     written: u64
 ) -> u64
     requires row_count <= rows.length
-    requires run_start <= idx && idx <= row_count
+    requires run_start <= index && index <= row_count
     requires written <= out_forwarded.length
     ensures result <= out_forwarded.length
-    terminates by row_count - idx {
-    transition idx < row_count {
+    terminates by row_count - index {
+    transition index < row_count {
         false -> written,
         true -> {
-            let row: FieldReadInstruction = rows[idx];
+            let row: FieldReadInstruction = rows[index];
             match row.has_ownership_events || !row.is_primitive_scalar_read {
-                true -> collect_field_reads_loop(machine_id, rows, row_count, idx + 1u64, idx + 1u64, out_forwarded, written),
+                true -> collect_field_reads_loop(machine_id, rows, row_count, index + 1u64, index + 1u64, out_forwarded, written),
                 false ->
                     match is_direct_field_read(row) {
-                        false -> collect_field_reads_loop(machine_id, rows, row_count, idx + 1u64, run_start, out_forwarded, written),
+                        false -> collect_field_reads_loop(machine_id, rows, row_count, index + 1u64, run_start, out_forwarded, written),
                         true -> {
                             let earlier: ValueMatch = find_earliest_matching_field_read(
                                 rows,
                                 run_start,
-                                idx,
+                                index,
                                 run_start,
                                 row.source_place_id,
                                 row.path_len,
                                 row.path_digest
                             );
                             match earlier.found && earlier.scalar_type == row.result_scalar_type && earlier.value_id != row.result_value_id {
-                                false -> collect_field_reads_loop(machine_id, rows, row_count, idx + 1u64, run_start, out_forwarded, written),
+                                false -> collect_field_reads_loop(machine_id, rows, row_count, index + 1u64, run_start, out_forwarded, written),
                                 true -> {
                                     transition written < out_forwarded.length {
                                         false -> written,
@@ -1989,7 +1989,7 @@ machine collect_field_reads_loop(
                                                 reused_value_id: row.result_value_id,
                                                 original_value_id: earlier.value_id
                                             };
-                                            collect_field_reads_loop(machine_id, rows, row_count, idx + 1u64, run_start, out_forwarded, written + 1u64)
+                                            collect_field_reads_loop(machine_id, rows, row_count, index + 1u64, run_start, out_forwarded, written + 1u64)
                                         }
                                     }
                                 }
@@ -2037,32 +2037,32 @@ machine verify_eliminated_blocks_loop(
     param_access: u8,
     blocks: @[EliminatedDescriptorBlock],
     block_count: u64,
-    idx: u64,
+    index: u64,
     established: bool8,
     saw_header: bool8
 ) -> bool8
     requires block_count <=
     blocks.length
-    requires idx <= block_count
-    terminates by block_count - idx {
-    transition idx < block_count {
+    requires index <= block_count
+    terminates by block_count - index {
+    transition index < block_count {
         false -> established && saw_header,
         true -> {
-            let blk: EliminatedDescriptorBlock = blocks[idx];
-            let is_header: bool8 = blk.block_id == header_block_id;
+            let block: EliminatedDescriptorBlock = blocks[index];
+            let is_header: bool8 = block.block_id == header_block_id;
             let params_ok: bool8 = match is_header {
-                true -> !saw_header && blk.lowered_params_empty,
-                false -> blk.lowered_params_equal_original
+                true -> !saw_header && block.lowered_params_empty,
+                false -> block.lowered_params_equal_original
             };
             let next_saw_header: bool8 = saw_header || is_header;
-            let ops_ok: bool8 = !blk.ops_output_tracks_descriptor && !blk.ops_have_unsupported_descriptor_use;
-            let incoming_match: bool8 = blk.orig_incoming_to_header == blk.lowered_incoming_to_header;
+            let ops_ok: bool8 = !block.ops_output_tracks_descriptor && !block.ops_have_unsupported_descriptor_use;
+            let incoming_match: bool8 = block.orig_incoming_to_header == block.lowered_incoming_to_header;
             match params_ok && ops_ok && incoming_match {
                 false -> false,
                 true ->
-                    match blk.orig_incoming_to_header {
+                    match block.orig_incoming_to_header {
                         false ->
-                            match blk.non_incoming_term_uses_descriptor {
+                            match block.non_incoming_term_uses_descriptor {
                                 true -> false,
                                 false ->
                                     verify_eliminated_blocks_loop(
@@ -2073,20 +2073,20 @@ machine verify_eliminated_blocks_loop(
                                         param_access,
                                         blocks,
                                         block_count,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         established,
                                         next_saw_header
                                     )
                             },
                         true -> {
-                            let is_entry: bool8 = blk.block_id == entry_block_id;
+                            let is_entry: bool8 = block.block_id == entry_block_id;
                             let expected_place: u64 = match is_entry {
                                 true -> root_place_id,
                                 false -> param_place_id
                             };
-                            let edge_ok: bool8 = blk.orig_is_jump && blk.lowered_is_jump && blk.orig_cleanup_empty && blk.lowered_cleanup_empty
-                                && blk.edges_match && blk.lowered_structural_bindings_empty && blk.orig_structural_arg_count == 1u8 && blk.orig_arg_path_empty
-                                && blk.orig_arg_access == param_access && blk.orig_arg_place_id == expected_place;
+                            let edge_ok: bool8 = block.orig_is_jump && block.lowered_is_jump && block.orig_cleanup_empty && block.lowered_cleanup_empty
+                                && block.edges_match && block.lowered_structural_bindings_empty && block.orig_structural_arg_count == 1u8 && block.orig_arg_path_empty
+                                && block.orig_arg_access == param_access && block.orig_arg_place_id == expected_place;
                             match edge_ok {
                                 false -> false,
                                 true ->
@@ -2098,7 +2098,7 @@ machine verify_eliminated_blocks_loop(
                                         param_access,
                                         blocks,
                                         block_count,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         established || is_entry,
                                         next_saw_header
                                     )
@@ -2135,20 +2135,20 @@ machine find_entry_length_loop(
     entry_lengths: @[EntryParameterLength],
     entry_count: u64,
     place_id: u64,
-    idx: u64
+    index: u64
 ) -> ValueMatch
-    requires entry_count <= entry_lengths.length && idx <= entry_count
-    terminates by entry_count - idx {
-    transition idx < entry_count {
+    requires entry_count <= entry_lengths.length && index <= entry_count
+    terminates by entry_count - index {
+    transition index < entry_count {
         false -> ValueMatch { found: false, value_id: 0u64, scalar_type: 0u32 },
         true ->
-            match entry_lengths[idx].place_id == place_id {
+            match entry_lengths[index].place_id == place_id {
                 true -> ValueMatch {
                         found: true,
-                        value_id: entry_lengths[idx].value_id,
+                        value_id: entry_lengths[index].value_id,
                         scalar_type: 0u32
                     },
-                false -> find_entry_length_loop(entry_lengths, entry_count, place_id, idx + 1u64)
+                false -> find_entry_length_loop(entry_lengths, entry_count, place_id, index + 1u64)
             }
     }
 }
@@ -2162,20 +2162,20 @@ machine collect_reused_lengths_loop(
     has_eliminated_descriptor: bool8,
     elim_root_place: u64,
     elim_param_place: u64,
-    idx: u64,
+    index: u64,
     out_forwarded: @mutable [ForwardedValuePair],
     written: u64
 ) -> u64
     requires entry_count <= entry_lengths.length
     requires read_count <= block_reads.length
-    requires idx <= read_count
+    requires index <= read_count
     requires written <= out_forwarded.length
     ensures result <= out_forwarded.length
-    terminates by read_count - idx {
-    transition idx < read_count {
+    terminates by read_count - index {
+    transition index < read_count {
         false -> written,
         true -> {
-            let row: ByteLengthInstruction = block_reads[idx];
+            let row: ByteLengthInstruction = block_reads[index];
             let verified: bool8 = is_verified_original_byte_length(row);
             let identity_ok: bool8 = verified && (row.source_place_id == row.original_source_place_id || (has_eliminated_descriptor && row.source_place_id == elim_root_place
                 && row.original_source_place_id == elim_param_place));
@@ -2190,7 +2190,7 @@ machine collect_reused_lengths_loop(
                         has_eliminated_descriptor,
                         elim_root_place,
                         elim_param_place,
-                        idx + 1u64,
+                        index + 1u64,
                         out_forwarded,
                         written
                     ),
@@ -2207,7 +2207,7 @@ machine collect_reused_lengths_loop(
                                 has_eliminated_descriptor,
                                 elim_root_place,
                                 elim_param_place,
-                                idx + 1u64,
+                                index + 1u64,
                                 out_forwarded,
                                 written
                             ),
@@ -2229,7 +2229,7 @@ machine collect_reused_lengths_loop(
                                         has_eliminated_descriptor,
                                         elim_root_place,
                                         elim_param_place,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         out_forwarded,
                                         written + 1u64
                                     )
@@ -3681,15 +3681,15 @@ machine pow2_u64(
 
     machine step(
         remaining: u8,
-        acc: u64
+        accumulator: u64
     ) -> u64
-        requires remaining < 64u8 && acc <= 9223372036854775808u64
+        requires remaining < 64u8 && accumulator <= 9223372036854775808u64
         terminates by remaining {
         transition remaining == 0u8 {
-            true -> acc,
+            true -> accumulator,
             false ->
-                match acc <= 4611686018427387904u64 {
-                    true -> step(remaining - 1u8, acc * 2u64),
+                match accumulator <= 4611686018427387904u64 {
+                    true -> step(remaining - 1u8, accumulator * 2u64),
                     false -> 0u64
                 }
         }

@@ -149,11 +149,11 @@ public machine watch_poll_interval_ms(
 }
 
 machine saturating_sub_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a >= b {
-        true -> a - b,
+    match left >= right {
+        true -> left - right,
         false -> 0u64
     }
 }
@@ -193,16 +193,16 @@ public machine resolve_machine_stats(
 
 machine find_free_inflight_step(
     slots: @[InFlightMachine],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    match idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    match index < slots.length {
         false -> slots.length,
         true ->
-            match !slots[idx].active {
-                true -> idx,
-                false -> find_free_inflight_step(slots, idx + 1u64)
+            match !slots[index].active {
+                true -> index,
+                false -> find_free_inflight_step(slots, index + 1u64)
             }
     }
 }
@@ -210,16 +210,16 @@ machine find_free_inflight_step(
 machine find_inflight_by_token_step(
     slots: @[InFlightMachine],
     token: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    match idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    match index < slots.length {
         false -> slots.length,
         true ->
-            match slots[idx].active && slots[idx].token == token {
-                true -> idx,
-                false -> find_inflight_by_token_step(slots, token, idx + 1u64)
+            match slots[index].active && slots[index].token == token {
+                true -> index,
+                false -> find_inflight_by_token_step(slots, token, index + 1u64)
             }
     }
 }
@@ -234,8 +234,8 @@ public machine start_in_flight(
     obligations: u64,
     knowledge: u64
 ) -> StartResult {
-    let idx: u64 = find_free_inflight_step(slots, 0u64);
-    match idx < slots.length {
+    let index: u64 = find_free_inflight_step(slots, 0u64);
+    match index < slots.length {
         false -> StartResult { token: 0u64, next_token: next_token },
         true -> {
             let tok: u64 = match next_token == 0u64 {
@@ -246,7 +246,7 @@ public machine start_in_flight(
                 true -> tok + 1u64,
                 false -> 1u64
             };
-            slots[idx] = InFlightMachine {
+            slots[index] = InFlightMachine {
                 active: true,
                 token: tok,
                 phase_id: phase_id,
@@ -287,21 +287,21 @@ public machine update_subphase(
         },
         false -> tracker.samples_len
     };
-    let idx: u64 = find_inflight_by_token_step(slots, token, 0u64);
-    match idx < slots.length {
+    let index: u64 = find_inflight_by_token_step(slots, token, 0u64);
+    match index < slots.length {
         true -> {
-            let s: InFlightMachine = slots[idx];
-            slots[idx] = InFlightMachine {
-                active: s.active,
-                token: s.token,
-                phase_id: s.phase_id,
+            let state: InFlightMachine = slots[index];
+            slots[index] = InFlightMachine {
+                active: state.active,
+                token: state.token,
+                phase_id: state.phase_id,
                 subphase_id: new_subphase_id,
-                machine_id: s.machine_id,
-                started_ms: s.started_ms,
-                obligations: s.obligations,
+                machine_id: state.machine_id,
+                started_ms: state.started_ms,
+                obligations: state.obligations,
                 knowledge: knowledge,
-                has_reported: s.has_reported,
-                last_reported_ms: s.last_reported_ms
+                has_reported: state.has_reported,
+                last_reported_ms: state.last_reported_ms
             };
         },
         false -> {}
@@ -325,18 +325,18 @@ public machine finish_in_flight(
     completed: @mutable [CompletedMachine],
     completed_len: u64
 ) -> FinishResult {
-    let idx: u64 = find_inflight_by_token_step(slots, token, 0u64);
-    match idx < slots.length {
+    let index: u64 = find_inflight_by_token_step(slots, token, 0u64);
+    match index < slots.length {
         false -> FinishResult { exceeded_threshold: false, completed_len: completed_len },
         true -> {
-            let s: InFlightMachine = slots[idx];
-            let elapsed: u64 = saturating_sub_u64(now_ms, s.started_ms);
-            slots[idx] = empty_in_flight();
+            let state: InFlightMachine = slots[index];
+            let elapsed: u64 = saturating_sub_u64(now_ms, state.started_ms);
+            slots[index] = empty_in_flight();
             let next_len: u64 = match completed_len < completed.length {
                 true -> {
                     completed[completed_len] = CompletedMachine {
-                        phase_id: s.phase_id,
-                        machine_id: s.machine_id,
+                        phase_id: state.phase_id,
+                        machine_id: state.machine_id,
                         elapsed_ms: elapsed,
                         obligations: final_obligations,
                         knowledge: final_knowledge
@@ -355,50 +355,51 @@ public machine finish_in_flight(
 
 machine poll_machines_step(
     slots: @mutable [InFlightMachine],
-    idx: u64,
+    index: u64,
     now_ms: u64,
     threshold_ms: u64,
     out_machine_ids: @mutable [u64],
     reported: u64
 ) -> u64
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    match idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    match index < slots.length {
         false -> reported,
         true -> {
-            let s: InFlightMachine = slots[idx];
-            match s.active {
-                false -> poll_machines_step(slots, idx + 1u64, now_ms, threshold_ms, out_machine_ids, reported),
+            let state: InFlightMachine = slots[index];
+            match state.active {
+                false -> poll_machines_step(slots, index + 1u64, now_ms, threshold_ms, out_machine_ids, reported),
                 true -> {
-                    let elapsed: u64 = saturating_sub_u64(now_ms, s.started_ms);
-                    let due: bool8 = match s.has_reported {
-                        false -> true,
-                        true -> saturating_sub_u64(now_ms, s.last_reported_ms) >= threshold_ms
-                    };
+                    let elapsed: u64 = saturating_sub_u64(now_ms, state.started_ms);
+                    let due: bool8 = match
+                    state.has_reported {
+                        false -> true, true -> saturating_sub_u64(now_ms, state.last_reported_ms) >= threshold_ms
+                    }
+                    ;
                     match elapsed >= threshold_ms && due {
                         true -> {
-                            slots[idx] = InFlightMachine {
-                                active: s.active,
-                                token: s.token,
-                                phase_id: s.phase_id,
-                                subphase_id: s.subphase_id,
-                                machine_id: s.machine_id,
-                                started_ms: s.started_ms,
-                                obligations: s.obligations,
-                                knowledge: s.knowledge,
+                            slots[index] = InFlightMachine {
+                                active: state.active,
+                                token: state.token,
+                                phase_id: state.phase_id,
+                                subphase_id: state.subphase_id,
+                                machine_id: state.machine_id,
+                                started_ms: state.started_ms,
+                                obligations: state.obligations,
+                                knowledge: state.knowledge,
                                 has_reported: true,
                                 last_reported_ms: now_ms
                             };
                             let next_rep: u64 = match reported < out_machine_ids.length {
                                 true -> {
-                                    out_machine_ids[reported] = s.machine_id;
+                                    out_machine_ids[reported] = state.machine_id;
                                     reported + 1u64
                                 },
                                 false -> reported
                             };
-                            poll_machines_step(slots, idx + 1u64, now_ms, threshold_ms, out_machine_ids, next_rep)
+                            poll_machines_step(slots, index + 1u64, now_ms, threshold_ms, out_machine_ids, next_rep)
                         },
-                        false -> poll_machines_step(slots, idx + 1u64, now_ms, threshold_ms, out_machine_ids, reported)
+                        false -> poll_machines_step(slots, index + 1u64, now_ms, threshold_ms, out_machine_ids, reported)
                     }
                 }
             }
@@ -451,38 +452,38 @@ public machine poll_slow_tick(
 
 // Comparator for closure top-N summary: elapsed_ms DESC, machine_id ASC.
 machine completed_comes_before(
-    a: CompletedMachine,
-    b: CompletedMachine
+    left: CompletedMachine,
+    right: CompletedMachine
 ) -> bool8 {
-    match a.elapsed_ms != b.elapsed_ms {
-        true -> a.elapsed_ms > b.elapsed_ms,
-        false -> a.machine_id < b.machine_id
+    match left.elapsed_ms != right.elapsed_ms {
+        true -> left.elapsed_ms > right.elapsed_ms,
+        false -> left.machine_id < right.machine_id
     }
 }
 
 machine insert_top_step(
     top: @mutable [CompletedMachine],
-    cur: u64,
+    current: u64,
     item: CompletedMachine
 )
-    terminates by cur {
-    match cur > 0u64 && cur < top.length {
+    terminates by current {
+    match current > 0u64 && current < top.length {
         true -> {
-            let prev: CompletedMachine = top[cur - 1u64];
+            let prev: CompletedMachine = top[current - 1u64];
             match completed_comes_before(item, prev) {
                 true -> {
-                    top[cur] = prev;
-                    insert_top_step(top, cur - 1u64, item)
+                    top[current] = prev;
+                    insert_top_step(top, current - 1u64, item)
                 },
                 false -> {
-                    top[cur] = item;
+                    top[current] = item;
                 }
             }
         },
         false ->
-            match cur < top.length {
+            match current < top.length {
                 true -> {
-                    top[cur] = item;
+                    top[current] = item;
                 },
                 false -> {}
             }
@@ -493,22 +494,22 @@ machine insert_top_step(
 machine select_top_step(
     completed: @[CompletedMachine],
     completed_len: u64,
-    idx: u64,
+    index: u64,
     limit: u64,
     out_top: @mutable [CompletedMachine],
     top_len: u64
 ) -> u64
-    requires idx <= completed.length
-    terminates by completed.length - idx {
-    match idx < completed_len && idx < completed.length {
+    requires index <= completed.length
+    terminates by completed.length - index {
+    match index < completed_len && index < completed.length {
         false -> top_len,
         true -> {
-            let item: CompletedMachine = completed[idx];
+            let item: CompletedMachine = completed[index];
             match top_len < limit && top_len < out_top.length {
                 true -> {
                     out_top[top_len] = item;
                     insert_top_step(out_top, top_len, item);
-                    select_top_step(completed, completed_len, idx + 1u64, limit, out_top, top_len + 1u64)
+                    select_top_step(completed, completed_len, index + 1u64, limit, out_top, top_len + 1u64)
                 },
                 false ->
                     match top_len > 0u64 && top_len - 1u64 < out_top.length {
@@ -518,12 +519,12 @@ machine select_top_step(
                                 true -> {
                                     out_top[top_len - 1u64] = item;
                                     insert_top_step(out_top, top_len - 1u64, item);
-                                    select_top_step(completed, completed_len, idx + 1u64, limit, out_top, top_len)
+                                    select_top_step(completed, completed_len, index + 1u64, limit, out_top, top_len)
                                 },
-                                false -> select_top_step(completed, completed_len, idx + 1u64, limit, out_top, top_len)
+                                false -> select_top_step(completed, completed_len, index + 1u64, limit, out_top, top_len)
                             }
                         },
-                        false -> select_top_step(completed, completed_len, idx + 1u64, limit, out_top, top_len)
+                        false -> select_top_step(completed, completed_len, index + 1u64, limit, out_top, top_len)
                     }
             }
         }

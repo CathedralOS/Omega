@@ -771,12 +771,12 @@ public machine retain_result_upper_param(
         handle: |rel|::PageHandle,
         program: @mutable |ir|::LoweredProgram
     ) -> bool8 {
-        let idx: u64 = handle.arena_index as u64;
-        transition handle.generation != generation || idx == 0u64 || idx > tables.expressions.count || idx > tables.expressions.nodes.length || idx > typed.expr_types.length
-                || typed.expr_types[idx - 1u64] != carrier {
+        let index: u64 = handle.arena_index as u64;
+        transition handle.generation != generation || index == 0u64 || index > tables.expressions.count || index > tables.expressions.nodes.length
+                || index > typed.expr_types.length || typed.expr_types[index - 1u64] != carrier {
             true -> false,
             false ->
-                match tables.expressions.nodes[idx - 1u64] {
+                match tables.expressions.nodes[index - 1u64] {
                     |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Subtract) -> {
                         let upper_direct: u32 = find_param_local(tables, resolved, typed, target, carrier, generation, expression.left, program);
                         let upper_len: u32 = match upper_direct == |ir|::LOCAL_NONE && carrier == |tside|::TYPE_U64 {
@@ -812,12 +812,12 @@ public machine retain_result_upper_param(
         is_upper: bool8,
         program: @mutable |ir|::LoweredProgram
     ) -> bool8 {
-        let idx: u64 = handle.arena_index as u64;
-        transition handle.generation != generation || idx == 0u64 || idx > tables.expressions.count || idx > tables.expressions.nodes.length || idx > typed.expr_types.length
-                || typed.expr_types[idx - 1u64] != carrier {
+        let index: u64 = handle.arena_index as u64;
+        transition handle.generation != generation || index == 0u64 || index > tables.expressions.count || index > tables.expressions.nodes.length
+                || index > typed.expr_types.length || typed.expr_types[index - 1u64] != carrier {
             true -> false,
             false ->
-                match tables.expressions.nodes[idx - 1u64] {
+                match tables.expressions.nodes[index - 1u64] {
                     |exprs|::ExpressionNode::Binary { expression } if !expression.negation && (expression.operator in |exprs|::BinaryOperator::Add) -> {
                         let left_base: u32 = find_param_local(tables, resolved, typed, target, carrier, generation, expression.left, program);
                         let right_base: u32 = find_param_local(tables, resolved, typed, target, carrier, generation, expression.right, program);
@@ -865,8 +865,9 @@ public machine retain_result_upper_param(
         let field_subj: |ir|::GuardSubject = match allow_field && direct_local == |ir|::LOCAL_NONE && length_local == |ir|::LOCAL_NONE {
             false -> |ir|::GuardSubject { .. },
             true -> {
-                let idx: u64 = handle.arena_index as u64;
-                match handle.generation == generation && idx > 0u64 && idx <= tables.expressions.count && idx <= typed.expr_types.length && typed.expr_types[idx - 1u64] == carrier {
+                let index: u64 = handle.arena_index as u64;
+                match handle.generation == generation && index > 0u64 && index <= tables.expressions.count && index <= typed.expr_types.length
+                        && typed.expr_types[index - 1u64] == carrier {
                     false -> |ir|::GuardSubject { .. },
                     true -> {
                         let subj: |ir|::GuardSubject = |pb_lin|::scalar_or_length_subject(
@@ -876,7 +877,7 @@ public machine retain_result_upper_param(
                             prepared,
                             program,
                             |pb_root|::Target::Machine { machine_index: owner, postcondition: false },
-                            idx - 1u64
+                            index - 1u64
                         );
                         let pid: u64 = subj.local as u64;
                         match subj.local != 0u32 && subj.field != 0u32 && !subj.is_length && pid <= (program.local_count as u64) && pid <= program.locals.length
@@ -971,12 +972,12 @@ public machine retain_result_upper_param(
         handle: |rel|::PageHandle,
         program: @|ir|::LoweredProgram
     ) -> UpperParamTarget {
-        let idx: u64 = handle.arena_index as u64;
-        transition handle.generation != generation || idx == 0u64 || idx > tables.expressions.count || idx > tables.expressions.nodes.length || idx > typed.expr_types.length
-                || typed.expr_types[idx - 1u64] != carrier {
+        let index: u64 = handle.arena_index as u64;
+        transition handle.generation != generation || index == 0u64 || index > tables.expressions.count || index > tables.expressions.nodes.length
+                || index > typed.expr_types.length || typed.expr_types[index - 1u64] != carrier {
             true -> UpperParamTarget { .. },
             false ->
-                match tables.expressions.nodes[idx - 1u64] {
+                match tables.expressions.nodes[index - 1u64] {
                     |exprs|::ExpressionNode::Binary { expression } ->
                         match expression.operator in |exprs|::BinaryOperator::Add {
                             false -> UpperParamTarget { .. },

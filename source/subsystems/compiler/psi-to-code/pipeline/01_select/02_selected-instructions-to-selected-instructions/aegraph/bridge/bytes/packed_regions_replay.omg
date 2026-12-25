@@ -193,19 +193,19 @@ machine pforms_equal(
 }
 
 machine find_binding_loop(
-    buf: @[PackedRegBinding],
+    buffer: @[PackedRegBinding],
     count: u64,
     reg_id: u32,
     cursor: u64
 ) -> u64
     requires cursor <= count
     terminates by count - cursor {
-    transition cursor >= count || cursor >= buf.length {
+    transition cursor >= count || cursor >= buffer.length {
         true -> count,
         false ->
-            match buf[cursor].register_id == reg_id {
+            match buffer[cursor].register_id == reg_id {
                 true -> cursor,
-                false -> find_binding_loop(buf, count, reg_id, cursor + 1u64)
+                false -> find_binding_loop(buffer, count, reg_id, cursor + 1u64)
             }
     }
 }
@@ -352,11 +352,11 @@ machine eval_packed_row(
             match src_term == PREG_NONE_U32 || (src_term as u64) >= term_count || (src_term as u64) >= terms.length {
                 true -> PREG_STATUS_UNKNOWN_SOURCE,
                 false -> {
-                    let t: PackedTerm = terms[src_term as u64];
-                    match pterm_is_vector(t) != is_vec {
+                    let term: PackedTerm = terms[src_term as u64];
+                    match pterm_is_vector(term) != is_vec {
                         true -> PREG_STATUS_CHANGED_BANK,
                         false -> {
-                            $produced = t;
+                            $produced = term;
                             $expected_cost = match is_x86 && row.op_kind == PROW_COPY_I64 {
                                 true -> 3u32,
                                 false -> 4u32
@@ -570,12 +570,12 @@ machine count_internal_reads_loop(
     rows: @[PackedRegionRow],
     reg_id: u32,
     cursor: u64,
-    acc: u32
+    accumulator: u32
 ) -> u32
     requires cursor <= rows.length
     terminates by rows.length - cursor {
     transition cursor >= rows.length {
-        true -> acc,
+        true -> accumulator,
         false -> {
             let row: PackedRegionRow = rows[cursor];
             let c0: u32 = match row.read_count >= 1u8 && row.read0 == reg_id {
@@ -586,7 +586,7 @@ machine count_internal_reads_loop(
                 true -> 1u32,
                 false -> 0u32
             };
-            count_internal_reads_loop(rows, reg_id, cursor + 1u64, acc +% c0 +% c1)
+            count_internal_reads_loop(rows, reg_id, cursor + 1u64, accumulator +% c0 +% c1)
         }
     }
 }
@@ -724,7 +724,7 @@ machine check_single_form_classes_and_zero_picks_loop(
 }
 
 machine fill_u32_none_loop(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     count: u64,
     cursor: u64
 )
@@ -732,13 +732,13 @@ machine fill_u32_none_loop(
     terminates by count - cursor {
     transition cursor < count {
         true -> {
-            match cursor < buf.length {
+            match cursor < buffer.length {
                 true -> {
-                    buf[cursor] = PREG_NONE_U32;
+                    buffer[cursor] = PREG_NONE_U32;
                 },
                 false -> {}
             };
-            fill_u32_none_loop(buf, count, cursor + 1u64)
+            fill_u32_none_loop(buffer, count, cursor + 1u64)
         },
         false -> {}
     }
@@ -888,19 +888,19 @@ machine bind_graph_classes_loop(
 }
 
 machine u32_buf_contains_loop(
-    buf: @[u32],
+    buffer: @[u32],
     count: u64,
     target: u32,
     cursor: u64
 ) -> bool8
     requires cursor <= count
     terminates by count - cursor {
-    transition cursor >= count || cursor >= buf.length {
+    transition cursor >= count || cursor >= buffer.length {
         true -> false,
         false ->
-            match buf[cursor] == target {
+            match buffer[cursor] == target {
                 true -> true,
-                false -> u32_buf_contains_loop(buf, count, target, cursor + 1u64)
+                false -> u32_buf_contains_loop(buffer, count, target, cursor + 1u64)
             }
     }
 }
@@ -1224,15 +1224,15 @@ machine retain_external_direct_literals_loop(
     transition cursor >= premises.length {
         true -> PREG_STATUS_OK,
         false -> {
-            let p: PackedPremiseLiteral = premises[cursor];
-            let in_idx: u64 = find_binding_loop(inputs, input_count, p.source_reg, 0u64);
+            let position: PackedPremiseLiteral = premises[cursor];
+            let in_idx: u64 = find_binding_loop(inputs, input_count, position.source_reg, 0u64);
             let is_scalar_input: bool8 = match in_idx < input_count && in_idx < inputs.length {
                 true -> {
                     let t_idx: u64 = inputs[in_idx].term_index as u64;
                     match t_idx < term_count && t_idx < terms.length {
                         true -> {
-                            let t: PackedTerm = terms[t_idx];
-                            t.kind == PTERM_INPUT && t.register_id == p.source_reg && !t.is_vector
+                            let term: PackedTerm = terms[t_idx];
+                            term.kind == PTERM_INPUT && term.register_id == position.source_reg && !term.is_vector
                         },
                         false -> false
                     }
@@ -1246,7 +1246,7 @@ machine retain_external_direct_literals_loop(
                         true -> PREG_STATUS_CAPACITY_EXCEEDED,
                         false -> {
                             let d_slot: u64 = $direct_count;
-                            direct[d_slot] = p;
+                            direct[d_slot] = position;
                             $direct_count = d_slot + 1u64;
                             retain_external_direct_literals_loop(premises, cursor + 1u64, terms, term_count, inputs, input_count, direct, direct_count)
                         }
@@ -1257,19 +1257,19 @@ machine retain_external_direct_literals_loop(
 }
 
 machine find_direct_literal_idx_loop(
-    regs: @[PackedPremiseLiteral],
+    registers: @[PackedPremiseLiteral],
     count: u64,
     reg_id: u32,
     cursor: u64
 ) -> u64
     requires cursor <= count
     terminates by count - cursor {
-    transition cursor >= count || cursor >= regs.length {
+    transition cursor >= count || cursor >= registers.length {
         true -> count,
         false ->
-            match regs[cursor].source_reg == reg_id {
+            match registers[cursor].source_reg == reg_id {
                 true -> cursor,
-                false -> find_direct_literal_idx_loop(regs, count, reg_id, cursor + 1u64)
+                false -> find_direct_literal_idx_loop(registers, count, reg_id, cursor + 1u64)
             }
     }
 }
@@ -1976,37 +1976,37 @@ machine finalize_tclasses_loop(
 }
 
 machine u32_slices_match_loop(
-    a: @[u32],
-    b: @[u32],
-    len: u64,
+    left_slice: @[u32],
+    bytes: @[u32],
+    byte_length: u64,
     cursor: u64
 ) -> bool8
-    requires cursor <= len
-    terminates by len - cursor {
-    transition cursor >= len {
+    requires cursor <= byte_length
+    terminates by byte_length - cursor {
+    transition cursor >= byte_length {
         true -> true,
         false ->
-            match cursor >= a.length || cursor >= b.length || a[cursor] != b[cursor] {
+            match cursor >= left_slice.length || cursor >= bytes.length || left_slice[cursor] != bytes[cursor] {
                 true -> false,
-                false -> u32_slices_match_loop(a, b, len, cursor + 1u64)
+                false -> u32_slices_match_loop(left_slice, bytes, byte_length, cursor + 1u64)
             }
     }
 }
 
 machine u64_slices_match_loop(
-    a: @[u64],
-    b: @[u64],
-    len: u64,
+    left_slice: @[u64],
+    bytes: @[u64],
+    byte_length: u64,
     cursor: u64
 ) -> bool8
-    requires cursor <= len
-    terminates by len - cursor {
-    transition cursor >= len {
+    requires cursor <= byte_length
+    terminates by byte_length - cursor {
+    transition cursor >= byte_length {
         true -> true,
         false ->
-            match cursor >= a.length || cursor >= b.length || a[cursor] != b[cursor] {
+            match cursor >= left_slice.length || cursor >= bytes.length || left_slice[cursor] != bytes[cursor] {
                 true -> false,
-                false -> u64_slices_match_loop(a, b, len, cursor + 1u64)
+                false -> u64_slices_match_loop(left_slice, bytes, byte_length, cursor + 1u64)
             }
     }
 }
@@ -2016,12 +2016,12 @@ machine verify_generated_class_forms_loop(
     gen_start: u64,
     prop_forms: @[PackedGraphForm],
     prop_start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64
 ) -> bool8
-    requires offset <= len
-    terminates by len - offset {
-    transition offset >= len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    transition offset >= byte_length {
         true -> true,
         false ->
             match gen_start > gen_forms.length || offset >= gen_forms.length - gen_start || prop_start > prop_forms.length || offset >= prop_forms.length - prop_start {
@@ -2029,7 +2029,7 @@ machine verify_generated_class_forms_loop(
                 false ->
                     match !pforms_equal(gen_forms[gen_start + offset], prop_forms[prop_start + offset]) {
                         true -> false,
-                        false -> verify_generated_class_forms_loop(gen_forms, gen_start, prop_forms, prop_start, len, offset + 1u64)
+                        false -> verify_generated_class_forms_loop(gen_forms, gen_start, prop_forms, prop_start, byte_length, offset + 1u64)
                     }
             }
     }
@@ -2471,9 +2471,9 @@ machine check_raw_input_hazards_loop(
             match inp_cursor >= inputs.length {
                 true -> PREG_STATUS_CAPACITY_EXCEEDED,
                 false -> {
-                    let src: u32 = inputs[inp_cursor].register_id;
-                    let orig_last: u64 = last_read_position_loop(original, src, 0u64, original.length);
-                    let ret_last: u64 = last_read_position_loop(retained, src, 0u64, retained.length);
+                    let source: u32 = inputs[inp_cursor].register_id;
+                    let orig_last: u64 = last_read_position_loop(original, source, 0u64, original.length);
+                    let ret_last: u64 = last_read_position_loop(retained, source, 0u64, retained.length);
                     match ret_last < retained.length && any_output_hazards_raw_input_loop(retained, orig_last, ret_last, 0u64, outputs, output_count) {
                         true -> PREG_STATUS_RAW_INPUT_HAZARD,
                         false -> check_raw_input_hazards_loop(original, retained, inp_cursor + 1u64, inputs, input_count, outputs, output_count)

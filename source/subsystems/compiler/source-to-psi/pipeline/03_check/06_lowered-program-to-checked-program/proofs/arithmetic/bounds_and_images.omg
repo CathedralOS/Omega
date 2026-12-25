@@ -2492,16 +2492,16 @@ machine closed_eval_passes_step(
 }
 
 machine zero_bool_prefix(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     limit: u64,
     slot_index: u64
 )
-    requires limit <= buf.length && slot_index <= limit
+    requires limit <= buffer.length && slot_index <= limit
     terminates by limit - slot_index {
     transition slot_index < limit {
         true -> {
-            buf[slot_index] = false;
-            zero_bool_prefix(buf, limit, slot_index + 1u64)
+            buffer[slot_index] = false;
+            zero_bool_prefix(buffer, limit, slot_index + 1u64)
         },
         false -> {}
     }
@@ -3232,16 +3232,16 @@ machine eval_interval_passes_step(
 }
 
 machine clear_intervals_prefix(
-    buf: @mutable [ExactInterval],
+    buffer: @mutable [ExactInterval],
     limit: u64,
     slot_index: u64
 )
-    requires limit <= buf.length && slot_index <= limit
+    requires limit <= buffer.length && slot_index <= limit
     terminates by limit - slot_index {
     transition slot_index < limit {
         true -> {
-            buf[slot_index] = interval_empty();
-            clear_intervals_prefix(buf, limit, slot_index + 1u64)
+            buffer[slot_index] = interval_empty();
+            clear_intervals_prefix(buffer, limit, slot_index + 1u64)
         },
         false -> {}
     }
@@ -3771,9 +3771,14 @@ machine has_strict_less_fact_step(
     match fact_index < fact_count {
         false -> false,
         true -> {
-            let f: BoundFact = facts[fact_index];
-            let matched: bool8 = !f.is_arm_only && (f.kind == FACT_LESS_THAN || f.kind == FACT_MATH_LESS_THAN) && f.left_term < node_count && f.right_term < node_count
-                && terms_structurally_equal(nodes, node_count, f.left_term, lower_term) && terms_structurally_equal(nodes, node_count, f.right_term, upper_term);
+            let field_value: BoundFact = facts[fact_index];
+            let matched: bool8 = !field_value.is_arm_only && (field_value.kind == FACT_LESS_THAN || field_value.kind == FACT_MATH_LESS_THAN) && field_value.left_term < node_count
+                && field_value.right_term < node_count && terms_structurally_equal(nodes, node_count, field_value.left_term, lower_term) && terms_structurally_equal(
+                nodes,
+                node_count,
+                field_value.right_term,
+                upper_term
+            );
             match matched {
                 true -> true,
                 false -> has_strict_less_fact_step(nodes, node_count, facts, fact_count, fact_index + 1u64, lower_term, upper_term)

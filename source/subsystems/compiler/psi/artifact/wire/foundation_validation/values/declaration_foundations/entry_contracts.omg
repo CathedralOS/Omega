@@ -24,14 +24,14 @@ machine contains_schema(
     schemas: @[|providers|::ServiceSchemaRow],
     declaration: u32,
     application: u32,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= schemas.length
-    terminates by schemas.length - i {
+    requires index <= schemas.length
+    terminates by schemas.length - index {
     transition {
-        i == schemas.length -> false,
-        schemas[i].declaration == declaration && schemas[i].application == application -> true,
-        _ -> contains_schema(schemas, declaration, application, i + 1)
+        index == schemas.length -> false,
+        schemas[index].declaration == declaration && schemas[index].application == application -> true,
+        _ -> contains_schema(schemas, declaration, application, index + 1)
     }
 }
 
@@ -39,20 +39,20 @@ machine valid_schemas(
     bytes: @[u8],
     names: @[|prefix|::IdentitySlot],
     schemas: @[|providers|::ServiceSchemaRow],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= schemas.length
-    terminates by schemas.length - i {
-    transition i < schemas.length {
+    requires index <= schemas.length
+    terminates by schemas.length - index {
+    transition index < schemas.length {
         true -> {
-            let row: |providers|::ServiceSchemaRow = schemas[i];
-            let a: u64 = row.application as u64;
+            let row: |providers|::ServiceSchemaRow = schemas[index];
+            let left: u64 = row.application as u64;
             transition {
-                a >= names.length || !|prefix|::has_text(bytes, names, row.declaration) || !|prefix|::has_text(bytes, names, row.application) -> false,
-                row.receiver_count == 0 || names[a].end -| names[a].start != row.root_application.len -> false,
-                !|wire|::spans_equal_loop(bytes, names[a].start, row.root_application.start, row.root_application.len) -> false,
-                contains_schema(schemas, row.declaration, row.application, i + 1) -> false,
-                _ -> valid_schemas(bytes, names, schemas, i + 1)
+                left >= names.length || !|prefix|::has_text(bytes, names, row.declaration) || !|prefix|::has_text(bytes, names, row.application) -> false,
+                row.receiver_count == 0 || names[left].end -| names[left].start != row.root_application.len -> false,
+                !|wire|::spans_equal_loop(bytes, names[left].start, row.root_application.start, row.root_application.len) -> false,
+                contains_schema(schemas, row.declaration, row.application, index + 1) -> false,
+                _ -> valid_schemas(bytes, names, schemas, index + 1)
             }
         },
         false -> true
@@ -117,14 +117,14 @@ machine valid_selections(
 
 machine committed(
     digest: @[u8],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= digest.length
-    terminates by digest.length - i {
+    requires index <= digest.length
+    terminates by digest.length - index {
     transition {
-        i == digest.length -> false,
-        digest[i] != 0 -> true,
-        _ -> committed(digest, i + 1)
+        index == digest.length -> false,
+        digest[index] != 0 -> true,
+        _ -> committed(digest, index + 1)
     }
 }
 
@@ -132,15 +132,15 @@ machine unique_target(
     bytes: @[u8],
     entries: @[|providers|::ProgramEntryContractRow],
     start: u64,
-    len: u64,
-    i: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires i <= entries.length
-    terminates by entries.length - i {
+    requires index <= entries.length
+    terminates by entries.length - index {
     transition {
-        i == entries.length -> true,
-        entries[i].target_length == len && |wire|::spans_equal_loop(bytes, start, entries[i].target_start, len) -> false,
-        _ -> unique_target(bytes, entries, start, len, i + 1)
+        index == entries.length -> true,
+        entries[index].target_length == byte_length && |wire|::spans_equal_loop(bytes, start, entries[index].target_start, byte_length) -> false,
+        _ -> unique_target(bytes, entries, start, byte_length, index + 1)
     }
 }
 
@@ -149,23 +149,23 @@ machine valid_entries(
     schemas: @[|providers|::ServiceSchemaRow],
     entries: @[|providers|::ProgramEntryContractRow],
     machines: @[|catalog|::MachineEntryRow],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= entries.length
-    terminates by entries.length - i {
-    transition i < entries.length {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition index < entries.length {
         true -> {
-            let entry: |providers|::ProgramEntryContractRow = entries[i];
+            let entry: |providers|::ProgramEntryContractRow = entries[index];
             let slot: u64 = |catalog|::retained_machine_index(machines, entry.entry);
             let start: u64 = entry.target_start;
-            let len: u64 = entry.target_length;
+            let byte_length: u64 = entry.target_length;
             transition {
-                len == 0 || start > bytes.length || len > bytes.length - start -> false,
-                !unique_target(bytes, entries, start, len, i + 1) -> false,
+                byte_length == 0 || start > bytes.length || byte_length > bytes.length - start -> false,
+                !unique_target(bytes, entries, start, byte_length, index + 1) -> false,
                 !committed(@entry.physical_source_digest[..], 0) -> false,
                 slot >= machines.length || !machines[slot].contract.has_declaration -> false,
                 !contains_schema(schemas, entry.schema_declaration, entry.schema_application, 0) -> false,
-                _ -> valid_entries(bytes, schemas, entries, machines, i + 1)
+                _ -> valid_entries(bytes, schemas, entries, machines, index + 1)
             }
         },
         false -> true

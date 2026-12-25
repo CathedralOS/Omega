@@ -140,22 +140,22 @@ public machine digest_macho_dylib_symbol(
 }
 
 machine digest32_eq(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    step(a, b, 0u64)
+    step(left_slice, bytes, 0u64)
 
     machine step(
-        a: [u8; 32],
-        b: [u8; 32],
+        left_slice: [u8; 32],
+        bytes: [u8; 32],
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
-                transition a[byte_index] == b[byte_index] {
-                    true -> step(a, b, byte_index + 1u64),
+                transition left_slice[byte_index] == bytes[byte_index] {
+                    true -> step(left_slice, bytes, byte_index + 1u64),
                     false -> false
                 }
             },
@@ -219,14 +219,14 @@ public machine descriptor_import_by_digest(
         enc: @mutable |dde|::DomainDigestEncoder,
         target: u8,
         abi: u8,
-        op: u8
+        operation: u8
     ) -> ForeignLocatorDigest {
         let u_read: [u8; 5] = "_read";
         let u_write: [u8; 6] = "_write";
         transition abi == DESC_ABI_DARWIN_LIBSYSTEM {
             true -> {
                 let dylib: [u8; 26] = "/usr/lib/libSystem.B.dylib";
-                transition op == DESC_OP_READ {
+                transition operation == DESC_OP_READ {
                     true -> digest_macho_dylib_symbol(enc, target, @dylib[..], @u_read[..]),
                     false -> digest_macho_dylib_symbol(enc, target, @dylib[..], @u_write[..])
                 }
@@ -235,7 +235,7 @@ public machine descriptor_import_by_digest(
                 transition abi == DESC_ABI_WINDOWS_CRT {
                     true -> {
                         let msvcrt: [u8; 10] = "msvcrt.dll";
-                        transition op == DESC_OP_READ {
+                        transition operation == DESC_OP_READ {
                             true -> digest_pe_by_name(enc, target, @msvcrt[..], @u_read[..]),
                             false -> digest_pe_by_name(enc, target, @msvcrt[..], @u_write[..])
                         }
@@ -248,13 +248,13 @@ public machine descriptor_import_by_digest(
                         let v_arm64: [u8; 10] = "GLIBC_2.17";
                         transition target == |ra|::PROFILE_LINUX_X64 {
                             true -> {
-                                transition op == DESC_OP_READ {
+                                transition operation == DESC_OP_READ {
                                     true -> digest_elf_versioned(enc, target, @libc[..], @s_read[..], @v_x64[..]),
                                     false -> digest_elf_versioned(enc, target, @libc[..], @s_write[..], @v_x64[..])
                                 }
                             },
                             false -> {
-                                transition op == DESC_OP_READ {
+                                transition operation == DESC_OP_READ {
                                     true -> digest_elf_versioned(enc, target, @libc[..], @s_read[..], @v_arm64[..]),
                                     false -> digest_elf_versioned(enc, target, @libc[..], @s_write[..], @v_arm64[..])
                                 }

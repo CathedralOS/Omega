@@ -263,12 +263,12 @@ public machine lookup_function_homes(
 ) -> OptIndex {
     match machine > 0u64 && (machine -1u64) < functions.length {
         true -> {
-            let idx: u64 =
+            let entry_index: u64 =
 
             machine -1u64;
 
-            match functions[idx].machine == machine {
-                true -> OptIndex { found: true, index: idx },
+            match functions[entry_index].machine == machine {
+                true -> OptIndex { found: true, index: entry_index },
                 false -> walk(functions, machine, 0u64)
             }
         },
@@ -278,15 +278,15 @@ public machine lookup_function_homes(
     machine walk(
         functions: @[FunctionRegisterHomes],
         machine: u64,
-        i: u64
+        entry_index: u64
     ) -> OptIndex
-        requires i <= functions.length
-        terminates by functions.length - i {
-        transition i < functions.length {
+        requires entry_index <= functions.length
+        terminates by functions.length - entry_index {
+        transition entry_index < functions.length {
             true ->
-                match functions[i].machine == machine {
-                    true -> OptIndex { found: true, index: i },
-                    false -> walk(functions, machine, i + 1u64)
+                match functions[entry_index].machine == machine {
+                    true -> OptIndex { found: true, index: entry_index },
+                    false -> walk(functions, machine, entry_index + 1u64)
                 },
             false -> OptIndex { found: false, index: 0u64 }
         }
@@ -294,34 +294,34 @@ public machine lookup_function_homes(
 }
 
 public machine fixed_view_copy_destination_eq(
-    a: @FixedViewCopyDestination,
-    b: @FixedViewCopyDestination
+    left: @FixedViewCopyDestination,
+    right: @FixedViewCopyDestination
 ) -> bool8 {
-    a.site.kind == b.site.kind && a.site.position == b.site.position && a.site.point == b.site.point && a.site.instruction == b.site.instruction
-        && a.site.operand == b.site.operand && a.site.access == b.site.access && a.block == b.block && a.view == b.view
+    left.site.kind == right.site.kind && left.site.position == right.site.position && left.site.point == right.site.point && left.site.instruction == right.site.instruction
+        && left.site.operand == right.site.operand && left.site.access == right.site.access && left.block == right.block && left.view == right.view
 }
 
 machine fixed_view_copy_dest_slice_eq(
-    a: @[FixedViewCopyDestination],
-    b: @[FixedViewCopyDestination]
+    left_slice: @[FixedViewCopyDestination],
+    bytes: @[FixedViewCopyDestination]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> walk(a, b, 0u64),
+    match left_slice.length == bytes.length {
+        true -> walk(left_slice, bytes, 0u64),
         false -> false
     }
 
     machine walk(
-        a: @[FixedViewCopyDestination],
-        b: @[FixedViewCopyDestination],
-        i: u64
+        left_slice: @[FixedViewCopyDestination],
+        bytes: @[FixedViewCopyDestination],
+        index: u64
     ) -> bool8
-        requires i <= a.length
-        requires a.length == b.length
-        terminates by a.length - i {
-        transition i < a.length {
+        requires index <= left_slice.length
+        requires left_slice.length == bytes.length
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             true ->
-                match fixed_view_copy_destination_eq(@a[i], @b[i]) {
-                    true -> walk(a, b, i + 1u64),
+                match fixed_view_copy_destination_eq(@left_slice[index], @bytes[index]) {
+                    true -> walk(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -330,47 +330,51 @@ machine fixed_view_copy_dest_slice_eq(
 }
 
 public machine fixed_view_copy_eq(
-    a: @FixedViewCopy,
-    b: @FixedViewCopy,
+    left: @FixedViewCopy,
+    right: @FixedViewCopy,
     dests_a: @[FixedViewCopyDestination],
     dests_b: @[FixedViewCopyDestination]
 ) -> bool8 {
-    match a.function_index == b.function_index && a.machine == b.machine && a.source_virtual_register == b.source_virtual_register && a.source_value == b.source_value
-            && a.source_definition_site.kind == b.source_definition_site.kind && a.source_definition_site.block == b.source_definition_site.block
-            && a.source_definition_site.position_or_node == b.source_definition_site.position_or_node && a.from_view == b.from_view && a.to_view == b.to_view
-            && a.insertion_block == b.insertion_block && a.before_instruction == b.before_instruction && a.copy_instruction == b.copy_instruction
-            && a.result_virtual_register == b.result_virtual_register && a.copy_constraint_family == b.copy_constraint_family && a.copy_constraint_variant == b.copy_constraint_variant
-            && |rv|::range_valid(a.destinations, dests_a.length) && |rv|::range_valid(b.destinations, dests_b.length) {
-        true -> fixed_view_copy_dest_slice_eq(@dests_a[a.destinations.start..a.destinations.end], @dests_b[b.destinations.start..b.destinations.end]),
+    match left.function_index == right.function_index && left.machine == right.machine && left.source_virtual_register == right.source_virtual_register
+            && left.source_value == right.source_value && left.source_definition_site.kind == right.source_definition_site.kind && left.source_definition_site.block == right.source_definition_site.block
+            && left.source_definition_site.position_or_node == right.source_definition_site.position_or_node && left.from_view == right.from_view
+            && left.to_view == right.to_view && left.insertion_block == right.insertion_block && left.before_instruction == right.before_instruction
+            && left.copy_instruction == right.copy_instruction && left.result_virtual_register == right.result_virtual_register && left.copy_constraint_family == right.copy_constraint_family
+            && left.copy_constraint_variant == right.copy_constraint_variant && |rv|::range_valid(left.destinations, dests_a.length) && |rv|::range_valid(
+            right.destinations,
+            dests_b.length
+        ) {
+        true ->
+            fixed_view_copy_dest_slice_eq(@dests_a[left.destinations.start..left.destinations.end], @dests_b[right.destinations.start..right.destinations.end]),
         false -> false
     }
 }
 
 machine fixed_view_copy_slice_eq(
-    a: @[FixedViewCopy],
-    b: @[FixedViewCopy],
+    left_slice: @[FixedViewCopy],
+    bytes: @[FixedViewCopy],
     dests_a: @[FixedViewCopyDestination],
     dests_b: @[FixedViewCopyDestination]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> walk(a, b, dests_a, dests_b, 0u64),
+    match left_slice.length == bytes.length {
+        true -> walk(left_slice, bytes, dests_a, dests_b, 0u64),
         false -> false
     }
 
     machine walk(
-        a: @[FixedViewCopy],
-        b: @[FixedViewCopy],
+        left_slice: @[FixedViewCopy],
+        bytes: @[FixedViewCopy],
         dests_a: @[FixedViewCopyDestination],
         dests_b: @[FixedViewCopyDestination],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= a.length
-        requires a.length == b.length
-        terminates by a.length - i {
-        transition i < a.length {
+        requires index <= left_slice.length
+        requires left_slice.length == bytes.length
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             true ->
-                match fixed_view_copy_eq(@a[i], @b[i], dests_a, dests_b) {
-                    true -> walk(a, b, dests_a, dests_b, i + 1u64),
+                match fixed_view_copy_eq(@left_slice[index], @bytes[index], dests_a, dests_b) {
+                    true -> walk(left_slice, bytes, dests_a, dests_b, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -379,25 +383,27 @@ machine fixed_view_copy_slice_eq(
 }
 
 public machine fixed_view_copy_plan_headers_eq(
-    a: @FixedViewCopyPlanHeader,
-    b: @FixedViewCopyPlanHeader
+    left: @FixedViewCopyPlanHeader,
+    right: @FixedViewCopyPlanHeader
 ) -> bool8 {
-    a.policy == b.policy && |bud|::budget_equals(a.budget, b.budget) && a.usage.rule_evaluations == b.usage.rule_evaluations && a.usage.candidates == b.usage.candidates
-        && a.usage.validation_steps == b.usage.validation_steps && a.usage.commits == b.usage.commits && a.usage.iterations == b.usage.iterations
-        && |man|::digest32_eq(@a.register_environment, @b.register_environment) && |man|::digest32_eq(@a.allocator_availability, @b.allocator_availability)
-        && a.source_selected_handle == b.source_selected_handle && a.transformed_handle == b.transformed_handle
+    left.policy == right.policy && |bud|::budget_equals(left.budget, right.budget) && left.usage.rule_evaluations == right.usage.rule_evaluations
+        && left.usage.candidates == right.usage.candidates && left.usage.validation_steps == right.usage.validation_steps && left.usage.commits == right.usage.commits
+        && left.usage.iterations == right.usage.iterations && |man|::digest32_eq(@left.register_environment, @right.register_environment) && |man|::digest32_eq(
+        @left.allocator_availability,
+        @right.allocator_availability
+    ) && left.source_selected_handle == right.source_selected_handle && left.transformed_handle == right.transformed_handle
 }
 
 public machine fixed_view_copy_plan_eq(
-    a: @FixedViewCopyPlanHeader,
-    b: @FixedViewCopyPlanHeader,
+    left: @FixedViewCopyPlanHeader,
+    right: @FixedViewCopyPlanHeader,
     copies_a: @[FixedViewCopy],
     copies_b: @[FixedViewCopy],
     dests_a: @[FixedViewCopyDestination],
     dests_b: @[FixedViewCopyDestination]
 ) -> bool8 {
-    match fixed_view_copy_plan_headers_eq(a, b) && |rv|::range_valid(a.copies, copies_a.length) && |rv|::range_valid(b.copies, copies_b.length) {
-        true -> fixed_view_copy_slice_eq(@copies_a[a.copies.start..a.copies.end], @copies_b[b.copies.start..b.copies.end], dests_a, dests_b),
+    match fixed_view_copy_plan_headers_eq(left, right) && |rv|::range_valid(left.copies, copies_a.length) && |rv|::range_valid(right.copies, copies_b.length) {
+        true -> fixed_view_copy_slice_eq(@copies_a[left.copies.start..left.copies.end], @copies_b[right.copies.start..right.copies.end], dests_a, dests_b),
         false -> false
     }
 }

@@ -49,32 +49,32 @@ public machine is_copy_instruction_kind(
 }
 
 machine sat_add(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a <= 1048576u64 && b <= 1048576u64 - a {
-        true -> a + b,
+    match left <= 1048576u64 && right <= 1048576u64 - left {
+        true -> left + right,
         false -> 1048576u64
     }
 }
 
 machine count_window_stores(
     requests: @[|sch|::SpillRequest],
-    len: u64,
-    idx: u64,
-    acc: u64
+    byte_length: u64,
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires len <= requests.length && idx <= len && acc <= idx
-    ensures result <= len
-    terminates by len - idx {
-    transition idx < len {
-        false -> acc,
+    requires byte_length <= requests.length && index <= byte_length && accumulator <= index
+    ensures result <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
+        false -> accumulator,
         true -> {
-            let add: u64 = match requests[idx].writes {
+            let add: u64 = match requests[index].writes {
                 true -> 1u64,
                 false -> 0u64
             };
-            count_window_stores(requests, len, idx + 1u64, acc + add)
+            count_window_stores(requests, byte_length, index + 1u64, accumulator + add)
         }
     }
 }
@@ -155,7 +155,7 @@ public machine measure_block_traffic_with_scratch(
     machine walk_block(
         rows: @[|sc|::TrafficInstructionRow],
         row_count: u64,
-        idx: u64,
+        index: u64,
         requests: @mutable [|sch|::SpillRequest],
         req_len: u64,
         overflowed: bool8,
@@ -164,17 +164,17 @@ public machine measure_block_traffic_with_scratch(
         dp_b: @mutable [|sch|::StateEntry],
         totals: @mutable TrafficTotals
     )
-        requires row_count <= rows.length && idx <= row_count && req_len <= requests.length
-        terminates by row_count - idx {
-        transition idx < row_count {
+        requires row_count <= rows.length && index <= row_count && req_len <= requests.length
+        terminates by row_count - index {
+        transition index < row_count {
             false -> finish_window_with_scratch(totals, requests, req_len, overflowed, slots, dp_a, dp_b),
             true -> {
-                let inst: |sc|::TrafficInstructionRow = rows[idx];
+                let inst: |sc|::TrafficInstructionRow = rows[index];
                 match |sc|::is_direct_frame_access(inst.kind) {
                     true -> {
                         totals.frame_bytes = sat_add(totals.frame_bytes, inst.direct_access_bytes);
                         match !inst.is_spill_slot {
-                            true -> walk_block(rows, row_count, idx + 1u64, requests, req_len, overflowed, slots, dp_a, dp_b, totals),
+                            true -> walk_block(rows, row_count, index + 1u64, requests, req_len, overflowed, slots, dp_a, dp_b, totals),
                             false -> {
                                 add_spill(totals, inst.direct_access_writes, inst.direct_access_bytes);
                                 match inst.byte_offset == 0u32 && (inst.kind == |sc|::INST_STORE64 || inst.kind == |sc|::INST_LOAD64_FRAME) {
@@ -182,13 +182,13 @@ public machine measure_block_traffic_with_scratch(
                                         match !overflowed && req_len < requests.length {
                                             true -> {
                                                 requests[req_len] = |sch|::SpillRequest { slot: inst.slot_register, writes: inst.direct_access_writes };
-                                                walk_block(rows, row_count, idx + 1u64, requests, req_len + 1u64, false, slots, dp_a, dp_b, totals)
+                                                walk_block(rows, row_count, index + 1u64, requests, req_len + 1u64, false, slots, dp_a, dp_b, totals)
                                             },
-                                            false -> walk_block(rows, row_count, idx + 1u64, requests, req_len, true, slots, dp_a, dp_b, totals)
+                                            false -> walk_block(rows, row_count, index + 1u64, requests, req_len, true, slots, dp_a, dp_b, totals)
                                         },
                                     false -> {
                                         finish_window_with_scratch(totals, requests, req_len, overflowed, slots, dp_a, dp_b);
-                                        walk_block(rows, row_count, idx + 1u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
+                                        walk_block(rows, row_count, index + 1u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
                                     }
                                 }
                             }
@@ -198,22 +198,22 @@ public machine measure_block_traffic_with_scratch(
                         match inst.kind == |sc|::INST_FRAME_ADDRESS && inst.is_spill_slot {
                             true -> {
                                 finish_window_with_scratch(totals, requests, req_len, overflowed, slots, dp_a, dp_b);
-                                match inst.byte_offset == 0u32 && idx + 1u64 < row_count {
+                                match inst.byte_offset == 0u32 && index + 1u64 < row_count {
                                     false -> {
                                         totals.unresolved = sat_add(totals.unresolved, 1u64);
-                                        walk_block(rows, row_count, idx + 1u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
+                                        walk_block(rows, row_count, index + 1u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
                                     },
                                     true -> {
-                                        let xfer: |sc|::IndirectTransferOutcome = |sc|::indirect_transfer(inst, rows[idx + 1u64]);
+                                        let xfer: |sc|::IndirectTransferOutcome = |sc|::indirect_transfer(inst, rows[index + 1u64]);
                                         match xfer.matched {
                                             true -> {
                                                 add_spill(totals, xfer.writes, xfer.bytes);
                                                 totals.frame_bytes = sat_add(totals.frame_bytes, xfer.bytes);
-                                                walk_block(rows, row_count, idx + 1u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
+                                                walk_block(rows, row_count, index + 1u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
                                             },
                                             false -> {
                                                 totals.unresolved = sat_add(totals.unresolved, 1u64);
-                                                walk_block(rows, row_count, idx + 1u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
+                                                walk_block(rows, row_count, index + 1u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
                                             }
                                         }
                                     }
@@ -223,9 +223,9 @@ public machine measure_block_traffic_with_scratch(
                                 match inst.kind == |sc|::INST_CALL {
                                     true -> {
                                         finish_window_with_scratch(totals, requests, req_len, overflowed, slots, dp_a, dp_b);
-                                        walk_block(rows, row_count, idx + 1u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
+                                        walk_block(rows, row_count, index + 1u64, requests, 0u64, false, slots, dp_a, dp_b, totals)
                                     },
-                                    false -> walk_block(rows, row_count, idx + 1u64, requests, req_len, overflowed, slots, dp_a, dp_b, totals)
+                                    false -> walk_block(rows, row_count, index + 1u64, requests, req_len, overflowed, slots, dp_a, dp_b, totals)
                                 }
                         }
                 }
@@ -285,16 +285,16 @@ public data RecoveryRewriteCounts [copy] {
 
 machine u32_is_sorted_range(
     ids: @[u32],
-    idx: u64,
+    index: u64,
     end: u64
 ) -> bool8
-    requires idx <= end && end <= ids.length
-    terminates by end - idx {
-    transition end > 0u64 && idx < end - 1u64 {
+    requires index <= end && end <= ids.length
+    terminates by end - index {
+    transition end > 0u64 && index < end - 1u64 {
         false -> true,
         true -> {
-            let next: u64 = idx + 1u64;
-            match ids[idx] <= ids[next] {
+            let next: u64 = index + 1u64;
+            match ids[index] <= ids[next] {
                 false -> false,
                 true -> u32_is_sorted_range(ids, next, end)
             }
@@ -378,19 +378,19 @@ machine u32_range_extract_loop(
 machine sort_u32_range_loop(
     ids: @mutable [u32],
     start: u64,
-    cur: u64,
+    current: u64,
     end: u64
 )
-    requires start <= cur && cur <= end && end <= ids.length {
-    let len: u64 = end - start;
-    match len <= 1u64 {
+    requires start <= current && current <= end && end <= ids.length {
+    let byte_length: u64 = end - start;
+    match byte_length <= 1u64 {
         true -> {},
         false -> {
             let sub: @mutable [u32] = @mutable ids[start..end];
-            match len <= sub.length {
+            match byte_length <= sub.length {
                 true -> {
-                    u32_range_heapify_loop(sub, len, len / 2u64);
-                    u32_range_extract_loop(sub, len);
+                    u32_range_heapify_loop(sub, byte_length, byte_length / 2u64);
+                    u32_range_extract_loop(sub, byte_length);
                 },
                 false -> {}
             }
@@ -401,25 +401,25 @@ machine sort_u32_range_loop(
 machine collect_fn_copies_loop(
     inst_ids: @[u32],
     inst_kinds: @[u8],
-    idx: u64,
+    index: u64,
     end: u64,
     out_ids: @mutable [u32],
     written: u64
 ) -> InitialCopiesBuildOutcome
-    requires idx <= end && end <= inst_ids.length && inst_ids.length == inst_kinds.length && written <= out_ids.length
+    requires index <= end && end <= inst_ids.length && inst_ids.length == inst_kinds.length && written <= out_ids.length
     ensures result.total_copies <= out_ids.length
-    terminates by end - idx {
-    transition idx < end {
+    terminates by end - index {
+    transition index < end {
         false -> InitialCopiesBuildOutcome { ok: true, total_copies: written },
         true ->
-            match is_copy_instruction_kind(inst_kinds[idx]) {
-                false -> collect_fn_copies_loop(inst_ids, inst_kinds, idx + 1u64, end, out_ids, written),
+            match is_copy_instruction_kind(inst_kinds[index]) {
+                false -> collect_fn_copies_loop(inst_ids, inst_kinds, index + 1u64, end, out_ids, written),
                 true -> {
                     transition written < out_ids.length {
                         false -> InitialCopiesBuildOutcome { ok: false, total_copies: written },
                         true -> {
-                            out_ids[written] = inst_ids[idx];
-                            collect_fn_copies_loop(inst_ids, inst_kinds, idx + 1u64, end, out_ids, written + 1u64)
+                            out_ids[written] = inst_ids[index];
+                            collect_fn_copies_loop(inst_ids, inst_kinds, index + 1u64, end, out_ids, written + 1u64)
                         }
                     }
                 }
@@ -508,15 +508,15 @@ machine bsearch_u32_range(
                 false -> false,
                 true -> {
                     let mid: u64 = lo + half;
-                    let cur: u32 = ids[mid];
-                    match cur == target {
+                    let current: u32 = ids[mid];
+                    match current == target {
                         true -> true,
                         false ->
-                            match cur < target {
+                            match current < target {
                                 true -> {
-                                    let rem: u64 = span - half;
-                                    transition rem >= 1u64 {
-                                        true -> bsearch_u32_range(ids, target, mid + 1u64, rem - 1u64),
+                                    let remaining: u64 = span - half;
+                                    transition remaining >= 1u64 {
+                                        true -> bsearch_u32_range(ids, target, mid + 1u64, remaining - 1u64),
                                         false -> false
                                     }
                                 },
@@ -560,9 +560,9 @@ machine lookup_vreg_view(
     vreg_views: @[u32],
     vreg: u32
 ) -> u32 {
-    let idx: u64 = vreg as u64;
-    transition idx < vreg_views.length {
-        true -> vreg_views[idx],
+    let index: u64 = vreg as u64;
+    transition index < vreg_views.length {
+        true -> vreg_views[index],
         false -> NO_VIEW_ASSIGNED
     }
 }
@@ -583,19 +583,19 @@ public machine count_copy_metrics(
         initial_offsets: @[u32],
         initial_ids: @[u32],
         function_index: u64,
-        idx: u64,
+        index: u64,
         copies: u64,
         coalesced: u64,
         inserted: u64
     ) -> CopyMetrics
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> CopyMetrics { copies: copies, coalesced: coalesced, inserted: inserted },
             true -> {
-                let row: CopyInstRow = rows[idx];
+                let row: CopyInstRow = rows[index];
                 match is_copy_instruction_kind(row.kind) {
-                    false -> scan_copies(rows, vreg_views, initial_offsets, initial_ids, function_index, idx + 1u64, copies, coalesced, inserted),
+                    false -> scan_copies(rows, vreg_views, initial_offsets, initial_ids, function_index, index + 1u64, copies, coalesced, inserted),
                     true -> {
                         let was_initial: bool8 = initial_copies_contains(initial_offsets, initial_ids, function_index, row.instruction_id);
                         let src_view: u32 = lookup_vreg_view(vreg_views, row.source_vreg);
@@ -610,7 +610,7 @@ public machine count_copy_metrics(
                             true -> sat_add(coalesced, 1u64),
                             false -> coalesced
                         };
-                        scan_copies(rows, vreg_views, initial_offsets, initial_ids, function_index, idx + 1u64, next_copies, next_coalesced, next_inserted)
+                        scan_copies(rows, vreg_views, initial_offsets, initial_ids, function_index, index + 1u64, next_copies, next_coalesced, next_inserted)
                     }
                 }
             }
@@ -626,25 +626,25 @@ public machine count_spill_slots(
 
     machine scan_slots(
         slots: @[LocalSlotRow],
-        idx: u64,
+        index: u64,
         count: u64,
         total_bytes: u64
     ) -> SpillSlotTotals
-        requires idx <= slots.length
-        terminates by slots.length - idx {
-        transition idx < slots.length {
+        requires index <= slots.length
+        terminates by slots.length - index {
+        transition index < slots.length {
             false -> SpillSlotTotals { slots: count, slot_bytes: total_bytes },
             true -> {
-                let row: LocalSlotRow = slots[idx];
+                let row: LocalSlotRow = slots[index];
                 match row.is_spill {
-                    false -> scan_slots(slots, idx + 1u64, count, total_bytes),
+                    false -> scan_slots(slots, index + 1u64, count, total_bytes),
                     true -> {
-                        let sz: u64 = row.byte_size as u64;
-                        let next_bytes: u64 = match total_bytes <= 18446744073709551615u64 - sz {
-                            true -> total_bytes + sz,
+                        let size: u64 = row.byte_size as u64;
+                        let next_bytes: u64 = match total_bytes <= 18446744073709551615u64 - size {
+                            true -> total_bytes + size,
                             false -> 18446744073709551615u64
                         };
-                        scan_slots(slots, idx + 1u64, sat_add(count, 1u64), next_bytes)
+                        scan_slots(slots, index + 1u64, sat_add(count, 1u64), next_bytes)
                     }
                 }
             }
@@ -670,16 +670,16 @@ public machine count_recovery_rewrites(
 
     machine scan_rewrites(
         transformations: @[u8],
-        idx: u64,
+        index: u64,
         spills: u64,
         splits: u64,
         remats: u64,
         fixed_copies: u64,
         fixed_occurrences: u64
     ) -> RecoveryRewriteCounts
-        requires idx <= transformations.length
-        terminates by transformations.length - idx {
-        transition idx < transformations.length {
+        requires index <= transformations.length
+        terminates by transformations.length - index {
+        transition index < transformations.length {
             false -> RecoveryRewriteCounts {
                     spills: spills,
                     splits: splits,
@@ -688,28 +688,28 @@ public machine count_recovery_rewrites(
                     fixed_occurrences: fixed_occurrences
                 },
             true -> {
-                let k: u8 = transformations[idx];
-                let n_spills: u64 = match k == REWRITE_RUNTIME_SPILL {
+                let key: u8 = transformations[index];
+                let n_spills: u64 = match key == REWRITE_RUNTIME_SPILL {
                     true -> sat_add(spills, 1u64),
                     false -> spills
                 };
-                let n_splits: u64 = match k == REWRITE_RUNTIME_SPLIT {
+                let n_splits: u64 = match key == REWRITE_RUNTIME_SPLIT {
                     true -> sat_add(splits, 1u64),
                     false -> splits
                 };
-                let n_remats: u64 = match k == REWRITE_RUNTIME_REMAT || k == REWRITE_PRESSURE_REMAT {
+                let n_remats: u64 = match key == REWRITE_RUNTIME_REMAT || key == REWRITE_PRESSURE_REMAT {
                     true -> sat_add(remats, 1u64),
                     false -> remats
                 };
-                let n_fc: u64 = match k == REWRITE_FIXED_VIEW_COPY {
+                let n_fc: u64 = match key == REWRITE_FIXED_VIEW_COPY {
                     true -> sat_add(fixed_copies, 1u64),
                     false -> fixed_copies
                 };
-                let n_fo: u64 = match k == REWRITE_FIXED_OCCURRENCES {
+                let n_fo: u64 = match key == REWRITE_FIXED_OCCURRENCES {
                     true -> sat_add(fixed_occurrences, 1u64),
                     false -> fixed_occurrences
                 };
-                scan_rewrites(transformations, idx + 1u64, n_spills, n_splits, n_remats, n_fc, n_fo)
+                scan_rewrites(transformations, index + 1u64, n_spills, n_splits, n_remats, n_fc, n_fo)
             }
         }
     }

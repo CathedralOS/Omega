@@ -102,9 +102,10 @@ public data CallbackRelationResult [copy] {
 }
 
 public machine check_requirement_vouches(
-    env: @RequirementEnvelopeSpec
+    environment: @RequirementEnvelopeSpec
 ) -> bool8 {
-    env.reach_closed_empty && env.invocations_empty && env.declares_no_crash_route && env.terminates_no_premises && !env.suspends && !env.blocks
+    environment.reach_closed_empty && environment.invocations_empty && environment.declares_no_crash_route && environment.terminates_no_premises
+        && !environment.suspends && !environment.blocks
 }
 
 public machine resolve_realized_requirement_member(

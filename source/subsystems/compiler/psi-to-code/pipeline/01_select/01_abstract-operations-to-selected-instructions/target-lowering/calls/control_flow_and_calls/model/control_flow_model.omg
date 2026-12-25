@@ -76,20 +76,20 @@ public data CfgAdjacency [copy] {
 
 machine check_strictly_sorted_blocks_loop(
     blocks: @[BlockTermSpec],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <=
+    requires index <=
     blocks.length
     terminates by
-    blocks.length - idx {
-    transition idx < blocks.length {
+    blocks.length - index {
+    transition index < blocks.length {
         false -> true,
         true -> {
-            let next: u64 = idx + 1u64;
+            let next: u64 = index + 1u64;
             match next < blocks.length {
                 false -> true,
                 true ->
-                    match blocks[idx].block_id >= blocks[next].block_id {
+                    match blocks[index].block_id >= blocks[next].block_id {
                         true -> false,
                         false -> check_strictly_sorted_blocks_loop(blocks, next)
                     }
@@ -136,17 +136,17 @@ machine bsearch_block_loop(
 }
 
 machine zero_u64_slice_loop(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= buf.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= buffer.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> {},
         true -> {
-            buf[idx] = 0u64;
-            zero_u64_slice_loop(buf, limit, idx + 1u64)
+            buffer[index] = 0u64;
+            zero_u64_slice_loop(buffer, limit, index + 1u64)
         }
     }
 }
@@ -205,7 +205,7 @@ machine build_csr_outgoing_pass_loop(
     blocks: @[BlockTermSpec],
     target_ids: @[u64],
     entry_block_id: u64,
-    pos: u64,
+    position: u64,
     found_entry: u64,
     out_cursor: u64,
     out_offsets: @mutable [u64],
@@ -217,12 +217,12 @@ machine build_csr_outgoing_pass_loop(
     blocks.length < out_offsets.length &&
     blocks.length < in_offsets.length &&
     blocks.length <= last_source.length
-    requires pos <=
+    requires position <=
     blocks.length && out_cursor <= outgoing.length
     ensures result.edge_count <= outgoing.length
     terminates by
-    blocks.length - pos {
-    transition pos < blocks.length {
+    blocks.length - position {
+    transition position < blocks.length {
         false -> {
             out_offsets[blocks.length] = out_cursor;
             transition found_entry < blocks.length {
@@ -247,20 +247,20 @@ machine build_csr_outgoing_pass_loop(
             }
         },
         true -> {
-            out_offsets[pos] = out_cursor;
-            let b: BlockTermSpec = blocks[pos];
-            let next_entry: u64 = match b.block_id == entry_block_id {
-                true -> pos,
+            out_offsets[position] = out_cursor;
+            let block: BlockTermSpec = blocks[position];
+            let next_entry: u64 = match block.block_id == entry_block_id {
+                true -> position,
                 false -> found_entry
             };
-            let expected_ok: bool8 = match b.term_kind {
-                0u8 -> b.target_count == 0u64,
-                1u8 -> b.target_count == 1u64,
-                2u8 -> b.target_count == 2u64,
+            let expected_ok: bool8 = match block.term_kind {
+                0u8 -> block.target_count == 0u64,
+                1u8 -> block.target_count == 1u64,
+                2u8 -> block.target_count == 2u64,
                 3u8 -> true,
                 _ -> false
             };
-            transition b.term_kind < TERM_INVALID && expected_ok && b.target_start <= target_ids.length && b.target_count <= target_ids.length - b.target_start {
+            transition block.term_kind < TERM_INVALID && expected_ok && block.target_start <= target_ids.length && block.target_count <= target_ids.length - block.target_start {
                 false -> CfgAdjacency {
                         entry_position: 0u64,
                         edge_count: 0u64,
@@ -269,9 +269,9 @@ machine build_csr_outgoing_pass_loop(
                 true -> {
                     let added: AddBlockEdgesCsrOut = add_block_edges_csr_loop(
                         blocks,
-                        @target_ids[b.target_start..b.target_start + b.target_count],
+                        @target_ids[block.target_start..block.target_start + block.target_count],
                         0u64,
-                        pos + 1u64,
+                        position + 1u64,
                         out_cursor,
                         outgoing,
                         in_offsets,
@@ -284,7 +284,7 @@ machine build_csr_outgoing_pass_loop(
                                 blocks,
                                 target_ids,
                                 entry_block_id,
-                                pos + 1u64,
+                                position + 1u64,
                                 next_entry,
                                 added.out_cursor,
                                 out_offsets,
@@ -304,24 +304,24 @@ machine build_csr_in_prefix_sums_loop(
     in_cursors: @mutable [u64],
     block_count: u64,
     edge_cap: u64,
-    idx: u64,
+    index: u64,
     running: u64
 ) -> bool8
-    requires block_count < in_offsets.length && block_count <= in_cursors.length && idx <= block_count && running <= edge_cap
-    terminates by block_count - idx {
-    transition idx < block_count {
+    requires block_count < in_offsets.length && block_count <= in_cursors.length && index <= block_count && running <= edge_cap
+    terminates by block_count - index {
+    transition index < block_count {
         false -> {
             in_offsets[block_count] = running;
             true
         },
         true -> {
-            let deg: u64 = in_offsets[idx + 1u64];
+            let deg: u64 = in_offsets[index + 1u64];
             transition deg <= edge_cap - running {
                 false -> false,
                 true -> {
-                    in_offsets[idx] = running;
-                    in_cursors[idx] = running;
-                    build_csr_in_prefix_sums_loop(in_offsets, in_cursors, block_count, edge_cap, idx + 1u64, running + deg)
+                    in_offsets[index] = running;
+                    in_cursors[index] = running;
+                    build_csr_in_prefix_sums_loop(in_offsets, in_cursors, block_count, edge_cap, index + 1u64, running + deg)
                 }
             }
         }
@@ -332,27 +332,27 @@ machine scatter_block_incoming_csr_loop(
     outgoing: @[u64],
     src_pos: u64,
     block_count: u64,
-    cur: u64,
+    current: u64,
     end: u64,
     in_cursors: @mutable [u64],
     incoming: @mutable [u64]
 ) -> bool8
-    requires cur <= end && end <= outgoing.length && block_count <= in_cursors.length
-    terminates by end - cur {
-    transition cur < end {
+    requires current <= end && end <= outgoing.length && block_count <= in_cursors.length
+    terminates by end - current {
+    transition current < end {
         false -> true,
         true -> {
-            let tpos: u64 = outgoing[cur];
+            let tpos: u64 = outgoing[current];
             transition tpos < block_count {
                 false -> false,
                 true -> {
-                    let dst: u64 = in_cursors[tpos];
-                    transition dst < incoming.length {
+                    let destination: u64 = in_cursors[tpos];
+                    transition destination < incoming.length {
                         false -> false,
                         true -> {
-                            incoming[dst] = src_pos;
-                            in_cursors[tpos] = dst + 1u64;
-                            scatter_block_incoming_csr_loop(outgoing, src_pos, block_count, cur + 1u64, end, in_cursors, incoming)
+                            incoming[destination] = src_pos;
+                            in_cursors[tpos] = destination + 1u64;
+                            scatter_block_incoming_csr_loop(outgoing, src_pos, block_count, current + 1u64, end, in_cursors, incoming)
                         }
                     }
                 }
@@ -374,12 +374,12 @@ machine scatter_all_incoming_csr_loop(
     transition src_pos < block_count {
         false -> true,
         true -> {
-            let s: u64 = out_offsets[src_pos];
-            let e: u64 = out_offsets[src_pos + 1u64];
-            transition s <= e && e <= outgoing.length {
+            let state: u64 = out_offsets[src_pos];
+            let entry: u64 = out_offsets[src_pos + 1u64];
+            transition state <= entry && entry <= outgoing.length {
                 false -> false,
                 true ->
-                    match scatter_block_incoming_csr_loop(outgoing, src_pos, block_count, s, e, in_cursors, incoming) {
+                    match scatter_block_incoming_csr_loop(outgoing, src_pos, block_count, state, entry, in_cursors, incoming) {
                         false -> false,
                         true -> scatter_all_incoming_csr_loop(out_offsets, outgoing, block_count, src_pos + 1u64, in_cursors, incoming)
                     }
@@ -487,39 +487,39 @@ public data ClassifiedBlockParams [copy] {
 }
 
 machine contains_u64_loop(
-    arr: @[u64],
+    array: @[u64],
     count: u64,
     needle: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= arr.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires count <= array.length
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> false,
         _ ->
-            match arr[idx] == needle {
+            match array[index] == needle {
                 true -> true,
-                _ -> contains_u64_loop(arr, count, needle, idx + 1u64)
+                _ -> contains_u64_loop(array, count, needle, index + 1u64)
             }
     }
 }
 
 machine classify_params_into_loop(
     params: @[BlockParamSpec],
-    idx: u64,
+    index: u64,
     joins: u64,
     views: u64,
     owned_places: @mutable [u64],
     owned_count: u64
 ) -> ClassifiedBlockParams
-    requires idx <= params.length
-    requires joins <= idx
-    requires views <= idx
+    requires index <= params.length
+    requires joins <= index
+    requires views <= index
     requires owned_count <= owned_places.length
     ensures result.owned_count <= owned_places.length
-    terminates by params.length - idx {
-    transition idx < params.length {
+    terminates by params.length - index {
+    transition index < params.length {
         false -> ClassifiedBlockParams {
                 error: ERR_OK,
                 join_count: joins,
@@ -527,8 +527,8 @@ machine classify_params_into_loop(
                 owned_count: owned_count
             },
         true -> {
-            let p: BlockParamSpec = params[idx];
-            match p.access > ACCESS_WRITE_ONLY_BORROW {
+            let parameter: BlockParamSpec = params[index];
+            match parameter.access > ACCESS_WRITE_ONLY_BORROW {
                 true -> ClassifiedBlockParams {
                         error: ERR_INVALID_ACCESS,
                         join_count: joins,
@@ -536,10 +536,10 @@ machine classify_params_into_loop(
                         owned_count: owned_count
                     },
                 _ ->
-                    match p.access == ACCESS_OWNED {
+                    match parameter.access == ACCESS_OWNED {
                         true -> {
                             let owned_cap: u64 = owned_places.length;
-                            match contains_u64_loop(owned_places, owned_count, p.place, 0u64) {
+                            match contains_u64_loop(owned_places, owned_count, parameter.place, 0u64) {
                                 true ->
                                     ClassifiedBlockParams {
                                         error: ERR_DUPLICATE_OWNED_HOME,
@@ -557,16 +557,16 @@ machine classify_params_into_loop(
                                                 owned_count: owned_count
                                             },
                                         _ -> {
-                                            owned_places[owned_count] = p.place;
-                                            classify_params_into_loop(params, idx + 1u64, joins, views, owned_places, owned_count + 1u64)
+                                            owned_places[owned_count] = parameter.place;
+                                            classify_params_into_loop(params, index + 1u64, joins, views, owned_places, owned_count + 1u64)
                                         }
                                     }
                             }
                         },
                         _ ->
-                            match p.is_address_join {
-                                true -> classify_params_into_loop(params, idx + 1u64, joins + 1u64, views, owned_places, owned_count),
-                                _ -> classify_params_into_loop(params, idx + 1u64, joins, views + 1u64, owned_places, owned_count)
+                            match parameter.is_address_join {
+                                true -> classify_params_into_loop(params, index + 1u64, joins + 1u64, views, owned_places, owned_count),
+                                _ -> classify_params_into_loop(params, index + 1u64, joins, views + 1u64, owned_places, owned_count)
                             }
                     }
             }
@@ -588,21 +588,21 @@ public machine classify_block_structural_params(
 // ---------------------------------------------------------------------------
 
 machine is_strictly_sorted_u64_loop(
-    arr: @[u64],
-    idx: u64
+    array: @[u64],
+    index: u64
 ) -> bool8
-    requires idx <= arr.length
-    terminates by arr.length - idx {
-    transition idx < arr.length {
+    requires index <= array.length
+    terminates by array.length - index {
+    transition index < array.length {
         false -> true,
         true -> {
-            let next: u64 = idx + 1u64;
-            match next < arr.length {
+            let next: u64 = index + 1u64;
+            match next < array.length {
                 false -> true,
                 true ->
-                    match arr[idx] >= arr[next] {
+                    match array[index] >= array[next] {
                         true -> false,
-                        _ -> is_strictly_sorted_u64_loop(arr, next)
+                        _ -> is_strictly_sorted_u64_loop(array, next)
                     }
             }
         }
@@ -610,20 +610,20 @@ machine is_strictly_sorted_u64_loop(
 }
 
 machine slices_eq_u64_loop(
-    a: @[u64],
-    b: @[u64],
+    left_slice: @[u64],
+    bytes: @[u64],
     remaining: u64
 ) -> bool8
-    requires remaining <= a.length
-    requires remaining <= b.length
+    requires remaining <= left_slice.length
+    requires remaining <= bytes.length
     terminates by remaining {
     match remaining == 0u64 {
         true -> true,
         _ -> {
-            let pos: u64 = remaining - 1u64;
-            match a[pos] != b[pos] {
+            let position: u64 = remaining - 1u64;
+            match left_slice[position] != bytes[position] {
                 true -> false,
-                _ -> slices_eq_u64_loop(a, b, pos)
+                _ -> slices_eq_u64_loop(left_slice, bytes, position)
             }
         }
     }
@@ -631,28 +631,28 @@ machine slices_eq_u64_loop(
 
 // O(N) non-decreasing fast-path + O(N log N) in-place max-heapsort for `u64` qualification sets.
 machine u64_is_non_decreasing_loop(
-    arr: @[u64],
+    array: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= arr.length && idx > 0u64 && idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires count <= array.length && index > 0u64 && index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match arr[idx] < arr[idx - 1u64] {
+            match array[index] < array[index - 1u64] {
                 true -> false,
-                false -> u64_is_non_decreasing_loop(arr, count, idx + 1u64)
+                false -> u64_is_non_decreasing_loop(array, count, index + 1u64)
             }
     }
 }
 
 machine u64_sift_down(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     heap_len: u64,
     root: u64
 )
-    requires heap_len <= arr.length && root < heap_len
+    requires heap_len <= array.length && root < heap_len
     terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
@@ -663,20 +663,20 @@ machine u64_sift_down(
             let best: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right: u64 = heap_len - (rem_after_left - 1u64);
-                    match arr[left] < arr[right] {
+                    match array[left] < array[right] {
                         true -> right,
                         false -> left
                     }
                 },
                 false -> left
             };
-            transition best > root && heap_len - best < heap_len - root && arr[root] < arr[best] {
+            transition best > root && heap_len - best < heap_len - root && array[root] < array[best] {
                 false -> {},
                 true -> {
-                    let saved: u64 = arr[root];
-                    arr[root] = arr[best];
-                    arr[best] = saved;
-                    u64_sift_down(arr, heap_len, best)
+                    let saved: u64 = array[root];
+                    array[root] = array[best];
+                    array[best] = saved;
+                    u64_sift_down(array, heap_len, best)
                 }
             }
         }
@@ -684,56 +684,56 @@ machine u64_sift_down(
 }
 
 machine u64_heapify_loop(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     heap_len: u64,
     next_root: u64
 )
-    requires heap_len <= arr.length && next_root <= heap_len
+    requires heap_len <= array.length && next_root <= heap_len
     terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
             let root: u64 = next_root - 1u64;
-            u64_sift_down(arr, heap_len, root);
-            u64_heapify_loop(arr, heap_len, root)
+            u64_sift_down(array, heap_len, root);
+            u64_heapify_loop(array, heap_len, root)
         }
     }
 }
 
 machine u64_extract_loop(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     heap_len: u64
 )
-    requires heap_len <= arr.length
+    requires heap_len <= array.length
     terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
             let last: u64 = heap_len - 1u64;
-            let top: u64 = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = top;
-            u64_sift_down(arr, last, 0u64);
-            u64_extract_loop(arr, last)
+            let top: u64 = array[0u64];
+            array[0u64] = array[last];
+            array[last] = top;
+            u64_sift_down(array, last, 0u64);
+            u64_extract_loop(array, last)
         }
     }
 }
 
 machine sort_u64_loop(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires count <= arr.length
-    requires idx <= count {
+    requires count <= array.length
+    requires index <= count {
     match count <= 1u64 {
         true -> 0u8,
         false ->
-            match u64_is_non_decreasing_loop(@arr[..], count, 1u64) {
+            match u64_is_non_decreasing_loop(@array[..], count, 1u64) {
                 true -> 0u8,
                 false -> {
-                    u64_heapify_loop(arr, count, count / 2u64);
-                    u64_extract_loop(arr, count);
+                    u64_heapify_loop(array, count, count / 2u64);
+                    u64_extract_loop(array, count);
                     0u8
                 }
             }
@@ -741,12 +741,12 @@ machine sort_u64_loop(
 }
 
 machine dedup_u64_loop(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     count: u64,
     read_idx: u64,
     write_idx: u64
 ) -> u64
-    requires count <= arr.length
+    requires count <= array.length
     requires read_idx <= count
     requires write_idx <= read_idx
     ensures result <= count
@@ -754,12 +754,12 @@ machine dedup_u64_loop(
     transition read_idx < count {
         false -> write_idx,
         true -> {
-            let val: u64 = arr[read_idx];
-            match write_idx > 0u64 && arr[write_idx - 1u64] == val {
-                true -> dedup_u64_loop(arr, count, read_idx + 1u64, write_idx),
+            let value: u64 = array[read_idx];
+            match write_idx > 0u64 && array[write_idx - 1u64] == value {
+                true -> dedup_u64_loop(array, count, read_idx + 1u64, write_idx),
                 _ -> {
-                    arr[write_idx] = val;
-                    dedup_u64_loop(arr, count, read_idx + 1u64, write_idx + 1u64)
+                    array[write_idx] = value;
+                    dedup_u64_loop(array, count, read_idx + 1u64, write_idx + 1u64)
                 }
             }
         }
@@ -767,20 +767,20 @@ machine dedup_u64_loop(
 }
 
 machine copy_u64_loop(
-    src: @[u64],
-    dst: @mutable [u64],
+    source: @[u64],
+    destination: @mutable [u64],
     dst_offset: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires dst_offset <= dst.length
-    requires src.length <= dst.length - dst_offset
-    requires idx <= src.length
-    terminates by src.length - idx {
-    match idx == src.length {
+    requires dst_offset <= destination.length
+    requires source.length <= destination.length - dst_offset
+    requires index <= source.length
+    terminates by source.length - index {
+    match index == source.length {
         true -> 0u8,
         _ -> {
-            dst[dst_offset + idx] = src[idx];
-            copy_u64_loop(src, dst, dst_offset, idx + 1u64)
+            destination[dst_offset + index] = source[index];
+            copy_u64_loop(source, destination, dst_offset, index + 1u64)
         }
     }
 }
@@ -842,16 +842,16 @@ public machine result_qualifications_match(
 machine dynamic_access_scan_loop(
     formal_types: @[u64],
     access_carriers: @[u64],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= formal_types.length
-    terminates by formal_types.length - idx {
-    match idx == formal_types.length {
+    requires index <= formal_types.length
+    terminates by formal_types.length - index {
+    match index == formal_types.length {
         true -> ERR_OK,
         _ ->
-            match contains_u64_loop(access_carriers, access_carriers.length, formal_types[idx], 0u64) {
+            match contains_u64_loop(access_carriers, access_carriers.length, formal_types[index], 0u64) {
                 true -> ERR_DYNAMIC_ACCESS_CALL,
-                _ -> dynamic_access_scan_loop(formal_types, access_carriers, idx + 1u64)
+                _ -> dynamic_access_scan_loop(formal_types, access_carriers, index + 1u64)
             }
     }
 }
@@ -1052,17 +1052,17 @@ public machine validate_access_lifecycle(
 // ---------------------------------------------------------------------------
 
 machine zero_bool_slice_loop(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= buf.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= buffer.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> {},
         true -> {
-            buf[idx] = false;
-            zero_bool_slice_loop(buf, limit, idx + 1u64)
+            buffer[index] = false;
+            zero_bool_slice_loop(buffer, limit, index + 1u64)
         }
     }
 }
@@ -1071,18 +1071,18 @@ machine preds_all_seen_csr_loop(
     incoming: @[u64],
     seen: @[bool8],
     block_count: u64,
-    cur: u64,
+    current: u64,
     end: u64
 ) -> bool8
-    requires cur <= end && end <= incoming.length && block_count <= seen.length
-    terminates by end - cur {
-    transition cur < end {
+    requires current <= end && end <= incoming.length && block_count <= seen.length
+    terminates by end - current {
+    transition current < end {
         false -> true,
         true -> {
-            let pred: u64 = incoming[cur];
+            let pred: u64 = incoming[current];
             transition pred < block_count && seen[pred] {
                 false -> false,
-                true -> preds_all_seen_csr_loop(incoming, seen, block_count, cur + 1u64, end)
+                true -> preds_all_seen_csr_loop(incoming, seen, block_count, current + 1u64, end)
             }
         }
     }
@@ -1112,12 +1112,12 @@ machine verify_schedule_single_pass_csr_loop(
                             verify_schedule_single_pass_csr_loop(entry_position, in_offsets, incoming, schedule_order, seen, block_count, step_index + 1u64)
                         },
                         false -> {
-                            let s: u64 = in_offsets[block_position];
-                            let e: u64 = in_offsets[block_position + 1u64];
-                            transition s < e && e <= incoming.length {
+                            let state: u64 = in_offsets[block_position];
+                            let entry: u64 = in_offsets[block_position + 1u64];
+                            transition state < entry && entry <= incoming.length {
                                 false -> false,
                                 true ->
-                                    match preds_all_seen_csr_loop(incoming, seen, block_count, s, e) {
+                                    match preds_all_seen_csr_loop(incoming, seen, block_count, state, entry) {
                                         false -> false,
                                         true -> {
                                             seen[block_position] = true;
@@ -1216,18 +1216,18 @@ public machine compute_dom_euler_tour(
     }
 
     machine init_u32(
-        buf: @mutable [u32],
+        buffer: @mutable [u32],
         count: u64,
-        idx: u64,
-        val: u32
+        index: u64,
+        value: u32
     )
-        requires count <= buf.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= buffer.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                buf[idx] = val;
-                init_u32(buf, count, idx + 1u64, val)
+                buffer[index] = value;
+                init_u32(buffer, count, index + 1u64, value)
             }
         }
     }
@@ -1235,21 +1235,21 @@ public machine compute_dom_euler_tour(
     machine push_children_rev(
         child_targets: @[u32],
         start: u64,
-        cur: u64,
+        current: u64,
         block_count: u64,
         tin_out: @[u32],
         stack_blocks: @mutable [u32],
         stack_exiting: @mutable [bool8],
         sp: u64
     ) -> u64
-        requires start <= cur && cur <= child_targets.length
+        requires start <= current && current <= child_targets.length
         requires block_count <= tin_out.length && sp <= stack_blocks.length && sp <= stack_exiting.length
         ensures result <= stack_blocks.length && result <= stack_exiting.length || result == 18446744073709551615u64
-        terminates by cur - start {
-        transition cur > start {
+        terminates by current - start {
+        transition current > start {
             false -> sp,
             true -> {
-                let next_cur: u64 = cur - 1u64;
+                let next_cur: u64 = current - 1u64;
                 let ch: u32 = child_targets[next_cur];
                 let ch_idx: u64 = ch as u64;
                 transition ch_idx < block_count && tin_out[ch_idx] == DOM_NO_TIME && sp < stack_blocks.length && sp < stack_exiting.length {
@@ -1289,14 +1289,14 @@ public machine compute_dom_euler_tour(
                     false -> {
                         let top: u64 = sp - 1u64;
                         let blk_u32: u32 = stack_blocks[top];
-                        let blk: u64 = blk_u32 as u64;
+                        let block: u64 = blk_u32 as u64;
                         let exiting: bool8 = stack_exiting[top];
-                        transition blk < block_count {
+                        transition block < block_count {
                             false -> false,
                             true -> {
                                 transition exiting {
                                     true -> {
-                                        tout_out[blk] = timer;
+                                        tout_out[block] = timer;
                                         dfs_euler(
                                             child_offsets,
                                             child_targets,
@@ -1311,14 +1311,14 @@ public machine compute_dom_euler_tour(
                                         )
                                     },
                                     false -> {
-                                        transition tin_out[blk] != DOM_NO_TIME || (timer as u64) >= block_count {
+                                        transition tin_out[block] != DOM_NO_TIME || (timer as u64) >= block_count {
                                             true -> false,
                                             false -> {
-                                                tin_out[blk] = timer;
+                                                tin_out[block] = timer;
                                                 let next_timer: u32 = timer + 1u32;
-                                                let s: u64 = child_offsets[blk] as u64;
-                                                let e: u64 = child_offsets[blk + 1u64] as u64;
-                                                transition s <= e && e <= child_targets.length && top < stack_blocks.length && top < stack_exiting.length {
+                                                let state: u64 = child_offsets[block] as u64;
+                                                let entry: u64 = child_offsets[block + 1u64] as u64;
+                                                transition state <= entry && entry <= child_targets.length && top < stack_blocks.length && top < stack_exiting.length {
                                                     false -> false,
                                                     true -> {
                                                         stack_blocks[top] = blk_u32;
@@ -1326,8 +1326,8 @@ public machine compute_dom_euler_tour(
                                                         let sp_after_exit: u64 = top + 1u64;
                                                         let next_sp: u64 = push_children_rev(
                                                             child_targets,
-                                                            s,
-                                                            e,
+                                                            state,
+                                                            entry,
                                                             block_count,
                                                             @tin_out[..],
                                                             stack_blocks,

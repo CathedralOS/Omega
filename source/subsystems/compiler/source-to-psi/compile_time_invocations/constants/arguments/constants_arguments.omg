@@ -95,19 +95,19 @@ public data OwnerCollectResult [copy] {
 }
 
 machine zero_u8_slice(
-    buf: @mutable [u8],
-    idx: u64,
-    len: u64
+    buffer: @mutable [u8],
+    index: u64,
+    byte_length: u64
 )
-    requires len <= buf.length
-    requires idx <= len
+    requires byte_length <= buffer.length
+    requires index <= byte_length
     reaches none
-    terminates by len - idx {
-    match idx == len {
+    terminates by byte_length - index {
+    match index == byte_length {
         true -> {},
         false -> {
-            buf[idx] = 0u8;
-            zero_u8_slice(buf, idx + 1u64, len)
+            buffer[index] = 0u8;
+            zero_u8_slice(buffer, index + 1u64, byte_length)
         }
     }
 }
@@ -144,31 +144,31 @@ public machine carrier_requires_predicate_check_with_scratch(
         visited: @mutable [u8],
         sp: u64,
         refs: @[u64],
-        cur: u64,
+        current: u64,
         end: u64
     ) -> u64
         requires nodes_len <= stack.length
         requires nodes_len <= visited.length
         requires sp <= stack.length
-        requires cur <= end
+        requires current <= end
         requires end <= refs.length
         ensures result <= stack.length
         reaches none
-        terminates by end - cur {
-        match cur == end {
+        terminates by end - current {
+        match current == end {
             true -> sp,
             false -> {
-                let child: u64 = refs[cur];
+                let child: u64 = refs[current];
                 match child < nodes_len {
-                    false -> push_unvisited_fields(nodes_len, stack, visited, sp, refs, cur + 1u64, end),
+                    false -> push_unvisited_fields(nodes_len, stack, visited, sp, refs, current + 1u64, end),
                     true ->
                         match visited[child] == 0u8 && sp < stack.length {
                             true -> {
                                 visited[child] = 1u8;
                                 stack[sp] = child;
-                                push_unvisited_fields(nodes_len, stack, visited, sp + 1u64, refs, cur + 1u64, end)
+                                push_unvisited_fields(nodes_len, stack, visited, sp + 1u64, refs, current + 1u64, end)
                             },
-                            false -> push_unvisited_fields(nodes_len, stack, visited, sp, refs, cur + 1u64, end)
+                            false -> push_unvisited_fields(nodes_len, stack, visited, sp, refs, current + 1u64, end)
                         }
                 }
             }
@@ -195,17 +195,17 @@ public machine carrier_requires_predicate_check_with_scratch(
                     true -> true,
                     false -> {
                         let next_sp: u64 = sp - 1u64;
-                        let idx: u64 = stack[next_sp];
-                        match idx >= nodes.length {
+                        let index: u64 = stack[next_sp];
+                        match index >= nodes.length {
                             true -> walk(nodes, field_refs, stack, visited, next_sp, budget - 1u64),
                             false -> {
-                                let n: CarrierNode = nodes[idx];
-                                match n.has_domains {
+                                let count: CarrierNode = nodes[index];
+                                match count.has_domains {
                                     true -> true,
                                     false ->
-                                        match n.kind == CARRIER_FIXED_ARRAY {
+                                        match count.kind == CARRIER_FIXED_ARRAY {
                                             true -> {
-                                                let elem: u64 = n.element_index;
+                                                let elem: u64 = count.element_index;
                                                 let pushed_sp: u64 = match elem < nodes.length {
                                                     false -> next_sp,
                                                     true ->
@@ -221,13 +221,13 @@ public machine carrier_requires_predicate_check_with_scratch(
                                                 walk(nodes, field_refs, stack, visited, pushed_sp, budget - 1u64)
                                             },
                                             false ->
-                                                match (n.kind == CARRIER_NAMED || n.kind == CARRIER_GENERIC) && n.is_closed_data {
+                                                match (count.kind == CARRIER_NAMED || count.kind == CARRIER_GENERIC) && count.is_closed_data {
                                                     false -> walk(nodes, field_refs, stack, visited, next_sp, budget - 1u64),
                                                     true ->
-                                                        match n.has_requires_facts {
+                                                        match count.has_requires_facts {
                                                             true -> true,
                                                             false ->
-                                                                match n.field_start <= n.field_end && n.field_end <= field_refs.length {
+                                                                match count.field_start <= count.field_end && count.field_end <= field_refs.length {
                                                                     false -> true,
                                                                     true -> {
                                                                         let pushed_sp: u64 = push_unvisited_fields(
@@ -236,8 +236,8 @@ public machine carrier_requires_predicate_check_with_scratch(
                                                                             visited,
                                                                             next_sp,
                                                                             field_refs,
-                                                                            n.field_start,
-                                                                            n.field_end
+                                                                            count.field_start,
+                                                                            count.field_end
                                                                         );
                                                                         walk(nodes, field_refs, stack, visited, pushed_sp, budget - 1u64)
                                                                     }
@@ -257,18 +257,18 @@ public machine carrier_requires_predicate_check_with_scratch(
 machine find_sub_row(
     subs: @[CarrierSubRow],
     sym: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= subs.length
+    requires index <= subs.length
     ensures result <= subs.length
     reaches none
-    terminates by subs.length - idx {
-    match idx == subs.length {
-        true -> idx,
+    terminates by subs.length - index {
+    match index == subs.length {
+        true -> index,
         false ->
-            match subs[idx].param_symbol == sym {
-                true -> idx,
-                false -> find_sub_row(subs, sym, idx + 1u64)
+            match subs[index].param_symbol == sym {
+                true -> index,
+                false -> find_sub_row(subs, sym, index + 1u64)
             }
     }
 }
@@ -291,7 +291,7 @@ public machine resolve_const_carrier_with_scratch(
         nodes: @[CarrierNode],
         field_refs: @[u64],
         subs: @[CarrierSubRow],
-        cur: u64,
+        current: u64,
         allow_agg: bool8,
         acc_requires: bool8,
         use_subs: bool8,
@@ -301,18 +301,18 @@ public machine resolve_const_carrier_with_scratch(
     ) -> CarrierResolution
         reaches none
         terminates by rem_hops {
-        match rem_hops == 0u64 || cur >= nodes.length {
+        match rem_hops == 0u64 || current >= nodes.length {
             true -> CarrierResolution { supported: false, requires_checked_eval: false },
             false -> {
-                let n: CarrierNode = nodes[cur];
-                match n.has_domains && !n.domains_closed {
+                let count: CarrierNode = nodes[current];
+                match count.has_domains && !count.domains_closed {
                     true -> CarrierResolution { supported: false, requires_checked_eval: false },
                     false -> {
-                        let req_here: bool8 = acc_requires || n.has_domains;
-                        match n.kind == CARRIER_NAMED {
+                        let req_here: bool8 = acc_requires || count.has_domains;
+                        match count.kind == CARRIER_NAMED {
                             true -> {
                                 let sub_pos: u64 = match use_subs {
-                                    true -> find_sub_row(subs, n.symbol, 0u64),
+                                    true -> find_sub_row(subs, count.symbol, 0u64),
                                     false -> subs.length
                                 };
                                 match sub_pos < subs.length {
@@ -346,12 +346,18 @@ public machine resolve_const_carrier_with_scratch(
                                         }
                                     },
                                     false ->
-                                        match n.is_builtin_int || (allow_agg && n.is_builtin_bool) {
+                                        match count.is_builtin_int || (allow_agg && count.is_builtin_bool) {
                                             true -> CarrierResolution { supported: true, requires_checked_eval: req_here },
                                             false ->
-                                                match allow_agg && n.is_canonical_supported {
+                                                match allow_agg && count.is_canonical_supported {
                                                     true -> {
-                                                        let pred: bool8 = carrier_requires_predicate_check_with_scratch(nodes, field_refs, cur, stack, visited);
+                                                        let pred: bool8 = carrier_requires_predicate_check_with_scratch(
+                                                            nodes,
+                                                            field_refs,
+                                                            current,
+                                                            stack,
+                                                            visited
+                                                        );
                                                         CarrierResolution { supported: true, requires_checked_eval: req_here || pred }
                                                     },
                                                     false -> CarrierResolution { supported: false, requires_checked_eval: false }
@@ -360,18 +366,19 @@ public machine resolve_const_carrier_with_scratch(
                                 }
                             },
                             false ->
-                                match n.kind == CARRIER_GENERIC && allow_agg {
+                                match count.kind == CARRIER_GENERIC && allow_agg {
                                     true ->
-                                        match n.is_canonical_supported {
+                                        match count.is_canonical_supported {
                                             true -> {
-                                                let pred: bool8 = carrier_requires_predicate_check_with_scratch(nodes, field_refs, cur, stack, visited);
+                                                let pred: bool8 = carrier_requires_predicate_check_with_scratch(nodes, field_refs, current, stack, visited);
                                                 CarrierResolution { supported: true, requires_checked_eval: req_here || pred }
                                             },
                                             false -> CarrierResolution { supported: false, requires_checked_eval: false }
                                         },
                                     false ->
-                                        match n.kind == CARRIER_FIXED_ARRAY && allow_agg && n.has_closed_array_len {
-                                            true -> walk(nodes, field_refs, subs, n.element_index, true, req_here, use_subs, rem_hops - 1u64, stack, visited),
+                                        match count.kind == CARRIER_FIXED_ARRAY && allow_agg && count.has_closed_array_len {
+                                            true ->
+                                                walk(nodes, field_refs, subs, count.element_index, true, req_here, use_subs, rem_hops - 1u64, stack, visited),
                                             false -> CarrierResolution { supported: false, requires_checked_eval: false }
                                         }
                                 }
@@ -386,17 +393,17 @@ public machine resolve_const_carrier_with_scratch(
 machine contains_u64(
     items: @[u64],
     needle: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= items.length
+    requires index <= items.length
     reaches none
-    terminates by items.length - idx {
-    match idx == items.length {
+    terminates by items.length - index {
+    match index == items.length {
         true -> false,
         false ->
-            match items[idx] == needle {
+            match items[index] == needle {
                 true -> true,
-                false -> contains_u64(items, needle, idx + 1u64)
+                false -> contains_u64(items, needle, index + 1u64)
             }
     }
 }
@@ -495,15 +502,15 @@ public machine infer_array_extent_carrier_with_scratch(
                         },
                     false -> {
                         let next_sp: u64 = sp - 1u64;
-                        let idx: u64 = stack[next_sp];
-                        match idx >= exprs.length {
+                        let index: u64 = stack[next_sp];
+                        match index >= exprs.length {
                             true -> ExtentCarrierResult {
                                     status: EXTENT_UNSUPPORTED,
                                     carrier_symbol: INVALID_SYMBOL,
                                     carrier_domain: 0u32
                                 },
                             false -> {
-                                let node: ExtentExprNode = exprs[idx];
+                                let node: ExtentExprNode = exprs[index];
                                 match node.kind == EXTENT_BINARY {
                                     true ->
                                         match node.right_child < exprs.length && node.left_child < exprs.length {
@@ -606,19 +613,19 @@ public machine infer_array_extent_carrier_with_scratch(
 }
 
 machine holders_strictly_sorted(
-    arr: @[u32],
-    idx: u64,
+    array: @[u32],
+    index: u64,
     count: u64
 ) -> bool8
-    requires count <= arr.length && idx >= 1u64 && idx <= count
+    requires count <= array.length && index >= 1u64 && index <= count
     reaches none
-    terminates by count - idx {
-    transition idx < count {
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match arr[idx - 1u64] < arr[idx] {
+            match array[index - 1u64] < array[index] {
                 false -> false,
-                true -> holders_strictly_sorted(arr, idx + 1u64, count)
+                true -> holders_strictly_sorted(array, index + 1u64, count)
             }
     }
 }
@@ -699,24 +706,24 @@ machine holders_drain_heap(
 }
 
 machine holders_dedup_sorted(
-    arr: @mutable [u32],
+    array: @mutable [u32],
     read_idx: u64,
     write_idx: u64,
     count: u64
 ) -> u64
-    requires count <= arr.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
+    requires count <= array.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
     ensures result <= count
     reaches none
     terminates by count - read_idx {
     transition read_idx < count {
         false -> write_idx,
         true -> {
-            let cur: u32 = arr[read_idx];
-            match cur == arr[write_idx - 1u64] {
-                true -> holders_dedup_sorted(arr, read_idx + 1u64, write_idx, count),
+            let current: u32 = array[read_idx];
+            match current == array[write_idx - 1u64] {
+                true -> holders_dedup_sorted(array, read_idx + 1u64, write_idx, count),
                 false -> {
-                    arr[write_idx] = cur;
-                    holders_dedup_sorted(arr, read_idx + 1u64, write_idx + 1u64, count)
+                    array[write_idx] = current;
+                    holders_dedup_sorted(array, read_idx + 1u64, write_idx + 1u64, count)
                 }
             }
         }
@@ -724,47 +731,47 @@ machine holders_dedup_sorted(
 }
 
 machine compact_holders_u32(
-    arr: @mutable [u32],
+    array: @mutable [u32],
     count: u64
 ) -> u64
-    requires count <= arr.length
-    ensures result <= count && result <= arr.length
+    requires count <= array.length
+    ensures result <= count && result <= array.length
     reaches none {
     transition count <= 1u64 {
         true -> count,
         false ->
-            match holders_strictly_sorted(@arr[..], 1u64, count) {
+            match holders_strictly_sorted(@array[..], 1u64, count) {
                 true -> count,
                 false -> {
-                    holders_build_heap(arr, count, count / 2u64);
-                    holders_drain_heap(arr, count);
-                    holders_dedup_sorted(arr, 1u64, 1u64, count)
+                    holders_build_heap(array, count, count / 2u64);
+                    holders_drain_heap(array, count);
+                    holders_dedup_sorted(array, 1u64, 1u64, count)
                 }
             }
     }
 }
 
 machine push_holder_u32(
-    buf: @mutable [u32],
-    len: u64,
-    val: u32
+    buffer: @mutable [u32],
+    byte_length: u64,
+    value: u32
 ) -> u64
-    requires len <= buf.length
-    ensures result <= buf.length
+    requires byte_length <= buffer.length
+    ensures result <= buffer.length
     reaches none {
-    match len > 0u64 && buf[len - 1u64] == val {
-        true -> len,
+    match byte_length > 0u64 && buffer[byte_length - 1u64] == value {
+        true -> byte_length,
         false ->
-            match len < buf.length {
+            match byte_length < buffer.length {
                 true -> {
-                    buf[len] = val;
-                    len + 1u64
+                    buffer[byte_length] = value;
+                    byte_length + 1u64
                 },
                 false -> {
-                    let compacted: u64 = compact_holders_u32(buf, len);
-                    match compacted < buf.length {
+                    let compacted: u64 = compact_holders_u32(buffer, byte_length);
+                    match compacted < buffer.length {
                         true -> {
-                            buf[compacted] = val;
+                            buffer[compacted] = value;
                             compacted + 1u64
                         },
                         false -> compacted
@@ -785,16 +792,16 @@ public machine collect_job_holders_and_owner(
     machine walk(
         rows: @[OwnerDeclRow],
         out_holders: @mutable [u32],
-        idx: u64,
+        index: u64,
         h_len: u64,
         found_owner: bool8,
         owner: u32
     ) -> OwnerCollectResult
-        requires idx <= rows.length
+        requires index <= rows.length
         requires h_len <= out_holders.length
         reaches none
-        terminates by rows.length - idx {
-        match idx == rows.length {
+        terminates by rows.length - index {
+        match index == rows.length {
             true -> {
                 let final_h: u64 = compact_holders_u32(out_holders, h_len);
                 OwnerCollectResult {
@@ -804,14 +811,14 @@ public machine collect_job_holders_and_owner(
                 }
             },
             false -> {
-                let row: OwnerDeclRow = rows[idx];
+                let row: OwnerDeclRow = rows[index];
                 match !row.is_valid {
-                    true -> walk(rows, out_holders, idx + 1u64, h_len, found_owner, owner),
+                    true -> walk(rows, out_holders, index + 1u64, h_len, found_owner, owner),
                     false -> {
                         let next_h: u64 = push_holder_u32(out_holders, h_len, row.refusal_decl);
                         match !found_owner && row.is_demanded {
-                            true -> walk(rows, out_holders, idx + 1u64, next_h, true, row.refusal_decl),
-                            false -> walk(rows, out_holders, idx + 1u64, next_h, found_owner, owner)
+                            true -> walk(rows, out_holders, index + 1u64, next_h, true, row.refusal_decl),
+                            false -> walk(rows, out_holders, index + 1u64, next_h, found_owner, owner)
                         }
                     }
                 }

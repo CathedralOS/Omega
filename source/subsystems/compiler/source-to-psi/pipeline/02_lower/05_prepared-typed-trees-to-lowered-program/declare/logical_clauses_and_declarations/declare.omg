@@ -91,16 +91,16 @@ machine reach_within_limit_loop(
     reach_len: u64,
     upper_sorted: @[u64],
     upper_len: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires pos <= reach.length
-    terminates by reach.length - pos {
-    match (pos < reach_len) && (pos < reach.length) {
+    requires position <= reach.length
+    terminates by reach.length - position {
+    match (position < reach_len) && (position < reach.length) {
         false -> true,
         true ->
-            match binary_search_u64(upper_sorted, 0u64, upper_len, reach[pos]).found {
+            match binary_search_u64(upper_sorted, 0u64, upper_len, reach[position]).found {
                 false -> false,
-                true -> reach_within_limit_loop(reach, reach_len, upper_sorted, upper_len, pos + 1u64)
+                true -> reach_within_limit_loop(reach, reach_len, upper_sorted, upper_len, position + 1u64)
             }
     }
 }
@@ -152,25 +152,25 @@ machine resolve_services_loop(
     service_count: u64,
     row: @[u64],
     row_len: u64,
-    pos: u64,
+    position: u64,
     id_sum: u64
 ) -> ServiceResolveResult
-    requires pos <= row.length
-    terminates by row.length - pos {
-    match (pos < row_len) && (pos < row.length) {
+    requires position <= row.length
+    terminates by row.length - position {
+    match (position < row_len) && (position < row.length) {
         false -> ServiceResolveResult {
                 ok: true,
-                resolved_count: pos,
-                lookup_steps: pos,
+                resolved_count: position,
+                lookup_steps: position,
                 identity_sum: id_sum
             },
         true -> {
-            let hit: BinarySearchResult = binary_search_u64(service_ids_sorted, 0u64, service_count, row[pos]);
+            let hit: BinarySearchResult = binary_search_u64(service_ids_sorted, 0u64, service_count, row[position]);
             match hit.found && (hit.index < service_identities.length) {
                 false -> ServiceResolveResult {
                         ok: false,
-                        resolved_count: pos,
-                        lookup_steps: pos + 1u64,
+                        resolved_count: position,
+                        lookup_steps: position + 1u64,
                         identity_sum: id_sum
                     },
                 true -> {
@@ -178,8 +178,8 @@ machine resolve_services_loop(
                     match ident == 0u64 {
                         true -> ServiceResolveResult {
                                 ok: false,
-                                resolved_count: pos,
-                                lookup_steps: pos + 1u64,
+                                resolved_count: position,
+                                lookup_steps: position + 1u64,
                                 identity_sum: id_sum
                             },
                         false -> {
@@ -187,7 +187,7 @@ machine resolve_services_loop(
                                 true -> id_sum + ident,
                                 false -> 1000000u64
                             };
-                            resolve_services_loop(service_ids_sorted, service_identities, service_count, row, row_len, pos + 1u64, next_sum)
+                            resolve_services_loop(service_ids_sorted, service_identities, service_count, row, row_len, position + 1u64, next_sum)
                         }
                     }
                 }
@@ -276,14 +276,14 @@ machine count_non_req_loop(
     machine_count: u64,
     reqs_sorted: @[u64],
     req_count: u64,
-    pos: u64,
+    position: u64,
     declared: u64,
     skipped: u64,
     searches: u64
 ) -> DeclarePassPlan
-    requires pos <= machine_ids.length
-    terminates by machine_ids.length - pos {
-    match (pos < machine_count) && (pos < machine_ids.length) && (declared < 1000u64) && (skipped < 1000u64) && (searches < 1000u64) {
+    requires position <= machine_ids.length
+    terminates by machine_ids.length - position {
+    match (position < machine_count) && (position < machine_ids.length) && (declared < 1000u64) && (skipped < 1000u64) && (searches < 1000u64) {
         false ->
             DeclarePassPlan {
                 declared_machines: declared,
@@ -295,12 +295,14 @@ machine count_non_req_loop(
             },
         true ->
             match req_count == 0u64 {
-                true -> count_non_req_loop(machine_ids, machine_count, reqs_sorted, req_count, pos + 1u64, declared + 1u64, skipped, searches),
+                true -> count_non_req_loop(machine_ids, machine_count, reqs_sorted, req_count, position + 1u64, declared + 1u64, skipped, searches),
                 false -> {
-                    let is_req: bool8 = binary_search_u64(reqs_sorted, 0u64, req_count, machine_ids[pos]).found;
+                    let is_req: bool8 = binary_search_u64(reqs_sorted, 0u64, req_count, machine_ids[position]).found;
                     match is_req {
-                        true -> count_non_req_loop(machine_ids, machine_count, reqs_sorted, req_count, pos + 1u64, declared, skipped + 1u64, searches + 1u64),
-                        false -> count_non_req_loop(machine_ids, machine_count, reqs_sorted, req_count, pos + 1u64, declared + 1u64, skipped, searches + 1u64)
+                        true ->
+                            count_non_req_loop(machine_ids, machine_count, reqs_sorted, req_count, position + 1u64, declared, skipped + 1u64, searches + 1u64),
+                        false ->
+                            count_non_req_loop(machine_ids, machine_count, reqs_sorted, req_count, position + 1u64, declared + 1u64, skipped, searches + 1u64)
                     }
                 }
             }

@@ -267,14 +267,14 @@ public machine prepare_catalog(
     machine copy_keys(
         keys: @[u32],
         scratch: @mutable [u32],
-        i: u64
+        index: u64
     )
-        requires i <= keys.length && keys.length <= scratch.length
-        terminates by keys.length - i {
-        transition i < keys.length {
+        requires index <= keys.length && keys.length <= scratch.length
+        terminates by keys.length - index {
+        transition index < keys.length {
             true -> {
-                scratch[i] = keys[i];
-                copy_keys(keys, scratch, i + 1u64)
+                scratch[index] = keys[index];
+                copy_keys(keys, scratch, index + 1u64)
             },
             false -> {}
         }
@@ -282,14 +282,14 @@ public machine prepare_catalog(
 
     machine distinct(
         keys: @[u32],
-        n: u64
+        count: u64
     ) -> bool8
-        requires n <= keys.length
-        terminates by n {
-        transition n > 1u64 {
+        requires count <= keys.length
+        terminates by count {
+        transition count > 1u64 {
             true -> {
-                match keys[n - 1u64] != keys[n - 2u64] {
-                    true -> distinct(keys, n - 1u64),
+                match keys[count - 1u64] != keys[count - 2u64] {
+                    true -> distinct(keys, count - 1u64),
                     false -> false
                 }
             },
@@ -299,14 +299,14 @@ public machine prepare_catalog(
 
     machine canonical(
         rows: @[MachineDeclRow],
-        n: u64
+        count: u64
     ) -> bool8
-        requires n <= rows.length
-        terminates by n {
-        transition n > 1u64 {
+        requires count <= rows.length
+        terminates by count {
+        transition count > 1u64 {
             true -> {
-                match rows[n - 2u64].semantic_kind <= rows[n - 1u64].semantic_kind {
-                    true -> canonical(rows, n - 1u64),
+                match rows[count - 2u64].semantic_kind <= rows[count - 1u64].semantic_kind {
+                    true -> canonical(rows, count - 1u64),
                     false -> false
                 }
             },
@@ -318,17 +318,17 @@ public machine prepare_catalog(
         rows: @[MachineDeclRow],
         bindings: @[DeclarationBinding],
         selected: @[u32],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= rows.length && rows.length == bindings.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length && rows.length == bindings.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                let binding: DeclarationBinding = bindings[i];
+                let binding: DeclarationBinding = bindings[index];
                 transition {
                     binding.selected_index >= selected.length -> false,
-                    !decl_key_eq(rows[i].semantic_kind, rows[i].constraint_key, binding.semantic_kind, selected[binding.selected_index]) -> false,
-                    _ -> matches_roster(rows, bindings, selected, i + 1u64)
+                    !decl_key_eq(rows[index].semantic_kind, rows[index].constraint_key, binding.semantic_kind, selected[binding.selected_index]) -> false,
+                    _ -> matches_roster(rows, bindings, selected, index + 1u64)
                 }
             },
             false -> true
@@ -344,45 +344,45 @@ public machine build_declaration_index(
 ) -> u64
     requires decls.length <= out.length && decls.length < 4294967294u64
     ensures result <= decls.length {
-    let n: u64 = decls.length;
-    transition n == 0u64 {
+    let count: u64 = decls.length;
+    transition count == 0u64 {
         true -> 0u64,
         false -> {
             let sorted: bool8 = copy_and_check(decls, out, 0u64, true);
             match sorted {
                 true -> {},
                 false -> {
-                    sort_decls_heapsort(out, n);
+                    sort_decls_heapsort(out, count);
                 }
             };
-            collapse_dups(out, n, 1u64, 0u64)
+            collapse_dups(out, count, 1u64, 0u64)
         }
     }
 
     machine copy_and_check(
-        src: @[MachineDeclRow],
-        dst: @mutable [DeclIndexEntry],
-        idx: u64,
+        source: @[MachineDeclRow],
+        destination: @mutable [DeclIndexEntry],
+        index: u64,
         is_sorted: bool8
     ) -> bool8
-        requires idx <= src.length && src.length <= dst.length && src.length < 4294967294u64
-        terminates by src.length - idx {
-        transition idx < src.length {
+        requires index <= source.length && source.length <= destination.length && source.length < 4294967294u64
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                let row: MachineDeclRow = src[idx];
-                dst[idx] = DeclIndexEntry {
+                let row: MachineDeclRow = source[index];
+                destination[index] = DeclIndexEntry {
                     semantic_kind: row.semantic_kind,
                     constraint_key: row.constraint_key,
-                    decl_index: idx as u32
+                    decl_index: index as u32
                 };
-                let next_sorted: bool8 = match is_sorted && idx > 0u64 {
+                let next_sorted: bool8 = match is_sorted && index > 0u64 {
                     true -> {
-                        let prev: DeclIndexEntry = dst[idx - 1u64];
+                        let prev: DeclIndexEntry = destination[index - 1u64];
                         !decl_key_lt(row.semantic_kind, row.constraint_key, prev.semantic_kind, prev.constraint_key)
                     },
                     false -> is_sorted
                 };
-                copy_and_check(src, dst, idx + 1u64, next_sorted)
+                copy_and_check(source, destination, index + 1u64, next_sorted)
             },
             false -> is_sorted
         }
@@ -485,31 +485,31 @@ public machine build_declaration_index(
     }
 
     machine collapse_dups(
-        arr: @mutable [DeclIndexEntry],
-        len: u64,
+        array: @mutable [DeclIndexEntry],
+        byte_length: u64,
         read: u64,
         write: u64
     ) -> u64
-        requires len > 0u64 && len <= arr.length && read <= len && write < read
-        ensures result <= len
-        terminates by len - read {
-        transition read < len {
+        requires byte_length > 0u64 && byte_length <= array.length && read <= byte_length && write < read
+        ensures result <= byte_length
+        terminates by byte_length - read {
+        transition read < byte_length {
             true -> {
-                let cur: DeclIndexEntry = arr[read];
-                let prev: DeclIndexEntry = arr[write];
-                transition decl_key_eq(cur.semantic_kind, cur.constraint_key, prev.semantic_kind, prev.constraint_key) {
+                let current: DeclIndexEntry = array[read];
+                let prev: DeclIndexEntry = array[write];
+                transition decl_key_eq(current.semantic_kind, current.constraint_key, prev.semantic_kind, prev.constraint_key) {
                     true -> {
-                        arr[write] = DeclIndexEntry {
+                        array[write] = DeclIndexEntry {
                             semantic_kind: prev.semantic_kind,
                             constraint_key: prev.constraint_key,
                             decl_index: DECL_AMBIGUOUS
                         };
-                        collapse_dups(arr, len, read + 1u64, write)
+                        collapse_dups(array, byte_length, read + 1u64, write)
                     },
                     false -> {
                         let nw: u64 = write + 1u64;
-                        arr[nw] = cur;
-                        collapse_dups(arr, len, read + 1u64, nw)
+                        array[nw] = current;
+                        collapse_dups(array, byte_length, read + 1u64, nw)
                     }
                 }
             },
@@ -530,30 +530,30 @@ public machine lookup_exact_declaration(
     bsearch(index, 0u64, count, semantic_kind, constraint_key)
 
     machine bsearch(
-        arr: @[DeclIndexEntry],
+        array: @[DeclIndexEntry],
         lo: u64,
         hi: u64,
         sem: u32,
         ckey: u32
     ) -> u32
-        requires lo <= hi && hi <= arr.length
+        requires lo <= hi && hi <= array.length
         terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
-                let e: DeclIndexEntry = arr[mid];
+                let entry: DeclIndexEntry = array[mid];
                 transition {
-                    decl_key_eq(e.semantic_kind, e.constraint_key, sem, ckey) -> e.decl_index,
-                    decl_key_lt(e.semantic_kind, e.constraint_key, sem, ckey) -> {
+                    decl_key_eq(entry.semantic_kind, entry.constraint_key, sem, ckey) -> entry.decl_index,
+                    decl_key_lt(entry.semantic_kind, entry.constraint_key, sem, ckey) -> {
                         let next_lo: u64 = mid + 1u64;
                         transition next_lo <= hi && hi - next_lo < hi - lo {
-                            true -> bsearch(arr, next_lo, hi, sem, ckey),
+                            true -> bsearch(array, next_lo, hi, sem, ckey),
                             false -> DECL_NOT_FOUND
                         }
                     },
                     _ -> {
                         transition mid >= lo && mid - lo < hi - lo {
-                            true -> bsearch(arr, lo, mid, sem, ckey),
+                            true -> bsearch(array, lo, mid, sem, ckey),
                             false -> DECL_NOT_FOUND
                         }
                     }
@@ -589,17 +589,17 @@ public machine sort_and_check_call_contracts(
     }
 
     machine check_sorted(
-        arr: @[CallContractRow],
-        len: u64,
-        idx: u64
+        array: @[CallContractRow],
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires len <= arr.length && idx >= 1u64 && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires byte_length <= array.length && index >= 1u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                transition arr[idx].instruction_id < arr[idx - 1u64].instruction_id {
+                transition array[index].instruction_id < array[index - 1u64].instruction_id {
                     true -> false,
-                    false -> check_sorted(arr, len, idx + 1u64)
+                    false -> check_sorted(array, byte_length, index + 1u64)
                 }
             },
             false -> true
@@ -693,28 +693,28 @@ public machine sort_and_check_call_contracts(
     }
 
     machine find_dup(
-        arr: @[CallContractRow],
-        len: u64,
-        idx: u64
+        array: @[CallContractRow],
+        byte_length: u64,
+        index: u64
     ) -> MachineEffectOutcome
-        requires len <= arr.length && idx >= 1u64 && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires byte_length <= array.length && index >= 1u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                transition arr[idx].instruction_id == arr[idx - 1u64].instruction_id {
+                transition array[index].instruction_id == array[index - 1u64].instruction_id {
                     true ->
                         MachineEffectOutcome {
                             status: ME_ERR_CONSTRAINT_EFFECT_MISMATCH,
-                            offending_instruction: arr[idx].instruction_id,
+                            offending_instruction: array[index].instruction_id,
                             emitted_count: 0u64
                         },
-                    false -> find_dup(arr, len, idx + 1u64)
+                    false -> find_dup(array, byte_length, index + 1u64)
                 }
             },
             false -> MachineEffectOutcome {
                     status: ME_OK,
                     offending_instruction: 0u32,
-                    emitted_count: len
+                    emitted_count: byte_length
                 }
         }
     }
@@ -730,31 +730,31 @@ public machine find_call_contract(
     bsearch(calls, 0u64, count, insn_id, count)
 
     machine bsearch(
-        arr: @[CallContractRow],
+        array: @[CallContractRow],
         lo: u64,
         hi: u64,
         target: u32,
         not_found: u64
     ) -> u64
-        requires lo <= hi && hi <= not_found && not_found <= arr.length
+        requires lo <= hi && hi <= not_found && not_found <= array.length
         ensures result <= not_found
         terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
-                let cur: u32 = arr[mid].instruction_id;
+                let current: u32 = array[mid].instruction_id;
                 transition {
-                    cur == target -> mid,
-                    cur < target -> {
+                    current == target -> mid,
+                    current < target -> {
                         let next_lo: u64 = mid + 1u64;
                         transition next_lo <= hi && hi - next_lo < hi - lo {
-                            true -> bsearch(arr, next_lo, hi, target, not_found),
+                            true -> bsearch(array, next_lo, hi, target, not_found),
                             false -> not_found
                         }
                     },
                     _ -> {
                         transition mid >= lo && mid - lo < hi - lo {
-                            true -> bsearch(arr, lo, mid, target, not_found),
+                            true -> bsearch(array, lo, mid, target, not_found),
                             false -> not_found
                         }
                     }
@@ -772,33 +772,33 @@ public machine index_foreign_call_ids(
 ) -> u64
     requires fcalls.length <= out_ids.length
     ensures result == fcalls.length {
-    let n: u64 = fcalls.length;
+    let count: u64 = fcalls.length;
     let sorted: bool8 = copy_ids(fcalls, out_ids, 0u64, true);
-    match sorted || n <= 1u64 {
+    match sorted || count <= 1u64 {
         true -> {},
         false -> {
-            sort_u32_heapsort(out_ids, n);
+            sort_u32_heapsort(out_ids, count);
         }
     };
-    n
+    count
 
     machine copy_ids(
-        src: @[ForeignCallRow],
-        dst: @mutable [u32],
-        idx: u64,
+        source: @[ForeignCallRow],
+        destination: @mutable [u32],
+        index: u64,
         is_sorted: bool8
     ) -> bool8
-        requires idx <= src.length && src.length <= dst.length
-        terminates by src.length - idx {
-        transition idx < src.length {
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                let id: u32 = src[idx].instruction_id;
-                dst[idx] = id;
-                let ns: bool8 = match is_sorted && idx > 0u64 {
-                    true -> id >= dst[idx - 1u64],
+                let id: u32 = source[index].instruction_id;
+                destination[index] = id;
+                let ns: bool8 = match is_sorted && index > 0u64 {
+                    true -> id >= destination[index - 1u64],
                     false -> is_sorted
                 };
-                copy_ids(src, dst, idx + 1u64, ns)
+                copy_ids(source, destination, index + 1u64, ns)
             },
             false -> is_sorted
         }
@@ -904,8 +904,8 @@ public machine lookup_unique_foreign_call(
     let ord: u64 = ordinal as u64;
     transition ord < fcalls.length {
         true -> {
-            let rec: ForeignCallRow = fcalls[ord];
-            transition rec.instruction_id == insn_id && rec.boundary_id == boundary_id {
+            let record: ForeignCallRow = fcalls[ord];
+            transition record.instruction_id == insn_id && record.boundary_id == boundary_id {
                 true -> is_unique_u32(sorted_ids, 0u64, sorted_count, insn_id, sorted_count),
                 false -> false
             }
@@ -914,28 +914,28 @@ public machine lookup_unique_foreign_call(
     }
 
     machine is_unique_u32(
-        arr: @[u32],
+        array: @[u32],
         lo: u64,
         hi: u64,
         target: u32,
-        len: u64
+        byte_length: u64
     ) -> bool8
-        requires lo <= hi && hi <= len && len <= arr.length
+        requires lo <= hi && hi <= byte_length && byte_length <= array.length
         terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
-                let cur: u32 = arr[mid];
+                let current: u32 = array[mid];
                 transition {
-                    cur == target -> {
+                    current == target -> {
                         transition mid > 0u64 {
                             true -> {
-                                transition arr[mid - 1u64] == target {
+                                transition array[mid - 1u64] == target {
                                     true -> false,
                                     false -> {
                                         let next_idx: u64 = mid + 1u64;
-                                        transition next_idx < len && next_idx < arr.length {
-                                            true -> (arr[next_idx] != target),
+                                        transition next_idx < byte_length && next_idx < array.length {
+                                            true -> (array[next_idx] != target),
                                             false -> true
                                         }
                                     }
@@ -943,23 +943,23 @@ public machine lookup_unique_foreign_call(
                             },
                             false -> {
                                 let next_idx: u64 = mid + 1u64;
-                                transition next_idx < len && next_idx < arr.length {
-                                    true -> (arr[next_idx] != target),
+                                transition next_idx < byte_length && next_idx < array.length {
+                                    true -> (array[next_idx] != target),
                                     false -> true
                                 }
                             }
                         }
                     },
-                    cur < target -> {
+                    current < target -> {
                         let next_lo: u64 = mid + 1u64;
                         transition next_lo <= hi && hi - next_lo < hi - lo {
-                            true -> is_unique_u32(arr, next_lo, hi, target, len),
+                            true -> is_unique_u32(array, next_lo, hi, target, byte_length),
                             false -> false
                         }
                     },
                     _ -> {
                         transition mid >= lo && mid - lo < hi - lo {
-                            true -> is_unique_u32(arr, lo, mid, target, len),
+                            true -> is_unique_u32(array, lo, mid, target, byte_length),
                             false -> false
                         }
                     }
@@ -992,24 +992,25 @@ public machine check_operands(
         reqs: @[ConstraintOperandRow],
         rs: u64,
         count: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= count && os <= ops.length && count <= ops.length - os && rs <= reqs.length && count <= reqs.length - rs
-        terminates by count - idx {
-        transition idx < count {
+        requires index <= count && os <= ops.length && count <= ops.length - os && rs <= reqs.length && count <= reqs.length - rs
+        terminates by count - index {
+        transition index < count {
             true -> {
-                let op: SelectedOperandRow = ops[os + idx];
-                let req: ConstraintOperandRow = reqs[rs + idx];
-                let vid: u64 = op.virtual_register as u64;
+                let operation: SelectedOperandRow = ops[os + index];
+                let req: ConstraintOperandRow = reqs[rs + index];
+                let vid: u64 = operation.virtual_register as u64;
                 transition vid < vr.length {
                     true -> {
-                        let reg: VirtualRegRow = vr[vid];
-                        let fv_ok: bool8 = op.has_fixed_view == req.has_fixed_view && (!op.has_fixed_view || op.fixed_view == req.fixed_view);
-                        let tied_ok: bool8 = op.has_tied_to == req.has_tied_to && (!op.has_tied_to || op.tied_to == req.tied_to);
-                        let fields_ok: bool8 = op.operand == req.operand && op.access <= ME_ACCESS_USE_DEF && op.access == req.access && op.class_id == req.class_id
-                            && fv_ok && tied_ok && op.early_clobber == req.early_clobber && reg.id == op.virtual_register && reg.class_id == req.class_id;
+                        let register: VirtualRegRow = vr[vid];
+                        let fv_ok: bool8 = operation.has_fixed_view == req.has_fixed_view && (!operation.has_fixed_view || operation.fixed_view == req.fixed_view);
+                        let tied_ok: bool8 = operation.has_tied_to == req.has_tied_to && (!operation.has_tied_to || operation.tied_to == req.tied_to);
+                        let fields_ok: bool8 = operation.operand == req.operand && operation.access <= ME_ACCESS_USE_DEF && operation.access == req.access
+                            && operation.class_id == req.class_id && fv_ok && tied_ok && operation.early_clobber == req.early_clobber && register.id == operation.virtual_register
+                            && register.class_id == req.class_id;
                         transition fields_ok {
-                            true -> walk(vr, ops, os, reqs, rs, count, idx + 1u64),
+                            true -> walk(vr, ops, os, reqs, rs, count, index + 1u64),
                             false -> false
                         }
                     },
@@ -1034,16 +1035,16 @@ public machine check_suspension_owner_operand(
 ) -> bool8 {
     transition op_start <= insn_ops.length && op_count <= insn_ops.length - op_start && req_start <= req_ops.length && req_count <= req_ops.length - req_start {
         true -> {
-            let pos: u64 = count_leading_uses(req_ops, req_start, req_count, 0u64);
-            transition pos < op_count {
+            let position: u64 = count_leading_uses(req_ops, req_start, req_count, 0u64);
+            transition position < op_count {
                 true -> {
-                    let op: SelectedOperandRow = insn_ops[op_start + pos];
-                    let vid: u64 = op.virtual_register as u64;
+                    let operation: SelectedOperandRow = insn_ops[op_start + position];
+                    let vid: u64 = operation.virtual_register as u64;
                     transition vid < vregs.length {
                         true -> {
-                            let reg: VirtualRegRow = vregs[vid];
-                            reg.id == op.virtual_register && reg.scalar_type_id == owner.pointer_scalar_type_id && !reg.has_def_site && reg.origin == VREG_ORIGIN_ACTIVATION_OWNER
-                                && reg.has_entry_fixed_view && reg.entry_fixed_view == owner.view_id
+                            let register: VirtualRegRow = vregs[vid];
+                            register.id == operation.virtual_register && register.scalar_type_id == owner.pointer_scalar_type_id && !register.has_def_site
+                                && register.origin == VREG_ORIGIN_ACTIVATION_OWNER && register.has_entry_fixed_view && register.entry_fixed_view == owner.view_id
                         },
                         false -> false
                     }
@@ -1058,19 +1059,19 @@ public machine check_suspension_owner_operand(
         reqs: @[ConstraintOperandRow],
         rs: u64,
         count: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= count && rs <= reqs.length && count <= reqs.length - rs
+        requires index <= count && rs <= reqs.length && count <= reqs.length - rs
         ensures result <= count
-        terminates by count - idx {
-        transition idx < count {
+        terminates by count - index {
+        transition index < count {
             true -> {
-                transition reqs[rs + idx].access == ME_ACCESS_USE {
-                    true -> count_leading_uses(reqs, rs, count, idx + 1u64),
-                    false -> idx
+                transition reqs[rs + index].access == ME_ACCESS_USE {
+                    true -> count_leading_uses(reqs, rs, count, index + 1u64),
+                    false -> index
                 }
             },
-            false -> idx
+            false -> index
         }
     }
 }
@@ -1078,32 +1079,32 @@ public machine check_suspension_owner_operand(
 machine find_constraint_spec(
     specs: @[ConstraintSpec],
     key: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= specs.length
+    requires index <= specs.length
     ensures result <= specs.length {
-    scan(specs, key, idx, false, specs.length)
+    scan(specs, key, index, false, specs.length)
 
     machine scan(
         rows: @[ConstraintSpec],
         target_key: u32,
-        i: u64,
+        index: u64,
         found: bool8,
         found_idx: u64
     ) -> u64
-        requires i <= rows.length && found_idx <= rows.length
+        requires index <= rows.length && found_idx <= rows.length
         ensures result <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                transition rows[i].key == target_key {
+                transition rows[index].key == target_key {
                     true -> {
                         transition found {
                             true -> rows.length,
-                            false -> scan(rows, target_key, i + 1u64, true, i)
+                            false -> scan(rows, target_key, index + 1u64, true, index)
                         }
                     },
-                    false -> scan(rows, target_key, i + 1u64, found, found_idx)
+                    false -> scan(rows, target_key, index + 1u64, found, found_idx)
                 }
             },
             false -> found_idx
@@ -1114,17 +1115,17 @@ machine find_constraint_spec(
 machine decl_index_strictly_sorted(
     index: @[DeclIndexEntry],
     count: u64,
-    idx: u64
+    entry_index: u64
 ) -> bool8
-    requires count <= index.length && idx <= count
-    terminates by count - idx {
-    transition count <= 1u64 || idx >= count - 1u64 {
+    requires count <= index.length && entry_index <= count
+    terminates by count - entry_index {
+    transition count <= 1u64 || entry_index >= count - 1u64 {
         true -> true,
         false -> {
-            let cur: DeclIndexEntry = index[idx];
-            let nxt: DeclIndexEntry = index[idx + 1u64];
-            transition decl_key_lt(cur.semantic_kind, cur.constraint_key, nxt.semantic_kind, nxt.constraint_key) {
-                true -> decl_index_strictly_sorted(index, count, idx + 1u64),
+            let current: DeclIndexEntry = index[entry_index];
+            let nxt: DeclIndexEntry = index[entry_index + 1u64];
+            transition decl_key_lt(current.semantic_kind, current.constraint_key, nxt.semantic_kind, nxt.constraint_key) {
+                true -> decl_index_strictly_sorted(index, count, entry_index + 1u64),
                 false -> false
             }
         }
@@ -1209,30 +1210,30 @@ public machine compute_function_machine_effects(
         fcount: u64,
         owner: OwnerRegSpec,
         out_effects: @mutable [InsnEffectOut],
-        idx: u64
+        index: u64
     ) -> MachineEffectOutcome
-        requires idx <= insns.length
+        requires index <= insns.length
             && insns.length <= out_effects.length
             && decl_index_count <= decl_index.length
             && call_count <= calls.length
             && fcount <= fcall_ids.length
-        terminates by insns.length - idx {
-        transition idx < insns.length {
+        terminates by insns.length - index {
+        transition index < insns.length {
             true -> {
-                let insn: SelectedInsnSpec = insns[idx];
+                let insn: SelectedInsnSpec = insns[index];
                 let bad_store: bool8 = insn.is_store && insn.store_byte_size != 1u8 && insn.store_byte_size != 2u8 && insn.store_byte_size != 4u8
                     && insn.store_byte_size != 8u8;
                 transition {
                     bad_store -> MachineEffectOutcome {
                             status: ME_ERR_CONSTRAINT_EFFECT_MISMATCH,
                             offending_instruction: insn.id,
-                            emitted_count: idx
+                            emitted_count: index
                         },
                     !insn.work_provenance_ok ->
                         MachineEffectOutcome {
                             status: ME_ERR_WORK_PROVENANCE_MISMATCH,
                             offending_instruction: insn.id,
-                            emitted_count: idx
+                            emitted_count: index
                         },
                     _ -> {
                         let cpos: u64 = find_constraint_spec(constraints, insn.constraint_key, 0u64);
@@ -1240,7 +1241,7 @@ public machine compute_function_machine_effects(
                             true -> MachineEffectOutcome {
                                     status: ME_ERR_CONSTRAINT_EFFECT_MISMATCH,
                                     offending_instruction: insn.id,
-                                    emitted_count: idx
+                                    emitted_count: index
                                 },
                             false -> {
                                 let cspec: ConstraintSpec = constraints[cpos];
@@ -1262,19 +1263,19 @@ public machine compute_function_machine_effects(
                                         MachineEffectOutcome {
                                             status: ME_ERR_CONSTRAINT_EFFECT_MISMATCH,
                                             offending_instruction: insn.id,
-                                            emitted_count: idx
+                                            emitted_count: index
                                         },
                                     !check_operands(vregs, insn_ops, insn.op_start, insn.op_count, req_ops, cspec.op_start, cspec.op_count) ->
                                         MachineEffectOutcome {
                                             status: ME_ERR_CONSTRAINT_OPERAND_MISMATCH,
                                             offending_instruction: insn.id,
-                                            emitted_count: idx
+                                            emitted_count: index
                                         },
                                     insn.implicit_uses_mask != cspec.implicit_uses_mask || insn.implicit_defs_mask != cspec.implicit_defs_mask || insn.clobbers_mask != cspec.clobbers_mask ->
                                         MachineEffectOutcome {
                                             status: ME_ERR_CONSTRAINT_EFFECT_MISMATCH,
                                             offending_instruction: insn.id,
-                                            emitted_count: idx
+                                            emitted_count: index
                                         },
                                     _ -> {
                                         let didx: u32 = lookup_exact_declaration(decl_index, decl_index_count, insn.semantic_kind, insn.constraint_key);
@@ -1283,23 +1284,23 @@ public machine compute_function_machine_effects(
                                                 MachineEffectOutcome {
                                                     status: ME_ERR_MISSING_DECLARATION,
                                                     offending_instruction: insn.id,
-                                                    emitted_count: idx
+                                                    emitted_count: index
                                                 },
                                             didx == DECL_AMBIGUOUS ->
                                                 MachineEffectOutcome {
                                                     status: ME_ERR_AMBIGUOUS_DECLARATION,
                                                     offending_instruction: insn.id,
-                                                    emitted_count: idx
+                                                    emitted_count: index
                                                 },
                                             (didx as u64) >= decls.length ->
                                                 MachineEffectOutcome {
                                                     status: ME_ERR_MISSING_DECLARATION,
                                                     offending_instruction: insn.id,
-                                                    emitted_count: idx
+                                                    emitted_count: index
                                                 },
                                             _ -> {
                                                 let drow: MachineDeclRow = decls[didx as u64];
-                                                out_effects[idx] = InsnEffectOut {
+                                                out_effects[index] = InsnEffectOut {
                                                     instruction_id: insn.id,
                                                     semantic_kind: insn.semantic_kind,
                                                     constraint_key: insn.constraint_key,
@@ -1328,7 +1329,7 @@ public machine compute_function_machine_effects(
                                                     fcount,
                                                     owner,
                                                     out_effects,
-                                                    idx + 1u64
+                                                    index + 1u64
                                                 )
                                             }
                                         }
@@ -1342,7 +1343,7 @@ public machine compute_function_machine_effects(
             false -> MachineEffectOutcome {
                     status: ME_OK,
                     offending_instruction: 0u32,
-                    emitted_count: idx
+                    emitted_count: index
                 }
         }
     }
@@ -1369,9 +1370,9 @@ public machine compute_function_machine_effects(
                         let rec_idx: u64 = find_call_contract(calls, call_count, insn.id);
                         transition rec_idx < call_count {
                             true -> {
-                                let rec: CallContractRow = calls[rec_idx];
-                                let tgt_ok: bool8 = rec.target_kind == insn.call_target_kind && rec.target_id == insn.call_target_id;
-                                let susp_ok: bool8 = match rec.has_suspension_crossing {
+                                let record: CallContractRow = calls[rec_idx];
+                                let tgt_ok: bool8 = record.target_kind == insn.call_target_kind && record.target_id == insn.call_target_id;
+                                let susp_ok: bool8 = match record.has_suspension_crossing {
                                     true ->
                                         check_suspension_owner_operand(
                                             vregs,

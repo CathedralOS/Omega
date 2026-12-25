@@ -55,13 +55,13 @@ public machine decode_canonical_frame_register(
             transition view_id >= 66u16 && view_id <= 161u16 {
                 true -> {
                     let rel: u16 = view_id - 66u16;
-                    let idx: u8 = (rel / 3u16) as u8;
+                    let index: u8 = (rel / 3u16) as u8;
                     let lane: u16 = rel % 3u16;
                     transition lane == 0u16 {
-                        true -> Aarch64RegDecode { ok: true, kind: REG_KIND_Q, number: idx },
+                        true -> Aarch64RegDecode { ok: true, kind: REG_KIND_Q, number: index },
                         false -> {
                             transition lane == 1u16 {
-                                true -> Aarch64RegDecode { ok: true, kind: REG_KIND_D, number: idx },
+                                true -> Aarch64RegDecode { ok: true, kind: REG_KIND_D, number: index },
                                 false -> Aarch64RegDecode { ok: false, kind: 0u8, number: 0u8 }
                             }
                         }
@@ -74,11 +74,11 @@ public machine decode_canonical_frame_register(
 }
 
 machine fail_plan(
-    err: u8,
+    failure: u8,
     bad_v: u16
 ) -> Aarch64FramePlanResult {
     Aarch64FramePlanResult {
-        error: err,
+        error: failure,
         bad_view_id: bad_v,
         split_lower_bytes: 0u64,
         has_scratch: false,
@@ -87,9 +87,9 @@ machine fail_plan(
 }
 
 machine is_pow2_u64(
-    x: u64
+    first_value: u64
 ) -> bool8 {
-    x > 0u64 && (x & (x - 1u64)) == 0u64
+    first_value > 0u64 && (first_value & (first_value - 1u64)) == 0u64
 }
 
 machine validate_probe(
@@ -127,12 +127,13 @@ machine validate_slots(
     terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         true -> {
-            let s: Aarch64FrameSlot = slots[slot_index];
-            transition s.size_bytes > 18446744073709551615u64 - s.offset_bytes {
+            let slot: Aarch64FrameSlot = slots[slot_index];
+            transition slot.size_bytes > 18446744073709551615u64 - slot.offset_bytes {
                 true -> FRAME_ERR_OFFSET_OUT_OF_RANGE,
                 false -> {
-                    let end: u64 = s.offset_bytes + s.size_bytes;
-                    transition s.size_bytes != 8u64 || (s.offset_bytes % 8u64) != 0u64 || end > frame_size_bytes || (slot_index != 0u64 && s.offset_bytes < prev_end) {
+                    let end: u64 = slot.offset_bytes + slot.size_bytes;
+                    transition slot.size_bytes != 8u64 || (slot.offset_bytes % 8u64) != 0u64 || end > frame_size_bytes || (slot_index != 0u64
+                            && slot.offset_bytes < prev_end) {
                         true -> FRAME_ERR_NON_CANONICAL_SLOTS,
                         false -> validate_slots(frame_size_bytes, slots, slot_index + 1u64, end)
                     }
@@ -174,8 +175,8 @@ machine all_direct_scaled(
     terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         true -> {
-            let off: u64 = slots[slot_index].offset_bytes;
-            transition off < lower_bytes || ((off - lower_bytes) / 8u64) > 4095u64 {
+            let offset: u64 = slots[slot_index].offset_bytes;
+            transition offset < lower_bytes || ((offset - lower_bytes) / 8u64) > 4095u64 {
                 true -> false,
                 false -> all_direct_scaled(slots, lower_bytes, slot_index + 1u64)
             }

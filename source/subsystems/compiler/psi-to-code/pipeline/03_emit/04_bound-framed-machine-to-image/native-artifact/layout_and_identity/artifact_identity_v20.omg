@@ -171,26 +171,26 @@ public data ArtifactIdentityFieldsInput [copy] {
 
 machine encode_u64_le(
     enc: @mutable |de|::DomainDigestEncoder,
-    val: u64
+    value: u64
 ) {
-    let b: [u8; 8] = |cb|::u64_to_le_bytes(val);
-    |de|::dde_raw(enc, @b[..]);
+    let bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
+    |de|::dde_raw(enc, @bytes[..]);
 }
 
 machine encode_u32_le(
     enc: @mutable |de|::DomainDigestEncoder,
-    val: u32
+    value: u32
 ) {
-    let b: [u8; 4] = |cb|::u32_to_le_bytes(val);
-    |de|::dde_raw(enc, @b[..]);
+    let bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
+    |de|::dde_raw(enc, @bytes[..]);
 }
 
 machine encode_u16_le(
     enc: @mutable |de|::DomainDigestEncoder,
-    val: u16
+    value: u16
 ) {
-    let b: [u8; 2] = |cb|::u16_to_le_bytes(val);
-    |de|::dde_raw(enc, @b[..]);
+    let bytes: [u8; 2] = |cb|::u16_to_le_bytes(value);
+    |de|::dde_raw(enc, @bytes[..]);
 }
 
 machine encode_target_wire(
@@ -206,13 +206,13 @@ machine encode_target_wire(
 machine encode_optional_digest(
     enc: @mutable |de|::DomainDigestEncoder,
     present: bool8,
-    val: [u8; 32]
+    value: [u8; 32]
 ) {
     match present {
         false -> |de|::dde_byte(enc, 0u8),
         true -> {
             |de|::dde_byte(enc, 1u8);
-            |de|::dde_raw(enc, @val[..]);
+            |de|::dde_raw(enc, @value[..]);
         }
     }
 }
@@ -287,56 +287,56 @@ public machine hash_floating_control(
 machine foreign_call_custody_step(
     enc: @mutable |de|::DomainDigestEncoder,
     calls: @[ForeignCallCustodyRow],
-    idx: u64,
+    index: u64,
     byte_pool: @[u8]
 )
-    requires idx <= calls.length
-    terminates by calls.length - idx {
-    match idx < calls.length {
+    requires index <= calls.length
+    terminates by calls.length - index {
+    match index < calls.length {
         false -> {},
         true -> {
-            let c: ForeignCallCustodyRow = calls[idx];
-            encode_u64_le(enc, c.machine_id);
-            encode_call_site_owner(enc, c.owner);
-            encode_u64_le(enc, c.text_offset);
-            encode_u64_le(enc, c.caller_live_bytes);
+            let count: ForeignCallCustodyRow = calls[index];
+            encode_u64_le(enc, count.machine_id);
+            encode_call_site_owner(enc, count.owner);
+            encode_u64_le(enc, count.text_offset);
+            encode_u64_le(enc, count.caller_live_bytes);
             match {
-                c.exec_kind == EXT_EXEC_FIXED_ACTIVATION -> {
+                count.exec_kind == EXT_EXEC_FIXED_ACTIVATION -> {
                     |de|::dde_byte(enc, 3u8);
-                    encode_span_bytes(enc, byte_pool, c.provider_or_fixed_span);
+                    encode_span_bytes(enc, byte_pool, count.provider_or_fixed_span);
                 },
-                c.exec_kind == EXT_EXEC_COMPILER_IMPORT -> {
+                count.exec_kind == EXT_EXEC_COMPILER_IMPORT -> {
                     |de|::dde_byte(enc, 2u8);
-                    |de|::dde_byte(enc, c.compiler_import_tag);
+                    |de|::dde_byte(enc, count.compiler_import_tag);
                 },
-                c.exec_kind == EXT_EXEC_NATIVE_BINDING -> {
+                count.exec_kind == EXT_EXEC_NATIVE_BINDING -> {
                     |de|::dde_byte(enc, 1u8);
-                    |de|::dde_raw(enc, @c.native_receipt[..]);
-                    |de|::dde_raw(enc, @c.native_contract[..]);
-                    |de|::dde_raw(enc, @c.native_calling[..]);
+                    |de|::dde_raw(enc, @count.native_receipt[..]);
+                    |de|::dde_raw(enc, @count.native_contract[..]);
+                    |de|::dde_raw(enc, @count.native_calling[..]);
                 },
                 _ -> {
                     |de|::dde_byte(enc, 0u8);
-                    encode_span_raw(enc, byte_pool, c.provider_or_fixed_span);
+                    encode_span_raw(enc, byte_pool, count.provider_or_fixed_span);
                 }
             };
-            hash_floating_control(enc, c.x86_floating_control);
-            hash_floating_control(enc, c.aarch64_floating_control);
-            encode_span_raw(enc, byte_pool, c.mechanism_span);
-            match c.has_contribution {
+            hash_floating_control(enc, count.x86_floating_control);
+            hash_floating_control(enc, count.aarch64_floating_control);
+            encode_span_raw(enc, byte_pool, count.mechanism_span);
+            match count.has_contribution {
                 false -> {},
                 true -> {
-                    encode_u64_le(enc, c.contrib_report_id);
-                    |de|::dde_raw(enc, @c.contrib_commitment[..]);
-                    encode_u64_le(enc, c.contrib_plan_report_id);
-                    |de|::dde_raw(enc, @c.contrib_plan_commitment[..]);
-                    encode_u64_le(enc, c.contrib_req_id);
-                    encode_u64_le(enc, c.contrib_receipt_id);
-                    encode_u64_le(enc, c.contrib_bytes);
-                    encode_u64_le(enc, c.contrib_alignment);
+                    encode_u64_le(enc, count.contrib_report_id);
+                    |de|::dde_raw(enc, @count.contrib_commitment[..]);
+                    encode_u64_le(enc, count.contrib_plan_report_id);
+                    |de|::dde_raw(enc, @count.contrib_plan_commitment[..]);
+                    encode_u64_le(enc, count.contrib_req_id);
+                    encode_u64_le(enc, count.contrib_receipt_id);
+                    encode_u64_le(enc, count.contrib_bytes);
+                    encode_u64_le(enc, count.contrib_alignment);
                 }
             };
-            foreign_call_custody_step(enc, calls, idx + 1u64, byte_pool)
+            foreign_call_custody_step(enc, calls, index + 1u64, byte_pool)
         }
     }
 }
@@ -348,52 +348,8 @@ public machine foreign_call_custody_digest(
 ) -> [u8; 32] {
     // `b"omega.native-artifact.foreign-call-custody.v4\0"` (46 bytes)
     let domain: [u8; 46] = [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        46u8,
-        110u8,
-        97u8,
-        116u8,
-        105u8,
-        118u8,
-        101u8,
-        45u8,
-        97u8,
-        114u8,
-        116u8,
-        105u8,
-        102u8,
-        97u8,
-        99u8,
-        116u8,
-        46u8,
-        102u8,
-        111u8,
-        114u8,
-        101u8,
-        105u8,
-        103u8,
-        110u8,
-        45u8,
-        99u8,
-        97u8,
-        108u8,
-        108u8,
-        45u8,
-        99u8,
-        117u8,
-        115u8,
-        116u8,
-        111u8,
-        100u8,
-        121u8,
-        46u8,
-        118u8,
-        52u8,
-        0u8
+        111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 110u8, 97u8, 116u8, 105u8, 118u8, 101u8, 45u8, 97u8, 114u8, 116u8, 105u8, 102u8, 97u8, 99u8, 116u8, 46u8, 102u8,
+        111u8, 114u8, 101u8, 105u8, 103u8, 110u8, 45u8, 99u8, 97u8, 108u8, 108u8, 45u8, 99u8, 117u8, 115u8, 116u8, 111u8, 100u8, 121u8, 46u8, 118u8, 52u8, 0u8
     ];
     |de|::dde_init(enc, @domain[..]);
     encode_u64_le(enc, calls.length);
@@ -408,18 +364,18 @@ public machine foreign_call_custody_digest(
 machine encode_span_list_step(
     enc: @mutable |de|::DomainDigestEncoder,
     spans: @[ByteSliceSpan],
-    idx: u64,
+    index: u64,
     end: u64,
     byte_pool: @[u8]
 )
     requires end <= spans.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx < end {
+    requires index <= end
+    terminates by end - index {
+    match index < end {
         false -> {},
         true -> {
-            encode_span_bytes(enc, byte_pool, spans[idx]);
-            encode_span_list_step(enc, spans, idx + 1u64, end, byte_pool)
+            encode_span_bytes(enc, byte_pool, spans[index]);
+            encode_span_list_step(enc, spans, index + 1u64, end, byte_pool)
         }
     }
 }
@@ -427,19 +383,19 @@ machine encode_span_list_step(
 machine encode_scopes_step(
     enc: @mutable |de|::DomainDigestEncoder,
     scopes: @[InstalledScopePair],
-    idx: u64,
+    index: u64,
     end: u64
 )
     requires end <= scopes.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx < end {
+    requires index <= end
+    terminates by end - index {
+    match index < end {
         false -> {},
         true -> {
-            let p: InstalledScopePair = scopes[idx];
-            encode_u64_le(enc, p.machine_id);
-            encode_u64_le(enc, p.operation_id);
-            encode_scopes_step(enc, scopes, idx + 1u64, end)
+            let position: InstalledScopePair = scopes[index];
+            encode_u64_le(enc, position.machine_id);
+            encode_u64_le(enc, position.operation_id);
+            encode_scopes_step(enc, scopes, index + 1u64, end)
         }
     }
 }
@@ -503,32 +459,32 @@ public machine hash_physical_entry_requirements(
 machine encode_assumptions_step(
     enc: @mutable |de|::DomainDigestEncoder,
     assumptions: @[InstallAssumptionRow],
-    idx: u64,
+    index: u64,
     byte_pool: @[u8]
 )
-    requires idx <= assumptions.length
-    terminates by assumptions.length - idx {
-    match idx < assumptions.length {
+    requires index <= assumptions.length
+    terminates by assumptions.length - index {
+    match index < assumptions.length {
         false -> {},
         true -> {
-            let r: InstallAssumptionRow = assumptions[idx];
-            |de|::dde_byte(enc, r.condition_tag);
-            |de|::dde_raw(enc, @r.psi_fingerprint[..]);
-            encode_u64_le(enc, r.psi_vocab_marker);
-            encode_span_bytes(enc, byte_pool, r.profile_identity);
-            encode_u64_le(enc, r.entry_id);
-            encode_u64_le(enc, r.installation_id);
-            match r.is_interrupt_delivery {
+            let row: InstallAssumptionRow = assumptions[index];
+            |de|::dde_byte(enc, row.condition_tag);
+            |de|::dde_raw(enc, @row.psi_fingerprint[..]);
+            encode_u64_le(enc, row.psi_vocab_marker);
+            encode_span_bytes(enc, byte_pool, row.profile_identity);
+            encode_u64_le(enc, row.entry_id);
+            encode_u64_le(enc, row.installation_id);
+            match row.is_interrupt_delivery {
                 false -> |de|::dde_byte(enc, 0u8),
                 true -> {
                     |de|::dde_byte(enc, 0u8);
                     |de|::dde_byte(enc, 0u8);
                 }
             };
-            |de|::dde_raw(enc, @r.env_description_sha256[..]);
-            encode_span_bytes(enc, byte_pool, r.source_provenance);
-            encode_span_bytes(enc, byte_pool, r.caller_provenance);
-            encode_assumptions_step(enc, assumptions, idx + 1u64, byte_pool)
+            |de|::dde_raw(enc, @row.env_description_sha256[..]);
+            encode_span_bytes(enc, byte_pool, row.source_provenance);
+            encode_span_bytes(enc, byte_pool, row.caller_provenance);
+            encode_assumptions_step(enc, assumptions, index + 1u64, byte_pool)
         }
     }
 }
@@ -536,22 +492,22 @@ machine encode_assumptions_step(
 machine encode_ext_apps_step(
     enc: @mutable |de|::DomainDigestEncoder,
     apps: @[ExternalReqAppRow],
-    idx: u64,
+    index: u64,
     end: u64,
     byte_pool: @[u8]
 )
     requires end <= apps.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx < end {
+    requires index <= end
+    terminates by end - index {
+    match index < end {
         false -> {},
         true -> {
-            let a: ExternalReqAppRow = apps[idx];
-            encode_u64_le(enc, a.provider_plan_report_identity);
-            |de|::dde_raw(enc, @a.provider_plan_digest[..]);
-            encode_span_bytes(enc, byte_pool, a.selected_requirement_identity);
-            encode_span_bytes(enc, byte_pool, a.requirement_identity);
-            encode_ext_apps_step(enc, apps, idx + 1u64, end, byte_pool)
+            let left: ExternalReqAppRow = apps[index];
+            encode_u64_le(enc, left.provider_plan_report_identity);
+            |de|::dde_raw(enc, @left.provider_plan_digest[..]);
+            encode_span_bytes(enc, byte_pool, left.selected_requirement_identity);
+            encode_span_bytes(enc, byte_pool, left.requirement_identity);
+            encode_ext_apps_step(enc, apps, index + 1u64, end, byte_pool)
         }
     }
 }
@@ -559,34 +515,34 @@ machine encode_ext_apps_step(
 machine encode_plans_step(
     enc: @mutable |de|::DomainDigestEncoder,
     plans: @[SelectedPlanIdentityRow],
-    idx: u64,
+    index: u64,
     plan_reqs: @[ByteSliceSpan],
     ext_apps: @[ExternalReqAppRow],
     byte_pool: @[u8]
 )
-    requires idx <= plans.length
-    terminates by plans.length - idx {
-    match idx < plans.length {
+    requires index <= plans.length
+    terminates by plans.length - index {
+    match index < plans.length {
         false -> {},
         true -> {
-            let p: SelectedPlanIdentityRow = plans[idx];
-            encode_u64_le(enc, p.report_identity);
-            |de|::dde_raw(enc, @p.plan_digest[..]);
-            match p.reqs_start <= plan_reqs.length && p.reqs_len <= plan_reqs.length - p.reqs_start {
+            let position: SelectedPlanIdentityRow = plans[index];
+            encode_u64_le(enc, position.report_identity);
+            |de|::dde_raw(enc, @position.plan_digest[..]);
+            match position.reqs_start <= plan_reqs.length && position.reqs_len <= plan_reqs.length - position.reqs_start {
                 true -> {
-                    encode_u64_le(enc, p.reqs_len);
-                    encode_span_list_step(enc, plan_reqs, p.reqs_start, p.reqs_start + p.reqs_len, byte_pool);
+                    encode_u64_le(enc, position.reqs_len);
+                    encode_span_list_step(enc, plan_reqs, position.reqs_start, position.reqs_start + position.reqs_len, byte_pool);
                 },
                 false -> encode_u64_le(enc, 0u64)
             };
-            match p.ext_apps_start <= ext_apps.length && p.ext_apps_len <= ext_apps.length - p.ext_apps_start {
+            match position.ext_apps_start <= ext_apps.length && position.ext_apps_len <= ext_apps.length - position.ext_apps_start {
                 true -> {
-                    encode_u64_le(enc, p.ext_apps_len);
-                    encode_ext_apps_step(enc, ext_apps, p.ext_apps_start, p.ext_apps_start + p.ext_apps_len, byte_pool);
+                    encode_u64_le(enc, position.ext_apps_len);
+                    encode_ext_apps_step(enc, ext_apps, position.ext_apps_start, position.ext_apps_start + position.ext_apps_len, byte_pool);
                 },
                 false -> encode_u64_le(enc, 0u64)
             };
-            encode_plans_step(enc, plans, idx + 1u64, plan_reqs, ext_apps, byte_pool)
+            encode_plans_step(enc, plans, index + 1u64, plan_reqs, ext_apps, byte_pool)
         }
     }
 }
@@ -594,22 +550,22 @@ machine encode_plans_step(
 machine encode_provider_execs_step(
     enc: @mutable |de|::DomainDigestEncoder,
     execs: @[ProviderExecIdentityRow],
-    idx: u64,
+    index: u64,
     byte_pool: @[u8]
 )
-    requires idx <= execs.length
-    terminates by execs.length - idx {
-    match idx < execs.length {
+    requires index <= execs.length
+    terminates by execs.length - index {
+    match index < execs.length {
         false -> {},
         true -> {
-            let e: ProviderExecIdentityRow = execs[idx];
-            encode_span_bytes(enc, byte_pool, e.requirement_identity);
-            encode_u64_le(enc, e.provider_plan_report_identity);
-            encode_u64_le(enc, e.provider_execution_report_identity);
-            encode_u64_le(enc, e.provider_execution_report_fingerprint);
-            encode_u64_le(enc, e.normalized_root_report_identity);
-            encode_u64_le(enc, e.boundary_contract_report_fingerprint);
-            encode_provider_execs_step(enc, execs, idx + 1u64, byte_pool)
+            let entry: ProviderExecIdentityRow = execs[index];
+            encode_span_bytes(enc, byte_pool, entry.requirement_identity);
+            encode_u64_le(enc, entry.provider_plan_report_identity);
+            encode_u64_le(enc, entry.provider_execution_report_identity);
+            encode_u64_le(enc, entry.provider_execution_report_fingerprint);
+            encode_u64_le(enc, entry.normalized_root_report_identity);
+            encode_u64_le(enc, entry.boundary_contract_report_fingerprint);
+            encode_provider_execs_step(enc, execs, index + 1u64, byte_pool)
         }
     }
 }
@@ -634,39 +590,8 @@ public machine derive_native_artifact_identity(
 ) -> [u8; 32] {
     // `b"omega.native-artifact.blake3.v20\0"` (33 bytes)
     let domain: [u8; 33] = [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        46u8,
-        110u8,
-        97u8,
-        116u8,
-        105u8,
-        118u8,
-        101u8,
-        45u8,
-        97u8,
-        114u8,
-        116u8,
-        105u8,
-        102u8,
-        97u8,
-        99u8,
-        116u8,
-        46u8,
-        98u8,
-        108u8,
-        97u8,
-        107u8,
-        101u8,
-        51u8,
-        46u8,
-        118u8,
-        50u8,
-        48u8,
-        0u8
+        111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 110u8, 97u8, 116u8, 105u8, 118u8, 101u8, 45u8, 97u8, 114u8, 116u8, 105u8, 102u8, 97u8, 99u8, 116u8, 46u8, 98u8,
+        108u8, 97u8, 107u8, 101u8, 51u8, 46u8, 118u8, 50u8, 48u8, 0u8
     ];
     |de|::dde_init(enc, @domain[..]);
     |de|::dde_raw(enc, @fields.terminal_artifact_identity[..]);

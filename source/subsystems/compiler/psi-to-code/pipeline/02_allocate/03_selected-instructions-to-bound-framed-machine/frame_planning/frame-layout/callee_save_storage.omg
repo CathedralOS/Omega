@@ -120,7 +120,7 @@ data DeriveStep [copy] {
 }
 
 machine derive_groups_step(
-    idx: u64,
+    index: u64,
     group_count: u64,
     slot_count: u64,
     extent: u64,
@@ -132,11 +132,11 @@ machine derive_groups_step(
     group_units: @[u16],
     out_slots: @mutable [CalleeSaveSlotOut]
 ) -> DeriveStep
-    requires idx <= group_count
+    requires index <= group_count
     requires group_count <= groups.length
     requires modified_count <= modified_units.length
-    terminates by group_count - idx {
-    match idx >= group_count {
+    terminates by group_count - index {
+    match index >= group_count {
         true -> DeriveStep {
                 status: STORAGE_OK,
                 slot_count: slot_count,
@@ -145,7 +145,7 @@ machine derive_groups_step(
                 covered_modified: covered_modified
             },
         false -> {
-            let grp: StorageGroupSpec = groups[idx];
+            let grp: StorageGroupSpec = groups[index];
             match grp.unit_start <= grp.unit_end && grp.unit_end <= group_units.length {
                 false -> DeriveStep {
                         status: STORAGE_ERR_CAPACITY,
@@ -159,7 +159,7 @@ machine derive_groups_step(
                     match hits == 0u64 {
                         true ->
                             derive_groups_step(
-                                idx + 1u64,
+                                index + 1u64,
                                 group_count,
                                 slot_count,
                                 extent,
@@ -243,7 +243,7 @@ machine derive_groups_step(
                                                                         false -> 18446744073709551615u64
                                                                     };
                                                                     derive_groups_step(
-                                                                        idx + 1u64,
+                                                                        index + 1u64,
                                                                         group_count,
                                                                         slot_count + 1u64,
                                                                         next_extent,
@@ -274,72 +274,72 @@ machine derive_groups_step(
 }
 
 machine count_modified_in_group(
-    idx: u64,
+    index: u64,
     modified_count: u64,
-    acc: u64,
+    accumulator: u64,
     modified_units: @[u16],
     group_units: @[u16],
     u_start: u64,
     u_end: u64
 ) -> u64
-    requires idx <= modified_count
+    requires index <= modified_count
     requires modified_count <= modified_units.length
     requires u_start <= u_end
     requires u_end <= group_units.length
-    terminates by modified_count - idx {
-    match idx >= modified_count {
-        true -> acc,
+    terminates by modified_count - index {
+    match index >= modified_count {
+        true -> accumulator,
         false -> {
-            let unit: u16 = modified_units[idx];
-            let next_acc: u64 = match slice_contains_u16(group_units, u_start, u_end, unit) && acc < modified_count {
+            let unit: u16 = modified_units[index];
+            let next_acc: u64 = match slice_contains_u16(group_units, u_start, u_end, unit) && accumulator < modified_count {
                 true -> {
-                    acc + 1u64
+                    accumulator + 1u64
                 },
-                false -> acc
+                false -> accumulator
             };
-            count_modified_in_group(idx + 1u64, modified_count, next_acc, modified_units, group_units, u_start, u_end)
+            count_modified_in_group(index + 1u64, modified_count, next_acc, modified_units, group_units, u_start, u_end)
         }
     }
 }
 
 machine slice_contains_u16(
-    buf: @[u16],
-    idx: u64,
+    buffer: @[u16],
+    index: u64,
     end: u64,
     needle: u16
 ) -> bool8
-    requires idx <= end
-    requires end <= buf.length
-    terminates by end - idx {
-    match idx >= end {
+    requires index <= end
+    requires end <= buffer.length
+    terminates by end - index {
+    match index >= end {
         true -> false,
         false -> {
-            match buf[idx] == needle {
+            match buffer[index] == needle {
                 true -> true,
-                false -> slice_contains_u16(buf, idx + 1u64, end, needle)
+                false -> slice_contains_u16(buffer, index + 1u64, end, needle)
             }
         }
     }
 }
 
 machine find_uncovered_unit(
-    idx: u64,
+    index: u64,
     modified_count: u64,
     modified_units: @[u16],
     groups: @[StorageGroupSpec],
     group_count: u64,
     group_units: @[u16]
 ) -> UncoveredLookup
-    requires idx <= modified_count
+    requires index <= modified_count
     requires modified_count <= modified_units.length
     requires group_count <= groups.length
-    terminates by modified_count - idx {
-    match idx >= modified_count {
+    terminates by modified_count - index {
+    match index >= modified_count {
         true -> UncoveredLookup { found: false, unit: 65535u16 },
         false -> {
-            let unit: u16 = modified_units[idx];
+            let unit: u16 = modified_units[index];
             match unit_in_any_group(0u64, group_count, unit, groups, group_units) {
-                true -> find_uncovered_unit(idx + 1u64, modified_count, modified_units, groups, group_count, group_units),
+                true -> find_uncovered_unit(index + 1u64, modified_count, modified_units, groups, group_count, group_units),
                 false -> UncoveredLookup { found: true, unit: unit }
             }
         }
@@ -347,26 +347,26 @@ machine find_uncovered_unit(
 }
 
 machine unit_in_any_group(
-    idx: u64,
+    index: u64,
     group_count: u64,
     unit: u16,
     groups: @[StorageGroupSpec],
     group_units: @[u16]
 ) -> bool8
-    requires idx <= group_count
+    requires index <= group_count
     requires group_count <= groups.length
-    terminates by group_count - idx {
-    match idx >= group_count {
+    terminates by group_count - index {
+    match index >= group_count {
         true -> false,
         false -> {
-            let grp: StorageGroupSpec = groups[idx];
+            let grp: StorageGroupSpec = groups[index];
             let found: bool8 = match grp.unit_start <= grp.unit_end && grp.unit_end <= group_units.length {
                 true -> slice_contains_u16(group_units, grp.unit_start, grp.unit_end, unit),
                 false -> false
             };
             match found {
                 true -> true,
-                false -> unit_in_any_group(idx + 1u64, group_count, unit, groups, group_units)
+                false -> unit_in_any_group(index + 1u64, group_count, unit, groups, group_units)
             }
         }
     }

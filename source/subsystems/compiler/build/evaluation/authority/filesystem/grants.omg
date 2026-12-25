@@ -81,24 +81,24 @@ machine is_valid_utf8(
     scan(bytes, 0)
 
     machine scan(
-        s: @[u8],
+        slice: @[u8],
         byte_index: u64
     ) -> bool8
-        requires byte_index <= s.length
-        terminates by s.length - byte_index {
-        transition byte_index < s.length {
+        requires byte_index <= slice.length
+        terminates by slice.length - byte_index {
+        transition byte_index < slice.length {
             true -> {
-                let b0: u8 = s[byte_index];
+                let b0: u8 = slice[byte_index];
                 let index1: u64 = byte_index + 1;
                 match b0 < 128u8 {
-                    true -> scan(s, index1),
+                    true -> scan(slice, index1),
                     false ->
                         match b0 >= 194u8 && b0 <= 223u8 {
                             true ->
-                                match index1 < s.length {
+                                match index1 < slice.length {
                                     true ->
-                                        match (s[index1] & 192u8) == 128u8 {
-                                            true -> scan(s, index1 + 1),
+                                        match (slice[index1] & 192u8) == 128u8 {
+                                            true -> scan(slice, index1 + 1),
                                             false -> false
                                         },
                                     false -> false
@@ -106,13 +106,13 @@ machine is_valid_utf8(
                             false ->
                                 match b0 >= 224u8 && b0 <= 239u8 {
                                     true ->
-                                        match index1 < s.length {
+                                        match index1 < slice.length {
                                             true -> {
                                                 let index2: u64 = index1 + 1;
-                                                match index2 < s.length {
+                                                match index2 < slice.length {
                                                     true -> {
-                                                        let b1: u8 = s[index1];
-                                                        let b2: u8 = s[index2];
+                                                        let b1: u8 = slice[index1];
+                                                        let b2: u8 = slice[index2];
                                                         let b1_ok: bool8 = match b0 == 224u8 {
                                                             true -> b1 >= 160u8 && b1 <= 191u8,
                                                             false ->
@@ -122,7 +122,7 @@ machine is_valid_utf8(
                                                                 }
                                                         };
                                                         match b1_ok && (b2 & 192u8) == 128u8 {
-                                                            true -> scan(s, index2 + 1),
+                                                            true -> scan(slice, index2 + 1),
                                                             false -> false
                                                         }
                                                     },
@@ -134,17 +134,17 @@ machine is_valid_utf8(
                                     false ->
                                         match b0 >= 240u8 && b0 <= 244u8 {
                                             true ->
-                                                match index1 < s.length {
+                                                match index1 < slice.length {
                                                     true -> {
                                                         let index2: u64 = index1 + 1;
-                                                        match index2 < s.length {
+                                                        match index2 < slice.length {
                                                             true -> {
                                                                 let index3: u64 = index2 + 1;
-                                                                match index3 < s.length {
+                                                                match index3 < slice.length {
                                                                     true -> {
-                                                                        let b1: u8 = s[index1];
-                                                                        let b2: u8 = s[index2];
-                                                                        let b3: u8 = s[index3];
+                                                                        let b1: u8 = slice[index1];
+                                                                        let b2: u8 = slice[index2];
+                                                                        let b3: u8 = slice[index3];
                                                                         let b1_ok: bool8 = match b0 == 240u8 {
                                                                             true -> b1 >= 144u8 && b1 <= 191u8,
                                                                             false ->
@@ -154,7 +154,7 @@ machine is_valid_utf8(
                                                                                 }
                                                                         };
                                                                         match b1_ok && (b2 & 192u8) == 128u8 && (b3 & 192u8) == 128u8 {
-                                                                            true -> scan(s, index3 + 1),
+                                                                            true -> scan(slice, index3 + 1),
                                                                             false -> false
                                                                         }
                                                                     },
@@ -195,9 +195,9 @@ machine find_slash_from(
 }
 
 machine has_nul_or_backslash(
-    s: @[u8]
+    slice: @[u8]
 ) -> bool8 {
-    scan(s, 0)
+    scan(slice, 0)
 
     machine scan(
         bytes: @[u8],
@@ -217,12 +217,12 @@ machine has_nul_or_backslash(
 }
 
 machine component_is_dot_or_dotdot(
-    c: @[u8]
+    count: @[u8]
 ) -> bool8 {
-    match c.length {
+    match count.length {
         0 -> true,
-        1 -> c[0] == 46u8,
-        2 -> c[0] == 46u8 && c[1] == 46u8,
+        1 -> count[0] == 46u8,
+        2 -> count[0] == 46u8 && count[1] == 46u8,
         _ -> false
     }
 }
@@ -311,19 +311,19 @@ public machine validate_metadata_layout(
         terminates by fs.length - field_index {
         transition field_index < fs.length {
             true -> {
-                let f: FilesystemMetadataFieldLayout = fs[field_index];
-                match f.field < 14u8 {
+                let field_entry: FilesystemMetadataFieldLayout = fs[field_index];
+                match field_entry.field < 14u8 {
                     true -> {
-                        let bit: u32 = 1u32 << (f.field as u32);
+                        let bit: u32 = 1u32 << (field_entry.field as u32);
                         match (seen_mask & bit) != 0u32 {
                             true -> LAYOUT_MISSING_OR_DUPLICATE_FIELD,
                             false -> {
-                                let width_ok: bool8 = (f.stored_width_bits == 16u16 || f.stored_width_bits == 32u16 || f.stored_width_bits == 64u16)
-                                    && f.stored_width_bits <= field_semantic_width_bits(f.field);
+                                let width_ok: bool8 = (field_entry.stored_width_bits == 16u16 || field_entry.stored_width_bits == 32u16 || field_entry.stored_width_bits == 64u16)
+                                    && field_entry.stored_width_bits <= field_semantic_width_bits(field_entry.field);
                                 match width_ok {
                                     true -> {
-                                        let width_bytes: u64 = (f.stored_width_bits / 8u16) as u64;
-                                        match f.offset <= U64_MAX - width_bytes && f.offset + width_bytes <= rec_size {
+                                        let width_bytes: u64 = (field_entry.stored_width_bits / 8u16) as u64;
+                                        match field_entry.offset <= U64_MAX - width_bytes && field_entry.offset + width_bytes <= rec_size {
                                             true -> check_fields(rec_size, fs, field_index + 1, seen_mask | bit),
                                             false -> LAYOUT_OUT_OF_BOUNDS
                                         }

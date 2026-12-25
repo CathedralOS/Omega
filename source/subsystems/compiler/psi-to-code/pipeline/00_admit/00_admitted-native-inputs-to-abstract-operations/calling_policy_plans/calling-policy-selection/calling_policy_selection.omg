@@ -851,18 +851,18 @@ public data SortedAbiInsertResult [copy] {
 machine abi_entries_strictly_sorted(
     entries: @[SortedAbiIndexEntry],
     entry_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires entry_count <= entries.length && idx <= entry_count
-    terminates by entry_count - idx {
-    match idx < entry_count {
+    requires entry_count <= entries.length && index <= entry_count
+    terminates by entry_count - index {
+    match index < entry_count {
         false -> true,
         true ->
-            match idx > 0u64 {
-                false -> abi_entries_strictly_sorted(entries, entry_count, idx + 1u64),
+            match index > 0u64 {
+                false -> abi_entries_strictly_sorted(entries, entry_count, index + 1u64),
                 true ->
-                    match entries[idx - 1u64].abi_identifier < entries[idx].abi_identifier {
-                        true -> abi_entries_strictly_sorted(entries, entry_count, idx + 1u64),
+                    match entries[index - 1u64].abi_identifier < entries[index].abi_identifier {
+                        true -> abi_entries_strictly_sorted(entries, entry_count, index + 1u64),
                         false -> false
                     }
             }

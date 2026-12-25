@@ -135,15 +135,15 @@ machine find_u64_in4_loop(
     items: @[u64],
     count: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= items.length
-    terminates by items.length - idx {
-    match idx < count && idx < items.length {
+    requires index <= items.length
+    terminates by items.length - index {
+    match index < count && index < items.length {
         true ->
-            match items[idx] == target {
-                true -> idx,
-                false -> find_u64_in4_loop(items, count, target, idx + 1u64)
+            match items[index] == target {
+                true -> index,
+                false -> find_u64_in4_loop(items, count, target, index + 1u64)
             },
         false -> items.length
     }
@@ -167,21 +167,21 @@ machine search_case_payloads_loop(
     symbol: u64,
     out_case: @mutable u64,
     out_field: @mutable u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= cases.length
-    terminates by cases.length - idx {
-    match idx < case_count && idx < cases.length {
+    requires index <= cases.length
+    terminates by cases.length - index {
+    match index < case_count && index < cases.length {
         true -> {
-            let c: CaseSourceSpec = cases[idx];
-            let pos: u64 = find_u64_in4_loop(@c.payload_symbols[..], c.payload_count, symbol, 0u64);
-            match pos < 4u64 {
+            let count: CaseSourceSpec = cases[index];
+            let position: u64 = find_u64_in4_loop(@count.payload_symbols[..], count.payload_count, symbol, 0u64);
+            match position < 4u64 {
                 true -> {
-                    $out_case = idx;
-                    $out_field = pos;
+                    $out_case = index;
+                    $out_field = position;
                     true
                 },
-                false -> search_case_payloads_loop(cases, case_count, symbol, out_case, out_field, idx + 1u64)
+                false -> search_case_payloads_loop(cases, case_count, symbol, out_case, out_field, index + 1u64)
             }
         },
         false -> false
@@ -244,14 +244,14 @@ public machine resolve_member_of(
 machine all_cases_payload_free_loop(
     cases: @[CaseSourceSpec],
     case_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= cases.length
-    terminates by cases.length - idx {
-    match idx < case_count && idx < cases.length {
+    requires index <= cases.length
+    terminates by cases.length - index {
+    match index < case_count && index < cases.length {
         true ->
-            match cases[idx].payload_count == 0u64 {
-                true -> all_cases_payload_free_loop(cases, case_count, idx + 1u64),
+            match cases[index].payload_count == 0u64 {
+                true -> all_cases_payload_free_loop(cases, case_count, index + 1u64),
                 false -> false
             },
         false -> true
@@ -271,15 +271,15 @@ machine find_case_symbol_loop(
     cases: @[CaseSourceSpec],
     case_count: u64,
     symbol: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= cases.length
-    terminates by cases.length - idx {
-    match idx < case_count && idx < cases.length {
+    requires index <= cases.length
+    terminates by cases.length - index {
+    match index < case_count && index < cases.length {
         true ->
-            match cases[idx].case_symbol == symbol {
-                true -> idx,
-                false -> find_case_symbol_loop(cases, case_count, symbol, idx + 1u64)
+            match cases[index].case_symbol == symbol {
+                true -> index,
+                false -> find_case_symbol_loop(cases, case_count, symbol, index + 1u64)
             },
         false -> cases.length
     }

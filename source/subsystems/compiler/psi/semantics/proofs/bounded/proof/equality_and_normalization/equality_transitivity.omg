@@ -27,18 +27,18 @@ public data ProjectionSubResult [copy] {
 }
 
 machine canonical_pair_matches(
-    a: u64,
-    b: u64,
+    left: u64,
+    right: u64,
     exp_lo: u64,
     exp_hi: u64
 ) -> bool8 {
-    let lo: u64 = match a <= b {
-        true -> a,
-        false -> b
+    let lo: u64 = match left <= right {
+        true -> left,
+        false -> right
     };
-    let hi: u64 = match a <= b {
-        true -> b,
-        false -> a
+    let hi: u64 = match left <= right {
+        true -> right,
+        false -> left
     };
     lo == exp_lo && hi == exp_hi
 }

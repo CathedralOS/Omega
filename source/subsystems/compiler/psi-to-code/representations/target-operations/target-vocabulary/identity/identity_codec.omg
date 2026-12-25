@@ -83,9 +83,9 @@ public data WireValueShape [copy] {
 // Mirrors `identity::encode_len`.
 public machine encode_len(
     enc: @mutable |de|::DomainDigestEncoder,
-    len: u64
+    length: u64
 ) {
-    |de|::dde_u64(enc, len);
+    |de|::dde_u64(enc, length);
 }
 
 // Mirrors `identity::encode_option` for `Option<u64>`.
@@ -116,14 +116,14 @@ public machine encode_ids(
     machine write_each(
         enc: @mutable |de|::DomainDigestEncoder,
         values: @[u64],
-        i: u64
+        index: u64
     )
-        requires i <= values.length
-        terminates by values.length - i {
-        transition i < values.length {
+        requires index <= values.length
+        terminates by values.length - index {
+        transition index < values.length {
             true -> {
-                |de|::dde_u64(enc, values[i]);
-                write_each(enc, values, i + 1u64)
+                |de|::dde_u64(enc, values[index]);
+                write_each(enc, values, index + 1u64)
             },
             false -> {}
         }
@@ -150,11 +150,11 @@ public machine encode_integer(
 // Mirrors `identity::encode_register`.
 public machine encode_register(
     enc: @mutable |de|::DomainDigestEncoder,
-    reg: MachineRegister
+    register: MachineRegister
 ) {
-    |de|::dde_byte(enc, reg.tag);
-    transition reg.tag >= REG_X86_XMM {
-        true -> |de|::dde_byte(enc, reg.index),
+    |de|::dde_byte(enc, register.tag);
+    transition register.tag >= REG_X86_XMM {
+        true -> |de|::dde_byte(enc, register.index),
         false -> |de|::dde_byte(enc, 0u8)
     }
 }
@@ -205,17 +205,17 @@ public machine encode_work(
     machine write_each(
         enc: @mutable |de|::DomainDigestEncoder,
         work: @[WireWorkSettlement],
-        i: u64
+        index: u64
     )
-        requires i <= work.length
-        terminates by work.length - i {
-        transition i < work.length {
+        requires index <= work.length
+        terminates by work.length - index {
+        transition index < work.length {
             true -> {
-                let row: WireWorkSettlement = work[i];
+                let row: WireWorkSettlement = work[index];
                 |de|::dde_byte(enc, row.site_kind);
                 |de|::dde_u64(enc, row.site_id);
                 |de|::dde_u64(enc, row.units);
-                write_each(enc, work, i + 1u64)
+                write_each(enc, work, index + 1u64)
             },
             false -> {}
         }

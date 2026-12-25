@@ -119,10 +119,10 @@ public machine format_package_label(
                 true ->
                     match has_name {
                         true -> {
-                            let r1: |cb|::WriteResult = |cb|::write_byte(out, 0u64, 96u8);
-                            let r2: |cb|::WriteResult = match r1.ok {
-                                true -> |cb|::write_bytes(out, r1.next_pos, name),
-                                false -> r1
+                            let second_value: |cb|::WriteResult = |cb|::write_byte(out, 0u64, 96u8);
+                            let r2: |cb|::WriteResult = match second_value.ok {
+                                true -> |cb|::write_bytes(out, second_value.next_pos, name),
+                                false -> second_value
                             };
                             let sep: [u8; 3] = "` (";
                             let r3: |cb|::WriteResult = match r2.ok {
@@ -140,16 +140,16 @@ public machine format_package_label(
                             PackageLabelResult { ok: r5.ok, written: r5.next_pos }
                         },
                         false -> {
-                            let r1: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @hex_buf[..]);
-                            PackageLabelResult { ok: r1.ok, written: r1.next_pos }
+                            let high_word: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @hex_buf[..]);
+                            PackageLabelResult { ok: high_word.ok, written: high_word.next_pos }
                         }
                     },
                 false -> {
                     let prefix: [u8; 8] = "package ";
-                    let r1: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @prefix[..]);
-                    let r2: |cb|::WriteResult = match r1.ok {
-                        true -> |cb|::write_bytes(out, r1.next_pos, @hex_buf[..]),
-                        false -> r1
+                    let right_value: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @prefix[..]);
+                    let r2: |cb|::WriteResult = match right_value.ok {
+                        true -> |cb|::write_bytes(out, right_value.next_pos, @hex_buf[..]),
+                        false -> right_value
                     };
                     PackageLabelResult { ok: r2.ok, written: r2.next_pos }
                 }

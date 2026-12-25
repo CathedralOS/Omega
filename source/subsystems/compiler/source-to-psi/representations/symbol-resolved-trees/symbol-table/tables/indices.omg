@@ -50,15 +50,15 @@ public data ModuleChildRosterCounts [copy] {
 // when already sorted, O(N log N) scratch path, and iterative in-place fallback.
 machine mcr_is_sorted(
     pairs: @[ModuleMemberPair],
-    i: u64,
-    lim: u64
+    index: u64,
+    limit: u64
 ) -> bool8
-    requires i >= 1u64 && i <= lim && lim <= pairs.length
-    terminates by lim - i {
-    transition i < lim {
+    requires index >= 1u64 && index <= limit && limit <= pairs.length
+    terminates by limit - index {
+    transition index < limit {
         true -> {
-            transition |osr|::owner_key_le(pairs[i - 1u64].module_key, pairs[i].module_key) {
-                true -> mcr_is_sorted(pairs, i + 1u64, lim),
+            transition |osr|::owner_key_le(pairs[index - 1u64].module_key, pairs[index].module_key) {
+                true -> mcr_is_sorted(pairs, index + 1u64, limit),
                 _ -> false
             }
         },
@@ -67,25 +67,25 @@ machine mcr_is_sorted(
 }
 
 machine mcr_copy_slice(
-    dst: @mutable [ModuleMemberPair],
-    src: @[ModuleMemberPair],
-    idx: u64,
+    destination: @mutable [ModuleMemberPair],
+    source: @[ModuleMemberPair],
+    index: u64,
     end: u64
 )
-    requires idx <= end && end <= dst.length && end <= src.length
-    terminates by end - idx {
-    transition idx < end {
+    requires index <= end && end <= destination.length && end <= source.length
+    terminates by end - index {
+    transition index < end {
         false -> {},
         true -> {
-            dst[idx] = src[idx];
-            mcr_copy_slice(dst, src, idx + 1u64, end)
+            destination[index] = source[index];
+            mcr_copy_slice(destination, source, index + 1u64, end)
         }
     }
 }
 
 machine mcr_merge_runs_scratch(
-    src: @[ModuleMemberPair],
-    dst: @mutable [ModuleMemberPair],
+    source: @[ModuleMemberPair],
+    destination: @mutable [ModuleMemberPair],
     left_idx: u64,
     mid: u64,
     right_idx: u64,
@@ -93,8 +93,8 @@ machine mcr_merge_runs_scratch(
     out_idx: u64,
     remaining: u64
 )
-    requires left_idx <= mid && mid <= right_idx && right_idx <= hi && hi <= src.length
-    requires out_idx <= hi && hi <= dst.length
+    requires left_idx <= mid && mid <= right_idx && right_idx <= hi && hi <= source.length
+    requires out_idx <= hi && hi <= destination.length
     terminates by remaining {
     transition remaining > 0u64 && out_idx < hi {
         false -> {},
@@ -104,27 +104,27 @@ machine mcr_merge_runs_scratch(
                     match right_idx < hi {
                         false -> {},
                         true -> {
-                            dst[out_idx] = src[right_idx];
-                            mcr_merge_runs_scratch(src, dst, left_idx, mid, right_idx + 1u64, hi, out_idx + 1u64, remaining - 1u64)
+                            destination[out_idx] = source[right_idx];
+                            mcr_merge_runs_scratch(source, destination, left_idx, mid, right_idx + 1u64, hi, out_idx + 1u64, remaining - 1u64)
                         }
                     },
                 true ->
                     match right_idx < hi {
                         false -> {
-                            dst[out_idx] = src[left_idx];
-                            mcr_merge_runs_scratch(src, dst, left_idx + 1u64, mid, right_idx, hi, out_idx + 1u64, remaining - 1u64)
+                            destination[out_idx] = source[left_idx];
+                            mcr_merge_runs_scratch(source, destination, left_idx + 1u64, mid, right_idx, hi, out_idx + 1u64, remaining - 1u64)
                         },
                         true -> {
-                            let l_row: ModuleMemberPair = src[left_idx];
-                            let r_row: ModuleMemberPair = src[right_idx];
+                            let l_row: ModuleMemberPair = source[left_idx];
+                            let r_row: ModuleMemberPair = source[right_idx];
                             match |osr|::owner_key_lt(r_row.module_key, l_row.module_key) {
                                 true -> {
-                                    dst[out_idx] = r_row;
-                                    mcr_merge_runs_scratch(src, dst, left_idx, mid, right_idx + 1u64, hi, out_idx + 1u64, remaining - 1u64)
+                                    destination[out_idx] = r_row;
+                                    mcr_merge_runs_scratch(source, destination, left_idx, mid, right_idx + 1u64, hi, out_idx + 1u64, remaining - 1u64)
                                 },
                                 false -> {
-                                    dst[out_idx] = l_row;
-                                    mcr_merge_runs_scratch(src, dst, left_idx + 1u64, mid, right_idx, hi, out_idx + 1u64, remaining - 1u64)
+                                    destination[out_idx] = l_row;
+                                    mcr_merge_runs_scratch(source, destination, left_idx + 1u64, mid, right_idx, hi, out_idx + 1u64, remaining - 1u64)
                                 }
                             }
                         }
@@ -142,11 +142,11 @@ machine mcr_merge_pass_scratch(
 )
     requires count <= pairs.length && count <= scratch.length && lo <= count && width >= 1u64
     terminates by count - lo {
-    let rem: u64 = count - lo;
-    transition rem > width {
+    let remaining: u64 = count - lo;
+    transition remaining > width {
         false -> {},
         true -> {
-            let right_rem: u64 = rem - width;
+            let right_rem: u64 = remaining - width;
             let mid: u64 = count - right_rem;
             match lo < mid && mid < count {
                 false -> {},
@@ -223,9 +223,9 @@ machine mcr_reverse_range(
                 false -> {},
                 true -> {
                     let next_lo: u64 = lo + 1u64;
-                    let tmp: ModuleMemberPair = pairs[lo];
+                    let temporary: ModuleMemberPair = pairs[lo];
                     pairs[lo] = pairs[last];
-                    pairs[last] = tmp;
+                    pairs[last] = temporary;
                     mcr_reverse_range(pairs, next_lo, last)
                 }
             }
@@ -448,11 +448,11 @@ machine mcr_merge_pass_in_place(
 )
     requires count <= pairs.length && lo <= count && width >= 1u64
     terminates by count - lo {
-    let rem: u64 = count - lo;
-    transition rem > width {
+    let remaining: u64 = count - lo;
+    transition remaining > width {
         false -> {},
         true -> {
-            let right_rem: u64 = rem - width;
+            let right_rem: u64 = remaining - width;
             let mid: u64 = count - right_rem;
             match lo < mid && mid < count {
                 false -> {},
@@ -501,25 +501,25 @@ machine mcr_width_loop_in_place(
 
 machine mcr_stable_sort(
     pairs: @mutable [ModuleMemberPair],
-    lim: u64,
+    limit: u64,
     sort_scratch: @mutable [ModuleMemberPair]
 )
-    requires lim <= pairs.length {
-    transition lim <= 1u64 {
+    requires limit <= pairs.length {
+    transition limit <= 1u64 {
         true -> {},
         false ->
-            match mcr_is_sorted(@pairs[..], 1u64, lim) {
+            match mcr_is_sorted(@pairs[..], 1u64, limit) {
                 true -> {},
                 false ->
-                    match lim <= sort_scratch.length {
-                        true -> mcr_width_loop_scratch(pairs, sort_scratch, lim, 1u64),
+                    match limit <= sort_scratch.length {
+                        true -> mcr_width_loop_scratch(pairs, sort_scratch, limit, 1u64),
                         false ->
-                            match lim <= 64u64 {
+                            match limit <= 64u64 {
                                 true -> {
                                     mutable local_scratch: [ModuleMemberPair; 64];
-                                    mcr_width_loop_scratch(pairs, @mutable local_scratch[..], lim, 1u64)
+                                    mcr_width_loop_scratch(pairs, @mutable local_scratch[..], limit, 1u64)
                                 },
-                                false -> mcr_width_loop_in_place(pairs, lim, 1u64)
+                                false -> mcr_width_loop_in_place(pairs, limit, 1u64)
                             }
                     }
             }
@@ -528,45 +528,45 @@ machine mcr_stable_sort(
 
 machine mcr_build_runs_into(
     pairs: @[ModuleMemberPair],
-    i: u64,
-    lim: u64,
+    index: u64,
+    limit: u64,
     modules_out: @mutable [ModuleRun],
     module_len: u64,
     children_out: @mutable [|osr|::OwnerKey],
     child_len: u64
 ) -> ModuleChildRosterCounts
-    requires i <= lim && lim <= pairs.length
+    requires index <= limit && limit <= pairs.length
     requires module_len <= modules_out.length && child_len <= children_out.length
     ensures result.module_len <= modules_out.length && result.child_len <= children_out.length
-    terminates by lim - i {
-    transition i < lim {
+    terminates by limit - index {
+    transition index < limit {
         false -> ModuleChildRosterCounts { ok: true, module_len: module_len, child_len: child_len },
         true -> {
-            let cur: ModuleMemberPair = pairs[i];
+            let current: ModuleMemberPair = pairs[index];
             match child_len < children_out.length {
                 false -> ModuleChildRosterCounts { ok: false, module_len: module_len, child_len: child_len },
                 true -> {
-                    children_out[child_len] = cur.member_key;
+                    children_out[child_len] = current.member_key;
                     let next_child_len: u64 = child_len + 1u64;
                     let extend_last: bool8 = match module_len > 0u64 {
-                        true -> |osr|::owner_key_eq(modules_out[module_len - 1u64].module_key, cur.module_key),
+                        true -> |osr|::owner_key_eq(modules_out[module_len - 1u64].module_key, current.module_key),
                         false -> false
                     };
                     match extend_last && module_len > 0u64 {
                         true -> {
                             modules_out[module_len - 1u64].end = next_child_len;
-                            mcr_build_runs_into(pairs, i + 1u64, lim, modules_out, module_len, children_out, next_child_len)
+                            mcr_build_runs_into(pairs, index + 1u64, limit, modules_out, module_len, children_out, next_child_len)
                         },
                         false ->
                             match module_len < modules_out.length {
                                 false -> ModuleChildRosterCounts { ok: false, module_len: module_len, child_len: next_child_len },
                                 true -> {
                                     modules_out[module_len] = ModuleRun {
-                                        module_key: cur.module_key,
+                                        module_key: current.module_key,
                                         start: child_len,
                                         end: next_child_len
                                     };
-                                    mcr_build_runs_into(pairs, i + 1u64, lim, modules_out, module_len + 1u64, children_out, next_child_len)
+                                    mcr_build_runs_into(pairs, index + 1u64, limit, modules_out, module_len + 1u64, children_out, next_child_len)
                                 }
                             }
                     }
@@ -633,11 +633,11 @@ public machine mcr_members_range_slice(
     module_len: u64,
     module_key: |osr|::OwnerKey
 ) -> |osr|::OwnerRange {
-    let lim: u64 = match module_len <= modules.length {
+    let limit: u64 = match module_len <= modules.length {
         true -> module_len,
         false -> modules.length
     };
-    mcr_bsearch_module_slice(modules, 0u64, lim, module_key)
+    mcr_bsearch_module_slice(modules, 0u64, limit, module_key)
 }
 
 // Single-pass zero-allocation file import target selector matching
@@ -652,16 +652,16 @@ public machine select_file_import_target(
     importer_scope: u8,
     relative_name_hash: u64
 ) -> ImportSelectResult {
-    let lim: u64 = match file_len <= files.length {
+    let limit: u64 = match file_len <= files.length {
         true -> file_len,
         _ -> files.length
     };
-    scan(files, 0u64, lim, owner_kind, target_package_id, importer_scope, relative_name_hash, IMPORT_MATCH_NONE, 0u32, IMPORT_MATCH_NONE, 0u32)
+    scan(files, 0u64, limit, owner_kind, target_package_id, importer_scope, relative_name_hash, IMPORT_MATCH_NONE, 0u32, IMPORT_MATCH_NONE, 0u32)
 
     machine scan(
         fs: @[ImportCandidateFile],
-        i: u64,
-        n: u64,
+        index: u64,
+        count: u64,
         okind: u8,
         tpkg: u64,
         iscope: u8,
@@ -671,20 +671,20 @@ public machine select_file_import_target(
         same_state: u8,
         same_id: u32
     ) -> ImportSelectResult
-        requires i <= n && n <= fs.length
-        terminates by n - i {
-        transition i < n {
+        requires index <= count && count <= fs.length
+        terminates by count - index {
+        transition index < count {
             true -> {
-                let f: ImportCandidateFile = fs[i];
+                let field_value: ImportCandidateFile = fs[index];
                 let owned: bool8 = match okind == IMPORT_OWNER_PACKAGE {
-                    true -> f.owner_kind == IMPORT_OWNER_PACKAGE && f.package_id == tpkg,
+                    true -> field_value.owner_kind == IMPORT_OWNER_PACKAGE && field_value.package_id == tpkg,
                     _ ->
                         match okind == IMPORT_OWNER_CORE {
-                            true -> f.owner_kind == IMPORT_OWNER_CORE && !f.is_package_root,
-                            _ -> f.package_id == tpkg
+                            true -> field_value.owner_kind == IMPORT_OWNER_CORE && !field_value.is_package_root,
+                            _ -> field_value.package_id == tpkg
                         }
                 };
-                let matched: bool8 = f.selected && owned && f.logical_name_hash == rhash;
+                let matched: bool8 = field_value.selected && owned && field_value.logical_name_hash == rhash;
                 let next_any_state: u8 = match matched {
                     false -> any_state,
                     true ->
@@ -694,10 +694,10 @@ public machine select_file_import_target(
                         }
                 };
                 let next_any_id: u32 = match matched && any_state == IMPORT_MATCH_NONE {
-                    true -> f.source_id,
+                    true -> field_value.source_id,
                     _ -> any_id
                 };
-                let same_matched: bool8 = matched && f.dependency_scope == iscope;
+                let same_matched: bool8 = matched && field_value.dependency_scope == iscope;
                 let next_same_state: u8 = match same_matched {
                     false -> same_state,
                     true ->
@@ -707,10 +707,10 @@ public machine select_file_import_target(
                         }
                 };
                 let next_same_id: u32 = match same_matched && same_state == IMPORT_MATCH_NONE {
-                    true -> f.source_id,
+                    true -> field_value.source_id,
                     _ -> same_id
                 };
-                scan(fs, i + 1u64, n, okind, tpkg, iscope, rhash, next_any_state, next_any_id, next_same_state, next_same_id)
+                scan(fs, index + 1u64, count, okind, tpkg, iscope, rhash, next_any_state, next_any_id, next_same_state, next_same_id)
             },
             _ -> {
                 match same_state == IMPORT_MATCH_ONE {

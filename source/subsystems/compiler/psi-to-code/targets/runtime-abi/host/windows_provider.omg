@@ -19,41 +19,41 @@ public data WindowsImportView [copy] {
 }
 
 machine ascii_lower(
-    b: u8
+    byte: u8
 ) -> u8 {
-    match b >= 65u8 && b <= 90u8 {
-        true -> b + 32u8,
-        false -> b
+    match byte >= 65u8 && byte <= 90u8 {
+        true -> byte + 32u8,
+        false -> byte
     }
 }
 
 machine slice_eq(
-    buf: @[u8],
+    buffer: @[u8],
     start: u64,
-    len: u64,
+    byte_length: u64,
     expected: @[u8]
 ) -> bool8
-    requires start <= buf.length
-    requires len <= buf.length - start {
-    match len != expected.length {
+    requires start <= buffer.length
+    requires byte_length <= buffer.length - start {
+    match byte_length != expected.length {
         true -> false,
-        false -> step(buf, start, expected, 0u64)
+        false -> step(buffer, start, expected, 0u64)
     }
 
     machine step(
-        buf: @[u8],
+        buffer: @[u8],
         start: u64,
         expected: @[u8],
         byte_index: u64
     ) -> bool8
-        requires start <= buf.length
-        requires expected.length <= buf.length - start
+        requires start <= buffer.length
+        requires expected.length <= buffer.length - start
         requires byte_index <= expected.length
         terminates by expected.length - byte_index {
         transition byte_index < expected.length {
             true -> {
-                transition buf[start + byte_index] == expected[byte_index] {
-                    true -> step(buf, start, expected, byte_index + 1u64),
+                transition buffer[start + byte_index] == expected[byte_index] {
+                    true -> step(buffer, start, expected, byte_index + 1u64),
                     false -> false
                 }
             },
@@ -63,32 +63,32 @@ machine slice_eq(
 }
 
 machine slice_eq_ignore_ascii_case(
-    buf: @[u8],
+    buffer: @[u8],
     start: u64,
-    len: u64,
+    byte_length: u64,
     expected: @[u8]
 ) -> bool8
-    requires start <= buf.length
-    requires len <= buf.length - start {
-    match len != expected.length {
+    requires start <= buffer.length
+    requires byte_length <= buffer.length - start {
+    match byte_length != expected.length {
         true -> false,
-        false -> step(buf, start, expected, 0u64)
+        false -> step(buffer, start, expected, 0u64)
     }
 
     machine step(
-        buf: @[u8],
+        buffer: @[u8],
         start: u64,
         expected: @[u8],
         byte_index: u64
     ) -> bool8
-        requires start <= buf.length
-        requires expected.length <= buf.length - start
+        requires start <= buffer.length
+        requires expected.length <= buffer.length - start
         requires byte_index <= expected.length
         terminates by expected.length - byte_index {
         transition byte_index < expected.length {
             true -> {
-                transition ascii_lower(buf[start + byte_index]) == ascii_lower(expected[byte_index]) {
-                    true -> step(buf, start, expected, byte_index + 1u64),
+                transition ascii_lower(buffer[start + byte_index]) == ascii_lower(expected[byte_index]) {
+                    true -> step(buffer, start, expected, byte_index + 1u64),
                     false -> false
                 }
             },

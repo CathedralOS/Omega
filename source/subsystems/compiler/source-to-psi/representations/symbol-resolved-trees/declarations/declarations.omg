@@ -43,7 +43,7 @@ public machine decl_fsp_hash_span(
 
 public machine decl_fsp_push_position_slices(
     entries: @mutable [|si|::SpanEntry],
-    len: @mutable u64,
+    length: @mutable u64,
     overflow: @mutable [|si|::SpanOverflowEdge],
     overflow_len: @mutable u64,
     buckets: @mutable [u32],
@@ -52,24 +52,24 @@ public machine decl_fsp_push_position_slices(
     position: u32
 ) -> bool8
     reaches none {
-    |fsp|::fsp_push_position_slices(entries, len, overflow, overflow_len, buckets, bucket_count, span, position)
+    |fsp|::fsp_push_position_slices(entries, length, overflow, overflow_len, buckets, bucket_count, span, position)
 }
 
 public machine decl_fsp_insert_unique_slices(
     entries: @mutable [|si|::SpanEntry],
-    len: @mutable u64,
+    length: @mutable u64,
     buckets: @mutable [u32],
     bucket_count: @mutable u64,
     span: |st|::SourceSpan,
     first_pos: u32
 ) -> u8
     reaches none {
-    |fsp|::fsp_insert_unique_slices(entries, len, buckets, bucket_count, span, first_pos)
+    |fsp|::fsp_insert_unique_slices(entries, length, buckets, bucket_count, span, first_pos)
 }
 
 public machine decl_fsp_lookup_slices(
     entries: @[|si|::SpanEntry],
-    len: u64,
+    length: u64,
     overflow: @[|si|::SpanOverflowEdge],
     overflow_len: u64,
     buckets: @[u32],
@@ -77,7 +77,7 @@ public machine decl_fsp_lookup_slices(
     span: |st|::SourceSpan
 ) -> |si|::SpanPositionHit
     reaches none {
-    |fsp|::fsp_lookup_slices(entries, len, overflow, overflow_len, buckets, bucket_count, span)
+    |fsp|::fsp_lookup_slices(entries, length, overflow, overflow_len, buckets, bucket_count, span)
 }
 
 // 4. machine_contracts.omg
@@ -99,43 +99,43 @@ public machine decl_parse_file_qualifier_alias(
 
 // 6. source_selections.omg
 public machine decl_suffix_retain_base(
-    r: |ss|::SuffixRebase,
+    range_value: |ss|::SuffixRebase,
     occurrence: u64
 ) -> |ss|::OptionalOccurrence
     reaches none {
-    |ss|::suffix_rebase_retain_base(r, occurrence)
+    |ss|::suffix_rebase_retain_base(range_value, occurrence)
 }
 
 // 7. span_index.omg
 public machine decl_span_eq(
-    a: |st|::SourceSpan,
-    b: |st|::SourceSpan
+    left: |st|::SourceSpan,
+    right: |st|::SourceSpan
 ) -> bool8
     reaches none {
-    |si|::si_span_eq(a, b)
+    |si|::si_span_eq(left, right)
 }
 
 public machine decl_span_add_slices(
     entries: @mutable [|si|::SpanEntry],
-    len: @mutable u64,
+    length: @mutable u64,
     overflow: @mutable [|si|::SpanOverflowEdge],
     overflow_len: @mutable u64,
     span: |st|::SourceSpan,
     position: u32
 ) -> bool8
     reaches none {
-    |si|::si_add_slices(entries, len, overflow, overflow_len, span, position)
+    |si|::si_add_slices(entries, length, overflow, overflow_len, span, position)
 }
 
 public machine decl_span_lookup_slices(
     entries: @[|si|::SpanEntry],
-    len: u64,
+    length: u64,
     overflow: @[|si|::SpanOverflowEdge],
     overflow_len: u64,
     span: |st|::SourceSpan
 ) -> |si|::SpanPositionHit
     reaches none {
-    |si|::si_lookup_slices(entries, len, overflow, overflow_len, span)
+    |si|::si_lookup_slices(entries, length, overflow, overflow_len, span)
 }
 
 public machine decl_span_build_from_pairs_slices(
@@ -152,11 +152,11 @@ public machine decl_span_build_from_pairs_slices(
 
 public machine decl_span_lookup_bulk_slices(
     entries: @[|si|::SpanEntry],
-    len: u64,
+    length: u64,
     overflow: @[|si|::SpanOverflowEdge],
     overflow_len: u64,
     span: |st|::SourceSpan
 ) -> |si|::SpanPositionHit
     reaches none {
-    |si|::si_lookup_bulk_slices(entries, len, overflow, overflow_len, span)
+    |si|::si_lookup_bulk_slices(entries, length, overflow, overflow_len, span)
 }

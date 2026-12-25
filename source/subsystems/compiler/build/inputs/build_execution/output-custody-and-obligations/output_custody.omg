@@ -73,12 +73,12 @@ machine lookup_staged_entry(
         transition remaining > 0u64 {
             false -> 0u8,
             true -> {
-                let idx: u64 = staged.length - remaining;
-                let e: StagedEntryRecord = staged[idx];
-                match e.path_id == path_id && e.is_sealed {
+                let index: u64 = staged.length - remaining;
+                let entry: StagedEntryRecord = staged[index];
+                match entry.path_id == path_id && entry.is_sealed {
                     false -> walk(staged, path_id, remaining - 1u64),
                     true ->
-                        match e.is_regular_file {
+                        match entry.is_regular_file {
                             true -> 2u8,
                             false -> 1u8
                         }
@@ -125,33 +125,33 @@ public machine settle_build_output_obligations(
         transition remaining > 0u64 {
             false -> SettleResult { status: 0u8, count: obligations.length, offending_idx: 0u64 },
             true -> {
-                let idx: u64 = obligations.length - remaining;
-                let ob: ObligationRecord = obligations[idx];
+                let index: u64 = obligations.length - remaining;
+                let ob: ObligationRecord = obligations[index];
                 match ob.root_id != output_root_id {
-                    true -> SettleResult { status: 1u8, count: 0u64, offending_idx: idx },
+                    true -> SettleResult { status: 1u8, count: 0u64, offending_idx: index },
                     false ->
                         match ob.state == 0u8 {
-                            true -> SettleResult { status: 2u8, count: 0u64, offending_idx: idx },
+                            true -> SettleResult { status: 2u8, count: 0u64, offending_idx: index },
                             false ->
                                 match ob.state != 1u8 {
-                                    true -> SettleResult { status: 3u8, count: 0u64, offending_idx: idx },
+                                    true -> SettleResult { status: 3u8, count: 0u64, offending_idx: index },
                                     false ->
                                         match ob.receipt_idx >= receipts.length {
-                                            true -> SettleResult { status: 4u8, count: 0u64, offending_idx: idx },
+                                            true -> SettleResult { status: 4u8, count: 0u64, offending_idx: index },
                                             false -> {
-                                                let r: ReceiptRecord = receipts[ob.receipt_idx];
-                                                match r.obligation_idx != idx || r.root_id != ob.root_id {
-                                                    true -> SettleResult { status: 5u8, count: 0u64, offending_idx: idx },
+                                                let range_value: ReceiptRecord = receipts[ob.receipt_idx];
+                                                match range_value.obligation_idx != index || range_value.root_id != ob.root_id {
+                                                    true -> SettleResult { status: 5u8, count: 0u64, offending_idx: index },
                                                     false ->
                                                         match ob.post_mutation_count > 0u64 {
-                                                            true -> SettleResult { status: 6u8, count: 0u64, offending_idx: idx },
+                                                            true -> SettleResult { status: 6u8, count: 0u64, offending_idx: index },
                                                             false -> {
-                                                                let st: u8 = lookup_staged_entry(staged, r.staged_path_id);
+                                                                let st: u8 = lookup_staged_entry(staged, range_value.staged_path_id);
                                                                 match st == 0u8 {
-                                                                    true -> SettleResult { status: 8u8, count: 0u64, offending_idx: idx },
+                                                                    true -> SettleResult { status: 8u8, count: 0u64, offending_idx: index },
                                                                     false ->
                                                                         match st != 2u8 {
-                                                                            true -> SettleResult { status: 7u8, count: 0u64, offending_idx: idx },
+                                                                            true -> SettleResult { status: 7u8, count: 0u64, offending_idx: index },
                                                                             false -> validate(output_root_id, obligations, receipts, staged, remaining - 1u64)
                                                                         }
                                                                 }
@@ -179,15 +179,15 @@ public machine settle_build_output_obligations(
         transition remaining > 0u64 {
             false -> {},
             true -> {
-                let idx: u64 = obligations.length - remaining;
-                let ob: ObligationRecord = obligations[idx];
+                let index: u64 = obligations.length - remaining;
+                let ob: ObligationRecord = obligations[index];
                 match ob.receipt_idx < receipts.length {
                     true -> {
-                        let r: ReceiptRecord = receipts[ob.receipt_idx];
-                        out[idx] = SettlementRecord {
+                        let range_value: ReceiptRecord = receipts[ob.receipt_idx];
+                        out[index] = SettlementRecord {
                             path_id: ob.path_id,
-                            staged_path_id: r.staged_path_id,
-                            sealed_at: r.sealed_at
+                            staged_path_id: range_value.staged_path_id,
+                            sealed_at: range_value.sealed_at
                         };
                     },
                     false -> {}
@@ -266,17 +266,17 @@ public machine expected_entries_strictly_sorted(
     machine walk(
         entries: @[ExpectedEntrySlot],
         count: u64,
-        idx: u64
+        index: u64
     ) -> bool8
         requires count <= entries.length
         requires count >= 2u64
-        requires idx <= count - 1u64
-        terminates by count - idx {
-        transition idx < count - 1u64 {
+        requires index <= count - 1u64
+        terminates by count - index {
+        transition index < count - 1u64 {
             false -> true,
             true -> {
-                match entries[idx].path_key < entries[idx + 1u64].path_key {
-                    true -> walk(entries, count, idx + 1u64),
+                match entries[index].path_key < entries[index + 1u64].path_key {
+                    true -> walk(entries, count, index + 1u64),
                     false -> false
                 }
             }
@@ -323,34 +323,34 @@ public machine take_expected_entry(
 
     machine lookup(
         entries: @[ExpectedEntrySlot],
-        cap: u64,
+        capacity: u64,
         target: u64
     ) -> u64
-        requires cap <= entries.length {
-        transition cap == 0u64 {
-            true -> cap,
+        requires capacity <= entries.length {
+        transition capacity == 0u64 {
+            true -> capacity,
             false -> {
                 let first_key: u64 = entries[0u64].path_key;
                 match first_key == target {
                     true -> 0u64,
                     false ->
                         match first_key > target {
-                            true -> cap,
+                            true -> capacity,
                             false -> {
-                                let last_idx: u64 = cap - 1u64;
+                                let last_idx: u64 = capacity - 1u64;
                                 transition last_idx == 0u64 {
-                                    true -> cap,
+                                    true -> capacity,
                                     false -> {
                                         let last_key: u64 = entries[last_idx].path_key;
                                         match last_key == target {
                                             true -> last_idx,
                                             false ->
                                                 match last_key < target {
-                                                    true -> cap,
+                                                    true -> capacity,
                                                     false -> {
                                                         transition last_idx > 1u64 {
-                                                            true -> search(entries, cap, 1u64, last_idx - 1u64, target),
-                                                            false -> cap
+                                                            true -> search(entries, capacity, 1u64, last_idx - 1u64, target),
+                                                            false -> capacity
                                                         }
                                                     }
                                                 }
@@ -366,21 +366,21 @@ public machine take_expected_entry(
 
     machine search(
         entries: @[ExpectedEntrySlot],
-        cap: u64,
+        capacity: u64,
         lo: u64,
         span: u64,
         target: u64
     ) -> u64
-        requires cap <= entries.length
-        requires lo <= cap && span <= cap - lo
+        requires capacity <= entries.length
+        requires lo <= capacity && span <= capacity - lo
         terminates by span {
         transition span == 0u64 {
-            true -> cap,
+            true -> capacity,
             false -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                match half <= span_m1 && half < cap - lo {
-                    false -> cap,
+                match half <= span_m1 && half < capacity - lo {
+                    false -> capacity,
                     true -> {
                         let mid: u64 = lo + half;
                         let key: u64 = entries[mid].path_key;
@@ -391,12 +391,12 @@ public machine take_expected_entry(
                                     true -> {
                                         let next_lo: u64 = mid + 1u64;
                                         let next_span: u64 = span_m1 - half;
-                                        match next_lo <= cap && next_span <= cap - next_lo {
-                                            true -> search(entries, cap, next_lo, next_span, target),
-                                            false -> cap
+                                        match next_lo <= capacity && next_span <= capacity - next_lo {
+                                            true -> search(entries, capacity, next_lo, next_span, target),
+                                            false -> capacity
                                         }
                                     },
-                                    false -> search(entries, cap, lo, half, target)
+                                    false -> search(entries, capacity, lo, half, target)
                                 }
                         }
                     }
@@ -425,8 +425,8 @@ public machine first_missing_expected_entry(
         transition remaining == 0u64 {
             true -> ExpectedMissingResult { has_missing: false, path_key: 0u64 },
             false -> {
-                let idx: u64 = count - remaining;
-                let slot: ExpectedEntrySlot = entries[idx];
+                let index: u64 = count - remaining;
+                let slot: ExpectedEntrySlot = entries[index];
                 match slot.remaining {
                     true -> ExpectedMissingResult { has_missing: true, path_key: slot.path_key },
                     false -> walk(entries, count, remaining - 1u64)

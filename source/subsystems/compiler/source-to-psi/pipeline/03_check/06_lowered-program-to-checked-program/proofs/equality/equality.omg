@@ -27,89 +27,89 @@ public machine equality_preorder_weight(
 
 public machine equality_structurally_equal_shifted_with_scratch(
     nodes: @[|abs|::TermNode],
-    len: u64,
+    byte_length: u64,
     target: u64,
     focus: u64,
     depth: u64,
     stack: @mutable [|abs|::EqPair]
 ) -> bool8
-    requires len <= nodes.length {
-    |abs|::structurally_equal_shifted_with_scratch(nodes, len, target, focus, depth, stack)
+    requires byte_length <= nodes.length {
+    |abs|::structurally_equal_shifted_with_scratch(nodes, byte_length, target, focus, depth, stack)
 }
 
 public machine equality_operands_of_with_scratch(
     nodes: @[|abs|::TermNode],
-    len: u64,
+    byte_length: u64,
     operation: u64,
     term: u64,
     eq_stack: @mutable [|abs|::EqPair]
 ) -> |abs|::BinaryOperands
-    requires len <= nodes.length {
-    |abs|::operands_of_with_scratch(nodes, len, operation, term, eq_stack)
+    requires byte_length <= nodes.length {
+    |abs|::operands_of_with_scratch(nodes, byte_length, operation, term, eq_stack)
 }
 
 public machine equality_term_size_with_scratch(
     nodes: @[|abs|::TermNode],
-    len: u64,
+    byte_length: u64,
     root: u64,
     stack: @mutable [|abs|::DepthNode]
 ) -> u64
-    requires len <= nodes.length {
-    |abs|::term_size_with_scratch(nodes, len, root, stack)
+    requires byte_length <= nodes.length {
+    |abs|::term_size_with_scratch(nodes, byte_length, root, stack)
 }
 
 public machine equality_mentions_with_scratch(
     nodes: @[|abs|::TermNode],
-    len: u64,
+    byte_length: u64,
     needle: u64,
     root: u64,
     stack: @mutable [|abs|::DepthNode],
     eq_stack: @mutable [|abs|::EqPair],
     visited: @mutable [bool8]
 ) -> bool8
-    requires len <= nodes.length {
-    |abs|::mentions_with_scratch(nodes, len, needle, root, stack, eq_stack, visited)
+    requires byte_length <= nodes.length {
+    |abs|::mentions_with_scratch(nodes, byte_length, needle, root, stack, eq_stack, visited)
 }
 
 public machine equality_shift_term_with_scratch(
     nodes: @mutable [|abs|::TermNode],
-    len: u64,
+    byte_length: u64,
     term: u64,
     cutoff: u64,
     delta: u64,
     stack: @mutable [|abs|::WalkFrame],
     results: @mutable [u64]
 ) -> |abs|::ArenaWriteResult
-    requires len <= nodes.length
+    requires byte_length <= nodes.length
     requires delta <= 4611686018427387903u64
     requires cutoff <= 4611686018427387903u64 {
-    |abs|::shift_term_with_scratch(nodes, len, term, cutoff, delta, stack, results)
+    |abs|::shift_term_with_scratch(nodes, byte_length, term, cutoff, delta, stack, results)
 }
 
 public machine equality_abstracted_with_scratch(
     nodes: @mutable [|abs|::TermNode],
-    len: u64,
+    byte_length: u64,
     term: u64,
     target: u64,
     stack: @mutable [|abs|::WalkFrame],
     results: @mutable [u64],
     eq_stack: @mutable [|abs|::EqPair]
 ) -> |abs|::ArenaWriteResult
-    requires len <= nodes.length {
-    |abs|::abstracted_with_scratch(nodes, len, term, target, stack, results, eq_stack)
+    requires byte_length <= nodes.length {
+    |abs|::abstracted_with_scratch(nodes, byte_length, term, target, stack, results, eq_stack)
 }
 
 // 2. rearrangement.omg
 public machine equality_summands_within_budget(
-    res: |rear|::SummandCountResult,
+    outcome: |rear|::SummandCountResult,
     limit: u64
 ) -> bool8 {
-    |rear|::summands_within_budget(res, limit)
+    |rear|::summands_within_budget(outcome, limit)
 }
 
 public machine equality_count_summands_with_scratch(
     nodes: @[|abs|::TermNode],
-    len: u64,
+    byte_length: u64,
     outer_op: u64,
     inner_op: u64,
     expands_mode: u8,
@@ -118,8 +118,8 @@ public machine equality_count_summands_with_scratch(
     results_scratch: @mutable [u64],
     eq_stack: @mutable [|abs|::EqPair]
 ) -> |rear|::SummandCountResult
-    requires len <= nodes.length {
-    |rear|::count_summands_with_scratch(nodes, len, outer_op, inner_op, expands_mode, root, stack_scratch, results_scratch, eq_stack)
+    requires byte_length <= nodes.length {
+    |rear|::count_summands_with_scratch(nodes, byte_length, outer_op, inner_op, expands_mode, root, stack_scratch, results_scratch, eq_stack)
 }
 
 public machine equality_build_expansion_attempts_with_scratch(
@@ -135,16 +135,16 @@ public machine equality_build_expansion_attempts_with_scratch(
 
 public machine equality_canonicalize_ac_operands_with_scratch(
     nodes: @mutable [|abs|::TermNode],
-    len: u64,
-    op: u64,
+    byte_length: u64,
+    operation: u64,
     has_commutes: bool8,
     root: u64,
     operands_out: @mutable [u64],
     stack_scratch: @mutable [|rear|::FlattenFrame],
     eq_stack: @mutable [|abs|::EqPair]
 ) -> |rear|::AcCanonicalResult
-    requires len <= nodes.length {
-    |rear|::canonicalize_ac_operands_with_scratch(nodes, len, op, has_commutes, root, operands_out, stack_scratch, eq_stack)
+    requires byte_length <= nodes.length {
+    |rear|::canonicalize_ac_operands_with_scratch(nodes, byte_length, operation, has_commutes, root, operands_out, stack_scratch, eq_stack)
 }
 
 // 3. declarations.omg

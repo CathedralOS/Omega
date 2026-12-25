@@ -202,16 +202,16 @@ public machine propagate_copy_addr_off(
 
     machine pass_once(
         copies: @[CopyEdge],
-        n: u64,
+        count: u64,
         table: @mutable [AddrOffEntry],
-        i: u64,
+        index: u64,
         changed: bool8
     ) -> bool8
-        requires n <= copies.length && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= copies.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                let edge: CopyEdge = copies[i];
+                let edge: CopyEdge = copies[index];
                 let src_idx: u64 = edge.src as u64;
                 let dst_idx: u64 = edge.dst as u64;
                 let did_set: bool8 = match src_idx < table.length && dst_idx < table.length {
@@ -231,7 +231,7 @@ public machine propagate_copy_addr_off(
                         },
                     _ -> false
                 };
-                pass_once(copies, n, table, i + 1u64, changed || did_set)
+                pass_once(copies, count, table, index + 1u64, changed || did_set)
             },
             _ -> changed
         }
@@ -239,16 +239,16 @@ public machine propagate_copy_addr_off(
 
     machine run_rounds(
         copies: @[CopyEdge],
-        n: u64,
+        count: u64,
         table: @mutable [AddrOffEntry],
-        rem: u64
+        remaining: u64
     )
-        requires n <= copies.length
-        terminates by rem {
-        transition rem > 0u64 {
+        requires count <= copies.length
+        terminates by remaining {
+        transition remaining > 0u64 {
             true ->
-                match pass_once(copies, n, table, 0u64, false) {
-                    true -> run_rounds(copies, n, table, rem - 1u64),
+                match pass_once(copies, count, table, 0u64, false) {
+                    true -> run_rounds(copies, count, table, remaining - 1u64),
                     false -> {}
                 },
             false -> {}
@@ -272,23 +272,23 @@ public machine check_x86_load8_cmp_imm_flags_safe(
 
     machine scan(
         effects: @[FlagEffect],
-        i: u64,
+        index: u64,
         term_ok: bool8
     ) -> bool8
-        requires i <= effects.length
-        terminates by effects.length - i {
-        transition i < effects.length {
+        requires index <= effects.length
+        terminates by effects.length - index {
+        transition index < effects.length {
             true -> {
-                let row: FlagEffect = effects[i];
+                let row: FlagEffect = effects[index];
                 match row.removed {
-                    true -> scan(effects, i + 1u64, term_ok),
+                    true -> scan(effects, index + 1u64, term_ok),
                     _ ->
                         match row.read_kind != FLAG_READ_NONE && row.read_kind != FLAG_READ_UNSIGNED_OR_EQ {
                             true -> false,
                             _ ->
                                 match row.writes_or_clobbers_flags {
                                     true -> true,
-                                    _ -> scan(effects, i + 1u64, term_ok)
+                                    _ -> scan(effects, index + 1u64, term_ok)
                                 }
                         }
                 }
@@ -310,24 +310,24 @@ public machine check_x86_add_mem_flags_dead(
 
     machine scan(
         effects: @[FlagEffect],
-        i: u64,
+        index: u64,
         term_reads: bool8,
         term_ret: bool8
     ) -> bool8
-        requires i <= effects.length
-        terminates by effects.length - i {
-        transition i < effects.length {
+        requires index <= effects.length
+        terminates by effects.length - index {
+        transition index < effects.length {
             true -> {
-                let row: FlagEffect = effects[i];
+                let row: FlagEffect = effects[index];
                 match row.removed {
-                    true -> scan(effects, i + 1u64, term_reads, term_ret),
+                    true -> scan(effects, index + 1u64, term_reads, term_ret),
                     _ ->
                         match row.read_kind != FLAG_READ_NONE {
                             true -> false,
                             _ ->
                                 match row.writes_or_clobbers_flags {
                                     true -> true,
-                                    _ -> scan(effects, i + 1u64, term_reads, term_ret)
+                                    _ -> scan(effects, index + 1u64, term_reads, term_ret)
                                 }
                         }
                 }

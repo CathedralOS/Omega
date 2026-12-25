@@ -36,14 +36,14 @@ public machine psi_types_values_restore_opaque_storage_shapes_into(
 }
 
 public machine psi_types_values_resolved_segment_eq(
-    l: |pl|::ResolvedSegment,
-    r: |pl|::ResolvedSegment
+    length: |pl|::ResolvedSegment,
+    range_value: |pl|::ResolvedSegment
 ) -> bool8 {
-    |pl|::resolved_segment_eq(l, r)
+    |pl|::resolved_segment_eq(length, range_value)
 }
 
 public machine psi_types_values_param_is_unqualified_root(
-    p: |sig|::StructuralParamDecl
+    parameter: |sig|::StructuralParamDecl
 ) -> bool8 {
-    |sig|::param_is_unqualified_root(p)
+    |sig|::param_is_unqualified_root(parameter)
 }

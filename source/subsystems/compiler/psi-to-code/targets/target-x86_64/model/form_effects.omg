@@ -227,12 +227,12 @@ public data FormSummary [copy] {
 // --- Normalized foreign call register encoding (`normalized_foreign_call.rs`) ---
 
 public machine x86_64_machine_register_encoding(
-    reg: |na|::MachineRegister
+    register: |na|::MachineRegister
 ) -> OptU8 {
-    transition reg.wire_class != |na|::REG_CLASS_X86_GPR {
+    transition register.wire_class != |na|::REG_CLASS_X86_GPR {
         true -> OptU8 { some: false, value: 0u8 },
         _ -> {
-            match reg.index {
+            match register.index {
                 0u8 -> OptU8 { some: true, value: 0u8 },
                 1u8 -> OptU8 { some: true, value: 1u8 },
                 2u8 -> OptU8 { some: true, value: 2u8 },
@@ -425,30 +425,30 @@ public machine saturating_form_is_fixed_rax_rdx(
 
 public machine saturating_form_accepts_registers(
     form: u8,
-    regs: @[u8]
+    registers: @[u8]
 ) -> bool8 {
     let needed: u64 = saturating_form_operand_count(form);
-    transition regs.length != needed {
+    transition registers.length != needed {
         true -> false,
         _ -> {
             transition needed == 3u64 {
                 true -> {
-                    let r0: u8 = regs[0u64];
-                    let r1: u8 = regs[1u64];
-                    let r2: u8 = regs[2u64];
-                    r2 != r0 && r2 != r1
+                    let first_value: u8 = registers[0u64];
+                    let second_value: u8 = registers[1u64];
+                    let r2: u8 = registers[2u64];
+                    r2 != first_value && r2 != second_value
                 },
                 _ -> {
-                    let r0: u8 = regs[0u64];
-                    let r1: u8 = regs[1u64];
-                    let r2: u8 = regs[2u64];
-                    let r3: u8 = regs[3u64];
+                    let low_word: u8 = registers[0u64];
+                    let high_word: u8 = registers[1u64];
+                    let r2: u8 = registers[2u64];
+                    let r3: u8 = registers[3u64];
                     transition saturating_form_is_fixed_rax_rdx(form) {
                         true -> {
-                            r0 == 0u8 && r2 == 0u8 && r3 == 2u8 && r1 != 2u8
+                            low_word == 0u8 && r2 == 0u8 && r3 == 2u8 && high_word != 2u8
                         },
                         _ -> {
-                            r2 != r0 && r2 != r1 && r3 != r0 && r3 != r1 && r2 != r3
+                            r2 != low_word && r2 != high_word && r3 != low_word && r3 != high_word && r2 != r3
                         }
                     }
                 }
@@ -756,37 +756,37 @@ public machine trapping_shape_byte_count(
 
 public machine trapping_shape_accepts_registers(
     shape: TrappingShape,
-    regs: @[u8]
+    registers: @[u8]
 ) -> bool8 {
     let row: u8 = trapping_shape_row(shape);
     let needed: u64 = match row == TRAP_ROW_CONVERT {
         true -> 3u64,
         _ -> 4u64
     };
-    transition regs.length != needed {
+    transition registers.length != needed {
         true -> false,
         _ -> {
             transition row == TRAP_ROW_CONVERT {
                 true -> {
-                    let r0: u8 = regs[0u64];
-                    let r1: u8 = regs[1u64];
-                    let r2: u8 = regs[2u64];
-                    r1 != r0 && r2 != r0 && r1 != r2
+                    let first_value: u8 = registers[0u64];
+                    let second_value: u8 = registers[1u64];
+                    let r2: u8 = registers[2u64];
+                    second_value != first_value && r2 != first_value && second_value != r2
                 },
                 _ -> {
-                    let r0: u8 = regs[0u64];
-                    let r1: u8 = regs[1u64];
-                    let r2: u8 = regs[2u64];
-                    let r3: u8 = regs[3u64];
+                    let low_word: u8 = registers[0u64];
+                    let high_word: u8 = registers[1u64];
+                    let r2: u8 = registers[2u64];
+                    let r3: u8 = registers[3u64];
                     transition row == TRAP_ROW_FIXED_PAIR {
                         true -> {
-                            r0 == 0u8 && r2 == 0u8 && r3 == 2u8 && r1 != 2u8
+                            low_word == 0u8 && r2 == 0u8 && r3 == 2u8 && high_word != 2u8
                         },
                         _ -> {
-                            transition row == TRAP_ROW_SHIFT && r1 != 1u8 {
+                            transition row == TRAP_ROW_SHIFT && high_word != 1u8 {
                                 true -> false,
                                 _ -> {
-                                    r2 != r0 && r2 != r1 && r3 != r0 && r3 != r1 && r2 != r3
+                                    r2 != low_word && r2 != high_word && r3 != low_word && r3 != high_word && r2 != r3
                                 }
                             }
                         }
@@ -800,13 +800,13 @@ public machine trapping_shape_accepts_registers(
 // --- Atomic, Crash, PortWrite, Hosted I/O, Floating Control, Installed Interrupts, Register Access ---
 
 machine size_exact(
-    b: u16
+    right: u16
 ) -> SizeKnowledge {
     SizeKnowledge {
         kind: SIZE_EXACT,
-        minimum_bytes: b,
+        minimum_bytes: right,
         has_maximum: true,
-        maximum_bytes: b
+        maximum_bytes: right
     }
 }
 
@@ -823,29 +823,29 @@ machine size_range(
 }
 
 public machine atomic_writes_rflags(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op != ATOMIC_OP_LOAD && op != ATOMIC_OP_STORE
+    operation != ATOMIC_OP_LOAD && operation != ATOMIC_OP_STORE
 }
 
 public machine atomic_is_bitwise_fetch(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op == ATOMIC_OP_FETCH_AND || op == ATOMIC_OP_FETCH_OR || op == ATOMIC_OP_FETCH_XOR
+    operation == ATOMIC_OP_FETCH_AND || operation == ATOMIC_OP_FETCH_OR || operation == ATOMIC_OP_FETCH_XOR
 }
 
 public machine atomic_form_summary(
-    op: u8
+    operation: u8
 ) -> FormSummary {
-    let is_bit: bool8 = atomic_is_bitwise_fetch(op);
-    let clob_rax: bool8 = op == ATOMIC_OP_COMPARE_EXCHANGE || op == ATOMIC_OP_COMPARE_EXCHANGE_ONCE || is_bit;
-    let reads: u8 = match op {
+    let is_bit: bool8 = atomic_is_bitwise_fetch(operation);
+    let clob_rax: bool8 = operation == ATOMIC_OP_COMPARE_EXCHANGE || operation == ATOMIC_OP_COMPARE_EXCHANGE_ONCE || is_bit;
+    let reads: u8 = match operation {
         0u8 -> 1u8,
         8u8 -> 3u8,
         9u8 -> 3u8,
         _ -> 2u8
     };
-    let writes: u8 = match op {
+    let writes: u8 = match operation {
         1u8 -> 0u8,
         8u8 -> 2u8,
         9u8 -> 2u8,
@@ -865,7 +865,7 @@ public machine atomic_form_summary(
         write_count: writes,
         temp_stack_bytes: 0u16,
         stack_pointer_view: 0u16,
-        clobbers_flags: atomic_writes_rflags(op),
+        clobbers_flags: atomic_writes_rflags(operation),
         clobbers_rax: clob_rax
     }
 }
@@ -925,8 +925,8 @@ public machine port_write_form_summary(
 public machine hosted_write_byte_leaf_bytes(
     target: |tp|::NativeTarget
 ) -> u16 {
-    let k: |hk|::OptHostedKernel = |hk|::hosted_kernel(target);
-    match k.some && k.value.carry_reports_failure {
+    let key: |hk|::OptHostedKernel = |hk|::hosted_kernel(target);
+    match key.some && key.value.carry_reports_failure {
         true -> 42u16,
         _ -> 40u16
     }
@@ -993,7 +993,7 @@ public machine float_result_policy_form_summary(
     policy: u8
 ) -> FormSummary {
     let trapping: bool8 = policy == |fs|::FLOAT_POLICY_TRAPPING;
-    let sz: |fs|::MachineSizeBounds = |fs|::float_result_policy_size(policy);
+    let byte_size: |fs|::MachineSizeBounds = |fs|::float_result_policy_size(policy);
     FormSummary {
         memory: MEM_NONE,
         trap: match trapping {
@@ -1008,7 +1008,7 @@ public machine float_result_policy_form_summary(
             true -> CTRL_FALL_THROUGH_OR_TRAP,
             _ -> CTRL_FALL_THROUGH
         },
-        size: size_exact(sz.minimum_bytes),
+        size: size_exact(byte_size.minimum_bytes),
         read_count: match trapping {
             true -> 1u8,
             _ -> 2u8
@@ -1039,7 +1039,7 @@ public machine ieee_float_form_summary(
 ) -> FormSummary {
     let directed: bool8 = op_kind == |fs|::FLOAT_OP_DIRECTED_BINARY || op_kind == |fs|::FLOAT_OP_DIRECTED_SQUARE_ROOT || op_kind == |fs|::FLOAT_OP_DIRECTED_FUSED_MULTIPLY_ADD;
     let trapping: bool8 = op_kind == |fs|::FLOAT_OP_TRUNCATE_TO_INTEGER && trunc_domain == |fs|::TRUNC_DOMAIN_TRAPPING;
-    let sz: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(op_kind, format, int_carrier, trunc_domain);
+    let byte_size: |fs|::MachineSizeBounds = |fs|::ieee_float_arithmetic_size(op_kind, format, int_carrier, trunc_domain);
     let inputs: u8 = match op_kind {
         11u8 -> 3u8,
         12u8 -> 3u8,
@@ -1076,7 +1076,7 @@ public machine ieee_float_form_summary(
             true -> CTRL_FALL_THROUGH_OR_TRAP,
             _ -> CTRL_FALL_THROUGH
         },
-        size: size_range(sz.minimum_bytes, sz.maximum_bytes),
+        size: size_range(byte_size.minimum_bytes, byte_size.maximum_bytes),
         read_count: inputs,
         write_count: 1u8,
         temp_stack_bytes: match directed {
@@ -1142,9 +1142,9 @@ public machine installed_interrupt_form_summary(
 }
 
 public machine register_access_form_summary(
-    op: u8
+    operation: u8
 ) -> FormSummary {
-    let mem: u8 = match op {
+    let mem: u8 = match operation {
         26u8 -> MEM_TEMPORARY_STACK,
         27u8 -> MEM_TEMPORARY_STACK,
         13u8 -> MEM_SEGMENT_RELOAD,
@@ -1159,7 +1159,7 @@ public machine register_access_form_summary(
         21u8 -> MEM_CATALOG_FENCE,
         _ -> MEM_NONE
     };
-    let sz: SizeKnowledge = match op {
+    let byte_size: SizeKnowledge = match operation {
         22u8 -> size_exact(1u16),
         25u8 -> size_exact(1u16),
         24u8 -> size_exact(2u16),
@@ -1172,11 +1172,11 @@ public machine register_access_form_summary(
         10u8 -> size_range(1u16, 128u16),
         _ -> size_range(1u16, 40u16)
     };
-    let ctrl: u8 = match op == REG_OP_IRET || op == REG_OP_IRET_FULL || op == REG_OP_SYSRET || op == REG_OP_SYSRET_FULL {
+    let ctrl: u8 = match operation == REG_OP_IRET || operation == REG_OP_IRET_FULL || operation == REG_OP_SYSRET || operation == REG_OP_SYSRET_FULL {
         true -> CTRL_PRIVILEGED_STOP,
         _ -> CTRL_FALL_THROUGH
     };
-    let stack_b: u16 = match op {
+    let stack_b: u16 = match operation {
         13u8 -> 16u16,
         14u8 -> 8u16,
         11u8 -> 8u16,
@@ -1190,19 +1190,19 @@ public machine register_access_form_summary(
     };
     FormSummary {
         memory: mem,
-        trap: match op == REG_OP_MEMORY_FENCE {
+        trap: match operation == REG_OP_MEMORY_FENCE {
             true -> TRAP_NEVER,
             _ -> TRAP_MAY_ARCHITECTURAL_FAULT
         },
         barrier: BARRIER_EXTERNAL_EFFECT,
         control: ctrl,
-        size: sz,
+        size: byte_size,
         read_count: 0u8,
         write_count: 0u8,
         temp_stack_bytes: stack_b,
         stack_pointer_view: sp_view,
-        clobbers_flags: op == REG_OP_TASK_REG_ACTIVATE || op == REG_OP_SEG_RELOAD_CODE || op == REG_OP_SEG_RELOAD_DATA,
-        clobbers_rax: op == REG_OP_CR_WRITE || op == REG_OP_PORT_READ || op == REG_OP_PORT_WRITE || op == REG_OP_MSR_READ || op == REG_OP_MSR_WRITE
-            || op == REG_OP_TSC_READ || op == REG_OP_IRET_FULL || op == REG_OP_SYSRET_FULL
+        clobbers_flags: operation == REG_OP_TASK_REG_ACTIVATE || operation == REG_OP_SEG_RELOAD_CODE || operation == REG_OP_SEG_RELOAD_DATA,
+        clobbers_rax: operation == REG_OP_CR_WRITE || operation == REG_OP_PORT_READ || operation == REG_OP_PORT_WRITE || operation == REG_OP_MSR_READ
+            || operation == REG_OP_MSR_WRITE || operation == REG_OP_TSC_READ || operation == REG_OP_IRET_FULL || operation == REG_OP_SYSRET_FULL
     }
 }

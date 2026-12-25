@@ -71,14 +71,14 @@ public machine ieee_float_arithmetic_size(
     int_carrier: u8,
     trunc_domain: u8
 ) -> MachineSizeBounds {
-    let b: PairU16 = match format == FLOAT_FMT_BINARY32 {
+    let right: PairU16 = match format == FLOAT_FMT_BINARY32 {
         true -> bounds_f32(op_kind, int_carrier, trunc_domain),
         _ -> bounds_f64(op_kind, int_carrier, trunc_domain)
     };
     MachineSizeBounds {
         is_exact: false,
-        minimum_bytes: b.min_b,
-        maximum_bytes: b.max_b
+        minimum_bytes: right.min_b,
+        maximum_bytes: right.max_b
     }
 
     machine trunc_check(
@@ -116,15 +116,15 @@ public machine ieee_float_arithmetic_size(
                 }
             },
             10u8 -> {
-                let c: u16 = trunc_check(trunc_domain);
+                let count: u16 = trunc_check(trunc_domain);
                 transition int_carrier {
-                    2u8 -> PairU16 { min_b: 60u16 + c, max_b: 64u16 + c },
-                    3u8 -> PairU16 { min_b: 60u16 + c, max_b: 61u16 + c },
-                    6u8 -> PairU16 { min_b: 53u16 + c, max_b: 54u16 + c },
-                    7u8 -> PairU16 { min_b: 169u16 + c, max_b: 170u16 + c },
-                    0u8 -> PairU16 { min_b: 66u16 + c, max_b: 68u16 + c },
-                    1u8 -> PairU16 { min_b: 66u16 + c, max_b: 68u16 + c },
-                    _ -> PairU16 { min_b: 52u16 + c, max_b: 54u16 + c }
+                    2u8 -> PairU16 { min_b: 60u16 + count, max_b: 64u16 + count },
+                    3u8 -> PairU16 { min_b: 60u16 + count, max_b: 61u16 + count },
+                    6u8 -> PairU16 { min_b: 53u16 + count, max_b: 54u16 + count },
+                    7u8 -> PairU16 { min_b: 169u16 + count, max_b: 170u16 + count },
+                    0u8 -> PairU16 { min_b: 66u16 + count, max_b: 68u16 + count },
+                    1u8 -> PairU16 { min_b: 66u16 + count, max_b: 68u16 + count },
+                    _ -> PairU16 { min_b: 52u16 + count, max_b: 54u16 + count }
                 }
             },
             11u8 -> PairU16 { min_b: 24u16, max_b: 28u16 },
@@ -167,15 +167,15 @@ public machine ieee_float_arithmetic_size(
                 }
             },
             10u8 -> {
-                let c: u16 = trunc_check(trunc_domain);
+                let count: u16 = trunc_check(trunc_domain);
                 transition int_carrier {
-                    2u8 -> PairU16 { min_b: 57u16 + c, max_b: 60u16 + c },
-                    3u8 -> PairU16 { min_b: 57u16 + c, max_b: 57u16 + c },
-                    6u8 -> PairU16 { min_b: 50u16 + c, max_b: 50u16 + c },
-                    7u8 -> PairU16 { min_b: 166u16 + c, max_b: 166u16 + c },
-                    0u8 -> PairU16 { min_b: 63u16 + c, max_b: 64u16 + c },
-                    1u8 -> PairU16 { min_b: 63u16 + c, max_b: 64u16 + c },
-                    _ -> PairU16 { min_b: 49u16 + c, max_b: 50u16 + c }
+                    2u8 -> PairU16 { min_b: 57u16 + count, max_b: 60u16 + count },
+                    3u8 -> PairU16 { min_b: 57u16 + count, max_b: 57u16 + count },
+                    6u8 -> PairU16 { min_b: 50u16 + count, max_b: 50u16 + count },
+                    7u8 -> PairU16 { min_b: 166u16 + count, max_b: 166u16 + count },
+                    0u8 -> PairU16 { min_b: 63u16 + count, max_b: 64u16 + count },
+                    1u8 -> PairU16 { min_b: 63u16 + count, max_b: 64u16 + count },
+                    _ -> PairU16 { min_b: 49u16 + count, max_b: 50u16 + count }
                 }
             },
             11u8 -> PairU16 { min_b: 28u16, max_b: 28u16 },

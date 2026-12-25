@@ -269,10 +269,10 @@ public machine na_component_references_requirement(
 }
 
 public machine na_settlement_key_eq(
-    a: |na_ev|::SettlementKey,
-    b: |na_ev|::SettlementKey
+    left: |na_ev|::SettlementKey,
+    right: |na_ev|::SettlementKey
 ) -> bool8 {
-    |na_ev|::settlement_key_eq(a, b)
+    |na_ev|::settlement_key_eq(left, right)
 }
 
 public machine na_is_local_single_component_filename(
@@ -288,10 +288,10 @@ public machine na_hosted_builtin_supports_target(
 }
 
 public machine na_terminal_psi_id_eq(
-    a: |na_nar|::TerminalPsiId,
-    b: |na_nar|::TerminalPsiId
+    left: |na_nar|::TerminalPsiId,
+    right: |na_nar|::TerminalPsiId
 ) -> bool8 {
-    |na_nar|::terminal_psi_id_eq(a, b)
+    |na_nar|::terminal_psi_id_eq(left, right)
 }
 
 public machine na_package_root_basename_matches(
@@ -311,11 +311,11 @@ public machine na_validate_wasm_artifact_contents(
 }
 
 public machine na_req_spans_eq(
-    a: |na_pe|::ReqSpan,
-    b: |na_pe|::ReqSpan,
+    left: |na_pe|::ReqSpan,
+    right: |na_pe|::ReqSpan,
     bytes: @[u8]
 ) -> bool8 {
-    |na_pe|::req_spans_eq(a, b, bytes)
+    |na_pe|::req_spans_eq(left, right, bytes)
 }
 
 public machine na_is_supported_inplace_realization(
@@ -325,10 +325,10 @@ public machine na_is_supported_inplace_realization(
 }
 
 public machine na_bytes32_eq(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    |na_pi|::bytes32_eq(a, b)
+    |na_pi|::bytes32_eq(left_slice, bytes)
 }
 
 public machine na_validate_unique_root_descriptors(
@@ -368,11 +368,11 @@ public machine validate_provider_execution_reports(
 }
 
 public machine build_sealed_provider_table_slice_with_scratch(
-    src: @[|na_pi|::SealedProviderEntry],
-    dst: @mutable [|na_pi|::SealedProviderEntry],
+    source: @[|na_pi|::SealedProviderEntry],
+    destination: @mutable [|na_pi|::SealedProviderEntry],
     order_scratch: @mutable [u64]
 ) -> |na_pi|::SealedTableBuildResult {
-    |na_pi|::build_sealed_provider_table_slice_with_scratch(src, dst, order_scratch)
+    |na_pi|::build_sealed_provider_table_slice_with_scratch(source, destination, order_scratch)
 }
 
 public machine lookup_sealed_provider_slice(

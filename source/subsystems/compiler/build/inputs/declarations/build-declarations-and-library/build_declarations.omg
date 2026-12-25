@@ -54,39 +54,39 @@ public data StageSelectionOutcome [copy] {
 }
 
 machine is_ascii_lowercase(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b >= 97u8 && b <= 122u8
+    byte >= 97u8 && byte <= 122u8
 }
 
 machine is_ascii_uppercase(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b >= 65u8 && b <= 90u8
+    byte >= 65u8 && byte <= 90u8
 }
 
 machine is_ascii_alphabetic(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    is_ascii_lowercase(b) || is_ascii_uppercase(b)
+    is_ascii_lowercase(byte) || is_ascii_uppercase(byte)
 }
 
 machine is_ascii_digit(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b >= 48u8 && b <= 57u8
+    byte >= 48u8 && byte <= 57u8
 }
 
 machine is_ascii_control(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b <= 31u8 || b == 127u8
+    byte <= 31u8 || byte == 127u8
 }
 
 machine is_portable_member_byte(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    is_ascii_alphabetic(b) || is_ascii_digit(b) || b == 46u8 || b == 45u8 || b == 95u8
+    is_ascii_alphabetic(byte) || is_ascii_digit(byte) || byte == 46u8 || byte == 45u8 || byte == 95u8
 }
 
 public machine build_declaration_canonical_tag(
@@ -135,26 +135,26 @@ public machine project_name_is_valid(
 
     machine scan(
         bytes: @[u8],
-        idx: u64,
+        index: u64,
         prev_sep: bool8
     ) -> bool8
-        requires idx <= bytes.length
-        terminates by bytes.length - idx {
-        transition idx == bytes.length {
+        requires index <= bytes.length
+        terminates by bytes.length - index {
+        transition index == bytes.length {
             true -> true,
             false -> {
-                let b: u8 = bytes[idx];
-                transition b == 95u8 {
+                let byte: u8 = bytes[index];
+                transition byte == 95u8 {
                     true -> {
                         transition prev_sep {
                             true -> false,
-                            false -> scan(bytes, idx + 1u64, true)
+                            false -> scan(bytes, index + 1u64, true)
                         }
                     },
                     false -> {
-                        transition !is_ascii_lowercase(b) && !is_ascii_digit(b) {
+                        transition !is_ascii_lowercase(byte) && !is_ascii_digit(byte) {
                             true -> false,
-                            false -> scan(bytes, idx + 1u64, false)
+                            false -> scan(bytes, index + 1u64, false)
                         }
                     }
                 }
@@ -210,39 +210,39 @@ public machine workspace_member_is_valid(
 
     machine scan(
         bytes: @[u8],
-        idx: u64,
+        index: u64,
         seg_start: u64
     ) -> bool8
-        requires seg_start <= idx
-        requires idx <= bytes.length
-        terminates by bytes.length - idx {
-        transition idx == bytes.length {
+        requires seg_start <= index
+        requires index <= bytes.length
+        terminates by bytes.length - index {
+        transition index == bytes.length {
             true -> {
-                let seg_len: u64 = idx - seg_start;
+                let seg_len: u64 = index - seg_start;
                 transition seg_len == 0u64 {
                     true -> false,
                     false -> {
-                        !segment_is_dot_or_dotdot(bytes, seg_start, idx)
+                        !segment_is_dot_or_dotdot(bytes, seg_start, index)
                     }
                 }
             },
             false -> {
-                let b: u8 = bytes[idx];
-                transition b == 92u8 || is_ascii_control(b) {
+                let byte: u8 = bytes[index];
+                transition byte == 92u8 || is_ascii_control(byte) {
                     true -> false,
                     false -> {
-                        transition b == 47u8 {
+                        transition byte == 47u8 {
                             true -> {
-                                let seg_len: u64 = idx - seg_start;
-                                transition seg_len == 0u64 || segment_is_dot_or_dotdot(bytes, seg_start, idx) {
+                                let seg_len: u64 = index - seg_start;
+                                transition seg_len == 0u64 || segment_is_dot_or_dotdot(bytes, seg_start, index) {
                                     true -> false,
-                                    false -> scan(bytes, idx + 1u64, idx + 1u64)
+                                    false -> scan(bytes, index + 1u64, index + 1u64)
                                 }
                             },
                             false -> {
-                                transition !is_portable_member_byte(b) {
+                                transition !is_portable_member_byte(byte) {
                                     true -> false,
-                                    false -> scan(bytes, idx + 1u64, seg_start)
+                                    false -> scan(bytes, index + 1u64, seg_start)
                                 }
                             }
                         }
@@ -254,9 +254,9 @@ public machine workspace_member_is_valid(
 }
 
 machine is_utf8_cont(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b >= 128u8 && b <= 191u8
+    byte >= 128u8 && byte <= 191u8
 }
 
 // Strict RFC 3629 UTF-8 validation matching `std::str::from_utf8`.
@@ -267,15 +267,15 @@ public machine is_valid_utf8(
 
     machine walk(
         bytes: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= bytes.length
-        terminates by bytes.length - idx {
-        transition idx == bytes.length {
+        requires index <= bytes.length
+        terminates by bytes.length - index {
+        transition index == bytes.length {
             true -> true,
             false -> {
-                let b0: u8 = bytes[idx];
-                let i1: u64 = idx + 1u64;
+                let b0: u8 = bytes[index];
+                let i1: u64 = index + 1u64;
                 transition b0 < 128u8 {
                     true -> walk(bytes, i1),
                     false -> {
@@ -375,8 +375,8 @@ machine canonical_segment_is_valid(
 ) -> bool8
     requires start <= end
     requires end <= bytes.length {
-    let len: u64 = end - start;
-    transition len == 0u64 {
+    let byte_length: u64 = end - start;
+    transition byte_length == 0u64 {
         true -> false,
         false -> {
             transition segment_is_dot_or_dotdot(bytes, start, end) {
@@ -415,28 +415,28 @@ public machine scan_canonical_relative(
 
     machine scan(
         relative: @[u8],
-        idx: u64,
+        index: u64,
         seg_start: u64,
         reject_drive_prefix: bool8
     ) -> bool8
-        requires seg_start <= idx
-        requires idx <= relative.length
-        terminates by relative.length - idx {
-        transition idx == relative.length {
-            true -> canonical_segment_is_valid(relative, seg_start, idx, reject_drive_prefix),
+        requires seg_start <= index
+        requires index <= relative.length
+        terminates by relative.length - index {
+        transition index == relative.length {
+            true -> canonical_segment_is_valid(relative, seg_start, index, reject_drive_prefix),
             false -> {
-                let b: u8 = relative[idx];
-                transition b == 0u8 || b == 92u8 {
+                let byte: u8 = relative[index];
+                transition byte == 0u8 || byte == 92u8 {
                     true -> false,
                     false -> {
-                        transition b == 47u8 {
+                        transition byte == 47u8 {
                             true -> {
-                                transition canonical_segment_is_valid(relative, seg_start, idx, reject_drive_prefix) {
-                                    true -> scan(relative, idx + 1u64, idx + 1u64, reject_drive_prefix),
+                                transition canonical_segment_is_valid(relative, seg_start, index, reject_drive_prefix) {
+                                    true -> scan(relative, index + 1u64, index + 1u64, reject_drive_prefix),
                                     false -> false
                                 }
                             },
-                            false -> scan(relative, idx + 1u64, seg_start, reject_drive_prefix)
+                            false -> scan(relative, index + 1u64, seg_start, reject_drive_prefix)
                         }
                     }
                 }
@@ -455,21 +455,21 @@ public machine source_snapshot_relative_is_canonical(
 
 machine find_last_slash_plus_one(
     bytes: @[u8],
-    idx: u64,
+    index: u64,
     last_after: u64
 ) -> u64
-    requires idx <= bytes.length
-    requires last_after <= idx
+    requires index <= bytes.length
+    requires last_after <= index
     ensures result <= bytes.length
-    terminates by bytes.length - idx {
-    transition idx == bytes.length {
+    terminates by bytes.length - index {
+    transition index == bytes.length {
         true -> last_after,
         false -> {
-            let next_after: u64 = match bytes[idx] == 47u8 {
-                true -> idx + 1u64,
+            let next_after: u64 = match bytes[index] == 47u8 {
+                true -> index + 1u64,
                 false -> last_after
             };
-            find_last_slash_plus_one(bytes, idx + 1u64, next_after)
+            find_last_slash_plus_one(bytes, index + 1u64, next_after)
         }
     }
 }
@@ -514,25 +514,25 @@ public machine same_file_spelling(
         left: @[u8],
         right: @[u8],
         main_separator: u8,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= left.length
+        requires index <= left.length
         requires left.length == right.length
-        terminates by left.length - idx {
-        transition idx == left.length {
+        terminates by left.length - index {
+        transition index == left.length {
             true -> true,
             false -> {
-                let lb: u8 = match left[idx] == main_separator {
+                let lb: u8 = match left[index] == main_separator {
                     true -> 47u8,
-                    false -> left[idx]
+                    false -> left[index]
                 };
-                let rb: u8 = match right[idx] == main_separator {
+                let rb: u8 = match right[index] == main_separator {
                     true -> 47u8,
-                    false -> right[idx]
+                    false -> right[index]
                 };
                 transition lb != rb {
                     true -> false,
-                    false -> walk(left, right, main_separator, idx + 1u64)
+                    false -> walk(left, right, main_separator, index + 1u64)
                 }
             }
         }

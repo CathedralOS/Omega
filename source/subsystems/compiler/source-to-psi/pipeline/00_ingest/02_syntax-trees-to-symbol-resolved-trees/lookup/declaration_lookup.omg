@@ -63,18 +63,19 @@ public machine imported_member(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     source_id: u64,
     spelling: @[u8],
-    pos: u64
+    position: u64
 ) -> ImportedMember
-    requires 1 <= pos && pos <= spelling.length
-    terminates by spelling.length - pos {
+    requires 1 <= position && position <= spelling.length
+    terminates by spelling.length - position {
     transition {
-        pos >= spelling.length || pos + 1 >= spelling.length || pos + 2 >= spelling.length || pos + 3 >= spelling.length -> ImportedMember { .. },
-        spelling[pos] != 124u8 -> imported_member(resolved, source_id, spelling, pos + 1),
-        pos == 1 || spelling[pos + 1] != 58u8 || spelling[pos + 2] != 58u8 -> ImportedMember { .. },
+        position >= spelling.length || position + 1 >= spelling.length || position + 2 >= spelling.length || position + 3 >= spelling.length ->
+            ImportedMember { .. },
+        spelling[position] != 124u8 -> imported_member(resolved, source_id, spelling, position + 1),
+        position == 1 || spelling[position + 1] != 58u8 || spelling[position + 2] != 58u8 -> ImportedMember { .. },
         _ -> {
-            let alias: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[1..pos]);
+            let alias: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[1..position]);
             let file: |rside|::FileAlias = imported_scope(resolved, source_id, alias, 0);
-            let leaf: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[pos + 3..]);
+            let leaf: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[position + 3..]);
             ImportedMember { file: file, name: leaf }
         }
     }
@@ -128,19 +129,23 @@ public machine identifier_name(
 }
 
 machine copy_ident_bytes(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_pos: u64,
-    src: @[u8],
+    source: @[u8],
     src_start: u64,
     src_len: u64,
     offset: u64
 )
-    requires offset <= src_len && src_start <= src.length && src_len <= src.length - src_start && dst_pos <= dst.length && src_len <= dst.length - dst_pos
+    requires offset <= src_len
+        && src_start <= source.length
+        && src_len <= source.length - src_start
+        && dst_pos <= destination.length
+        && src_len <= destination.length - dst_pos
     terminates by src_len - offset {
     transition offset < src_len {
         true -> {
-            dst[dst_pos + offset] = src[src_start + offset];
-            copy_ident_bytes(dst, dst_pos, src, src_start, src_len, offset + 1u64)
+            destination[dst_pos + offset] = source[src_start + offset];
+            copy_ident_bytes(destination, dst_pos, source, src_start, src_len, offset + 1u64)
         },
         false -> {}
     }
@@ -155,29 +160,29 @@ machine append_path_segment(
     source: @[u8],
     owned: @|ids|::IdentifierTextArena,
     item: |ids|::Identifier,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     after_sep: u64
 ) -> SmallPathJoin
-    requires after_sep <= buf.length && buf.length <= 256u64 {
+    requires after_sep <= buffer.length && buffer.length <= 256u64 {
     let span: |rel|::SyntaxSpan = item.source_span.span;
     let base: u64 = item.owned_start as u64;
     transition {
         item.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start <= span.end && span.end <= source.length -> {
             let seg_len: u64 = (span.end - span.start) as u64;
-            transition seg_len <= buf.length - after_sep {
+            transition seg_len <= buffer.length - after_sep {
                 false -> SmallPathJoin { ok: false, len: 0u64 },
                 true -> {
-                    copy_ident_bytes(buf, after_sep, source, span.start as u64, seg_len, 0u64);
+                    copy_ident_bytes(buffer, after_sep, source, span.start as u64, seg_len, 0u64);
                     SmallPathJoin { ok: true, len: after_sep + seg_len }
                 }
             }
         },
         item.kind == |ids|::IDENT_KIND_OWNED && base <= owned.owned_bytes.length && (item.owned_len as u64) <= owned.owned_bytes.length - base -> {
             let seg_len: u64 = item.owned_len as u64;
-            transition seg_len <= buf.length - after_sep {
+            transition seg_len <= buffer.length - after_sep {
                 false -> SmallPathJoin { ok: false, len: 0u64 },
                 true -> {
-                    copy_ident_bytes(buf, after_sep, @owned.owned_bytes[..], base, seg_len, 0u64);
+                    copy_ident_bytes(buffer, after_sep, @owned.owned_bytes[..], base, seg_len, 0u64);
                     SmallPathJoin { ok: true, len: after_sep + seg_len }
                 }
             }
@@ -191,28 +196,28 @@ machine join_path_small(
     owned: @|ids|::IdentifierTextArena,
     members: @[|ids|::Identifier],
     index: u64,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     cursor: u64
 ) -> SmallPathJoin
-    requires index <= members.length && cursor <= buf.length && buf.length <= 256u64
+    requires index <= members.length && cursor <= buffer.length && buffer.length <= 256u64
     terminates by members.length - index {
     transition index == members.length {
         true -> SmallPathJoin { ok: true, len: cursor },
         false -> {
             let step: SmallPathJoin = match index > 0u64 {
                 true ->
-                    match cursor + 2u64 <= buf.length {
+                    match cursor + 2u64 <= buffer.length {
                         false -> SmallPathJoin { ok: false, len: 0u64 },
                         true -> {
-                            buf[cursor] = 58u8;
-                            buf[cursor + 1u64] = 58u8;
-                            append_path_segment(source, owned, members[index], buf, cursor + 2u64)
+                            buffer[cursor] = 58u8;
+                            buffer[cursor + 1u64] = 58u8;
+                            append_path_segment(source, owned, members[index], buffer, cursor + 2u64)
                         }
                     },
-                false -> append_path_segment(source, owned, members[index], buf, cursor)
+                false -> append_path_segment(source, owned, members[index], buffer, cursor)
             };
-            transition step.ok && step.len <= buf.length {
-                true -> join_path_small(source, owned, members, index + 1u64, buf, step.len),
+            transition step.ok && step.len <= buffer.length {
+                true -> join_path_small(source, owned, members, index + 1u64, buffer, step.len),
                 false -> SmallPathJoin { ok: false, len: 0u64 }
             }
         }
@@ -1538,66 +1543,66 @@ public machine attached_scoped_domain(
         own: @[u8],
         seg0: @[u8],
         seg1: @[u8],
-        pos: u64,
+        position: u64,
         phase: u8,
         index: u64
     ) -> bool8
-        requires pos <= cand.length
-        terminates by cand.length - pos {
+        requires position <= cand.length
+        terminates by cand.length - position {
         transition phase {
             0u8 -> {
                 transition index < own.length {
                     true -> {
-                        transition pos < cand.length && cand[pos] == own[index] {
-                            true -> match_scoped_bytes(cand, own, seg0, seg1, pos + 1u64, 0u8, index + 1u64),
+                        transition position < cand.length && cand[position] == own[index] {
+                            true -> match_scoped_bytes(cand, own, seg0, seg1, position + 1u64, 0u8, index + 1u64),
                             false -> false
                         }
                     },
                     false -> {
-                        transition pos < cand.length && cand[pos] == 58u8 {
-                            true -> match_scoped_bytes(cand, own, seg0, seg1, pos + 1u64, 1u8, 0u64),
+                        transition position < cand.length && cand[position] == 58u8 {
+                            true -> match_scoped_bytes(cand, own, seg0, seg1, position + 1u64, 1u8, 0u64),
                             false -> false
                         }
                     }
                 }
             },
             1u8 -> {
-                transition pos < cand.length && cand[pos] == 58u8 {
-                    true -> match_scoped_bytes(cand, own, seg0, seg1, pos + 1u64, 2u8, 0u64),
+                transition position < cand.length && cand[position] == 58u8 {
+                    true -> match_scoped_bytes(cand, own, seg0, seg1, position + 1u64, 2u8, 0u64),
                     false -> false
                 }
             },
             2u8 -> {
                 transition index < seg0.length {
                     true -> {
-                        transition pos < cand.length && cand[pos] == seg0[index] {
-                            true -> match_scoped_bytes(cand, own, seg0, seg1, pos + 1u64, 2u8, index + 1u64),
+                        transition position < cand.length && cand[position] == seg0[index] {
+                            true -> match_scoped_bytes(cand, own, seg0, seg1, position + 1u64, 2u8, index + 1u64),
                             false -> false
                         }
                     },
                     false -> {
-                        transition pos < cand.length && cand[pos] == 58u8 {
-                            true -> match_scoped_bytes(cand, own, seg0, seg1, pos + 1u64, 3u8, 0u64),
+                        transition position < cand.length && cand[position] == 58u8 {
+                            true -> match_scoped_bytes(cand, own, seg0, seg1, position + 1u64, 3u8, 0u64),
                             false -> false
                         }
                     }
                 }
             },
             3u8 -> {
-                transition pos < cand.length && cand[pos] == 58u8 {
-                    true -> match_scoped_bytes(cand, own, seg0, seg1, pos + 1u64, 4u8, 0u64),
+                transition position < cand.length && cand[position] == 58u8 {
+                    true -> match_scoped_bytes(cand, own, seg0, seg1, position + 1u64, 4u8, 0u64),
                     false -> false
                 }
             },
             _ -> {
                 transition index < seg1.length {
                     true -> {
-                        transition pos < cand.length && cand[pos] == seg1[index] {
-                            true -> match_scoped_bytes(cand, own, seg0, seg1, pos + 1u64, 4u8, index + 1u64),
+                        transition position < cand.length && cand[position] == seg1[index] {
+                            true -> match_scoped_bytes(cand, own, seg0, seg1, position + 1u64, 4u8, index + 1u64),
                             false -> false
                         }
                     },
-                    false -> pos == cand.length
+                    false -> position == cand.length
                 }
             }
         }
@@ -2199,12 +2204,12 @@ public machine resolve_named_path(
         role: PathRole,
         file: |rside|::FileAlias,
         start: u64,
-        pos: u64
+        position: u64
     ) -> u32
-        requires start <= pos && pos <= spelling.length
-        terminates by spelling.length - pos {
+        requires start <= position && position <= spelling.length
+        terminates by spelling.length - position {
         transition {
-            pos >= spelling.length || pos + 1 >= spelling.length || pos + 2 >= spelling.length ->
+            position >= spelling.length || position + 1 >= spelling.length || position + 2 >= spelling.length ->
                 match start > 0 {
                     true -> {
                         let leaf: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[start..]);
@@ -2219,9 +2224,9 @@ public machine resolve_named_path(
                     },
                     false -> |rside|::SYMBOL_NONE
                 },
-            spelling[pos] != 58u8 || spelling[pos + 1] != 58u8 -> qualified(resolved, scope, source_id, spelling, role, file, start, pos + 1),
-            start == 0 && pos >= 3 && spelling[0] == 124u8 && spelling[pos - 1] == 124u8 -> {
-                let alias: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[1..pos - 1]);
+            spelling[position] != 58u8 || spelling[position + 1] != 58u8 -> qualified(resolved, scope, source_id, spelling, role, file, start, position + 1),
+            start == 0 && position >= 3 && spelling[0] == 124u8 && spelling[position - 1] == 124u8 -> {
+                let alias: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[1..position - 1]);
                 let selected: |rside|::FileAlias = imported_scope(resolved, source_id, alias, 0);
                 transition {
                     selected.scope == |rside|::SYMBOL_NONE -> |rside|::SYMBOL_NONE,
@@ -2229,10 +2234,10 @@ public machine resolve_named_path(
                     // foundation supplies the fixed declarations. The parser
                     // has already normalized the file-qualified spelling.
                     role in PathRole::ArrayExtent ->
-                        visible_symbol(resolved, selected, |rside|::lookup_name_id(@resolved.names, @spelling[pos + 2..]), |rside|::NS_CONSTANT),
+                        visible_symbol(resolved, selected, |rside|::lookup_name_id(@resolved.names, @spelling[position + 2..]), |rside|::NS_CONSTANT),
                     role in PathRole::ProofCall -> {
                         let owner: u64 = selected.scope as u64;
-                        let member: @[u8] = @spelling[pos + 2..];
+                        let member: @[u8] = @spelling[position + 2..];
                         let leaf: u32 = |rside|::lookup_name_id(@resolved.names, member);
                         transition {
                             owner > 0 && owner <= resolved.module_is_foundation.length && resolved.module_is_foundation[owner - 1] && |builtin|::core_decl_from_foundation_member(member) == |builtin|::CORE_IDENTITY ->
@@ -2248,26 +2253,26 @@ public machine resolve_named_path(
                         }
                     },
                     role in PathRole::Constructor || role in PathRole::ValuePattern ->
-                        qualified(resolved, scope, source_id, spelling, role, selected, pos + 2, pos + 2),
+                        qualified(resolved, scope, source_id, spelling, role, selected, position + 2, position + 2),
                     role in PathRole::StaticValue -> {
-                        let leaf: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[pos + 2..]);
+                        let leaf: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[position + 2..]);
                         let value_sym: u32 = visible_symbol(resolved, selected, leaf, |rside|::NS_VALUE);
                         match value_sym != |rside|::SYMBOL_NONE {
                             true -> value_sym,
                             false -> visible_symbol(resolved, selected, leaf, |rside|::NS_CONSTANT)
                         }
                     },
-                    _ -> visible_symbol(resolved, selected, |rside|::lookup_name_id(@resolved.names, @spelling[pos + 2..]), path_namespace(role))
+                    _ -> visible_symbol(resolved, selected, |rside|::lookup_name_id(@resolved.names, @spelling[position + 2..]), path_namespace(role))
                 }
             },
             !(role in PathRole::Constructor) && !(role in PathRole::ValuePattern) -> |rside|::SYMBOL_NONE,
             _ -> {
-                let owner_name: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[start..pos]);
+                let owner_name: u32 = |rside|::lookup_name_id(@resolved.names, @spelling[start..position]);
                 let owner: u32 = match start > 0 {
                     true -> visible_symbol(resolved, file, owner_name, |rside|::NS_TYPE),
                     false -> lexical_static(resolved, scope, owner_name, |rside|::NS_TYPE)
                 };
-                nested_case(resolved, owner, @spelling[pos + 2..], 0)
+                nested_case(resolved, owner, @spelling[position + 2..], 0)
             }
         }
     }

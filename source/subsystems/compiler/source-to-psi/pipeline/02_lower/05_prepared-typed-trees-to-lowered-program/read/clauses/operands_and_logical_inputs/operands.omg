@@ -210,8 +210,8 @@ public machine resolve_formal_operand(
     expected_is_callable: bool8,
     require_borrowed: bool8
 ) -> FormalResolveResult {
-    let pos: u64 = find_slot_by_symbol_loop(slots, slot_count, 0u64, symbol);
-    match pos >= slots.length {
+    let cursor_position: u64 = find_slot_by_symbol_loop(slots, slot_count, 0u64, symbol);
+    match cursor_position >= slots.length {
         true -> FormalResolveResult {
                 status: op_unserved(),
                 error_code: 1u64,
@@ -219,7 +219,7 @@ public machine resolve_formal_operand(
                 emitted_kind: 0u64
             },
         false -> {
-            let slot: FormalSlot = slots[pos];
+            let slot: FormalSlot = slots[cursor_position];
             match require_borrowed && (slot.borrow_access == access_none()) {
                 true -> FormalResolveResult {
                         status: op_reject(),
@@ -259,7 +259,7 @@ public machine resolve_formal_operand(
                                     FormalResolveResult {
                                         status: op_ok(),
                                         error_code: 0u64,
-                                        position: pos,
+                                        position: cursor_position,
                                         emitted_kind: kind
                                     }
                                 }
@@ -300,15 +300,15 @@ public machine fill_struct_fields_loop(
     match index >= authored_count || index >= authored.length {
         true -> 0u64,
         false -> {
-            let f: AuthoredField = authored[index];
-            match !f.belongs_to_case || (f.field_pos >= declared_count) || (f.field_pos >= filled.length) || (f.field_pos >= out_terms.length) {
+            let field: AuthoredField = authored[index];
+            match !field.belongs_to_case || (field.field_pos >= declared_count) || (field.field_pos >= filled.length) || (field.field_pos >= out_terms.length) {
                 true -> 10u64,
                 false ->
-                    match filled[f.field_pos] {
+                    match filled[field.field_pos] {
                         true -> 11u64,
                         false -> {
-                            filled[f.field_pos] = true;
-                            out_terms[f.field_pos] = f.term_id;
+                            filled[field.field_pos] = true;
+                            out_terms[field.field_pos] = field.term_id;
                             fill_struct_fields_loop(authored, authored_count, declared_count, index + 1u64, filled, out_terms)
                         }
                     }
@@ -321,16 +321,16 @@ public machine count_filled_fields_loop(
     filled: @[bool8],
     declared_count: u64,
     index: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires index <= filled.length
     terminates by filled.length - index {
     match index >= declared_count || index >= filled.length {
-        true -> acc,
+        true -> accumulator,
         false -> {
-            let next: u64 = match filled[index] && (acc < filled.length) {
-                true -> acc + 1u64,
-                false -> acc
+            let next: u64 = match filled[index] && (accumulator < filled.length) {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
             count_filled_fields_loop(filled, declared_count, index + 1u64, next)
         }
@@ -365,11 +365,11 @@ public machine lower_clause_struct_literal(
 }
 
 public machine applied_op_eq(
-    a: AppliedOpRecord,
-    b: AppliedOpRecord
+    left: AppliedOpRecord,
+    right: AppliedOpRecord
 ) -> bool8 {
-    (a.decl_member == b.decl_member) && (a.decl_supplier == b.decl_supplier) && (a.result_carrier == b.result_carrier) && (a.arity == b.arity)
-        && (a.dom0 == b.dom0) && (a.dom1 == b.dom1)
+    (left.decl_member == right.decl_member) && (left.decl_supplier == right.decl_supplier) && (left.result_carrier == right.result_carrier) && (left.arity == right.arity)
+        && (left.dom0 == right.dom0) && (left.dom1 == right.dom1)
 }
 
 public machine applied_table_contains_loop(
@@ -395,18 +395,18 @@ public machine record_applied_identity_op(
     count: @mutable u64,
     candidate: AppliedOpRecord
 ) -> DedupResult {
-    let cur: u64 = $count;
+    let current: u64 = $count;
     // Check existence before committing/allocating a new domain list.
-    match applied_table_contains_loop(@table[..], cur, 0u64, candidate) {
-        true -> DedupResult { inserted: false, total_count: cur },
+    match applied_table_contains_loop(@table[..], current, 0u64, candidate) {
+        true -> DedupResult { inserted: false, total_count: current },
         false ->
-            match cur < table.length {
+            match current < table.length {
                 true -> {
-                    table[cur] = candidate;
-                    $count = cur + 1u64;
-                    DedupResult { inserted: true, total_count: cur + 1u64 }
+                    table[current] = candidate;
+                    $count = current + 1u64;
+                    DedupResult { inserted: true, total_count: current + 1u64 }
                 },
-                false -> DedupResult { inserted: false, total_count: cur }
+                false -> DedupResult { inserted: false, total_count: current }
             }
     }
 }

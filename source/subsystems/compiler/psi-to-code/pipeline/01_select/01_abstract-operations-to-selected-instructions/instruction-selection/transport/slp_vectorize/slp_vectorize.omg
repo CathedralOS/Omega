@@ -118,9 +118,9 @@ public data SlpCandidateResult [copy] {
 
 // Mirrors `Op::commutative`: preserve IEEE float NaN operand selection order.
 public machine slp_op_is_commutative(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op == SLP_OP_ADD || op == SLP_OP_MUL || op == SLP_OP_XOR
+    operation == SLP_OP_ADD || operation == SLP_OP_MUL || operation == SLP_OP_XOR
 }
 
 // Mirrors `Op::scalar`.
@@ -160,10 +160,10 @@ public machine slp_scalar_op(
 
 // Mirrors `Op::packed`.
 public machine slp_packed_kind(
-    op: u8,
+    operation: u8,
     lane_width: u32
 ) -> u8 {
-    match op == SLP_OP_ADD {
+    match operation == SLP_OP_ADD {
         true ->
             match lane_width == 2u32 {
                 true -> PACKED_ADD_I16X8,
@@ -178,7 +178,7 @@ public machine slp_packed_kind(
                     }
             },
         _ ->
-            match op == SLP_OP_SUB {
+            match operation == SLP_OP_SUB {
                 true ->
                     match lane_width == 2u32 {
                         true -> PACKED_SUB_I16X8,
@@ -193,7 +193,7 @@ public machine slp_packed_kind(
                             }
                     },
                 _ ->
-                    match op == SLP_OP_MUL {
+                    match operation == SLP_OP_MUL {
                         true ->
                             match lane_width == 2u32 {
                                 true -> PACKED_MUL_I16X8,
@@ -204,20 +204,20 @@ public machine slp_packed_kind(
                                     }
                             },
                         _ ->
-                            match op == SLP_OP_XOR {
+                            match operation == SLP_OP_XOR {
                                 true ->
                                     match lane_width == 2u32 || lane_width == 4u32 || lane_width == 8u32 {
                                         true -> PACKED_BIT_XOR_U64X2,
                                         _ -> PACKED_NONE
                                     },
                                 _ ->
-                                    match lane_width == 4u32 && op == SLP_OP_FLOAT_ADD {
+                                    match lane_width == 4u32 && operation == SLP_OP_FLOAT_ADD {
                                         true -> PACKED_ADD_F32X4,
                                         _ ->
-                                            match lane_width == 4u32 && op == SLP_OP_FLOAT_SUB {
+                                            match lane_width == 4u32 && operation == SLP_OP_FLOAT_SUB {
                                                 true -> PACKED_SUB_F32X4,
                                                 _ ->
-                                                    match lane_width == 4u32 && op == SLP_OP_FLOAT_MUL {
+                                                    match lane_width == 4u32 && operation == SLP_OP_FLOAT_MUL {
                                                         true -> PACKED_MUL_F32X4,
                                                         _ -> PACKED_NONE
                                                     }
@@ -683,9 +683,9 @@ public machine trace_lane_tree_with_scratch(
                                                                 }
                                                             },
                                                             false -> {
-                                                                let op: u8 = slp_scalar_op(row.kind, lane_width);
-                                                                let packed_kind: u8 = slp_packed_kind(op, lane_width);
-                                                                transition op != SLP_OP_NONE && packed_kind != PACKED_NONE && row.operand_count == 3u8
+                                                                let operation: u8 = slp_scalar_op(row.kind, lane_width);
+                                                                let packed_kind: u8 = slp_packed_kind(operation, lane_width);
+                                                                transition operation != SLP_OP_NONE && packed_kind != PACKED_NONE && row.operand_count == 3u8
                                                                         && frame_count < frames.length {
                                                                     false -> fail,
                                                                     true -> {
@@ -695,7 +695,7 @@ public machine trace_lane_tree_with_scratch(
                                                                             before: frame_before,
                                                                             depth: frame_depth,
                                                                             def_index: def_index,
-                                                                            op: op,
+                                                                            op: operation,
                                                                             packed_kind: packed_kind,
                                                                             operand0: row.operand0,
                                                                             operand1: row.operand1,
@@ -1408,19 +1408,19 @@ machine slp_sorted_u32_lower_bound(
 
 machine slp_u32_strictly_ascending(
     values: @[u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= values.length
-    terminates by values.length - idx {
-    transition idx < values.length {
+    requires index <= values.length
+    terminates by values.length - index {
+    transition index < values.length {
         false -> true,
         true ->
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> slp_u32_strictly_ascending(values, 1u64),
                 false ->
-                    match values[idx - 1u64] < values[idx] {
+                    match values[index - 1u64] < values[index] {
                         false -> false,
-                        true -> slp_u32_strictly_ascending(values, idx + 1u64)
+                        true -> slp_u32_strictly_ascending(values, index + 1u64)
                     }
             }
     }
@@ -1428,19 +1428,19 @@ machine slp_u32_strictly_ascending(
 
 machine slp_u32_non_decreasing(
     values: @[u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= values.length
-    terminates by values.length - idx {
-    transition idx < values.length {
+    requires index <= values.length
+    terminates by values.length - index {
+    transition index < values.length {
         false -> true,
         true ->
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> slp_u32_non_decreasing(values, 1u64),
                 false ->
-                    match values[idx - 1u64] <= values[idx] {
+                    match values[index - 1u64] <= values[index] {
                         false -> false,
-                        true -> slp_u32_non_decreasing(values, idx + 1u64)
+                        true -> slp_u32_non_decreasing(values, index + 1u64)
                     }
             }
     }
@@ -1606,28 +1606,28 @@ public machine slp_collect_vreg_occurrences(
     count_edge_occ_loop(edge_bindings, occurrences, 0u64);
 
     machine zero_occ_loop(
-        buf: @mutable [u32],
+        buffer: @mutable [u32],
         index: u64
     )
-        requires index <= buf.length
-        terminates by buf.length - index {
-        transition index < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                buf[index] = 0u32;
-                zero_occ_loop(buf, index + 1u64)
+                buffer[index] = 0u32;
+                zero_occ_loop(buffer, index + 1u64)
             }
         }
     }
 
     machine bump_occ(
-        buf: @mutable [u32],
+        buffer: @mutable [u32],
         vreg_id: u32
     ) {
         let slot: u64 = vreg_id as u64;
-        match slot < buf.length {
+        match slot < buffer.length {
             true -> {
-                buf[slot] = slp_sat_inc_u32(buf[slot]);
+                buffer[slot] = slp_sat_inc_u32(buffer[slot]);
             },
             false -> {}
         };
@@ -1635,7 +1635,7 @@ public machine slp_collect_vreg_occurrences(
 
     machine seed_vreg_occ_loop(
         rows: @[SlpVregMeta],
-        buf: @mutable [u32],
+        buffer: @mutable [u32],
         index: u64
     )
         requires index <= rows.length
@@ -1645,24 +1645,24 @@ public machine slp_collect_vreg_occurrences(
             true -> {
                 let row: SlpVregMeta = rows[index];
                 match row.is_entry_defined || row.has_entry_fixed_view {
-                    true -> bump_occ(buf, row.vreg_id),
+                    true -> bump_occ(buffer, row.vreg_id),
                     false -> {}
                 };
                 match row.is_spill_address {
                     true -> {
-                        bump_occ(buf, row.spill_target_vreg);
-                        bump_occ(buf, row.vreg_id);
+                        bump_occ(buffer, row.spill_target_vreg);
+                        bump_occ(buffer, row.vreg_id);
                     },
                     false -> {}
                 };
-                seed_vreg_occ_loop(rows, buf, index + 1u64)
+                seed_vreg_occ_loop(rows, buffer, index + 1u64)
             }
         }
     }
 
     machine count_operand_occ_loop(
         ops: @[u32],
-        buf: @mutable [u32],
+        buffer: @mutable [u32],
         index: u64
     )
         requires index <= ops.length
@@ -1670,15 +1670,15 @@ public machine slp_collect_vreg_occurrences(
         transition index < ops.length {
             false -> {},
             true -> {
-                bump_occ(buf, ops[index]);
-                count_operand_occ_loop(ops, buf, index + 1u64)
+                bump_occ(buffer, ops[index]);
+                count_operand_occ_loop(ops, buffer, index + 1u64)
             }
         }
     }
 
     machine count_edge_occ_loop(
         edges: @[SlpEdgeBinding],
-        buf: @mutable [u32],
+        buffer: @mutable [u32],
         index: u64
     )
         requires index <= edges.length
@@ -1687,9 +1687,9 @@ public machine slp_collect_vreg_occurrences(
             false -> {},
             true -> {
                 let edge: SlpEdgeBinding = edges[index];
-                bump_occ(buf, edge.argument_vreg);
-                bump_occ(buf, edge.parameter_vreg);
-                count_edge_occ_loop(edges, buf, index + 1u64)
+                bump_occ(buffer, edge.argument_vreg);
+                bump_occ(buffer, edge.parameter_vreg);
+                count_edge_occ_loop(edges, buffer, index + 1u64)
             }
         }
     }

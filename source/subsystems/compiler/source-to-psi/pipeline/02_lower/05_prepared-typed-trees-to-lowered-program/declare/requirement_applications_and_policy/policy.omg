@@ -164,12 +164,12 @@ public machine policy_term_kind(
 // Compute 2^bits for 1 <= bits <= 32 via tail loop (exact u64 arithmetic).
 machine pow2_loop(
     bits: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     terminates by bits {
-    match (bits > 0u64) && (bits <= 32u64) && (acc <= 4294967296u64) {
-        false -> acc,
-        true -> pow2_loop(bits - 1u64, acc * 2u64)
+    match (bits > 0u64) && (bits <= 32u64) && (accumulator <= 4294967296u64) {
+        false -> accumulator,
+        true -> pow2_loop(bits - 1u64, accumulator * 2u64)
     }
 }
 
@@ -185,20 +185,20 @@ public machine pow2_u64(
 // Bitwise operations on bounded unsigned words (up to 32-bit carriers in u64)
 // so we can run the exact branchless saturating_shift_left bit-twiddling algorithm!
 machine bit_op_loop(
-    op: u64,
-    a: u64,
-    b: u64,
+    operation: u64,
+    left: u64,
+    right: u64,
     bit_val: u64,
-    rem: u64,
-    acc: u64
+    remaining: u64,
+    accumulator: u64
 ) -> u64
-    terminates by rem {
-    match (rem > 0u64) && (rem <= 32u64) && (bit_val <= 4294967296u64) && (acc <= 8589934592u64) {
-        false -> acc,
+    terminates by remaining {
+    match (remaining > 0u64) && (remaining <= 32u64) && (bit_val <= 4294967296u64) && (accumulator <= 8589934592u64) {
+        false -> accumulator,
         true -> {
-            let ba: u64 = a % 2u64;
-            let bb: u64 = b % 2u64;
-            let out_bit: u64 = match op {
+            let ba: u64 = left % 2u64;
+            let bb: u64 = right % 2u64;
+            let out_bit: u64 = match operation {
                 0u64 -> ba * bb,
                 1u64 ->
                     match (ba == 1u64) || (bb == 1u64) {
@@ -212,36 +212,36 @@ machine bit_op_loop(
                     }
             };
             let next_acc: u64 = match out_bit == 1u64 {
-                true -> acc + bit_val,
-                false -> acc
+                true -> accumulator + bit_val,
+                false -> accumulator
             };
-            bit_op_loop(op, a / 2u64, b / 2u64, bit_val * 2u64, rem - 1u64, next_acc)
+            bit_op_loop(operation, left / 2u64, right / 2u64, bit_val * 2u64, remaining - 1u64, next_acc)
         }
     }
 }
 
 public machine word_and(
-    a: u64,
-    b: u64,
+    left: u64,
+    right: u64,
     bits: u64
 ) -> u64 {
-    bit_op_loop(0u64, a, b, 1u64, bits, 0u64)
+    bit_op_loop(0u64, left, right, 1u64, bits, 0u64)
 }
 
 public machine word_or(
-    a: u64,
-    b: u64,
+    left: u64,
+    right: u64,
     bits: u64
 ) -> u64 {
-    bit_op_loop(1u64, a, b, 1u64, bits, 0u64)
+    bit_op_loop(1u64, left, right, 1u64, bits, 0u64)
 }
 
 public machine word_xor(
-    a: u64,
-    b: u64,
+    left: u64,
+    right: u64,
     bits: u64
 ) -> u64 {
-    bit_op_loop(2u64, a, b, 1u64, bits, 0u64)
+    bit_op_loop(2u64, left, right, 1u64, bits, 0u64)
 }
 
 // Exact branchless saturating_shift_left algorithm from policy.rs over an N-bit
@@ -266,8 +266,8 @@ public machine saturating_shift_left_word(
                     && (top_ones_base >= 1u64) && (top_ones_base <= modulus) {
                 false -> 0u64,
                 true -> {
-                    let val: u64 = raw_value % modulus;
-                    let shifted: u64 = (val * shift_mul) % modulus;
+                    let value: u64 = raw_value % modulus;
+                    let shifted: u64 = (value * shift_mul) % modulus;
 
                     let shifted_neg: bool8 = is_signed && (shifted >= sign_div);
                     let logical_restored: u64 = shifted / shift_mul;
@@ -279,7 +279,7 @@ public machine saturating_shift_left_word(
                         false -> logical_restored
                     };
 
-                    let difference: u64 = word_xor(val, restored, bits);
+                    let difference: u64 = word_xor(value, restored, bits);
                     let diff_mod: u64 = difference % modulus;
                     let negative: u64 = (modulus - diff_mod) % modulus;
                     let either: u64 = word_or(difference, negative, bits);
@@ -299,7 +299,7 @@ public machine saturating_shift_left_word(
                     };
                     let endpoint: u64 = match is_signed {
                         true -> {
-                            let val_sign_mask: u64 = match (val / sign_div) == 1u64 {
+                            let val_sign_mask: u64 = match (value / sign_div) == 1u64 {
                                 true -> modulus - 1u64,
                                 false -> 0u64
                             };
@@ -360,17 +360,17 @@ public machine math_clamped_shl_signed(
                 false -> 0u64,
                 true -> {
                     let max_pos: u64 = half - 1u64;
-                    let v: u64 = raw_value % modulus;
-                    match v < half {
+                    let value: u64 = raw_value % modulus;
+                    match value < half {
                         true -> {
-                            let prod: u64 = v * mul;
+                            let prod: u64 = value * mul;
                             match prod > max_pos {
                                 true -> max_pos,
                                 false -> prod
                             }
                         },
                         false -> {
-                            let mag: u64 = modulus - v;
+                            let mag: u64 = modulus - value;
                             let prod_mag: u64 = mag * mul;
                             match (prod_mag >= half) || (prod_mag > modulus) {
                                 true -> half,

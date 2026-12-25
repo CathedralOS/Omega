@@ -25,47 +25,47 @@ public data SelectedAdapterRow [copy] {
 }
 
 machine cands_is_sorted(
-    arr: @[CandidateRow],
-    i: u64,
-    n: u64
+    array: @[CandidateRow],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && arr[i].boundary_id < arr[i - 1].boundary_id {
+            match index > 0 && array[index].boundary_id < array[index - 1].boundary_id {
                 true -> false,
-                false -> cands_is_sorted(arr, i + 1, n)
+                false -> cands_is_sorted(array, index + 1, count)
             },
         false -> true
     }
 }
 
 machine sel_is_sorted(
-    arr: @[SelectedAdapterRow],
-    i: u64,
-    n: u64
+    array: @[SelectedAdapterRow],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && arr[i].requirement_id < arr[i - 1].requirement_id {
+            match index > 0 && array[index].requirement_id < array[index - 1].requirement_id {
                 true -> false,
-                false -> sel_is_sorted(arr, i + 1, n)
+                false -> sel_is_sorted(array, index + 1, count)
             },
         false -> true
     }
 }
 
 machine partition_adapters(
-    arr: @[SelectedAdapterRow],
+    array: @[SelectedAdapterRow],
     lo: u64,
     hi: u64,
     req: u64,
     inclusive: bool8
 ) -> u64
-    requires lo <= hi && hi <= arr.length
+    requires lo <= hi && hi <= array.length
     ensures result <= hi
     terminates by hi - lo {
     transition lo < hi {
@@ -73,9 +73,9 @@ machine partition_adapters(
             let mid: u64 = lo + (hi - lo) / 2;
             match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
                 true ->
-                    match arr[mid].requirement_id < req || (inclusive && arr[mid].requirement_id == req) {
-                        true -> partition_adapters(arr, mid + 1, hi, req, inclusive),
-                        false -> partition_adapters(arr, lo, mid, req, inclusive)
+                    match array[mid].requirement_id < req || (inclusive && array[mid].requirement_id == req) {
+                        true -> partition_adapters(array, mid + 1, hi, req, inclusive),
+                        false -> partition_adapters(array, lo, mid, req, inclusive)
                     },
                 false -> lo
             }
@@ -85,33 +85,33 @@ machine partition_adapters(
 }
 
 machine chunk_end_boundary(
-    arr: @[CandidateRow],
-    i: u64,
-    n: u64,
+    array: @[CandidateRow],
+    index: u64,
+    count: u64,
     bid: u64
 ) -> u64
-    requires i <= n && n <= arr.length
-    ensures result <= n && result >= i
-    terminates by n - i {
-    transition i < n && arr[i].boundary_id == bid {
-        true -> chunk_end_boundary(arr, i + 1, n, bid),
-        false -> i
+    requires index <= count && count <= array.length
+    ensures result <= count && result >= index
+    terminates by count - index {
+    transition index < count && array[index].boundary_id == bid {
+        true -> chunk_end_boundary(array, index + 1, count, bid),
+        false -> index
     }
 }
 
 machine chunk_req_uniform(
-    arr: @[CandidateRow],
-    i: u64,
+    array: @[CandidateRow],
+    index: u64,
     end: u64,
     req: u64
 ) -> bool8
-    requires i <= end && end <= arr.length
-    terminates by end - i {
-    transition i < end {
+    requires index <= end && end <= array.length
+    terminates by end - index {
+    transition index < end {
         true ->
-            match arr[i].requirement_id != req {
+            match array[index].requirement_id != req {
                 true -> false,
-                false -> chunk_req_uniform(arr, i + 1, end, req)
+                false -> chunk_req_uniform(array, index + 1, end, req)
             },
         false -> true
     }
@@ -119,17 +119,18 @@ machine chunk_req_uniform(
 
 machine selected_range_matches_cand(
     sel: @[SelectedAdapterRow],
-    j: u64,
+    inner_index: u64,
     end: u64,
     cand: CandidateRow
 ) -> bool8
-    requires j <= end && end <= sel.length
-    terminates by end - j {
-    transition j < end {
+    requires inner_index <= end && end <= sel.length
+    terminates by end - inner_index {
+    transition inner_index < end {
         true ->
-            match sel[j].provider_declaration == cand.provider_declaration && sel[j].provider_identity == cand.provider_identity && sel[j].machine_identity == cand.candidate_identity {
+            match sel[inner_index].provider_declaration == cand.provider_declaration && sel[inner_index].provider_identity == cand.provider_identity
+                    && sel[inner_index].machine_identity == cand.candidate_identity {
                 true -> true,
-                false -> selected_range_matches_cand(sel, j + 1, end, cand)
+                false -> selected_range_matches_cand(sel, inner_index + 1, end, cand)
             },
         false -> false
     }
@@ -283,34 +284,34 @@ public machine select_provider_candidates(
 }
 
 machine copy_cands_loop(
-    src: @[CandidateRow],
-    dst: @mutable [CandidateRow],
-    i: u64,
-    n: u64
+    source: @[CandidateRow],
+    destination: @mutable [CandidateRow],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= source.length && count <= destination.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = src[i];
-            copy_cands_loop(src, dst, i + 1, n)
+            destination[index] = source[index];
+            copy_cands_loop(source, destination, index + 1, count)
         },
         false -> {}
     }
 }
 
 machine copy_sel_loop(
-    src: @[SelectedAdapterRow],
-    dst: @mutable [SelectedAdapterRow],
-    i: u64,
-    n: u64
+    source: @[SelectedAdapterRow],
+    destination: @mutable [SelectedAdapterRow],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= source.length && count <= destination.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = src[i];
-            copy_sel_loop(src, dst, i + 1, n)
+            destination[index] = source[index];
+            copy_sel_loop(source, destination, index + 1, count)
         },
         false -> {}
     }
@@ -319,11 +320,11 @@ machine copy_sel_loop(
 // --- O(n log n) heapsort for CandidateRow (by boundary_id) ---
 
 machine sift_down_cands(
-    arr: @mutable [CandidateRow],
+    array: @mutable [CandidateRow],
     root_index: u64,
     heap_size: u64
 )
-    requires root_index <= heap_size && heap_size <= arr.length
+    requires root_index <= heap_size && heap_size <= array.length
     terminates by heap_size - root_index {
     transition root_index < heap_size {
         true -> {
@@ -335,19 +336,19 @@ machine sift_down_cands(
                     let largest_child: u64 = match tail_count > 1u64 {
                         true -> {
                             let right_child: u64 = heap_size - (tail_count - 1u64);
-                            match arr[right_child].boundary_id > arr[left_child].boundary_id {
+                            match array[right_child].boundary_id > array[left_child].boundary_id {
                                 true -> right_child,
                                 false -> left_child
                             }
                         },
                         false -> left_child
                     };
-                    transition heap_size - largest_child < heap_size - root_index && arr[largest_child].boundary_id > arr[root_index].boundary_id {
+                    transition heap_size - largest_child < heap_size - root_index && array[largest_child].boundary_id > array[root_index].boundary_id {
                         true -> {
-                            let saved_root: CandidateRow = arr[root_index];
-                            arr[root_index] = arr[largest_child];
-                            arr[largest_child] = saved_root;
-                            sift_down_cands(arr, largest_child, heap_size)
+                            let saved_root: CandidateRow = array[root_index];
+                            array[root_index] = array[largest_child];
+                            array[largest_child] = saved_root;
+                            sift_down_cands(array, largest_child, heap_size)
                         },
                         false -> {}
                     }
@@ -360,50 +361,50 @@ machine sift_down_cands(
 }
 
 machine heapify_cands_loop(
-    arr: @mutable [CandidateRow],
-    rem: u64,
-    n: u64
+    array: @mutable [CandidateRow],
+    remaining: u64,
+    count: u64
 )
-    requires rem <= n && n <= arr.length
-    terminates by rem {
-    transition rem > 0 {
+    requires remaining <= count && count <= array.length
+    terminates by remaining {
+    transition remaining > 0 {
         true -> {
-            let idx: u64 = rem - 1;
-            sift_down_cands(arr, idx, n);
-            heapify_cands_loop(arr, idx, n)
+            let index: u64 = remaining - 1;
+            sift_down_cands(array, index, count);
+            heapify_cands_loop(array, index, count)
         },
         false -> {}
     }
 }
 
 machine drain_heap_cands_loop(
-    arr: @mutable [CandidateRow],
+    array: @mutable [CandidateRow],
     end: u64
 )
-    requires end <= arr.length
+    requires end <= array.length
     terminates by end {
     transition end > 1 {
         true -> {
             let last: u64 = end - 1;
-            let tmp: CandidateRow = arr[0];
-            arr[0] = arr[last];
-            arr[last] = tmp;
-            sift_down_cands(arr, 0, last);
-            drain_heap_cands_loop(arr, last)
+            let temporary: CandidateRow = array[0];
+            array[0] = array[last];
+            array[last] = temporary;
+            sift_down_cands(array, 0, last);
+            drain_heap_cands_loop(array, last)
         },
         false -> {}
     }
 }
 
 machine heapsort_cands(
-    arr: @mutable [CandidateRow],
-    n: u64
+    array: @mutable [CandidateRow],
+    count: u64
 )
-    requires n <= arr.length {
-    transition n > 1 {
+    requires count <= array.length {
+    transition count > 1 {
         true -> {
-            heapify_cands_loop(arr, n / 2, n);
-            drain_heap_cands_loop(arr, n)
+            heapify_cands_loop(array, count / 2, count);
+            drain_heap_cands_loop(array, count)
         },
         false -> {}
     }
@@ -412,11 +413,11 @@ machine heapsort_cands(
 // --- O(n log n) heapsort for SelectedAdapterRow (by requirement_id) ---
 
 machine sift_down_sel(
-    arr: @mutable [SelectedAdapterRow],
+    array: @mutable [SelectedAdapterRow],
     root_index: u64,
     heap_size: u64
 )
-    requires root_index <= heap_size && heap_size <= arr.length
+    requires root_index <= heap_size && heap_size <= array.length
     terminates by heap_size - root_index {
     transition root_index < heap_size {
         true -> {
@@ -428,19 +429,19 @@ machine sift_down_sel(
                     let largest_child: u64 = match tail_count > 1u64 {
                         true -> {
                             let right_child: u64 = heap_size - (tail_count - 1u64);
-                            match arr[right_child].requirement_id > arr[left_child].requirement_id {
+                            match array[right_child].requirement_id > array[left_child].requirement_id {
                                 true -> right_child,
                                 false -> left_child
                             }
                         },
                         false -> left_child
                     };
-                    transition heap_size - largest_child < heap_size - root_index && arr[largest_child].requirement_id > arr[root_index].requirement_id {
+                    transition heap_size - largest_child < heap_size - root_index && array[largest_child].requirement_id > array[root_index].requirement_id {
                         true -> {
-                            let saved_root: SelectedAdapterRow = arr[root_index];
-                            arr[root_index] = arr[largest_child];
-                            arr[largest_child] = saved_root;
-                            sift_down_sel(arr, largest_child, heap_size)
+                            let saved_root: SelectedAdapterRow = array[root_index];
+                            array[root_index] = array[largest_child];
+                            array[largest_child] = saved_root;
+                            sift_down_sel(array, largest_child, heap_size)
                         },
                         false -> {}
                     }
@@ -453,50 +454,50 @@ machine sift_down_sel(
 }
 
 machine heapify_sel_loop(
-    arr: @mutable [SelectedAdapterRow],
-    rem: u64,
-    n: u64
+    array: @mutable [SelectedAdapterRow],
+    remaining: u64,
+    count: u64
 )
-    requires rem <= n && n <= arr.length
-    terminates by rem {
-    transition rem > 0 {
+    requires remaining <= count && count <= array.length
+    terminates by remaining {
+    transition remaining > 0 {
         true -> {
-            let idx: u64 = rem - 1;
-            sift_down_sel(arr, idx, n);
-            heapify_sel_loop(arr, idx, n)
+            let index: u64 = remaining - 1;
+            sift_down_sel(array, index, count);
+            heapify_sel_loop(array, index, count)
         },
         false -> {}
     }
 }
 
 machine drain_heap_sel_loop(
-    arr: @mutable [SelectedAdapterRow],
+    array: @mutable [SelectedAdapterRow],
     end: u64
 )
-    requires end <= arr.length
+    requires end <= array.length
     terminates by end {
     transition end > 1 {
         true -> {
             let last: u64 = end - 1;
-            let tmp: SelectedAdapterRow = arr[0];
-            arr[0] = arr[last];
-            arr[last] = tmp;
-            sift_down_sel(arr, 0, last);
-            drain_heap_sel_loop(arr, last)
+            let temporary: SelectedAdapterRow = array[0];
+            array[0] = array[last];
+            array[last] = temporary;
+            sift_down_sel(array, 0, last);
+            drain_heap_sel_loop(array, last)
         },
         false -> {}
     }
 }
 
 machine heapsort_sel(
-    arr: @mutable [SelectedAdapterRow],
-    n: u64
+    array: @mutable [SelectedAdapterRow],
+    count: u64
 )
-    requires n <= arr.length {
-    transition n > 1 {
+    requires count <= array.length {
+    transition count > 1 {
         true -> {
-            heapify_sel_loop(arr, n / 2, n);
-            drain_heap_sel_loop(arr, n)
+            heapify_sel_loop(array, count / 2, count);
+            drain_heap_sel_loop(array, count)
         },
         false -> {}
     }

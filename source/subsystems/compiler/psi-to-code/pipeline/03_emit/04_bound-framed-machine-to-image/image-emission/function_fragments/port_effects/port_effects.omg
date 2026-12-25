@@ -96,18 +96,18 @@ machine binary_search_span_loop(
                 false -> SearchResult { found: false, index: 0u64 },
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
-                    match mid < spans.length && rem >= 1u64 {
+                    let remaining: u64 = span - half;
+                    match mid < spans.length && remaining >= 1u64 {
                         false -> SearchResult { found: false, index: 0u64 },
                         true -> {
-                            let cur: u64 = spans[mid].instruction_id;
-                            match cur == instruction_id {
+                            let current: u64 = spans[mid].instruction_id;
+                            match current == instruction_id {
                                 true -> SearchResult { found: true, index: mid },
                                 false ->
-                                    match cur < instruction_id {
+                                    match current < instruction_id {
                                         true -> {
                                             let right_lo: u64 = mid + 1u64;
-                                            let right_span: u64 = rem - 1u64;
+                                            let right_span: u64 = remaining - 1u64;
                                             match right_lo <= spans.length && right_span <= spans.length - right_lo && right_span < span {
                                                 true -> binary_search_span_loop(spans, instruction_id, right_lo, right_span),
                                                 false -> SearchResult { found: false, index: 0u64 }
@@ -289,17 +289,17 @@ machine ordinals_strictly_increasing_loop(
 machine has_dup_instruction_id_loop(
     origins: @[PhysicalPortWrite],
     limit: u64,
-    idx: u64,
+    index: u64,
     target_inst: u64
 ) -> bool8
-    requires limit <= origins.length && idx <= limit
-    terminates by limit - idx {
-    match idx >= limit {
+    requires limit <= origins.length && index <= limit
+    terminates by limit - index {
+    match index >= limit {
         true -> false,
         false ->
-            match origins[idx].instruction_id == target_inst {
+            match origins[index].instruction_id == target_inst {
                 true -> true,
-                false -> has_dup_instruction_id_loop(origins, limit, idx + 1u64, target_inst)
+                false -> has_dup_instruction_id_loop(origins, limit, index + 1u64, target_inst)
             }
     }
 }
@@ -307,17 +307,17 @@ machine has_dup_instruction_id_loop(
 machine has_dup_ordinal_inner_loop(
     origins: @[PhysicalPortWrite],
     limit: u64,
-    idx: u64,
+    index: u64,
     target_ord: u64
 ) -> bool8
-    requires limit <= origins.length && idx <= limit
-    terminates by limit - idx {
-    match idx >= limit {
+    requires limit <= origins.length && index <= limit
+    terminates by limit - index {
+    match index >= limit {
         true -> false,
         false ->
-            match origins[idx].operation_ordinal == target_ord {
+            match origins[index].operation_ordinal == target_ord {
                 true -> true,
-                false -> has_dup_ordinal_inner_loop(origins, limit, idx + 1u64, target_ord)
+                false -> has_dup_ordinal_inner_loop(origins, limit, index + 1u64, target_ord)
             }
     }
 }
@@ -533,16 +533,16 @@ public machine port_origins_sorted(
 
     machine scan_sorted(
         machine_ids: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= machine_ids.length
-        terminates by machine_ids.length - idx {
-        transition idx < machine_ids.length {
+        requires index >= 1u64 && index <= machine_ids.length
+        terminates by machine_ids.length - index {
+        transition index < machine_ids.length {
             false -> true,
             true ->
-                match machine_ids[idx - 1u64] <= machine_ids[idx] {
+                match machine_ids[index - 1u64] <= machine_ids[index] {
                     false -> false,
-                    true -> scan_sorted(machine_ids, idx + 1u64)
+                    true -> scan_sorted(machine_ids, index + 1u64)
                 }
         }
     }
@@ -562,22 +562,22 @@ public machine find_machine_origin_range_soa(
     machine lower_bound(
         machine_ids: @[u64],
         lo: u64,
-        len: u64,
+        byte_length: u64,
         target: u64
     ) -> u64
-        requires lo <= machine_ids.length && len <= machine_ids.length - lo
+        requires lo <= machine_ids.length && byte_length <= machine_ids.length - lo
         ensures result <= machine_ids.length
-        terminates by len {
-        transition len == 0u64 {
+        terminates by byte_length {
+        transition byte_length == 0u64 {
             true -> lo,
             false -> {
-                let half: u64 = len / 2u64;
-                match half < len && half < machine_ids.length - lo {
+                let half: u64 = byte_length / 2u64;
+                match half < byte_length && half < machine_ids.length - lo {
                     false -> lo,
                     true -> {
                         let mid: u64 = lo + half;
                         match machine_ids[mid] < target {
-                            true -> lower_bound(machine_ids, mid + 1u64, len - half - 1u64, target),
+                            true -> lower_bound(machine_ids, mid + 1u64, byte_length - half - 1u64, target),
                             false -> lower_bound(machine_ids, lo, half, target)
                         }
                     }
@@ -589,22 +589,22 @@ public machine find_machine_origin_range_soa(
     machine upper_bound(
         machine_ids: @[u64],
         lo: u64,
-        len: u64,
+        byte_length: u64,
         target: u64
     ) -> u64
-        requires lo <= machine_ids.length && len <= machine_ids.length - lo
+        requires lo <= machine_ids.length && byte_length <= machine_ids.length - lo
         ensures result >= lo && result <= machine_ids.length
-        terminates by len {
-        transition len == 0u64 {
+        terminates by byte_length {
+        transition byte_length == 0u64 {
             true -> lo,
             false -> {
-                let half: u64 = len / 2u64;
-                match half < len && half < machine_ids.length - lo {
+                let half: u64 = byte_length / 2u64;
+                match half < byte_length && half < machine_ids.length - lo {
                     false -> lo,
                     true -> {
                         let mid: u64 = lo + half;
                         match machine_ids[mid] <= target {
-                            true -> upper_bound(machine_ids, mid + 1u64, len - half - 1u64, target),
+                            true -> upper_bound(machine_ids, mid + 1u64, byte_length - half - 1u64, target),
                             false -> upper_bound(machine_ids, lo, half, target)
                         }
                     }

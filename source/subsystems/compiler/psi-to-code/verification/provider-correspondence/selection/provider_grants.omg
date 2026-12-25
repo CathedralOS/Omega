@@ -26,20 +26,20 @@ public data GrantMatchResult [copy] {
 }
 
 machine cmp_plan_key(
-    p: SelectedPlanKey,
+    position: SelectedPlanKey,
     type_id: u32,
     app_id: u32
 ) -> i8 {
-    match p.provider_type_id < type_id {
+    match position.provider_type_id < type_id {
         true -> -1i8,
         _ ->
-            match p.provider_type_id > type_id {
+            match position.provider_type_id > type_id {
                 true -> 1i8,
                 _ ->
-                    match p.application_id < app_id {
+                    match position.application_id < app_id {
                         true -> -1i8,
                         _ ->
-                            match p.application_id > app_id {
+                            match position.application_id > app_id {
                                 true -> 1i8,
                                 _ -> 0i8
                             }
@@ -143,20 +143,20 @@ machine scan_plans(
     plans: @[SelectedPlanKey],
     declaration: u32,
     application: u32,
-    idx: u64,
-    acc: LinearPlanScan
+    index: u64,
+    accumulator: LinearPlanScan
 ) -> LinearPlanScan
-    requires idx <= plans.length && acc.count <= idx
-    terminates by plans.length - idx {
-    transition idx < plans.length {
-        false -> acc,
+    requires index <= plans.length && accumulator.count <= index
+    terminates by plans.length - index {
+    transition index < plans.length {
+        false -> accumulator,
         true -> {
-            let plan: SelectedPlanKey = plans[idx];
+            let plan: SelectedPlanKey = plans[index];
             let next: LinearPlanScan = match plan.provider_type_id == declaration && plan.application_id == application {
-                true -> LinearPlanScan { count: acc.count + 1u64, match_idx: idx },
-                false -> acc
+                true -> LinearPlanScan { count: accumulator.count + 1u64, match_idx: index },
+                false -> accumulator
             };
-            scan_plans(plans, declaration, application, idx + 1u64, next)
+            scan_plans(plans, declaration, application, index + 1u64, next)
         }
     }
 }

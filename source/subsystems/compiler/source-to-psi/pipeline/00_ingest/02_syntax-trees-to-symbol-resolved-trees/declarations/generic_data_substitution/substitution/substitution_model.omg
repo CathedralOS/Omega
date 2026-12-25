@@ -104,10 +104,10 @@ public machine verdict_or_combine(
 
 machine read_verdict(
     verdicts: @[VariantFactVerdict],
-    idx: u64
+    index: u64
 ) -> VariantFactVerdict {
-    match idx < verdicts.length {
-        true -> verdicts[idx],
+    match index < verdicts.length {
+        true -> verdicts[index],
         false -> VariantFactVerdict::Undecided
     }
 }
@@ -117,14 +117,14 @@ machine eval_variant_fact_step(
     verdicts: @mutable [VariantFactVerdict],
     type_id: u32,
     variant_id: u32,
-    idx: u64
+    index: u64
 )
-    requires nodes.length <= verdicts.length && idx <= nodes.length
-    terminates by nodes.length - idx {
-    match idx >= nodes.length {
+    requires nodes.length <= verdicts.length && index <= nodes.length
+    terminates by nodes.length - index {
+    match index >= nodes.length {
         true -> {},
         false -> {
-            let node: FactExprNode = nodes[idx];
+            let node: FactExprNode = nodes[index];
             let verdict: VariantFactVerdict = match node.kind {
                 FactExprKind::BoolLit -> {
                     match node.bool_value {
@@ -160,8 +160,8 @@ machine eval_variant_fact_step(
                 FactExprKind::Not -> verdict_not(read_verdict(verdicts, node.left)),
                 FactExprKind::Other -> VariantFactVerdict::Undecided
             };
-            verdicts[idx] = verdict;
-            eval_variant_fact_step(nodes, verdicts, type_id, variant_id, idx + 1u64)
+            verdicts[index] = verdict;
+            eval_variant_fact_step(nodes, verdicts, type_id, variant_id, index + 1u64)
         }
     }
 }
@@ -234,15 +234,15 @@ public machine fold_boolean_not(
 
 machine has_const_arg_step(
     args: @[GenericArgKind],
-    idx: u64,
+    index: u64,
     found: bool8
 ) -> bool8
-    requires idx <= args.length
-    terminates by args.length - idx {
-    match idx >= args.length {
+    requires index <= args.length
+    terminates by args.length - index {
+    match index >= args.length {
         true -> found,
         false -> {
-            let kind: GenericArgKind = args[idx];
+            let kind: GenericArgKind = args[index];
             let is_const: bool8 = match kind {
                 GenericArgKind::ConstExpression -> true,
                 GenericArgKind::Named -> false,
@@ -252,7 +252,7 @@ machine has_const_arg_step(
                 true -> true,
                 false -> is_const
             };
-            has_const_arg_step(args, idx + 1u64, next_found)
+            has_const_arg_step(args, index + 1u64, next_found)
         }
     }
 }
@@ -284,16 +284,16 @@ public data ConstrainedRewritePlan [copy] {
 
 machine any_nonzero_u32_step(
     values: @[u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= values.length
-    terminates by values.length - idx {
-    match idx >= values.length {
+    requires index <= values.length
+    terminates by values.length - index {
+    match index >= values.length {
         true -> false,
         false ->
-            match values[idx] > 0u32 {
+            match values[index] > 0u32 {
                 true -> true,
-                false -> any_nonzero_u32_step(values, idx + 1u64)
+                false -> any_nonzero_u32_step(values, index + 1u64)
             }
     }
 }
@@ -320,16 +320,16 @@ public machine plan_constrained_type_rewrite(
 machine any_handle_differs_step(
     original: @[u32],
     substituted: @[u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires original.length == substituted.length && idx <= original.length
-    terminates by original.length - idx {
-    match idx >= original.length {
+    requires original.length == substituted.length && index <= original.length
+    terminates by original.length - index {
+    match index >= original.length {
         true -> false,
         false ->
-            match original[idx] != substituted[idx] {
+            match original[index] != substituted[index] {
                 true -> true,
-                false -> any_handle_differs_step(original, substituted, idx + 1u64)
+                false -> any_handle_differs_step(original, substituted, index + 1u64)
             }
     }
 }
@@ -400,11 +400,11 @@ public data GenericEnvSliceRemoveResult [copy] {
 
 machine env_next_slot(
     slot_index: u64,
-    cap: u64
+    capacity: u64
 ) -> u64
-    requires cap > 0u64 && slot_index < cap
-    ensures result < cap {
-    match slot_index + 1u64 < cap {
+    requires capacity > 0u64 && slot_index < capacity
+    ensures result < capacity {
+    match slot_index + 1u64 < capacity {
         true -> slot_index + 1u64,
         false -> 0u64
     }
@@ -413,12 +413,12 @@ machine env_next_slot(
 machine env_cyclic_distance_cap(
     origin_slot: u64,
     target_slot: u64,
-    cap: u64
+    capacity: u64
 ) -> u64
-    requires cap > 0u64 && origin_slot < cap && target_slot < cap {
+    requires capacity > 0u64 && origin_slot < capacity && target_slot < capacity {
     match target_slot >= origin_slot {
         true -> target_slot - origin_slot,
-        false -> cap - (origin_slot - target_slot)
+        false -> capacity - (origin_slot - target_slot)
     }
 }
 

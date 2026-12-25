@@ -110,16 +110,16 @@ public machine enclosing_suffix_is_pure_fields(
 
     machine scan(
         steps: @[EnclosingFieldStep],
-        pos: u64
+        position: u64
     ) -> bool8
-        requires pos <= steps.length
-        terminates by steps.length - pos {
-        transition pos >= steps.length {
+        requires position <= steps.length
+        terminates by steps.length - position {
+        transition position >= steps.length {
             true -> true,
             false ->
-                match steps[pos].is_field {
+                match steps[position].is_field {
                     false -> false,
-                    true -> scan(steps, pos + 1u64)
+                    true -> scan(steps, position + 1u64)
                 }
         }
     }
@@ -163,19 +163,19 @@ public machine fixed_array_consequences_at(
         expected: @[u64],
         fields: @[u64],
         start: u64,
-        len: u64,
+        byte_length: u64,
         offset: u64
     ) -> bool8
-        requires len == expected.length
-        requires start <= fields.length && len <= fields.length - start
-        requires offset <= len
-        terminates by len - offset {
-        transition offset >= len {
+        requires byte_length == expected.length
+        requires start <= fields.length && byte_length <= fields.length - start
+        requires offset <= byte_length
+        terminates by byte_length - offset {
+        transition offset >= byte_length {
             true -> true,
             false ->
                 match fields[start + offset] == expected[offset] {
                     false -> false,
-                    true -> prefix_matches(expected, fields, start, len, offset + 1u64)
+                    true -> prefix_matches(expected, fields, start, byte_length, offset + 1u64)
                 }
         }
     }

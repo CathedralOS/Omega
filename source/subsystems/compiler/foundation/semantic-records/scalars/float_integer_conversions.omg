@@ -55,22 +55,22 @@ public data ConversionFailureRow [copy] {
 }
 
 machine digest_eq_32(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    loop_eq(a, b, 0u64)
+    loop_eq(left_slice, bytes, 0u64)
 
     machine loop_eq(
-        a: @[u8; 32],
-        b: @[u8; 32],
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
-                match a[byte_index] == b[byte_index] {
-                    true -> loop_eq(a, b, byte_index + 1u64),
+                match left_slice[byte_index] == bytes[byte_index] {
+                    true -> loop_eq(left_slice, bytes, byte_index + 1u64),
                     false -> false
                 },
             false -> true
@@ -121,22 +121,22 @@ public machine projection_op_for_scalar(
 }
 
 machine projection_contract_eq(
-    a: @|fp|::FloatProjectionContractIdentity,
-    b: @|fp|::FloatProjectionContractIdentity
+    left: @|fp|::FloatProjectionContractIdentity,
+    right: @|fp|::FloatProjectionContractIdentity
 ) -> bool8 {
-    match a.format == b.format && a.operation == b.operation && a.declaration == b.declaration && a.catalog_version == b.catalog_version {
-        true -> digest_eq_32(@a.commitment, @b.commitment),
+    match left.format == right.format && left.operation == right.operation && left.declaration == right.declaration && left.catalog_version == right.catalog_version {
+        true -> digest_eq_32(@left.commitment, @right.commitment),
         false -> false
     }
 }
 
 machine semantic_contract_eq(
-    a: @|fs|::FloatSemanticContractIdentity,
-    b: @|fs|::FloatSemanticContractIdentity
+    left: @|fs|::FloatSemanticContractIdentity,
+    right: @|fs|::FloatSemanticContractIdentity
 ) -> bool8 {
-    match a.catalog_version == b.catalog_version && a.operation.tag == b.operation.tag && a.operation.fixed_row == b.operation.fixed_row && a.operation.carrier.sign == b.operation.carrier.sign
-            && a.operation.carrier.width == b.operation.carrier.width {
-        true -> digest_eq_32(@a.commitment, @b.commitment),
+    match left.catalog_version == right.catalog_version && left.operation.tag == right.operation.tag && left.operation.fixed_row == right.operation.fixed_row
+            && left.operation.carrier.sign == right.operation.carrier.sign && left.operation.carrier.width == right.operation.carrier.width {
+        true -> digest_eq_32(@left.commitment, @right.commitment),
         false -> false
     }
 }

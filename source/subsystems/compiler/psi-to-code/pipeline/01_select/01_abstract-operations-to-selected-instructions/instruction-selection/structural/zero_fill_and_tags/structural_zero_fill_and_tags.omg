@@ -99,20 +99,20 @@ machine emit_zero_chunks_loop(
                 overflowed: false
             },
         false -> {
-            let rem: u64 = byte_size - offset;
-            let w: u64 = match max_width >= 32u64 && rem >= 32u64 {
+            let remaining: u64 = byte_size - offset;
+            let word: u64 = match max_width >= 32u64 && remaining >= 32u64 {
                 true -> 32u64,
                 false ->
-                    match max_width >= 16u64 && rem >= 16u64 {
+                    match max_width >= 16u64 && remaining >= 16u64 {
                         true -> 16u64,
                         false ->
-                            match rem >= 8u64 {
+                            match remaining >= 8u64 {
                                 true -> 8u64,
                                 false ->
-                                    match rem >= 4u64 {
+                                    match remaining >= 4u64 {
                                         true -> 4u64,
                                         false ->
-                                            match rem >= 2u64 {
+                                            match remaining >= 2u64 {
                                                 true -> 2u64,
                                                 false -> 1u64
                                             }
@@ -129,16 +129,16 @@ machine emit_zero_chunks_loop(
                         overflowed: true
                     },
                 true -> {
-                    out_chunks[out_len] = ZeroChunk { offset: offset, width: w };
+                    out_chunks[out_len] = ZeroChunk { offset: offset, width: word };
                     emit_zero_chunks_loop(
                         byte_size,
                         max_width,
-                        offset + w,
+                        offset + word,
                         out_chunks,
                         out_len + 1u64,
-                        needs_256 || w == 32u64,
-                        needs_128 || w == 16u64,
-                        needs_gpr || w < 16u64
+                        needs_256 || word == 32u64,
+                        needs_128 || word == 16u64,
+                        needs_gpr || word < 16u64
                     )
                 }
             }
@@ -217,14 +217,14 @@ machine plan_tag_chunks_loop(
     match start >= width {
         true -> out_len,
         false -> {
-            let rem: u64 = width - start;
-            let count: u64 = match rem >= 8u64 {
+            let remaining: u64 = width - start;
+            let count: u64 = match remaining >= 8u64 {
                 true -> 8u64,
                 false ->
-                    match rem >= 4u64 {
+                    match remaining >= 4u64 {
                         true -> 4u64,
                         false ->
-                            match rem >= 2u64 {
+                            match remaining >= 2u64 {
                                 true -> 2u64,
                                 false -> 1u64
                             }
@@ -269,8 +269,8 @@ public machine classify_tag_low_bits(
                                     match width == 3u64 || width == 5u64 || width == 6u64 || width == 7u64 {
                                         true -> {
                                             let shift: u64 = width * 8u64;
-                                            let p: u64 = 1u64 << shift;
-                                            let mask: u64 = p - 1u64;
+                                            let position: u64 = 1u64 << shift;
+                                            let mask: u64 = position - 1u64;
                                             TagLowBitsPlan { kind: LOW_BITS_MASK, mask: mask }
                                         },
                                         false -> TagLowBitsPlan { kind: LOW_BITS_INVALID, mask: 0u64 }

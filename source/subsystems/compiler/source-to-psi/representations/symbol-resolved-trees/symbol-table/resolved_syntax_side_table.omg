@@ -782,25 +782,25 @@ public machine isa_module_prefix(
 }
 
 machine copy_slice_into_slice(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     source: @[u8],
     offset: u64
 )
-    requires dst.length == source.length && offset <= source.length
+    requires destination.length == source.length && offset <= source.length
     terminates by source.length - offset {
     transition {
         source.length - offset >= 8u64 -> {
-            |byte_obs|::store_u64_le(dst, offset, |byte_obs|::load_u64_le(source, offset));
-            copy_slice_into_slice(dst, source, offset + 8u64)
+            |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
+            copy_slice_into_slice(destination, source, offset + 8u64)
         },
         source.length - offset >= 4u64 -> {
-            |byte_obs|::store_u32_le(dst, offset, |byte_obs|::load_u32_le(source, offset));
-            copy_slice_into_slice(dst, source, offset + 4u64)
+            |byte_obs|::store_u32_le(destination, offset, |byte_obs|::load_u32_le(source, offset));
+            copy_slice_into_slice(destination, source, offset + 4u64)
         },
         offset == source.length -> {},
         _ -> {
-            dst[offset] = source[offset];
-            copy_slice_into_slice(dst, source, offset + 1u64)
+            destination[offset] = source[offset];
+            copy_slice_into_slice(destination, source, offset + 1u64)
         }
     }
 }
@@ -833,8 +833,8 @@ public machine name_equals(
 machine mix_u64(
     value: u64
 ) -> u64 {
-    let a: u64 = (value ^ (value >> 33u64)) *% 18397679294719823053u64;
-    a ^ (a >> 33u64)
+    let left: u64 = (value ^ (value >> 33u64)) *% 18397679294719823053u64;
+    left ^ (left >> 33u64)
 }
 
 machine hash_name_bytes(
@@ -862,8 +862,8 @@ machine hash_name_bytes(
         },
         _ -> 0u64
     };
-    let h: u64 = mix_u64(raw);
-    (h & 4294967295u64) as u32
+    let handle: u64 = mix_u64(raw);
+    (handle & 4294967295u64) as u32
 
     machine hash_words_pair(
         bytes: @[u8],
@@ -900,9 +900,9 @@ machine hash_parent_name(
     parent_symbol: u32,
     name_id: u32
 ) -> u64 {
-    let p: u64 = (parent_symbol as u64) *% 11400714819323198487u64;
-    let n: u64 = (name_id as u64) *% 14029467366897019727u64;
-    let mixed: u64 = p ^ n;
+    let position: u64 = (parent_symbol as u64) *% 11400714819323198487u64;
+    let total_count: u64 = (name_id as u64) *% 14029467366897019727u64;
+    let mixed: u64 = position ^ total_count;
     mixed ^ (mixed >> 32u64)
 }
 
@@ -911,9 +911,9 @@ machine hash_parent_decl_kind(
     decl_index: u32,
     kind: u8
 ) -> u64 {
-    let p: u64 = (parent_symbol as u64) *% 11400714819323198487u64;
-    let d: u64 = (((decl_index as u64) << 8u64) | (kind as u64)) *% 14029467366897019727u64;
-    let mixed: u64 = p ^ d;
+    let position: u64 = (parent_symbol as u64) *% 11400714819323198487u64;
+    let depth: u64 = (((decl_index as u64) << 8u64) | (kind as u64)) *% 14029467366897019727u64;
+    let mixed: u64 = position ^ depth;
     mixed ^ (mixed >> 32u64)
 }
 
@@ -1626,15 +1626,15 @@ machine resolve_source_in_kind_fast(
                         let found: u32 = match bloom_hit {
                             false -> SYMBOL_NONE,
                             true -> {
-                                let h: u64 = hash_parent_name(current_scope, name_id);
-                                let want_tag: u64 = h & SYMBOL_BUCKET_TAG_MASK;
+                                let handle: u64 = hash_parent_name(current_scope, name_id);
+                                let want_tag: u64 = handle & SYMBOL_BUCKET_TAG_MASK;
                                 let bucket: u64 = probe_pn_fast(
                                     resolved,
                                     current_scope,
                                     name_id,
                                     want_tag,
                                     epoch_u64,
-                                    (h & SMALL_SYMBOL_HASH_MASK) & SYMBOL_HASH_MASK,
+                                    (handle & SMALL_SYMBOL_HASH_MASK) & SYMBOL_HASH_MASK,
                                     0u64
                                 );
                                 match bucket < SMALL_SYMBOL_HASH_BUCKETS {
@@ -3268,10 +3268,10 @@ machine seed_builtin_types(
         true -> {
             let row: |builtin|::AtomResult = |builtin|::atom_from_ordinal(ordinal);
             mutable spelling: [u8; 32];
-            let len: u64 = |builtin|::atom_symbol_name(row.atom, @mutable spelling[..]);
-            transition row.found && len > 0 && len <= spelling.length {
+            let byte_length: u64 = |builtin|::atom_symbol_name(row.atom, @mutable spelling[..]);
+            transition row.found && byte_length > 0 && byte_length <= spelling.length {
                 true -> {
-                    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, @spelling[..len]);
+                    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, @spelling[..byte_length]);
                     seed_builtin_types(resolved, ordinal + 1)
                 },
                 false -> record_refusal(resolved, REFUSAL_CAPACITY, 0, 0, 0, 0)
@@ -3753,27 +3753,27 @@ public machine record_builtin_seed(
     machine snap_name_buckets(
         resolved: @mutable ResolvedSyntaxSideTable,
         epoch_u64: u64,
-        idx: u64,
+        index: u64,
         out_len: u64
     ) -> u64
-        requires idx <= SMALL_NAME_HASH_BUCKETS
-        terminates by SMALL_NAME_HASH_BUCKETS - idx {
-        transition idx >= SMALL_NAME_HASH_BUCKETS || out_len > SEEDED_SNAP_CAP {
+        requires index <= SMALL_NAME_HASH_BUCKETS
+        terminates by SMALL_NAME_HASH_BUCKETS - index {
+        transition index >= SMALL_NAME_HASH_BUCKETS || out_len > SEEDED_SNAP_CAP {
             true -> out_len,
             false -> {
-                let word: u64 = resolved.names.buckets[idx];
+                let word: u64 = resolved.names.buckets[index];
                 match (word >> 48u64) == epoch_u64 && (word & NAME_BUCKET_ID_MASK) != 0u64 {
                     true -> {
                         match out_len < SEEDED_SNAP_CAP {
                             true -> {
-                                resolved.seeded_name_bkt[out_len] = idx as u16;
+                                resolved.seeded_name_bkt[out_len] = index as u16;
                                 resolved.seeded_name_low[out_len] = word & SEEDED_EPOCH_MASK;
                             },
                             false -> {}
                         };
-                        snap_name_buckets(resolved, epoch_u64, idx + 1u64, out_len + 1u64)
+                        snap_name_buckets(resolved, epoch_u64, index + 1u64, out_len + 1u64)
                     },
-                    false -> snap_name_buckets(resolved, epoch_u64, idx + 1u64, out_len)
+                    false -> snap_name_buckets(resolved, epoch_u64, index + 1u64, out_len)
                 }
             }
         }
@@ -3782,28 +3782,28 @@ public machine record_builtin_seed(
     machine snap_pn_buckets(
         resolved: @mutable ResolvedSyntaxSideTable,
         epoch_u64: u64,
-        idx: u64,
+        index: u64,
         out_len: u64
     ) -> u64
-        requires idx <= SMALL_SYMBOL_HASH_BUCKETS
-        terminates by SMALL_SYMBOL_HASH_BUCKETS - idx {
-        transition idx >= SMALL_SYMBOL_HASH_BUCKETS || out_len > SEEDED_SNAP_CAP {
+        requires index <= SMALL_SYMBOL_HASH_BUCKETS
+        terminates by SMALL_SYMBOL_HASH_BUCKETS - index {
+        transition index >= SMALL_SYMBOL_HASH_BUCKETS || out_len > SEEDED_SNAP_CAP {
             true -> out_len,
             false -> {
-                let word: u64 = resolved.parent_name_first[idx];
+                let word: u64 = resolved.parent_name_first[index];
                 match (word >> 48u64) == epoch_u64 && (word & SYMBOL_BUCKET_ID_MASK) != 0u64 {
                     true -> {
                         match out_len < SEEDED_SNAP_CAP {
                             true -> {
-                                resolved.seeded_pn_bkt[out_len] = idx as u16;
+                                resolved.seeded_pn_bkt[out_len] = index as u16;
                                 resolved.seeded_pn_low[out_len] = word & SEEDED_EPOCH_MASK;
-                                resolved.seeded_pn_last[out_len] = resolved.parent_name_last[idx];
+                                resolved.seeded_pn_last[out_len] = resolved.parent_name_last[index];
                             },
                             false -> {}
                         };
-                        snap_pn_buckets(resolved, epoch_u64, idx + 1u64, out_len + 1u64)
+                        snap_pn_buckets(resolved, epoch_u64, index + 1u64, out_len + 1u64)
                     },
-                    false -> snap_pn_buckets(resolved, epoch_u64, idx + 1u64, out_len)
+                    false -> snap_pn_buckets(resolved, epoch_u64, index + 1u64, out_len)
                 }
             }
         }
@@ -3812,27 +3812,27 @@ public machine record_builtin_seed(
     machine snap_pdk_buckets(
         resolved: @mutable ResolvedSyntaxSideTable,
         epoch_u64: u64,
-        idx: u64,
+        index: u64,
         out_len: u64
     ) -> u64
-        requires idx <= SMALL_SYMBOL_HASH_BUCKETS
-        terminates by SMALL_SYMBOL_HASH_BUCKETS - idx {
-        transition idx >= SMALL_SYMBOL_HASH_BUCKETS || out_len > SEEDED_PDK_SNAP_CAP {
+        requires index <= SMALL_SYMBOL_HASH_BUCKETS
+        terminates by SMALL_SYMBOL_HASH_BUCKETS - index {
+        transition index >= SMALL_SYMBOL_HASH_BUCKETS || out_len > SEEDED_PDK_SNAP_CAP {
             true -> out_len,
             false -> {
-                let word: u64 = resolved.parent_decl_kind_first[idx];
+                let word: u64 = resolved.parent_decl_kind_first[index];
                 match (word >> 48u64) == epoch_u64 && (word & SYMBOL_BUCKET_ID_MASK) != 0u64 {
                     true -> {
                         match out_len < SEEDED_PDK_SNAP_CAP {
                             true -> {
-                                resolved.seeded_pdk_bkt[out_len] = idx as u16;
+                                resolved.seeded_pdk_bkt[out_len] = index as u16;
                                 resolved.seeded_pdk_low[out_len] = word & SEEDED_EPOCH_MASK;
                             },
                             false -> {}
                         };
-                        snap_pdk_buckets(resolved, epoch_u64, idx + 1u64, out_len + 1u64)
+                        snap_pdk_buckets(resolved, epoch_u64, index + 1u64, out_len + 1u64)
                     },
-                    false -> snap_pdk_buckets(resolved, epoch_u64, idx + 1u64, out_len)
+                    false -> snap_pdk_buckets(resolved, epoch_u64, index + 1u64, out_len)
                 }
             }
         }
@@ -3849,13 +3849,13 @@ public machine record_builtin_seed(
         transition slot >= limit || out_len > SEEDED_OWNER_SNAP_CAP {
             true -> out_len,
             false -> {
-                let val: u64 = resolved.symbol_child_bloom[slot];
-                match val != 0u64 {
+                let value: u64 = resolved.symbol_child_bloom[slot];
+                match value != 0u64 {
                     true -> {
                         match out_len < SEEDED_OWNER_SNAP_CAP {
                             true -> {
                                 resolved.seeded_bloom_slot[out_len] = slot as u16;
-                                resolved.seeded_bloom_val[out_len] = val;
+                                resolved.seeded_bloom_val[out_len] = value;
                             },
                             false -> {}
                         };
@@ -4126,17 +4126,17 @@ public machine reset_preserving_builtins(
     machine replay_names(
         resolved: @mutable ResolvedSyntaxSideTable,
         epoch_hi: u64,
-        idx: u64,
+        index: u64,
         limit: u64
     )
-        requires idx <= limit && limit <= SEEDED_SNAP_CAP
-        terminates by limit - idx {
-        transition idx < limit {
+        requires index <= limit && limit <= SEEDED_SNAP_CAP
+        terminates by limit - index {
+        transition index < limit {
             false -> {},
             true -> {
-                let bkt: u64 = resolved.seeded_name_bkt[idx] as u64;
-                resolved.names.buckets[bkt] = epoch_hi | resolved.seeded_name_low[idx];
-                replay_names(resolved, epoch_hi, idx + 1u64, limit)
+                let bkt: u64 = resolved.seeded_name_bkt[index] as u64;
+                resolved.names.buckets[bkt] = epoch_hi | resolved.seeded_name_low[index];
+                replay_names(resolved, epoch_hi, index + 1u64, limit)
             }
         }
     }
@@ -4144,18 +4144,18 @@ public machine reset_preserving_builtins(
     machine replay_pn(
         resolved: @mutable ResolvedSyntaxSideTable,
         epoch_hi: u64,
-        idx: u64,
+        index: u64,
         limit: u64
     )
-        requires idx <= limit && limit <= SEEDED_SNAP_CAP
-        terminates by limit - idx {
-        transition idx < limit {
+        requires index <= limit && limit <= SEEDED_SNAP_CAP
+        terminates by limit - index {
+        transition index < limit {
             false -> {},
             true -> {
-                let bkt: u64 = resolved.seeded_pn_bkt[idx] as u64;
-                resolved.parent_name_first[bkt] = epoch_hi | resolved.seeded_pn_low[idx];
-                resolved.parent_name_last[bkt] = resolved.seeded_pn_last[idx];
-                replay_pn(resolved, epoch_hi, idx + 1u64, limit)
+                let bkt: u64 = resolved.seeded_pn_bkt[index] as u64;
+                resolved.parent_name_first[bkt] = epoch_hi | resolved.seeded_pn_low[index];
+                resolved.parent_name_last[bkt] = resolved.seeded_pn_last[index];
+                replay_pn(resolved, epoch_hi, index + 1u64, limit)
             }
         }
     }
@@ -4163,34 +4163,34 @@ public machine reset_preserving_builtins(
     machine replay_pdk(
         resolved: @mutable ResolvedSyntaxSideTable,
         epoch_hi: u64,
-        idx: u64,
+        index: u64,
         limit: u64
     )
-        requires idx <= limit && limit <= SEEDED_PDK_SNAP_CAP
-        terminates by limit - idx {
-        transition idx < limit {
+        requires index <= limit && limit <= SEEDED_PDK_SNAP_CAP
+        terminates by limit - index {
+        transition index < limit {
             false -> {},
             true -> {
-                let bkt: u64 = resolved.seeded_pdk_bkt[idx] as u64;
-                resolved.parent_decl_kind_first[bkt] = epoch_hi | resolved.seeded_pdk_low[idx];
-                replay_pdk(resolved, epoch_hi, idx + 1u64, limit)
+                let bkt: u64 = resolved.seeded_pdk_bkt[index] as u64;
+                resolved.parent_decl_kind_first[bkt] = epoch_hi | resolved.seeded_pdk_low[index];
+                replay_pdk(resolved, epoch_hi, index + 1u64, limit)
             }
         }
     }
 
     machine replay_blooms(
         resolved: @mutable ResolvedSyntaxSideTable,
-        idx: u64,
+        index: u64,
         limit: u64
     )
-        requires idx <= limit && limit <= SEEDED_OWNER_SNAP_CAP
-        terminates by limit - idx {
-        transition idx < limit {
+        requires index <= limit && limit <= SEEDED_OWNER_SNAP_CAP
+        terminates by limit - index {
+        transition index < limit {
             false -> {},
             true -> {
-                let slot: u64 = resolved.seeded_bloom_slot[idx] as u64;
-                resolved.symbol_child_bloom[slot] = resolved.seeded_bloom_val[idx];
-                replay_blooms(resolved, idx + 1u64, limit)
+                let slot: u64 = resolved.seeded_bloom_slot[index] as u64;
+                resolved.symbol_child_bloom[slot] = resolved.seeded_bloom_val[index];
+                replay_blooms(resolved, index + 1u64, limit)
             }
         }
     }
@@ -4198,18 +4198,18 @@ public machine reset_preserving_builtins(
     machine replay_children(
         resolved: @mutable ResolvedSyntaxSideTable,
         epoch_hi32: u64,
-        idx: u64,
+        index: u64,
         limit: u64
     )
-        requires idx <= limit && limit <= SEEDED_OWNER_SNAP_CAP
-        terminates by limit - idx {
-        transition idx < limit {
+        requires index <= limit && limit <= SEEDED_OWNER_SNAP_CAP
+        terminates by limit - index {
+        transition index < limit {
             false -> {},
             true -> {
-                let slot: u64 = resolved.seeded_child_slot[idx] as u64;
-                resolved.parent_child_first[slot] = epoch_hi32 | (resolved.seeded_child_first[idx] as u64);
-                resolved.parent_child_last[slot] = resolved.seeded_child_last[idx];
-                replay_children(resolved, epoch_hi32, idx + 1u64, limit)
+                let slot: u64 = resolved.seeded_child_slot[index] as u64;
+                resolved.parent_child_first[slot] = epoch_hi32 | (resolved.seeded_child_first[index] as u64);
+                resolved.parent_child_last[slot] = resolved.seeded_child_last[index];
+                replay_children(resolved, epoch_hi32, index + 1u64, limit)
             }
         }
     }

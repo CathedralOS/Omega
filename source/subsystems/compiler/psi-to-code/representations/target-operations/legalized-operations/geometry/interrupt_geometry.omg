@@ -57,15 +57,15 @@ machine align_stride(
     size: u32,
     alignment: u16
 ) -> AlignRes {
-    let a: u32 = alignment as u32;
-    transition a == 0u32 || (a & (a - 1u32)) != 0u32 {
+    let left: u32 = alignment as u32;
+    transition left == 0u32 || (left & (left - 1u32)) != 0u32 {
         true -> AlignRes { ok: false, value: 0u32 },
         _ -> {
-            let rem: u32 = size % a;
-            transition rem == 0u32 {
+            let remaining: u32 = size % left;
+            transition remaining == 0u32 {
                 true -> AlignRes { ok: true, value: size },
                 _ -> {
-                    let pad: u32 = a - rem;
+                    let pad: u32 = left - remaining;
                     transition size > 4294967295u32 - pad {
                         true -> AlignRes { ok: false, value: 0u32 },
                         _ -> AlignRes { ok: true, value: size + pad }

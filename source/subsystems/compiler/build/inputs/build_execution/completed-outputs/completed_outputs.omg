@@ -15,8 +15,8 @@ public machine content_identity(
 
 public machine cmp_byte_refs(
     pool: @[u8],
-    a: |completed_manifest|::ByteSliceRef,
-    b: |completed_manifest|::ByteSliceRef
+    left: |completed_manifest|::ByteSliceRef,
+    buffer: |completed_manifest|::ByteSliceRef
 ) -> i8 {
-    |completed_verification|::cmp_byte_refs(pool, a, b)
+    |completed_verification|::cmp_byte_refs(pool, left, buffer)
 }

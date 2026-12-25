@@ -99,31 +99,31 @@ machine constructors(
     ctors: @mutable [|rules|::Constructor],
     domains: @mutable [u32],
     recursive: @mutable [|rules|::RecursiveField],
-    i: u64,
+    index: u64,
     start: u64,
     next: u64
 ) -> u64
-    requires i <= ends.length
-    terminates by ends.length - i {
+    requires index <= ends.length
+    terminates by ends.length - index {
     transition {
         arena.status != |ico|::ARITH_STATUS_OK -> next,
-        i == ends.length && start == fields.length -> next,
-        i >= ends.length || i >= ctors.length || i >= (|ico|::U32_MAXIMUM as u64) -> {
+        index == ends.length && start == fields.length -> next,
+        index >= ends.length || index >= ctors.length || index >= (|ico|::U32_MAXIMUM as u64) -> {
             _ = invalid(arena);
             next
         },
         _ -> {
-            let end: u64 = ends[i];
+            let end: u64 = ends[index];
             transition start <= end && end <= fields.length && end <= domains.length && end <= (|ico|::U32_MAXIMUM as u64) {
                 false -> {
                     _ = invalid(arena);
                     next
                 },
                 true -> {
-                    let n: u64 = describe(arena, fields, family, domains, recursive, start, start, end, next);
-                    ctors[i] = |rules|::Constructor {
+                    let count: u64 = describe(arena, fields, family, domains, recursive, start, start, end, next);
+                    ctors[index] = |rules|::Constructor {
                         fields: |rules|::Span { start: start, end: end },
-                        recursive: |rules|::Span { start: next, end: n },
+                        recursive: |rules|::Span { start: next, end: count },
                         ..
                     };
                     let ty: u32 = bind(arena, terms, @domains[start..end], family);
@@ -134,14 +134,14 @@ machine constructors(
                         |tw|::Declaration {
                             ty: ty,
                             kind: |tw|::DeclarationKind::Constructor {
-                                slot: |tw|::Constructor { inductive: base, constructor_index: i as u32 }
+                                slot: |tw|::Constructor { inductive: base, constructor_index: index as u32 }
                             },
                             ..
                         },
                         end - start,
                         |shape|::Conclusion::Value
                     );
-                    constructors(arena, terms, decls, base, family, ends, fields, ctors, domains, recursive, i + 1, end, n)
+                    constructors(arena, terms, decls, base, family, ends, fields, ctors, domains, recursive, index + 1, end, count)
                 }
             }
         }
@@ -155,23 +155,23 @@ machine describe(
     domains: @mutable [u32],
     recursive: @mutable [|rules|::RecursiveField],
     start: u64,
-    i: u64,
+    index: u64,
     end: u64,
     next: u64
 ) -> u64
-    requires start <= i
-    requires i <= end
+    requires start <= index
+    requires index <= end
     requires end <= fields.length
     requires end <= domains.length
     requires end <= (|ico|::U32_MAXIMUM as u64)
-    terminates by end - i {
+    terminates by end - index {
     transition {
-        i == end -> next,
+        index == end -> next,
         _ ->
-            match fields[i] {
+            match fields[index] {
                 Field::Payload { ty } -> {
-                    domains[i] = ty;
-                    describe(arena, fields, family, domains, recursive, start, i + 1, end, next)
+                    domains[index] = ty;
+                    describe(arena, fields, family, domains, recursive, start, index + 1, end, next)
                 },
                 Field::Recursive -> {
                     transition next < recursive.length {
@@ -180,9 +180,9 @@ machine describe(
                             next
                         },
                         true -> {
-                            domains[i] = family;
-                            recursive[next] = |rules|::RecursiveField { field: (i - start) as u32, .. };
-                            describe(arena, fields, family, domains, recursive, start, i + 1, end, next + 1)
+                            domains[index] = family;
+                            recursive[next] = |rules|::RecursiveField { field: (index - start) as u32, .. };
+                            describe(arena, fields, family, domains, recursive, start, index + 1, end, next + 1)
                         }
                     }
                 }
@@ -200,9 +200,9 @@ machine bind(
     transition domains.length == 0 {
         true -> body,
         false -> {
-            let i: u64 = domains.length - 1;
-            let ty: u32 = |ico|::term_pi(arena, terms, domains[i], body);
-            bind(arena, terms, @domains[..i], ty)
+            let index: u64 = domains.length - 1;
+            let ty: u32 = |ico|::term_pi(arena, terms, domains[index], body);
+            bind(arena, terms, @domains[..index], ty)
         }
     }
 }

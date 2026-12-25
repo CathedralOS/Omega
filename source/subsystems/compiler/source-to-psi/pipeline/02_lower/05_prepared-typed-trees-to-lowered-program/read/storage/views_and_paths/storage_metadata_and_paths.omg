@@ -724,17 +724,17 @@ machine find_remap_loop(
     remap: @[ValueRemapPair],
     count: u64,
     target: u64,
-    pos: u64
+    position: u64
 ) -> u64
     requires count <= remap.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos >= count {
+    requires position <= count
+    terminates by count - position {
+    match position >= count {
         true -> target,
         false ->
-            match remap[pos].original == target {
-                true -> remap[pos].replacement,
-                false -> find_remap_loop(remap, count, target, pos + 1u64)
+            match remap[position].original == target {
+                true -> remap[position].replacement,
+                false -> find_remap_loop(remap, count, target, position + 1u64)
             }
     }
 }
@@ -756,20 +756,20 @@ public machine remap_scalar_value_leaf(
 machine memberships_sorted_loop(
     items: @[u64],
     count: u64,
-    pos: u64
+    position: u64
 ) -> bool8
     requires count <= items.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos >= count {
+    requires position <= count
+    terminates by count - position {
+    match position >= count {
         true -> true,
         false ->
-            match pos == 0u64 {
+            match position == 0u64 {
                 true -> memberships_sorted_loop(items, count, 1u64),
                 false ->
-                    match items[pos - 1u64] <= items[pos] {
+                    match items[position - 1u64] <= items[position] {
                         false -> false,
-                        true -> memberships_sorted_loop(items, count, pos + 1u64)
+                        true -> memberships_sorted_loop(items, count, position + 1u64)
                     }
             }
     }
@@ -878,14 +878,14 @@ machine dedup_memberships_loop(
     match read_pos == count {
         true -> write_pos,
         false -> {
-            let cur: u64 = items[read_pos];
+            let current: u64 = items[read_pos];
             let prev: u64 = items[write_pos - 1u64];
-            match cur == prev {
+            match current == prev {
                 true -> dedup_memberships_loop(items, count, read_pos + 1u64, write_pos),
                 false ->
                     match write_pos < count {
                         true -> {
-                            items[write_pos] = cur;
+                            items[write_pos] = current;
                             dedup_memberships_loop(items, count, read_pos + 1u64, write_pos + 1u64)
                         },
                         false -> write_pos
@@ -946,9 +946,9 @@ public machine primitive_carrier_slice_empty(
 }
 
 machine carrier_slice_is_pow2_ge_32(
-    n: u64
+    count: u64
 ) -> bool8 {
-    n >= 32u64 && (n & (n - 1u64)) == 0u64
+    count >= 32u64 && (count & (count - 1u64)) == 0u64
 }
 
 machine carrier_slice_target_slots(
@@ -962,22 +962,22 @@ machine carrier_slice_target_slots(
     }
 
     machine grow(
-        cap: u64,
+        capacity: u64,
         needed: u64,
         limit: u64
     ) -> u64
-        requires cap > 0u64 && cap <= limit
+        requires capacity > 0u64 && capacity <= limit
         ensures result <= limit
-        terminates by limit - cap {
-        transition cap / 2u64 >= needed {
-            true -> cap,
+        terminates by limit - capacity {
+        transition capacity / 2u64 >= needed {
+            true -> capacity,
             false -> {
-                let remaining_cap: u64 = limit - cap;
-                transition cap > remaining_cap {
+                let remaining_cap: u64 = limit - capacity;
+                transition capacity > remaining_cap {
                     true -> 0u64,
                     false -> {
-                        let next_cap: u64 = limit - (remaining_cap - cap);
-                        transition next_cap > 0u64 && next_cap <= limit && limit - next_cap < limit - cap {
+                        let next_cap: u64 = limit - (remaining_cap - capacity);
+                        transition next_cap > 0u64 && next_cap <= limit && limit - next_cap < limit - capacity {
                             true -> grow(next_cap, needed, limit),
                             false -> 0u64
                         }
@@ -1008,15 +1008,15 @@ machine primitive_scalar_hash_slot_mask(
 machine carrier_zero_u32_slots(
     slots: @mutable [u32],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= slots.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= slots.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            slots[idx] = 0u32;
-            carrier_zero_u32_slots(slots, count, idx + 1u64)
+            slots[index] = 0u32;
+            carrier_zero_u32_slots(slots, count, index + 1u64)
         }
     }
 }
@@ -1025,17 +1025,17 @@ machine carrier_slice_linear_find(
     entries: @[PrimitiveCarrierEntry],
     entry_count: u64,
     scalar_key: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires entry_count <= entries.length && idx <= entry_count
+    requires entry_count <= entries.length && index <= entry_count
     ensures result <= entry_count
-    terminates by entry_count - idx {
-    transition idx < entry_count {
+    terminates by entry_count - index {
+    transition index < entry_count {
         false -> entry_count,
         true ->
-            match entries[idx].scalar_key == scalar_key {
-                true -> idx,
-                false -> carrier_slice_linear_find(entries, entry_count, scalar_key, idx + 1u64)
+            match entries[index].scalar_key == scalar_key {
+                true -> index,
+                false -> carrier_slice_linear_find(entries, entry_count, scalar_key, index + 1u64)
             }
     }
 }
@@ -1134,19 +1134,19 @@ machine carrier_slice_rebuild_slots(
     entry_count: u64,
     slots: @mutable [u32],
     active_slots: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires entry_count <= entries.length && entry_count < 4294967295u64
     requires active_slots > 0u64 && active_slots <= slots.length
-    requires idx <= entry_count
-    terminates by entry_count - idx {
-    transition idx < entry_count {
+    requires index <= entry_count
+    terminates by entry_count - index {
+    transition index < entry_count {
         false -> true,
         true -> {
-            let start_pos: u64 = primitive_scalar_hash_slot_mask(entries[idx].scalar_key, active_slots);
-            match carrier_slice_place_slot(slots, active_slots, idx, start_pos, 0u64) {
+            let start_pos: u64 = primitive_scalar_hash_slot_mask(entries[index].scalar_key, active_slots);
+            match carrier_slice_place_slot(slots, active_slots, index, start_pos, 0u64) {
                 false -> false,
-                true -> carrier_slice_rebuild_slots(entries, entry_count, slots, active_slots, idx + 1u64)
+                true -> carrier_slice_rebuild_slots(entries, entry_count, slots, active_slots, index + 1u64)
             }
         }
     }

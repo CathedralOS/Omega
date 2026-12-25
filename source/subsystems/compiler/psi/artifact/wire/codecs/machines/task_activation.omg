@@ -99,9 +99,9 @@ machine ta_frame_lb(
                     let mid: u64 = lo + half;
                     transition frame_keys[mid].identity < target {
                         true -> {
-                            let rem: u64 = span - half;
-                            transition rem > 0u64 && mid + 1u64 <= frame_keys.length && rem - 1u64 <= frame_keys.length - (mid + 1u64) {
-                                true -> ta_frame_lb(frame_keys, mid + 1u64, rem - 1u64, target),
+                            let remaining: u64 = span - half;
+                            transition remaining > 0u64 && mid + 1u64 <= frame_keys.length && remaining - 1u64 <= frame_keys.length - (mid + 1u64) {
+                                true -> ta_frame_lb(frame_keys, mid + 1u64, remaining - 1u64, target),
                                 false -> lo
                             }
                         },
@@ -117,16 +117,16 @@ machine ta_frame_lb(
 
 machine ta_frame_shift(
     frame_keys: @mutable [FrameKeyEntry],
-    pos: u64,
-    cur: u64
+    position: u64,
+    current: u64
 )
-    requires pos <= cur && cur < frame_keys.length
+    requires position <= current && current < frame_keys.length
     reaches none
-    terminates by cur - pos {
-    transition cur > pos {
+    terminates by current - position {
+    transition current > position {
         true -> {
-            frame_keys[cur] = frame_keys[cur - 1u64];
-            ta_frame_shift(frame_keys, pos, cur - 1u64)
+            frame_keys[current] = frame_keys[current - 1u64];
+            ta_frame_shift(frame_keys, position, current - 1u64)
         },
         false -> {}
     }
@@ -135,12 +135,12 @@ machine ta_frame_shift(
 // Insert unique frame entry into sorted `frame_keys[0..len]`; returns 0=inserted, 1=duplicate, 2=overflow.
 machine ta_frame_insert_unique(
     frame_keys: @mutable [FrameKeyEntry],
-    len: u64,
+    byte_length: u64,
     entry: FrameKeyEntry
 ) -> u8
-    requires len <= frame_keys.length
+    requires byte_length <= frame_keys.length
     reaches none {
-    transition len == 0u64 {
+    transition byte_length == 0u64 {
         true -> {
             transition frame_keys.length > 0u64 {
                 true -> {
@@ -151,31 +151,31 @@ machine ta_frame_insert_unique(
             }
         },
         false -> {
-            transition len < frame_keys.length {
+            transition byte_length < frame_keys.length {
                 true -> {
-                    transition frame_keys[len - 1u64].identity < entry.identity {
+                    transition frame_keys[byte_length - 1u64].identity < entry.identity {
                         true -> {
-                            frame_keys[len] = entry;
+                            frame_keys[byte_length] = entry;
                             0u8
                         },
                         false -> {
-                            let pos: u64 = ta_frame_lb(frame_keys, 0u64, len, entry.identity);
-                            transition pos < len {
+                            let position: u64 = ta_frame_lb(frame_keys, 0u64, byte_length, entry.identity);
+                            transition position < byte_length {
                                 true -> {
-                                    transition frame_keys[pos].identity == entry.identity {
+                                    transition frame_keys[position].identity == entry.identity {
                                         true -> 1u8,
                                         false -> {
-                                            ta_frame_shift(frame_keys, pos, len);
-                                            frame_keys[pos] = entry;
+                                            ta_frame_shift(frame_keys, position, byte_length);
+                                            frame_keys[position] = entry;
                                             0u8
                                         }
                                     }
                                 },
                                 false -> {
-                                    transition pos <= len {
+                                    transition position <= byte_length {
                                         true -> {
-                                            ta_frame_shift(frame_keys, pos, len);
-                                            frame_keys[pos] = entry;
+                                            ta_frame_shift(frame_keys, position, byte_length);
+                                            frame_keys[position] = entry;
                                             0u8
                                         },
                                         false -> 2u8
@@ -186,10 +186,10 @@ machine ta_frame_insert_unique(
                     }
                 },
                 false -> {
-                    let pos: u64 = ta_frame_lb(frame_keys, 0u64, len, entry.identity);
-                    transition pos < len {
+                    let cursor_position: u64 = ta_frame_lb(frame_keys, 0u64, byte_length, entry.identity);
+                    transition cursor_position < byte_length {
                         true -> {
-                            transition frame_keys[pos].identity == entry.identity {
+                            transition frame_keys[cursor_position].identity == entry.identity {
                                 true -> 1u8,
                                 false -> 2u8
                             }
@@ -206,25 +206,28 @@ machine ta_build_frame_roster_slice(
     frames: @[ActivationFrameSpec],
     frame_keys: @mutable [FrameKeyEntry],
     flen: u64,
-    i: u64,
+    index: u64,
     end: u64
 ) -> CollectResult
-    requires i <= end && end <= frames.length && flen <= frame_keys.length
+    requires index <= end && end <= frames.length && flen <= frame_keys.length
     ensures result.len <= frame_keys.length
     reaches none
-    terminates by end - i {
-    transition i < end {
+    terminates by end - index {
+    transition index < end {
         true -> {
-            let f: ActivationFrameSpec = frames[i];
-            transition f.identity == 0u64 {
+            let field_value: ActivationFrameSpec = frames[index];
+            transition field_value.identity == 0u64 {
                 true -> CollectResult { status: TA_ERR_FRAME_ROSTER, len: flen },
                 false -> {
-                    let entry: FrameKeyEntry = FrameKeyEntry { identity: f.identity, may_suspend: f.may_suspend };
-                    let res: u8 = ta_frame_insert_unique(frame_keys, flen, entry);
-                    transition res == 0u8 && flen < frame_keys.length {
-                        true -> ta_build_frame_roster_slice(frames, frame_keys, flen + 1u64, i + 1u64, end),
+                    let entry: FrameKeyEntry = FrameKeyEntry {
+                        identity: field_value.identity,
+                        may_suspend: field_value.may_suspend
+                    };
+                    let outcome: u8 = ta_frame_insert_unique(frame_keys, flen, entry);
+                    transition outcome == 0u8 && flen < frame_keys.length {
+                        true -> ta_build_frame_roster_slice(frames, frame_keys, flen + 1u64, index + 1u64, end),
                         false -> {
-                            transition res == 1u8 {
+                            transition outcome == 1u8 {
                                 true -> CollectResult { status: TA_ERR_FRAME_ROSTER, len: flen },
                                 false -> CollectResult { status: TA_ERR_OVERFLOW, len: flen }
                             }
@@ -240,18 +243,18 @@ machine ta_build_frame_roster_slice(
 machine ta_find_root_frame_slice(
     frames: @[ActivationFrameSpec],
     root_id: u64,
-    i: u64,
+    index: u64,
     end: u64
 ) -> u64
-    requires i <= end && end <= frames.length
-    ensures result >= i, result <= end
+    requires index <= end && end <= frames.length
+    ensures result >= index, result <= end
     reaches none
-    terminates by end - i {
-    transition i < end {
+    terminates by end - index {
+    transition index < end {
         true -> {
-            transition frames[i].identity == root_id {
-                true -> i,
-                false -> ta_find_root_frame_slice(frames, root_id, i + 1u64, end)
+            transition frames[index].identity == root_id {
+                true -> index,
+                false -> ta_find_root_frame_slice(frames, root_id, index + 1u64, end)
             }
         },
         false -> end
@@ -262,20 +265,20 @@ machine ta_collect_states_slice(
     states: @[u32],
     states_hdr: @mutable |dp|::DirectProbeHeader,
     frame_states: @mutable [|dp|::DirectProbeSlotU32Tag],
-    i: u64,
+    index: u64,
     end: u64
 ) -> u8
-    requires i <= end && end <= states.length
+    requires index <= end && end <= states.length
     reaches none
-    terminates by end - i {
-    transition i < end {
+    terminates by end - index {
+    transition index < end {
         true -> {
-            let st_id: u32 = states[i];
+            let st_id: u32 = states[index];
             let ins: |dp|::DirectProbeInsertTag = |dp|::direct_probe_u32_tag_insert(states_hdr, frame_states, st_id);
             transition {
                 ins.status != |dp|::DIRECT_PROBE_OK -> TA_ERR_OVERFLOW,
                 ins.existed -> TA_ERR_DUP_STATE,
-                _ -> ta_collect_states_slice(states, states_hdr, frame_states, i + 1u64, end)
+                _ -> ta_collect_states_slice(states, states_hdr, frame_states, index + 1u64, end)
             }
         },
         false -> TA_OK
@@ -287,24 +290,24 @@ machine ta_check_calls_slice(
     frame_keys: @[FrameKeyEntry],
     flen: u64,
     caller_may_suspend: bool8,
-    i: u64,
+    index: u64,
     end: u64
 ) -> u8
-    requires i <= end && end <= calls.length && flen <= frame_keys.length
+    requires index <= end && end <= calls.length && flen <= frame_keys.length
     reaches none
-    terminates by end - i {
-    transition i < end {
+    terminates by end - index {
+    transition index < end {
         true -> {
-            let callee_id: u64 = calls[i];
-            let pos: u64 = ta_frame_lb(frame_keys, 0u64, flen, callee_id);
-            transition pos < flen {
+            let callee_id: u64 = calls[index];
+            let position: u64 = ta_frame_lb(frame_keys, 0u64, flen, callee_id);
+            transition position < flen {
                 true -> {
-                    let fk: FrameKeyEntry = frame_keys[pos];
+                    let fk: FrameKeyEntry = frame_keys[position];
                     transition fk.identity == callee_id {
                         true -> {
                             transition !caller_may_suspend && fk.may_suspend {
                                 true -> TA_ERR_SUSPEND_VIOLATION,
-                                false -> ta_check_calls_slice(calls, frame_keys, flen, caller_may_suspend, i + 1u64, end)
+                                false -> ta_check_calls_slice(calls, frame_keys, flen, caller_may_suspend, index + 1u64, end)
                             }
                         },
                         false -> TA_ERR_UNKNOWN_CALLEE
@@ -318,19 +321,20 @@ machine ta_check_calls_slice(
 }
 
 machine ta_coord_eq(
-    a: ActivationUnresolvedCall,
-    b: ActivationUnresolvedCall
+    left: ActivationUnresolvedCall,
+    right: ActivationUnresolvedCall
 ) -> bool8
     reaches none {
-    a.state == b.state && a.statement_index == b.statement_index && a.call_ordinal == b.call_ordinal
+    left.state == right.state && left.statement_index == right.statement_index && left.call_ordinal == right.call_ordinal
 }
 
 machine ta_coord_lt(
-    a: ActivationUnresolvedCall,
-    b: ActivationUnresolvedCall
+    left: ActivationUnresolvedCall,
+    right: ActivationUnresolvedCall
 ) -> bool8
     reaches none {
-    a.state < b.state || (a.state == b.state && (a.statement_index < b.statement_index || (a.statement_index == b.statement_index && a.call_ordinal < b.call_ordinal)))
+    left.state < right.state || (left.state == right.state && (left.statement_index < right.statement_index || (left.statement_index == right.statement_index
+        && left.call_ordinal < right.call_ordinal)))
 }
 
 machine ta_coord_lb(
@@ -350,9 +354,9 @@ machine ta_coord_lb(
                     let mid: u64 = lo + half;
                     transition ta_coord_lt(coords[mid], target) {
                         true -> {
-                            let rem: u64 = span - half;
-                            transition rem > 0u64 && mid + 1u64 <= coords.length && rem - 1u64 <= coords.length - (mid + 1u64) {
-                                true -> ta_coord_lb(coords, mid + 1u64, rem - 1u64, target),
+                            let remaining: u64 = span - half;
+                            transition remaining > 0u64 && mid + 1u64 <= coords.length && remaining - 1u64 <= coords.length - (mid + 1u64) {
+                                true -> ta_coord_lb(coords, mid + 1u64, remaining - 1u64, target),
                                 false -> lo
                             }
                         },
@@ -368,16 +372,16 @@ machine ta_coord_lb(
 
 machine ta_coord_shift(
     coords: @mutable [ActivationUnresolvedCall],
-    pos: u64,
-    cur: u64
+    position: u64,
+    current: u64
 )
-    requires pos <= cur && cur < coords.length
+    requires position <= current && current < coords.length
     reaches none
-    terminates by cur - pos {
-    transition cur > pos {
+    terminates by current - position {
+    transition current > position {
         true -> {
-            coords[cur] = coords[cur - 1u64];
-            ta_coord_shift(coords, pos, cur - 1u64)
+            coords[current] = coords[current - 1u64];
+            ta_coord_shift(coords, position, current - 1u64)
         },
         false -> {}
     }
@@ -386,12 +390,12 @@ machine ta_coord_shift(
 // Insert unique unresolved call coordinate into sorted `coords[0..len]`; returns 0=inserted, 1=duplicate, 2=overflow.
 machine ta_coord_insert_unique(
     coords: @mutable [ActivationUnresolvedCall],
-    len: u64,
+    byte_length: u64,
     target: ActivationUnresolvedCall
 ) -> u8
-    requires len <= coords.length
+    requires byte_length <= coords.length
     reaches none {
-    transition len == 0u64 {
+    transition byte_length == 0u64 {
         true -> {
             transition coords.length > 0u64 {
                 true -> {
@@ -402,31 +406,31 @@ machine ta_coord_insert_unique(
             }
         },
         false -> {
-            transition len < coords.length {
+            transition byte_length < coords.length {
                 true -> {
-                    transition ta_coord_lt(coords[len - 1u64], target) {
+                    transition ta_coord_lt(coords[byte_length - 1u64], target) {
                         true -> {
-                            coords[len] = target;
+                            coords[byte_length] = target;
                             0u8
                         },
                         false -> {
-                            let pos: u64 = ta_coord_lb(coords, 0u64, len, target);
-                            transition pos < len {
+                            let position: u64 = ta_coord_lb(coords, 0u64, byte_length, target);
+                            transition position < byte_length {
                                 true -> {
-                                    transition ta_coord_eq(coords[pos], target) {
+                                    transition ta_coord_eq(coords[position], target) {
                                         true -> 1u8,
                                         false -> {
-                                            ta_coord_shift(coords, pos, len);
-                                            coords[pos] = target;
+                                            ta_coord_shift(coords, position, byte_length);
+                                            coords[position] = target;
                                             0u8
                                         }
                                     }
                                 },
                                 false -> {
-                                    transition pos <= len {
+                                    transition position <= byte_length {
                                         true -> {
-                                            ta_coord_shift(coords, pos, len);
-                                            coords[pos] = target;
+                                            ta_coord_shift(coords, position, byte_length);
+                                            coords[position] = target;
                                             0u8
                                         },
                                         false -> 2u8
@@ -437,10 +441,10 @@ machine ta_coord_insert_unique(
                     }
                 },
                 false -> {
-                    let pos: u64 = ta_coord_lb(coords, 0u64, len, target);
-                    transition pos < len {
+                    let cursor_position: u64 = ta_coord_lb(coords, 0u64, byte_length, target);
+                    transition cursor_position < byte_length {
                         true -> {
-                            transition ta_coord_eq(coords[pos], target) {
+                            transition ta_coord_eq(coords[cursor_position], target) {
                                 true -> 1u8,
                                 false -> 2u8
                             }
@@ -459,23 +463,23 @@ machine ta_check_unresolved_slice(
     frame_states: @[|dp|::DirectProbeSlotU32Tag],
     coords: @mutable [ActivationUnresolvedCall],
     clen: u64,
-    i: u64,
+    index: u64,
     end: u64
 ) -> u8
-    requires i <= end && end <= unresolved.length && clen <= coords.length
+    requires index <= end && end <= unresolved.length && clen <= coords.length
     reaches none
-    terminates by end - i {
-    transition i < end {
+    terminates by end - index {
+    transition index < end {
         true -> {
-            let u: ActivationUnresolvedCall = unresolved[i];
-            transition !|dp|::direct_probe_u32_tag_contains(states_hdr, frame_states, u.state) {
+            let unit_value: ActivationUnresolvedCall = unresolved[index];
+            transition !|dp|::direct_probe_u32_tag_contains(states_hdr, frame_states, unit_value.state) {
                 true -> TA_ERR_UNRESOLVED_COORD,
                 false -> {
-                    let res: u8 = ta_coord_insert_unique(coords, clen, u);
-                    transition res == 0u8 && clen < coords.length {
-                        true -> ta_check_unresolved_slice(unresolved, states_hdr, frame_states, coords, clen + 1u64, i + 1u64, end),
+                    let outcome: u8 = ta_coord_insert_unique(coords, clen, unit_value);
+                    transition outcome == 0u8 && clen < coords.length {
+                        true -> ta_check_unresolved_slice(unresolved, states_hdr, frame_states, coords, clen + 1u64, index + 1u64, end),
                         false -> {
-                            transition res == 1u8 {
+                            transition outcome == 1u8 {
                                 true -> TA_ERR_UNRESOLVED_COORD,
                                 false -> TA_ERR_OVERFLOW
                             }
@@ -498,24 +502,24 @@ machine ta_check_frames_slice(
     states_hdr: @mutable |dp|::DirectProbeHeader,
     frame_states: @mutable [|dp|::DirectProbeSlotU32Tag],
     coords: @mutable [ActivationUnresolvedCall],
-    i: u64,
+    index: u64,
     end: u64
 ) -> u8
-    requires i <= end && end <= frames.length && flen <= frame_keys.length
+    requires index <= end && end <= frames.length && flen <= frame_keys.length
     reaches none
-    terminates by end - i {
-    transition i < end {
+    terminates by end - index {
+    transition index < end {
         true -> {
-            let f: ActivationFrameSpec = frames[i];
-            transition f.states_len == 0u32 {
+            let field_value: ActivationFrameSpec = frames[index];
+            transition field_value.states_len == 0u32 {
                 true -> TA_ERR_EMPTY_STATES,
                 false -> {
-                    let s_start: u64 = f.states_start as u64;
-                    let s_end: u64 = s_start + (f.states_len as u64);
-                    let c_start: u64 = f.calls_start as u64;
-                    let c_end: u64 = c_start + (f.calls_len as u64);
-                    let u_start: u64 = f.unresolved_start as u64;
-                    let u_end: u64 = u_start + (f.unresolved_len as u64);
+                    let s_start: u64 = field_value.states_start as u64;
+                    let s_end: u64 = s_start + (field_value.states_len as u64);
+                    let c_start: u64 = field_value.calls_start as u64;
+                    let c_end: u64 = c_start + (field_value.calls_len as u64);
+                    let u_start: u64 = field_value.unresolved_start as u64;
+                    let u_end: u64 = u_start + (field_value.unresolved_len as u64);
                     transition s_start <= s_end && s_end <= states.length && c_start <= c_end && c_end <= calls.length && u_start <= u_end && u_end <= unresolved.length {
                         true -> {
                             |dp|::direct_probe_u32_tag_clear(states_hdr, frame_states);
@@ -523,10 +527,10 @@ machine ta_check_frames_slice(
                             transition st1 != TA_OK {
                                 true -> st1,
                                 false -> {
-                                    transition !|dp|::direct_probe_u32_tag_contains(states_hdr, frame_states, f.entry) {
+                                    transition !|dp|::direct_probe_u32_tag_contains(states_hdr, frame_states, field_value.entry) {
                                         true -> TA_ERR_MISSING_ENTRY_STATE,
                                         false -> {
-                                            let st2: u8 = ta_check_calls_slice(calls, frame_keys, flen, f.may_suspend, c_start, c_end);
+                                            let st2: u8 = ta_check_calls_slice(calls, frame_keys, flen, field_value.may_suspend, c_start, c_end);
                                             transition st2 != TA_OK {
                                                 true -> st2,
                                                 false -> {
@@ -544,7 +548,7 @@ machine ta_check_frames_slice(
                                                                 states_hdr,
                                                                 frame_states,
                                                                 coords,
-                                                                i + 1u64,
+                                                                index + 1u64,
                                                                 end
                                                             )
                                                     }
@@ -568,15 +572,15 @@ machine ta_check_live_carry_slice(
     live_carry: @[ActivationLiveCarry],
     places_hdr: @mutable |dp|::DirectProbeHeader,
     places: @mutable [|dp|::DirectProbeSlotU32Tag],
-    i: u64,
+    index: u64,
     end: u64
 ) -> u8
-    requires i <= end && end <= live_carry.length
+    requires index <= end && end <= live_carry.length
     reaches none
-    terminates by end - i {
-    transition i < end {
+    terminates by end - index {
+    transition index < end {
         true -> {
-            let live: ActivationLiveCarry = live_carry[i];
+            let live: ActivationLiveCarry = live_carry[index];
             transition live.place == 0u32 || live.value_type == 0u32 || live.has_zero_claim {
                 true -> TA_ERR_LIVE_CARRY,
                 false -> {
@@ -584,7 +588,7 @@ machine ta_check_live_carry_slice(
                     transition {
                         ins.status != |dp|::DIRECT_PROBE_OK -> TA_ERR_OVERFLOW,
                         ins.existed -> TA_ERR_LIVE_CARRY,
-                        _ -> ta_check_live_carry_slice(live_carry, places_hdr, places, i + 1u64, end)
+                        _ -> ta_check_live_carry_slice(live_carry, places_hdr, places, index + 1u64, end)
                     }
                 }
             }
@@ -598,15 +602,15 @@ machine ta_check_crossings_slice(
     live_carry: @[ActivationLiveCarry],
     places_hdr: @mutable |dp|::DirectProbeHeader,
     places: @mutable [|dp|::DirectProbeSlotU32Tag],
-    i: u64,
+    index: u64,
     end: u64
 ) -> u8
-    requires i <= end && end <= crossings.length
+    requires index <= end && end <= crossings.length
     reaches none
-    terminates by end - i {
-    transition i < end {
+    terminates by end - index {
+    transition index < end {
         true -> {
-            let cr: ActivationCrossingSpec = crossings[i];
+            let cr: ActivationCrossingSpec = crossings[index];
             transition cr.identity == 0u64 {
                 true -> TA_ERR_CROSSING_IDENTITY,
                 false -> {
@@ -618,7 +622,7 @@ machine ta_check_crossings_slice(
                             let st: u8 = ta_check_live_carry_slice(live_carry, places_hdr, places, l_start, l_end);
                             transition st != TA_OK {
                                 true -> st,
-                                false -> ta_check_crossings_slice(crossings, live_carry, places_hdr, places, i + 1u64, end)
+                                false -> ta_check_crossings_slice(crossings, live_carry, places_hdr, places, index + 1u64, end)
                             }
                         },
                         false -> TA_ERR_OVERFLOW
@@ -646,17 +650,17 @@ machine ta_validate_demands_slice(
     coords: @mutable [ActivationUnresolvedCall],
     places_hdr: @mutable |dp|::DirectProbeHeader,
     places: @mutable [|dp|::DirectProbeSlotU32Tag],
-    i: u64
+    index: u64
 ) -> u8
-    requires i <= demands.length
+    requires index <= demands.length
     reaches none
-    terminates by demands.length - i {
-    transition i < demands.length {
+    terminates by demands.length - index {
+    transition index < demands.length {
         true -> {
-            let d: ActivationDemandSpec = demands[i];
-            let prep_status: u8 = match d.is_caller_origin {
+            let depth: ActivationDemandSpec = demands[index];
+            let prep_status: u8 = match depth.is_caller_origin {
                 true -> {
-                    let ins: |dp|::DirectProbeInsertTag = |dp|::direct_probe_u32_tag_insert(preps_hdr, owned_preps, d.preparation);
+                    let ins: |dp|::DirectProbeInsertTag = |dp|::direct_probe_u32_tag_insert(preps_hdr, owned_preps, depth.preparation);
                     match ins.status != |dp|::DIRECT_PROBE_OK {
                         true -> TA_ERR_OVERFLOW,
                         false ->
@@ -671,26 +675,26 @@ machine ta_validate_demands_slice(
             transition prep_status != TA_OK {
                 true -> prep_status,
                 false -> {
-                    transition d.report_fingerprint == 0u64 || d.entry_report_fingerprint == 0u64 || d.contract_report_fingerprint == 0u64 || d.specialization_report_fingerprint == 0u64
-                            || !d.commitment_nonzero {
+                    transition depth.report_fingerprint == 0u64 || depth.entry_report_fingerprint == 0u64 || depth.contract_report_fingerprint == 0u64
+                            || depth.specialization_report_fingerprint == 0u64 || !depth.commitment_nonzero {
                         true -> TA_ERR_ABSENT_COMMITMENT,
                         false -> {
-                            let f_start: u64 = d.frames_start as u64;
-                            let f_end: u64 = f_start + (d.frames_len as u64);
-                            let cr_start: u64 = d.crossings_start as u64;
-                            let cr_end: u64 = cr_start + (d.crossings_len as u64);
+                            let f_start: u64 = depth.frames_start as u64;
+                            let f_end: u64 = f_start + (depth.frames_len as u64);
+                            let cr_start: u64 = depth.crossings_start as u64;
+                            let cr_end: u64 = cr_start + (depth.crossings_len as u64);
                             transition f_start <= f_end && f_end <= frames.length && cr_start <= cr_end && cr_end <= crossings.length {
                                 true -> {
                                     let st_roster: CollectResult = ta_build_frame_roster_slice(frames, frame_keys, 0u64, f_start, f_end);
                                     transition st_roster.status != TA_OK {
                                         true -> st_roster.status,
                                         false -> {
-                                            let r_idx: u64 = ta_find_root_frame_slice(frames, d.root_frame, f_start, f_end);
+                                            let r_idx: u64 = ta_find_root_frame_slice(frames, depth.root_frame, f_start, f_end);
                                             transition r_idx < f_end && r_idx < frames.length {
                                                 true -> {
                                                     let root: ActivationFrameSpec = frames[r_idx];
-                                                    transition root.machine_callable_identity != d.machine_callable_identity || root.entry != d.entry
-                                                            || root.may_suspend != d.may_suspend {
+                                                    transition root.machine_callable_identity != depth.machine_callable_identity || root.entry != depth.entry
+                                                            || root.may_suspend != depth.may_suspend {
                                                         true -> TA_ERR_ROOT_FRAME,
                                                         false -> {
                                                             let st_frames: u8 = ta_check_frames_slice(
@@ -736,7 +740,7 @@ machine ta_validate_demands_slice(
                                                                                 coords,
                                                                                 places_hdr,
                                                                                 places,
-                                                                                i + 1u64
+                                                                                index + 1u64
                                                                             )
                                                                     }
                                                                 }

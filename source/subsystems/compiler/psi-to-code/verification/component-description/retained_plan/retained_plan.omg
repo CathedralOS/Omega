@@ -154,42 +154,42 @@ public data ProviderPlanHeader [copy] {
 }
 
 machine tuple2_lt(
-    a0: u64,
-    a1: u64,
+    first_arg: u64,
+    second_arg: u64,
     b0: u64,
     b1: u64
 ) -> bool8 {
-    match a0 < b0 {
+    match first_arg < b0 {
         true -> true,
         false ->
-            match a0 > b0 {
+            match first_arg > b0 {
                 true -> false,
-                false -> a1 < b1
+                false -> second_arg < b1
             }
     }
 }
 
 machine tuple3_lt(
-    a0: u64,
-    a1: u64,
+    first_arg: u64,
+    second_arg: u64,
     a2: u64,
     b0: u64,
     b1: u64,
     b2: u64
 ) -> bool8 {
-    match a0 < b0 {
+    match first_arg < b0 {
         true -> true,
         false ->
-            match a0 > b0 {
+            match first_arg > b0 {
                 true -> false,
-                false -> tuple2_lt(a1, a2, b1, b2)
+                false -> tuple2_lt(second_arg, a2, b1, b2)
             }
     }
 }
 
 machine tuple4_lt(
-    a0: u64,
-    a1: u64,
+    first_arg: u64,
+    second_arg: u64,
     a2: u64,
     a3: u64,
     b0: u64,
@@ -197,12 +197,12 @@ machine tuple4_lt(
     b2: u64,
     b3: u64
 ) -> bool8 {
-    match a0 < b0 {
+    match first_arg < b0 {
         true -> true,
         false ->
-            match a0 > b0 {
+            match first_arg > b0 {
                 true -> false,
-                false -> tuple3_lt(a1, a2, a3, b1, b2, b3)
+                false -> tuple3_lt(second_arg, a2, a3, b1, b2, b3)
             }
     }
 }
@@ -211,15 +211,15 @@ machine has_method_requirement_prefix(
     methods: @[MethodSchema],
     limit: u64,
     req_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires limit <= methods.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= methods.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         true ->
-            match methods[idx].requirement_id == req_id {
+            match methods[index].requirement_id == req_id {
                 true -> true,
-                false -> has_method_requirement_prefix(methods, limit, req_id, idx + 1)
+                false -> has_method_requirement_prefix(methods, limit, req_id, index + 1)
             },
         false -> false
     }
@@ -229,15 +229,15 @@ machine has_row_requirement_prefix(
     rows: @[RetainedPlanRow],
     limit: u64,
     req_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires limit <= rows.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= rows.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         true ->
-            match rows[idx].requirement_id == req_id {
+            match rows[index].requirement_id == req_id {
                 true -> true,
-                false -> has_row_requirement_prefix(rows, limit, req_id, idx + 1)
+                false -> has_row_requirement_prefix(rows, limit, req_id, index + 1)
             },
         false -> false
     }
@@ -248,25 +248,25 @@ machine validate_entry_claims(
     total: u64,
     start: u64,
     end: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires total <= claims.length && start <= idx && idx <= end && end <= total
-    terminates by end - idx {
-    transition idx < end {
+    requires total <= claims.length && start <= index && index <= end && end <= total
+    terminates by end - index {
+    transition index < end {
         true -> {
-            let cur: EntryClaim = claims[idx];
-            match cur.carrier_id == 0 || cur.carry_valid != 1 {
+            let current: EntryClaim = claims[index];
+            match current.carrier_id == 0 || current.carry_valid != 1 {
                 true -> ERR_ENTRY_CLAIM_ORDER,
                 false ->
-                    match idx > start {
+                    match index > start {
                         true -> {
-                            let prev: EntryClaim = claims[idx - 1];
-                            match tuple3_lt(prev.position, prev.carrier_id, prev.domain_id, cur.position, cur.carrier_id, cur.domain_id) {
-                                true -> validate_entry_claims(claims, total, start, end, idx + 1),
+                            let prev: EntryClaim = claims[index - 1];
+                            match tuple3_lt(prev.position, prev.carrier_id, prev.domain_id, current.position, current.carrier_id, current.domain_id) {
+                                true -> validate_entry_claims(claims, total, start, end, index + 1),
                                 false -> ERR_ENTRY_CLAIM_ORDER
                             }
                         },
-                        false -> validate_entry_claims(claims, total, start, end, idx + 1)
+                        false -> validate_entry_claims(claims, total, start, end, index + 1)
                     }
             }
         },
@@ -279,25 +279,25 @@ machine validate_result_claims(
     total: u64,
     start: u64,
     end: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires total <= claims.length && start <= idx && idx <= end && end <= total
-    terminates by end - idx {
-    transition idx < end {
+    requires total <= claims.length && start <= index && index <= end && end <= total
+    terminates by end - index {
+    transition index < end {
         true -> {
-            let cur: ResultClaim = claims[idx];
-            match cur.carry_valid != 1 {
+            let current: ResultClaim = claims[index];
+            match current.carry_valid != 1 {
                 true -> ERR_RESULT_CLAIM_ORDER,
                 false ->
-                    match idx > start {
+                    match index > start {
                         true -> {
-                            let prev: ResultClaim = claims[idx - 1];
-                            match prev.domain_id < cur.domain_id {
-                                true -> validate_result_claims(claims, total, start, end, idx + 1),
+                            let prev: ResultClaim = claims[index - 1];
+                            match prev.domain_id < current.domain_id {
+                                true -> validate_result_claims(claims, total, start, end, index + 1),
                                 false -> ERR_RESULT_CLAIM_ORDER
                             }
                         },
-                        false -> validate_result_claims(claims, total, start, end, idx + 1)
+                        false -> validate_result_claims(claims, total, start, end, index + 1)
                     }
             }
         },
@@ -306,15 +306,15 @@ machine validate_result_claims(
 }
 
 machine membership_has_subject(
-    m: DomainMembership,
+    mask: DomainMembership,
     parameter_count: u64,
     has_result: u64
 ) -> bool8 {
-    match m.subject_kind == SUBJECT_NORMAL_RESULT {
-        true -> has_result == 1 && m.subject_index == 0,
+    match mask.subject_kind == SUBJECT_NORMAL_RESULT {
+        true -> has_result == 1 && mask.subject_index == 0,
         false ->
-            match m.subject_kind == SUBJECT_INPUT || m.subject_kind == SUBJECT_NORMAL_INPUT {
-                true -> m.subject_index < parameter_count,
+            match mask.subject_kind == SUBJECT_INPUT || mask.subject_kind == SUBJECT_NORMAL_INPUT {
+                true -> mask.subject_index < parameter_count,
                 false -> false
             }
     }
@@ -327,34 +327,34 @@ machine validate_memberships(
     end: u64,
     parameter_count: u64,
     has_result: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires total <= memberships.length && start <= idx && idx <= end && end <= total
-    terminates by end - idx {
-    transition idx < end {
+    requires total <= memberships.length && start <= index && index <= end && end <= total
+    terminates by end - index {
+    transition index < end {
         true -> {
-            let cur: DomainMembership = memberships[idx];
-            match cur.domain_id == 0 || !membership_has_subject(cur, parameter_count, has_result) {
+            let current: DomainMembership = memberships[index];
+            match current.domain_id == 0 || !membership_has_subject(current, parameter_count, has_result) {
                 true -> ERR_MEMBERSHIP_SUBJECT,
                 false ->
-                    match idx > start {
+                    match index > start {
                         true -> {
-                            let prev: DomainMembership = memberships[idx - 1];
+                            let prev: DomainMembership = memberships[index - 1];
                             match tuple4_lt(
                                     prev.subject_kind,
                                     prev.subject_index,
                                     prev.path_hash,
                                     prev.domain_id,
-                                    cur.subject_kind,
-                                    cur.subject_index,
-                                    cur.path_hash,
-                                    cur.domain_id
+                                    current.subject_kind,
+                                    current.subject_index,
+                                    current.path_hash,
+                                    current.domain_id
                                 ) {
-                                true -> validate_memberships(memberships, total, start, end, parameter_count, has_result, idx + 1),
+                                true -> validate_memberships(memberships, total, start, end, parameter_count, has_result, index + 1),
                                 false -> ERR_MEMBERSHIP_ORDER
                             }
                         },
-                        false -> validate_memberships(memberships, total, start, end, parameter_count, has_result, idx + 1)
+                        false -> validate_memberships(memberships, total, start, end, parameter_count, has_result, index + 1)
                     }
             }
         },
@@ -364,22 +364,22 @@ machine validate_memberships(
 
 machine sync_invocation_lt(
     prev: SyncInvocation,
-    cur: SyncInvocation
+    current: SyncInvocation
 ) -> bool8 {
-    match prev.kind < cur.kind {
+    match prev.kind < current.kind {
         true -> true,
         false ->
-            match prev.kind > cur.kind {
+            match prev.kind > current.kind {
                 true -> false,
                 false ->
-                    match cur.kind == INVOCATION_PARAMETER {
-                        true -> prev.parameter_index < cur.parameter_index,
+                    match current.kind == INVOCATION_PARAMETER {
+                        true -> prev.parameter_index < current.parameter_index,
                         false ->
-                            match cur.kind == INVOCATION_SERVICE {
-                                true -> prev.service_id < cur.service_id,
+                            match current.kind == INVOCATION_SERVICE {
+                                true -> prev.service_id < current.service_id,
                                 false ->
-                                    match cur.kind == INVOCATION_PROJECTED_PARAMETER {
-                                        true -> tuple2_lt(prev.parameter_index, prev.path_hash, cur.parameter_index, cur.path_hash),
+                                    match current.kind == INVOCATION_PROJECTED_PARAMETER {
+                                        true -> tuple2_lt(prev.parameter_index, prev.path_hash, current.parameter_index, current.path_hash),
                                         false -> false
                                     }
                             }
@@ -394,36 +394,36 @@ machine validate_invocations(
     start: u64,
     end: u64,
     parameter_count: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires total <= invocations.length && start <= idx && idx <= end && end <= total
-    terminates by end - idx {
-    transition idx < end {
+    requires total <= invocations.length && start <= index && index <= end && end <= total
+    terminates by end - index {
+    transition index < end {
         true -> {
-            let cur: SyncInvocation = invocations[idx];
-            let valid_item: bool8 = match cur.kind == INVOCATION_PARAMETER {
-                true -> cur.parameter_index < parameter_count,
+            let current: SyncInvocation = invocations[index];
+            let valid_item: bool8 = match current.kind == INVOCATION_PARAMETER {
+                true -> current.parameter_index < parameter_count,
                 false ->
-                    match cur.kind == INVOCATION_SERVICE {
-                        true -> cur.service_id != 0,
+                    match current.kind == INVOCATION_SERVICE {
+                        true -> current.service_id != 0,
                         false ->
-                            match cur.kind == INVOCATION_PROJECTED_PARAMETER {
-                                true -> cur.parameter_index < parameter_count,
+                            match current.kind == INVOCATION_PROJECTED_PARAMETER {
+                                true -> current.parameter_index < parameter_count,
                                 false -> false
                             }
                     }
             };
             match valid_item {
                 true ->
-                    match idx > start {
+                    match index > start {
                         true -> {
-                            let prev: SyncInvocation = invocations[idx - 1];
-                            match sync_invocation_lt(prev, cur) {
-                                true -> validate_invocations(invocations, total, start, end, parameter_count, idx + 1),
+                            let prev: SyncInvocation = invocations[index - 1];
+                            match sync_invocation_lt(prev, current) {
+                                true -> validate_invocations(invocations, total, start, end, parameter_count, index + 1),
                                 false -> ERR_INVOCATION_INVALID
                             }
                         },
-                        false -> validate_invocations(invocations, total, start, end, parameter_count, idx + 1)
+                        false -> validate_invocations(invocations, total, start, end, parameter_count, index + 1)
                     },
                 false -> ERR_INVOCATION_INVALID
             }
@@ -437,25 +437,32 @@ machine validate_premises(
     total: u64,
     start: u64,
     end: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires total <= premises.length && start <= idx && idx <= end && end <= total
-    terminates by end - idx {
-    transition idx < end {
+    requires total <= premises.length && start <= index && index <= end && end <= total
+    terminates by end - index {
+    transition index < end {
         true -> {
-            let cur: ProgressPremise = premises[idx];
-            match cur.profile_id == 0 || cur.subject_tag != 1 || cur.routes_ordered != 1 {
+            let current: ProgressPremise = premises[index];
+            match current.profile_id == 0 || current.subject_tag != 1 || current.routes_ordered != 1 {
                 true -> ERR_PROGRESS_PREMISE_ORDER,
                 false ->
-                    match idx > start {
+                    match index > start {
                         true -> {
-                            let prev: ProgressPremise = premises[idx - 1];
-                            match tuple3_lt(prev.profile_id, prev.parameter, prev.projections_hash, cur.profile_id, cur.parameter, cur.projections_hash) {
-                                true -> validate_premises(premises, total, start, end, idx + 1),
+                            let prev: ProgressPremise = premises[index - 1];
+                            match tuple3_lt(
+                                    prev.profile_id,
+                                    prev.parameter,
+                                    prev.projections_hash,
+                                    current.profile_id,
+                                    current.parameter,
+                                    current.projections_hash
+                                ) {
+                                true -> validate_premises(premises, total, start, end, index + 1),
                                 false -> ERR_PROGRESS_PREMISE_ORDER
                             }
                         },
-                        false -> validate_premises(premises, total, start, end, idx + 1)
+                        false -> validate_premises(premises, total, start, end, index + 1)
                     }
             }
         },
@@ -469,33 +476,33 @@ machine validate_calling_apps(
     start: u64,
     end: u64,
     method_req: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires total <= apps.length && start <= idx && idx <= end && end <= total
-    terminates by end - idx {
-    transition idx < end {
+    requires total <= apps.length && start <= index && index <= end && end <= total
+    terminates by end - index {
+    transition index < end {
         true -> {
-            let cur: CallingApplication = apps[idx];
-            match cur.actual_requirement != method_req || cur.declaring_application == 0 || cur.operands_valid != 1 || cur.report_coordinate == 0
-                    || cur.commitment_len != 32 || cur.commitment_nonzero != 1 {
+            let current: CallingApplication = apps[index];
+            match current.actual_requirement != method_req || current.declaring_application == 0 || current.operands_valid != 1 || current.report_coordinate == 0
+                    || current.commitment_len != 32 || current.commitment_nonzero != 1 {
                 true -> ERR_CALLING_APP_INVALID,
                 false ->
-                    match idx > start {
+                    match index > start {
                         true -> {
-                            let prev: CallingApplication = apps[idx - 1];
+                            let prev: CallingApplication = apps[index - 1];
                             match tuple3_lt(
                                     prev.actual_requirement,
                                     prev.declaring_application,
                                     prev.operands_hash,
-                                    cur.actual_requirement,
-                                    cur.declaring_application,
-                                    cur.operands_hash
+                                    current.actual_requirement,
+                                    current.declaring_application,
+                                    current.operands_hash
                                 ) {
-                                true -> validate_calling_apps(apps, total, start, end, method_req, idx + 1),
+                                true -> validate_calling_apps(apps, total, start, end, method_req, index + 1),
                                 false -> ERR_CALLING_APP_INVALID
                             }
                         },
-                        false -> validate_calling_apps(apps, total, start, end, method_req, idx + 1)
+                        false -> validate_calling_apps(apps, total, start, end, method_req, index + 1)
                     }
             }
         },
@@ -504,7 +511,7 @@ machine validate_calling_apps(
 }
 
 machine validate_single_method_subtables(
-    m: MethodSchema,
+    mask: MethodSchema,
     entry_claims: @[EntryClaim],
     entry_claim_total: u64,
     result_claims: @[ResultClaim],
@@ -524,72 +531,72 @@ machine validate_single_method_subtables(
         && invocation_total <= invocations.length
         && premise_total <= premises.length
         && calling_app_total <= calling_apps.length {
-    match m.claim_start <= entry_claim_total && m.claim_count <= entry_claim_total - m.claim_start {
+    match mask.claim_start <= entry_claim_total && mask.claim_count <= entry_claim_total - mask.claim_start {
         true -> {
-            let c_rc: u64 = validate_entry_claims(entry_claims, entry_claim_total, m.claim_start, m.claim_start + m.claim_count, m.claim_start);
+            let c_rc: u64 = validate_entry_claims(entry_claims, entry_claim_total, mask.claim_start, mask.claim_start + mask.claim_count, mask.claim_start);
             match c_rc != STATUS_OK {
                 true -> c_rc,
                 false ->
-                    match m.result_claim_start <= result_claim_total && m.result_claim_count <= result_claim_total - m.result_claim_start {
+                    match mask.result_claim_start <= result_claim_total && mask.result_claim_count <= result_claim_total - mask.result_claim_start {
                         true -> {
                             let r_rc: u64 = validate_result_claims(
                                 result_claims,
                                 result_claim_total,
-                                m.result_claim_start,
-                                m.result_claim_start + m.result_claim_count,
-                                m.result_claim_start
+                                mask.result_claim_start,
+                                mask.result_claim_start + mask.result_claim_count,
+                                mask.result_claim_start
                             );
                             match r_rc != STATUS_OK {
                                 true -> r_rc,
                                 false ->
-                                    match m.membership_start <= membership_total && m.membership_count <= membership_total - m.membership_start {
+                                    match mask.membership_start <= membership_total && mask.membership_count <= membership_total - mask.membership_start {
                                         true -> {
                                             let m_rc: u64 = validate_memberships(
                                                 memberships,
                                                 membership_total,
-                                                m.membership_start,
-                                                m.membership_start + m.membership_count,
-                                                m.parameter_count,
-                                                m.has_result,
-                                                m.membership_start
+                                                mask.membership_start,
+                                                mask.membership_start + mask.membership_count,
+                                                mask.parameter_count,
+                                                mask.has_result,
+                                                mask.membership_start
                                             );
                                             match m_rc != STATUS_OK {
                                                 true -> m_rc,
                                                 false ->
-                                                    match m.invocation_start <= invocation_total && m.invocation_count <= invocation_total - m.invocation_start {
+                                                    match mask.invocation_start <= invocation_total && mask.invocation_count <= invocation_total - mask.invocation_start {
                                                         true -> {
                                                             let i_rc: u64 = validate_invocations(
                                                                 invocations,
                                                                 invocation_total,
-                                                                m.invocation_start,
-                                                                m.invocation_start + m.invocation_count,
-                                                                m.parameter_count,
-                                                                m.invocation_start
+                                                                mask.invocation_start,
+                                                                mask.invocation_start + mask.invocation_count,
+                                                                mask.parameter_count,
+                                                                mask.invocation_start
                                                             );
                                                             match i_rc != STATUS_OK {
                                                                 true -> i_rc,
                                                                 false ->
-                                                                    match m.premise_start <= premise_total && m.premise_count <= premise_total - m.premise_start {
+                                                                    match mask.premise_start <= premise_total && mask.premise_count <= premise_total - mask.premise_start {
                                                                         true -> {
                                                                             let p_rc: u64 = validate_premises(
                                                                                 premises,
                                                                                 premise_total,
-                                                                                m.premise_start,
-                                                                                m.premise_start + m.premise_count,
-                                                                                m.premise_start
+                                                                                mask.premise_start,
+                                                                                mask.premise_start + mask.premise_count,
+                                                                                mask.premise_start
                                                                             );
                                                                             match p_rc != STATUS_OK {
                                                                                 true -> p_rc,
                                                                                 false ->
-                                                                                    match m.calling_app_start <= calling_app_total && m.calling_app_count <= calling_app_total - m.calling_app_start {
+                                                                                    match mask.calling_app_start <= calling_app_total && mask.calling_app_count <= calling_app_total - mask.calling_app_start {
                                                                                         true ->
                                                                                             validate_calling_apps(
                                                                                                 calling_apps,
                                                                                                 calling_app_total,
-                                                                                                m.calling_app_start,
-                                                                                                m.calling_app_start + m.calling_app_count,
-                                                                                                m.requirement_id,
-                                                                                                m.calling_app_start
+                                                                                                mask.calling_app_start,
+                                                                                                mask.calling_app_start + mask.calling_app_count,
+                                                                                                mask.requirement_id,
+                                                                                                mask.calling_app_start
                                                                                             ),
                                                                                         false -> ERR_CALLING_APP_INVALID
                                                                                     }
@@ -701,11 +708,11 @@ machine rp_bsearch_method_range(
             let mid: u64 = lo + (hi - lo) / 2;
             match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
                 true -> {
-                    let cur: MethodSchema = methods[mid];
-                    match cur.name_id == name_id && cur.requirement_id == requirement_id {
+                    let current: MethodSchema = methods[mid];
+                    match current.name_id == name_id && current.requirement_id == requirement_id {
                         true -> mid,
                         false ->
-                            match tuple2_lt(cur.name_id, cur.requirement_id, name_id, requirement_id) {
+                            match tuple2_lt(current.name_id, current.requirement_id, name_id, requirement_id) {
                                 true -> rp_bsearch_method_range(methods, mid + 1, hi, count, name_id, requirement_id),
                                 false -> rp_bsearch_method_range(methods, lo, mid, count, name_id, requirement_id)
                             }
@@ -719,32 +726,32 @@ machine rp_bsearch_method_range(
 }
 
 machine rp_zero_u64(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= arr.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= array.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         true -> {
-            arr[idx] = 0;
-            rp_zero_u64(arr, limit, idx + 1)
+            array[index] = 0;
+            rp_zero_u64(array, limit, index + 1)
         },
         false -> {}
     }
 }
 
 machine rp_zero_u8(
-    arr: @mutable [u8],
+    array: @mutable [u8],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= arr.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= array.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         true -> {
-            arr[idx] = 0u8;
-            rp_zero_u8(arr, limit, idx + 1)
+            array[index] = 0u8;
+            rp_zero_u8(array, limit, index + 1)
         },
         false -> {}
     }
@@ -752,30 +759,30 @@ machine rp_zero_u8(
 
 machine rp_req_table_probe_insert(
     slots: @mutable [u64],
-    cap: u64,
-    pos: u64,
+    capacity: u64,
+    position: u64,
     steps: u64,
     req_id: u64
 ) -> bool8
-    requires cap > 0 && cap <= slots.length && pos < cap && steps <= cap && req_id != 0
-    terminates by cap - steps {
-    transition steps < cap {
+    requires capacity > 0 && capacity <= slots.length && position < capacity && steps <= capacity && req_id != 0
+    terminates by capacity - steps {
+    transition steps < capacity {
         true -> {
-            let existing: u64 = slots[pos];
+            let existing: u64 = slots[position];
             match existing == 0 {
                 true -> {
-                    slots[pos] = req_id;
+                    slots[position] = req_id;
                     true
                 },
                 false ->
                     match existing == req_id {
                         true -> false,
                         false -> {
-                            let next_pos: u64 = match pos + 1 < cap {
-                                true -> pos + 1,
+                            let next_pos: u64 = match position + 1 < capacity {
+                                true -> position + 1,
                                 false -> 0
                             };
-                            rp_req_table_probe_insert(slots, cap, next_pos, steps + 1, req_id)
+                            rp_req_table_probe_insert(slots, capacity, next_pos, steps + 1, req_id)
                         }
                     }
             }
@@ -786,14 +793,14 @@ machine rp_req_table_probe_insert(
 
 machine rp_req_table_insert(
     slots: @mutable [u64],
-    cap: u64,
+    capacity: u64,
     req_id: u64
 ) -> bool8
-    requires cap > 0 && cap < 9223372036854775807 && cap <= slots.length && req_id != 0 {
-    let low: u64 = req_id % cap;
-    let high: u64 = (req_id / cap) % cap;
-    let mixed: u64 = (low + high) % cap;
-    rp_req_table_probe_insert(slots, cap, mixed, 0, req_id)
+    requires capacity > 0 && capacity < 9223372036854775807 && capacity <= slots.length && req_id != 0 {
+    let low: u64 = req_id % capacity;
+    let high: u64 = (req_id / capacity) % capacity;
+    let mixed: u64 = (low + high) % capacity;
+    rp_req_table_probe_insert(slots, capacity, mixed, 0, req_id)
 }
 
 machine rp_validate_methods_unbounded(
@@ -814,7 +821,7 @@ machine rp_validate_methods_unbounded(
     premise_total: u64,
     calling_apps: @[CallingApplication],
     calling_app_total: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires method_count <= methods.length
         && (!use_req_table || (req_cap > 0 && req_cap < 9223372036854775807 && req_cap <= req_slots.length))
@@ -824,27 +831,27 @@ machine rp_validate_methods_unbounded(
         && invocation_total <= invocations.length
         && premise_total <= premises.length
         && calling_app_total <= calling_apps.length
-        && idx <= method_count
-    terminates by method_count - idx {
-    transition idx < method_count {
+        && index <= method_count
+    terminates by method_count - index {
+    transition index < method_count {
         true -> {
-            let m: MethodSchema = methods[idx];
-            match m.name_id == 0 || m.requirement_id == 0 || m.has_result > 1 {
+            let mask: MethodSchema = methods[index];
+            match mask.name_id == 0 || mask.requirement_id == 0 || mask.has_result > 1 {
                 true -> ERR_METHOD_ORDER_OR_DUP,
                 false -> {
-                    let order_ok: bool8 = match idx > 0 {
-                        true -> tuple2_lt(methods[idx - 1].name_id, methods[idx - 1].requirement_id, m.name_id, m.requirement_id),
+                    let order_ok: bool8 = match index > 0 {
+                        true -> tuple2_lt(methods[index - 1].name_id, methods[index - 1].requirement_id, mask.name_id, mask.requirement_id),
                         false -> true
                     };
                     let unique_req: bool8 = match use_req_table {
-                        true -> rp_req_table_insert(req_slots, req_cap, m.requirement_id),
-                        false -> !has_method_requirement_prefix(methods, idx, m.requirement_id, 0)
+                        true -> rp_req_table_insert(req_slots, req_cap, mask.requirement_id),
+                        false -> !has_method_requirement_prefix(methods, index, mask.requirement_id, 0)
                     };
                     match !order_ok || !unique_req {
                         true -> ERR_METHOD_ORDER_OR_DUP,
                         false -> {
                             let sub_rc: u64 = validate_single_method_subtables(
-                                m,
+                                mask,
                                 entry_claims,
                                 entry_claim_total,
                                 result_claims,
@@ -879,7 +886,7 @@ machine rp_validate_methods_unbounded(
                                         premise_total,
                                         calling_apps,
                                         calling_app_total,
-                                        idx + 1
+                                        index + 1
                                     )
                             }
                         }
@@ -902,79 +909,79 @@ machine rp_validate_rows_unbounded(
     out_rows: @mutable [RetainedPlanRow],
     covered: @mutable [u8],
     covered_count: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires method_count <= methods.length
         && method_count <= covered.length
         && row_count <= raw_rows.length
         && row_count <= out_rows.length
         && (!use_req_table || (req_cap > 0 && req_cap < 9223372036854775807 && req_cap <= req_slots.length))
-        && idx <= row_count
-        && covered_count <= idx
-    terminates by row_count - idx {
-    transition idx < row_count {
+        && index <= row_count
+        && covered_count <= index
+    terminates by row_count - index {
+    transition index < row_count {
         true -> {
-            let r: RawProviderRow = raw_rows[idx];
-            match r.name_id == 0 || r.requirement_id == 0 || r.declared_requirement_id == 0 {
+            let row: RawProviderRow = raw_rows[index];
+            match row.name_id == 0 || row.requirement_id == 0 || row.declared_requirement_id == 0 {
                 true -> ERR_ROW_ORDER_OR_SCHEMA,
                 false ->
-                    match r.has_calling_signature > 1 || (r.has_calling_signature == 1 && r.calling_signature == 0) {
+                    match row.has_calling_signature > 1 || (row.has_calling_signature == 1 && row.calling_signature == 0) {
                         true -> ERR_CALLING_SIGNATURE_INVALID,
                         false -> {
-                            let order_ok: bool8 = match idx > 0 {
+                            let order_ok: bool8 = match index > 0 {
                                 true ->
                                     tuple3_lt(
-                                        raw_rows[idx - 1].name_id,
-                                        raw_rows[idx - 1].requirement_id,
-                                        raw_rows[idx - 1].partition_hash,
-                                        r.name_id,
-                                        r.requirement_id,
-                                        r.partition_hash
+                                        raw_rows[index - 1].name_id,
+                                        raw_rows[index - 1].requirement_id,
+                                        raw_rows[index - 1].partition_hash,
+                                        row.name_id,
+                                        row.requirement_id,
+                                        row.partition_hash
                                     ),
                                 false -> true
                             };
                             let unique_req: bool8 = match use_req_table {
-                                true -> rp_req_table_insert(req_slots, req_cap, r.requirement_id),
-                                false -> !has_row_requirement_prefix(@out_rows[..], idx, r.requirement_id, 0)
+                                true -> rp_req_table_insert(req_slots, req_cap, row.requirement_id),
+                                false -> !has_row_requirement_prefix(@out_rows[..], index, row.requirement_id, 0)
                             };
                             match !order_ok || !unique_req {
                                 true -> ERR_ROW_ORDER_OR_SCHEMA,
                                 false -> {
-                                    let method_idx: u64 = binary_search_method_unbounded(methods, method_count, r.name_id, r.declared_requirement_id);
+                                    let method_idx: u64 = binary_search_method_unbounded(methods, method_count, row.name_id, row.declared_requirement_id);
                                     match method_idx < method_count && method_idx < covered.length {
                                         true -> {
-                                            let brc: u64 = validate_binding(r);
+                                            let brc: u64 = validate_binding(row);
                                             match brc != STATUS_OK {
                                                 true -> brc,
                                                 false -> {
-                                                    let closed_mismatch: bool8 = r.requirement_id != r.declared_requirement_id && (r.has_calling_signature == 0
-                                                        || (r.binding_tag != BINDING_EVALUATED && r.binding_tag != BINDING_SCALAR));
+                                                    let closed_mismatch: bool8 = row.requirement_id != row.declared_requirement_id && (row.has_calling_signature == 0
+                                                        || (row.binding_tag != BINDING_EVALUATED && row.binding_tag != BINDING_SCALAR));
                                                     match closed_mismatch {
                                                         true -> ERR_CLOSED_ROW_CALLING_APP,
                                                         false -> {
-                                                            let is_adapter: u64 = match r.binding_tag == BINDING_CHECKED_ADAPTER {
+                                                            let is_adapter: u64 = match row.binding_tag == BINDING_CHECKED_ADAPTER {
                                                                 true -> 1,
                                                                 false -> 0
                                                             };
-                                                            out_rows[idx] = RetainedPlanRow {
-                                                                requirement_id: r.requirement_id,
-                                                                declared_requirement_id: r.declared_requirement_id,
-                                                                has_calling_signature: r.has_calling_signature,
-                                                                calling_signature: match r.has_calling_signature == 1 {
-                                                                    true -> r.calling_signature,
+                                                            out_rows[index] = RetainedPlanRow {
+                                                                requirement_id: row.requirement_id,
+                                                                declared_requirement_id: row.declared_requirement_id,
+                                                                has_calling_signature: row.has_calling_signature,
+                                                                calling_signature: match row.has_calling_signature == 1 {
+                                                                    true -> row.calling_signature,
                                                                     false -> 0
                                                                 },
                                                                 has_checked_adapter: is_adapter,
                                                                 adapter_machine_id: match is_adapter == 1 {
-                                                                    true -> r.adapter_machine_id,
+                                                                    true -> row.adapter_machine_id,
                                                                     false -> 0
                                                                 },
                                                                 has_adapter_package: match is_adapter == 1 {
-                                                                    true -> r.has_adapter_package,
+                                                                    true -> row.has_adapter_package,
                                                                     false -> 0
                                                                 },
-                                                                adapter_package_id: match is_adapter == 1 && r.has_adapter_package == 1 {
-                                                                    true -> r.adapter_package_id,
+                                                                adapter_package_id: match is_adapter == 1 && row.has_adapter_package == 1 {
+                                                                    true -> row.adapter_package_id,
                                                                     false -> 0
                                                                 }
                                                             };
@@ -996,7 +1003,7 @@ machine rp_validate_rows_unbounded(
                                                                 out_rows,
                                                                 covered,
                                                                 next_covered,
-                                                                idx + 1
+                                                                index + 1
                                                             )
                                                         }
                                                     }

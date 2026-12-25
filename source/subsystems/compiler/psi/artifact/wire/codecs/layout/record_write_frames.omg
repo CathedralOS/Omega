@@ -30,11 +30,11 @@ machine range_mask(
 
 public machine read(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     locals: @|homes|::Locals,
     frame: @mutable Frame
 ) -> bool8 {
-    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
     frame.writable = !|sets|::empty(locals.writable_parameters);
     frame.precise = tag.value == 1;
     frame.fields = 0;
@@ -44,15 +44,16 @@ public machine read(
         !tag.ok || tag.value > 1 -> false,
         tag.value == 0 -> true,
         _ -> {
-            let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
-            count.ok && count.value <= 64 && !locals.written_beyond_64 && read_paths(bytes, pos, locals, frame, count.value as u64) && (frame.fields & locals.written_parameters) == locals.written_parameters
+            let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
+            count.ok && count.value <= 64 && !locals.written_beyond_64 && read_paths(bytes, cursor_position, locals, frame, count.value as u64)
+                && (frame.fields & locals.written_parameters) == locals.written_parameters
         }
     }
 }
 
 machine read_paths(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     locals: @|homes|::Locals,
     frame: @mutable Frame,
     remaining: u64
@@ -61,8 +62,8 @@ machine read_paths(
     transition remaining == 0 {
         true -> true,
         false -> {
-            let formal: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
-            let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+            let formal: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
+            let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
             let place: u64 = (formal.value as u64) + 1;
             transition {
                 !formal.ok || formal.value >= 64 || !count.ok || place > locals.slots.length || !|sets|::contains (locals.writable_parameters, place) -> false,
@@ -71,7 +72,7 @@ machine read_paths(
                     mutable path: |homes|::FieldPath;
                     let fields: u64 = match count.value == 0 {
                         true -> range_mask(home.first, home.count),
-                        false -> read_field(bytes, pos, locals, place, @mutable path, count.value as u64)
+                        false -> read_field(bytes, cursor_position, locals, place, @mutable path, count.value as u64)
                     };
                     transition fields == 0 || (fields & frame.fields) != 0 {
                         true -> false,
@@ -85,7 +86,7 @@ machine read_paths(
                                 }
                             };
                             frame.fields = frame.fields | fields;
-                            read_paths(bytes, pos, locals, frame, remaining - 1)
+                            read_paths(bytes, cursor_position, locals, frame, remaining - 1)
                         }
                     }
                 }
@@ -96,14 +97,14 @@ machine read_paths(
 
 machine read_field(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     locals: @|homes|::Locals,
     place: u64,
     path: @mutable |homes|::FieldPath,
     remaining: u64
 ) -> u64
     terminates by remaining {
-    let field: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    let field: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
     let depth: u64 = path.len;
     transition {
         !field.ok || remaining == 0 || place == 0 || place > locals.slots.length -> 0,
@@ -115,7 +116,7 @@ machine read_field(
         _ -> {
             path.segments[depth] = |paths|::CanonicalStructuralSegment { tag: |paths|::SEG_FIELD, value: field.value };
             path.len = depth + 1;
-            read_field(bytes, pos, locals, place, path, remaining - 1)
+            read_field(bytes, cursor_position, locals, place, path, remaining - 1)
         }
     }
 }

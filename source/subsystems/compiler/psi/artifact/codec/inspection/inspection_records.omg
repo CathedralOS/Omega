@@ -256,19 +256,19 @@ machine read_declarations(
     scratch: @mutable [u8],
     metadata: @mutable |publication|::PublishedEntryMetadata
 ) -> DeclarationResult {
-    mutable r: |reader|::RecordReader;
-    mutable w: |writer|::RecordWriter;
+    mutable wire_reader: |reader|::RecordReader;
+    mutable wire_writer: |writer|::RecordWriter;
     let limit: |limits|::RecordLimits = |limits|::record_limits_default();
-    let opened: |limits|::RecordStatus = |reader|::rr_init(@mutable r, bytes.length, limit);
+    let opened: |limits|::RecordStatus = |reader|::rr_init(@mutable wire_reader, bytes.length, limit);
     transition opened.code == |limits|::REC_OK {
         false -> declaration_error(opened.code),
         true -> {
-            |writer|::rw_init(@mutable w, limit);
-            let replay: |limits|::RecordStatus = |publication|::pub_replay_declarations(@mutable r, bytes, @mutable w, scratch, metadata);
+            |writer|::rw_init(@mutable wire_writer, limit);
+            let replay: |limits|::RecordStatus = |publication|::pub_replay_declarations(@mutable wire_reader, bytes, @mutable wire_writer, scratch, metadata);
             transition {
                 replay.code != |limits|::REC_OK -> declaration_error(replay.code),
-                |reader|::rr_finish(@r, bytes).code != |limits|::REC_OK -> DeclarationResult::Invalid,
-                w.pos <= scratch.length && same(bytes, @scratch[0..w.pos], 0) -> DeclarationResult::Read,
+                |reader|::rr_finish(@wire_reader, bytes).code != |limits|::REC_OK -> DeclarationResult::Invalid,
+                wire_writer.pos <= scratch.length && same(bytes, @scratch[0..wire_writer.pos], 0) -> DeclarationResult::Read,
                 _ -> DeclarationResult::Invalid
             }
         }
@@ -276,22 +276,22 @@ machine read_declarations(
 }
 
 machine same(
-    a: @[u8],
-    b: @[u8],
+    left_slice: @[u8],
+    bytes: @[u8],
     byte_index: u64
 ) -> bool8
-    requires byte_index <= a.length
-    terminates by a.length - byte_index {
+    requires byte_index <= left_slice.length
+    terminates by left_slice.length - byte_index {
     transition {
-        a.length != b.length -> false,
-        byte_index == a.length -> true,
-        a.length >= 8u64 && byte_index <= a.length - 8u64 ->
-            match |byte_obs|::load_u64_le(a, byte_index) != |byte_obs|::load_u64_le(b, byte_index) {
+        left_slice.length != bytes.length -> false,
+        byte_index == left_slice.length -> true,
+        left_slice.length >= 8u64 && byte_index <= left_slice.length - 8u64 ->
+            match |byte_obs|::load_u64_le(left_slice, byte_index) != |byte_obs|::load_u64_le(bytes, byte_index) {
                 true -> false,
-                false -> same(a, b, byte_index + 8u64)
+                false -> same(left_slice, bytes, byte_index + 8u64)
             },
-        a[byte_index] != b[byte_index] -> false,
-        _ -> same(a, b, byte_index + 1)
+        left_slice[byte_index] != bytes[byte_index] -> false,
+        _ -> same(left_slice, bytes, byte_index + 1)
     }
 }
 
@@ -305,14 +305,14 @@ public machine valid_goals(
     size: u64
 ) -> bool8 {
     let start: u64 = layout.sections.pub_evidence_start;
-    let len: u64 = layout.sections.pub_evidence_len;
+    let byte_length: u64 = layout.sections.pub_evidence_len;
     transition {
         sites.ambiguous || sites.matched != layout.seal_count -> false,
         layout.seal_count == 0 -> true,
-        start > artifact.length || len > artifact.length - start || size > goals.length -> false,
+        start > artifact.length || byte_length > artifact.length - start || size > goals.length -> false,
         _ -> {
             mutable expected: |integer|::Payload;
-            verify(@artifact[start..start + len], @goals[..size], @mutable expected, 0)
+            verify(@artifact[start..start + byte_length], @goals[..size], @mutable expected, 0)
         }
     }
 
@@ -345,10 +345,11 @@ public machine goal_matches(
     expected: @|integer|::Payload
 ) -> bool8 {
     let offset: u64 = link.start;
-    let n: u64 = expected.cursor.next_pos;
+    let count: u64 = expected.cursor.next_pos;
     transition {
         link.fingerprint_start > section.length || section.length - link.fingerprint_start < 32 -> false,
-        !expected.cursor.ok || n == 0 || offset > link.fingerprint_start || n > link.fingerprint_start - offset || n > expected.bytes.length -> false,
-        _ -> same(@section[offset..offset + n], @expected.bytes[..n], 0)
+        !expected.cursor.ok || count == 0 || offset > link.fingerprint_start || count > link.fingerprint_start - offset || count > expected.bytes.length ->
+            false,
+        _ -> same(@section[offset..offset + count], @expected.bytes[..count], 0)
     }
 }

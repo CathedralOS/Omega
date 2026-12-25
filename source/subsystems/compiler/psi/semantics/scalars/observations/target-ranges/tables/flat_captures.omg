@@ -30,19 +30,19 @@ public data CanonicalCaptureResult [copy] {
 }
 
 public machine compare_capture_positions(
-    a: CapturePosition,
-    b: CapturePosition
+    left: CapturePosition,
+    right: CapturePosition
 ) -> i8 {
-    match a.block_id < b.block_id {
+    match left.block_id < right.block_id {
         true -> -1i8,
         false ->
-            match a.block_id > b.block_id {
+            match left.block_id > right.block_id {
                 true -> 1i8,
                 false ->
-                    match a.ordinal < b.ordinal {
+                    match left.ordinal < right.ordinal {
                         true -> -1i8,
                         false ->
-                            match a.ordinal > b.ordinal {
+                            match left.ordinal > right.ordinal {
                                 true -> 1i8,
                                 false -> 0i8
                             }
@@ -53,17 +53,17 @@ public machine compare_capture_positions(
 
 machine is_strictly_sorted(
     rows: @[FlatCaptureRow],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= rows.length
-    requires len >= 2u64
-    requires idx <= len - 1u64
-    terminates by len - idx {
-    match idx < len - 1u64 {
+    requires byte_length <= rows.length
+    requires byte_length >= 2u64
+    requires index <= byte_length - 1u64
+    terminates by byte_length - index {
+    match index < byte_length - 1u64 {
         true ->
-            match compare_capture_positions(rows[idx].position, rows[idx + 1u64].position) < 0i8 {
-                true -> is_strictly_sorted(rows, len, idx + 1u64),
+            match compare_capture_positions(rows[index].position, rows[index + 1u64].position) < 0i8 {
+                true -> is_strictly_sorted(rows, byte_length, index + 1u64),
                 false -> false
             },
         false -> true
@@ -98,9 +98,9 @@ machine sift_down_rows(
                     rows[best_child].position
                 ) < 0i8 {
                 true -> {
-                    let tmp: FlatCaptureRow = rows[root_index];
+                    let temporary: FlatCaptureRow = rows[root_index];
                     rows[root_index] = rows[best_child];
-                    rows[best_child] = tmp;
+                    rows[best_child] = temporary;
                     sift_down_rows(rows, heap_count, best_child)
                 },
                 false -> {}
@@ -152,17 +152,17 @@ machine drain_rows_heap(
 // and `terminal_resident_value_transfers`.
 public machine canonicalize_capture_table(
     rows: @mutable [FlatCaptureRow],
-    len: u64
+    byte_length: u64
 ) -> CanonicalCaptureResult
-    requires len <= rows.length {
-    match len <= 1u64 {
+    requires byte_length <= rows.length {
+    match byte_length <= 1u64 {
         true -> CanonicalCaptureResult { fast_path: true },
         false ->
-            match is_strictly_sorted(rows, len, 0u64) {
+            match is_strictly_sorted(rows, byte_length, 0u64) {
                 true -> CanonicalCaptureResult { fast_path: true },
                 false -> {
-                    build_rows_heap(rows, len, len / 2u64);
-                    drain_rows_heap(rows, len);
+                    build_rows_heap(rows, byte_length, byte_length / 2u64);
+                    drain_rows_heap(rows, byte_length);
                     CanonicalCaptureResult { fast_path: false }
                 }
             }
@@ -172,15 +172,15 @@ public machine canonicalize_capture_table(
 // Mirrors `TerminalScalarCaptures::writes_at`, `arrivals_at`, and `subjects::copied_from` binary search.
 public machine lookup_capture_at(
     rows: @[FlatCaptureRow],
-    len: u64,
+    byte_length: u64,
     target: CapturePosition
 ) -> CaptureLookupResult
-    requires len <= rows.length {
-    search(rows, target, 0u64, len)
+    requires byte_length <= rows.length {
+    search(rows, target, 0u64, byte_length)
 
     machine search(
         xs: @[FlatCaptureRow],
-        pos: CapturePosition,
+        cursor_position: CapturePosition,
         lo: u64,
         span: u64
     ) -> CaptureLookupResult
@@ -195,7 +195,7 @@ public machine lookup_capture_at(
                 match half <= span_m1 && half < xs.length - lo {
                     true -> {
                         let mid: u64 = lo + half;
-                        let ord: i8 = compare_capture_positions(xs[mid].position, pos);
+                        let ord: i8 = compare_capture_positions(xs[mid].position, cursor_position);
                         match ord == 0i8 {
                             true -> CaptureLookupResult {
                                     found: true,
@@ -205,8 +205,8 @@ public machine lookup_capture_at(
                                 },
                             false ->
                                 match ord < 0i8 {
-                                    true -> search(xs, pos, mid + 1u64, span_m1 - half),
-                                    false -> search(xs, pos, lo, half)
+                                    true -> search(xs, cursor_position, mid + 1u64, span_m1 - half),
+                                    false -> search(xs, cursor_position, lo, half)
                                 }
                         }
                     },

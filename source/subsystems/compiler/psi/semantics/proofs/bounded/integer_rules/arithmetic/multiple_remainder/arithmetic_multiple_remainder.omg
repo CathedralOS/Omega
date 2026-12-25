@@ -58,12 +58,12 @@ public machine known_divisible_contains(
 }
 
 public machine sort_monomial_pair(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> SortedPair {
-    transition a <= b {
-        true -> SortedPair { first: a, second: b },
-        false -> SortedPair { first: b, second: a }
+    transition left <= right {
+        true -> SortedPair { first: left, second: right },
+        false -> SortedPair { first: right, second: left }
     }
 }
 
@@ -132,15 +132,15 @@ public machine discharge_factor_disjunction(
 }
 
 public machine numeral_neg_route(
-    c: i64,
+    count: i64,
     admits_budget: bool8
 ) -> u64 {
-    transition c == 0i64 {
+    transition count == 0i64 {
         true -> NEG_ROUTE_ZERO,
         false -> {
             transition admits_budget {
                 true -> {
-                    transition c > 0i64 {
+                    transition count > 0i64 {
                         true -> NEG_ROUTE_BUDGET_POS_REFL,
                         false -> NEG_ROUTE_BUDGET_NEG_NEG
                     }
@@ -152,16 +152,16 @@ public machine numeral_neg_route(
 }
 
 public machine numeral_add_route(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> u64 {
-    transition a == 0i64 {
+    transition left == 0i64 {
         true -> ADD_ROUTE_ZERO_LEFT,
         false -> {
-            transition b == 0i64 {
+            transition right == 0i64 {
                 true -> ADD_ROUTE_ZERO_RIGHT,
                 false -> {
-                    transition a != (-9223372036854775807i64 - 1i64) && b == 0i64 - a {
+                    transition left != (-9223372036854775807i64 - 1i64) && right == 0i64 - left {
                         true -> ADD_ROUTE_CANCEL_ZERO,
                         false -> ADD_ROUTE_BINARY_EVAL
                     }
@@ -172,19 +172,19 @@ public machine numeral_add_route(
 }
 
 public machine numeral_mul_route(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> u64 {
-    transition a == 0i64 {
+    transition left == 0i64 {
         true -> MUL_ROUTE_ZERO_LEFT,
         false -> {
-            transition b == 0i64 {
+            transition right == 0i64 {
                 true -> MUL_ROUTE_ZERO_RIGHT,
                 false -> {
-                    transition a == 1i64 {
+                    transition left == 1i64 {
                         true -> MUL_ROUTE_ONE_LEFT,
                         false -> {
-                            transition b == 1i64 {
+                            transition right == 1i64 {
                                 true -> MUL_ROUTE_ONE_RIGHT,
                                 false -> MUL_ROUTE_BINARY_EVAL
                             }

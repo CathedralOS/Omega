@@ -27,16 +27,16 @@ public data RetentionPlan [copy] {
 
 machine cr_fill_identity(
     plan: @mutable RetentionPlan,
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires n <= CR_MAX_MACHINES && i <= n
+    requires count <= CR_MAX_MACHINES && index <= count
     reaches none
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            plan.ordinals[i] = i as u32;
-            cr_fill_identity(plan, i + 1u64, n)
+            plan.ordinals[index] = index as u32;
+            cr_fill_identity(plan, index + 1u64, count)
         },
         false -> {}
     }
@@ -44,22 +44,22 @@ machine cr_fill_identity(
 
 machine cr_collect_discarded_roots(
     candidates: @[|seh|::ExprHandleKey],
-    i: u64,
+    index: u64,
     selected: @|seh|::SortedExpressionHandles,
     discarded_roots: @mutable |seh|::SortedExpressionHandles
 )
-    requires i <= candidates.length
+    requires index <= candidates.length
     reaches none
-    terminates by candidates.length - i {
-    transition i < candidates.length {
+    terminates by candidates.length - index {
+    transition index < candidates.length {
         true -> {
-            let sym: |seh|::ExprHandleKey = candidates[i];
+            let sym: |seh|::ExprHandleKey = candidates[index];
             transition !|seh|::seh_contains(selected, sym) {
                 true -> {
                     _ = |seh|::seh_push_raw(discarded_roots, sym);
-                    cr_collect_discarded_roots(candidates, i + 1u64, selected, discarded_roots)
+                    cr_collect_discarded_roots(candidates, index + 1u64, selected, discarded_roots)
                 },
-                _ -> cr_collect_discarded_roots(candidates, i + 1u64, selected, discarded_roots)
+                _ -> cr_collect_discarded_roots(candidates, index + 1u64, selected, discarded_roots)
             }
         },
         false -> {}
@@ -68,32 +68,32 @@ machine cr_collect_discarded_roots(
 
 machine cr_assign_ordinals(
     machines: @[MachineOwnerRow],
-    i: u64,
-    n: u64,
+    index: u64,
+    count: u64,
     discarded_roots: @|seh|::SortedExpressionHandles,
     plan: @mutable RetentionPlan,
     retained: u32,
     discarded: u32
 )
-    requires n <= CR_MAX_MACHINES && n <= machines.length && i <= n && (retained as u64) <= i && (discarded as u64) <= i
+    requires count <= CR_MAX_MACHINES && count <= machines.length && index <= count && (retained as u64) <= index && (discarded as u64) <= index
     reaches none
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let root: |seh|::ExprHandleKey = machines[i].lexical_root;
+            let root: |seh|::ExprHandleKey = machines[index].lexical_root;
             transition |seh|::seh_contains(discarded_roots, root) {
                 true -> {
-                    plan.ordinals[i] = ORDINAL_DISCARDED;
-                    cr_assign_ordinals(machines, i + 1u64, n, discarded_roots, plan, retained, discarded + 1u32)
+                    plan.ordinals[index] = ORDINAL_DISCARDED;
+                    cr_assign_ordinals(machines, index + 1u64, count, discarded_roots, plan, retained, discarded + 1u32)
                 },
                 _ -> {
-                    plan.ordinals[i] = retained;
-                    cr_assign_ordinals(machines, i + 1u64, n, discarded_roots, plan, retained + 1u32, discarded)
+                    plan.ordinals[index] = retained;
+                    cr_assign_ordinals(machines, index + 1u64, count, discarded_roots, plan, retained + 1u32, discarded)
                 }
             }
         },
         _ -> {
-            plan.machine_count = n;
+            plan.machine_count = count;
             plan.retained_count = retained;
             plan.discarded_count = discarded;
         }
@@ -111,12 +111,12 @@ public machine cr_plan_retention(
 )
     requires machines.length <= CR_MAX_MACHINES
     reaches none {
-    let n: u64 = machines.length;
+    let count: u64 = machines.length;
     transition synthesized_candidates.length == 0u64 {
         true -> {
-            cr_fill_identity(plan, 0u64, n);
-            plan.machine_count = n;
-            plan.retained_count = n as u32;
+            cr_fill_identity(plan, 0u64, count);
+            plan.machine_count = count;
+            plan.retained_count = count as u32;
             plan.discarded_count = 0u32;
         },
         _ -> {
@@ -125,13 +125,13 @@ public machine cr_plan_retention(
             |seh|::seh_finalize(discarded_roots_scratch);
             transition discarded_roots_scratch.len == 0u64 {
                 true -> {
-                    cr_fill_identity(plan, 0u64, n);
-                    plan.machine_count = n;
-                    plan.retained_count = n as u32;
+                    cr_fill_identity(plan, 0u64, count);
+                    plan.machine_count = count;
+                    plan.retained_count = count as u32;
                     plan.discarded_count = 0u32;
                 },
                 _ -> {
-                    cr_assign_ordinals(machines, 0u64, n, discarded_roots_scratch, plan, 0u32, 0u32);
+                    cr_assign_ordinals(machines, 0u64, count, discarded_roots_scratch, plan, 0u32, 0u32);
                 }
             }
         }

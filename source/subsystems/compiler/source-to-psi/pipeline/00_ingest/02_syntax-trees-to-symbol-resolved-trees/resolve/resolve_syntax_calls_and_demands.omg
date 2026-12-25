@@ -497,11 +497,11 @@ public machine resolve_description(
         source_id: u64,
         resolved: @mutable |primitives|::ResolvedSyntaxSideTable
     ) -> bool8 {
-        let pos: u64 = operand.arena_index as u64;
+        let position: u64 = operand.arena_index as u64;
         transition {
-            operand.generation != generation || pos == 0 || pos > tables.expressions.count || pos > tables.expressions.nodes.length -> false,
+            operand.generation != generation || position == 0 || position > tables.expressions.count || position > tables.expressions.nodes.length -> false,
             _ ->
-                match tables.expressions.nodes[pos - 1] {
+                match tables.expressions.nodes[position - 1] {
                     |exprs|::ExpressionNode::Name { members, extra } -> {
                         let name: |ids|::Identifier = |exprs|::name_identifier(@tables.expressions, members, extra);
                         let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
@@ -577,8 +577,8 @@ public machine resolve_tests_facet(
         _ ->
             match tables.expressions.nodes[at - 1] {
                 |exprs|::ExpressionNode::Member { slot as member_slot } -> {
-                    let op: |build_ops|::BuildOperationResult = |build_ops|::build_op_from_call_target(@source[(span.start as u64)..(span.end as u64)]);
-                    match (member_slot as u64) < tables.expressions.member_expressions.length && op.found && |build_ops|::build_op_uses_tests_facet(op.op) {
+                    let op_entry: |build_ops|::BuildOperationResult = |build_ops|::build_op_from_call_target(@source[(span.start as u64)..(span.end as u64)]);
+                    match (member_slot as u64) < tables.expressions.member_expressions.length && op_entry.found && |build_ops|::build_op_uses_tests_facet(op_entry.op) {
                         false -> {},
                         true -> {
                             let field: u32 = |primitives|::intern_identifier(
@@ -589,7 +589,7 @@ public machine resolve_tests_facet(
                             );
                             match |rside|::name_equals(@resolved.names, field, "tests") {
                                 true -> {
-                                    resolved.call_routes[slot] = |rside|::CallRoute { kind: |rside|::CALL_PRODUCT, operation: op.op };
+                                    resolved.call_routes[slot] = |rside|::CallRoute { kind: |rside|::CALL_PRODUCT, operation: op_entry.op };
                                 },
                                 false -> {}
                             };

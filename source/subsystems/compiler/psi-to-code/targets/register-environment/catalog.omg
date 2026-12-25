@@ -52,11 +52,11 @@ public machine conservative_baseline_overlay_active(
 
 machine range_cmp(
     pool: @[u8],
-    a: |rv|::SliceRange,
-    b: |rv|::SliceRange
+    left: |rv|::SliceRange,
+    right: |rv|::SliceRange
 ) -> i8 {
-    match a.start <= a.end && a.end <= pool.length && b.start <= b.end && b.end <= pool.length {
-        true -> |rv|::bytes_cmp(@pool[a.start..a.end], @pool[b.start..b.end]),
+    match left.start <= left.end && left.end <= pool.length && right.start <= right.end && right.end <= pool.length {
+        true -> |rv|::bytes_cmp(@pool[left.start..left.end], @pool[right.start..right.end]),
         false -> 0i8
     }
 }
@@ -157,9 +157,9 @@ public machine build_conservative_baseline_reservation_overlays(
                 };
                 match largest > root && heap_len - largest < heap_len - root && range_cmp(pool, out[largest], out[root]) > 0i8 {
                     true -> {
-                        let tmp: |rv|::SliceRange = out[root];
+                        let temporary: |rv|::SliceRange = out[root];
                         out[root] = out[largest];
-                        out[largest] = tmp;
+                        out[largest] = temporary;
                         sift_down_overlays(out, pool, largest, heap_len)
                     },
                     false -> {}

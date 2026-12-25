@@ -178,20 +178,20 @@ machine insert(
     entry: |tree|::TreeEntryRef,
     capture: @mutable Selection
 ) -> bool8 {
-    let n: u64 = capture.count;
+    let total_count: u64 = capture.count;
     transition {
-        n > capture.rows.length -> false,
+        total_count > capture.rows.length -> false,
         _ -> {
-            let slot: |tree|::LookupResult = |tree|::lookup_entry(@capture.rows[..n], pool, path);
+            let slot: |tree|::LookupResult = |tree|::lookup_entry(@capture.rows[..total_count], pool, path);
             let at: u64 = slot.index;
             transition {
-                at > n || at >= capture.rows.length -> false,
-                slot.found -> at < n && entry.kind == |tree|::ENTRY_DIRECTORY && capture.rows[at].kind == |tree|::ENTRY_DIRECTORY,
-                n == capture.rows.length -> false,
+                at > total_count || at >= capture.rows.length -> false,
+                slot.found -> at < total_count && entry.kind == |tree|::ENTRY_DIRECTORY && capture.rows[at].kind == |tree|::ENTRY_DIRECTORY,
+                total_count == capture.rows.length -> false,
                 _ -> {
-                    shift(@mutable capture.rows[..], at, n);
+                    shift(@mutable capture.rows[..], at, total_count);
                     capture.rows[at] = entry;
-                    capture.count = n + 1;
+                    capture.count = total_count + 1;
                     true
                 }
             }

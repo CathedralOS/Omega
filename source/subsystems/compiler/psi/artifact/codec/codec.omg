@@ -86,11 +86,11 @@ public machine write_contract_ensures_list_unbounded(
 public machine push_measured_index_evidence(
     input: @mutable |publish|::CanonicalPublishInput,
     machine_id: u64,
-    g: |place|::MeasuredIndexGoal,
+    group: |place|::MeasuredIndexGoal,
     selector: |integer|::OperandFact,
     extent: |integer|::OperandFact
 ) -> bool8 {
-    |measured|::push(input, machine_id, g, selector, extent)
+    |measured|::push(input, machine_id, group, selector, extent)
 }
 
 public machine prove_measured_access(

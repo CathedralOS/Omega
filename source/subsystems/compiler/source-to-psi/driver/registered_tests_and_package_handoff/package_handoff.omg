@@ -171,15 +171,16 @@ machine activate(
     conditional: bool8
 ) -> Activation {
     let first: u64 = subject.family.coord_start;
-    let len: u64 = subject.family.coord_len;
+    let byte_length: u64 = subject.family.coord_len;
     transition {
         subject.kind == |sel|::SUBJECT_DECLARATION ->
             match !conditional || |paths|::loaded(text, selected, subject.declaration.source.path) {
                 true -> Activation::Active,
                 false -> Activation::Inactive
             },
-        subject.kind != |sel|::SUBJECT_OPERATOR_FAMILY || len == 0 || first > coords.length || len > coords.length - first -> Activation::Invalid,
-        !conditional || any_loaded(coords, text, selected, first, len) -> Activation::Active,
+        subject.kind != |sel|::SUBJECT_OPERATOR_FAMILY || byte_length == 0 || first > coords.length || byte_length > coords.length - first ->
+            Activation::Invalid,
+        !conditional || any_loaded(coords, text, selected, first, byte_length) -> Activation::Active,
         _ -> Activation::Inactive
     }
 
@@ -210,12 +211,12 @@ machine subject_files(
 ) -> |paths|::Outcome
     terminates by subject.family.coord_len -| index {
     let first: u64 = subject.family.coord_start;
-    let len: u64 = subject.family.coord_len;
+    let byte_length: u64 = subject.family.coord_len;
     transition {
         !(state in |paths|::Outcome::Ready) -> state,
         subject.kind == |sel|::SUBJECT_DECLARATION -> |paths|::require_file(text, selected, subject.declaration.source, out, state),
-        subject.kind != |sel|::SUBJECT_OPERATOR_FAMILY || first > coordinates.length || len > coordinates.length - first -> |paths|::Outcome::Malformed,
-        index >= len -> state,
+        subject.kind != |sel|::SUBJECT_OPERATOR_FAMILY || first > coordinates.length || byte_length > coordinates.length - first -> |paths|::Outcome::Malformed,
+        index >= byte_length -> state,
         _ -> {
             let member: |cu|::RetainedDeclaration = |sel|::subject_declaration_at(subject, coordinates, index);
             let result: |paths|::Outcome = |paths|::require_file(text, selected, member.source, out, state);
@@ -266,18 +267,18 @@ machine application_files(
         index >= applications.length -> |paths|::Outcome::MissingCapture,
         _ -> {
             let app: |sel|::RetainedProductApplication = applications[index];
-            let n: u64 = app.name_start +| app.name_len;
-            let o: u64 = app.operand_start +| app.operand_len;
-            let c: u64 = app.source_start +| app.source_len;
+            let count: u64 = app.name_start +| app.name_len;
+            let offset: u64 = app.operand_start +| app.operand_len;
+            let third: u64 = app.source_start +| app.source_len;
             transition {
-                n > names.length || o > operands.length || c > captures.length || app.name_start > n || app.operand_start > o || app.source_start > c ->
+                count > names.length || offset > operands.length || third > captures.length || app.name_start > count || app.operand_start > offset || app.source_start > third ->
                     |paths|::Outcome::Malformed,
                 _ -> {
                     mutable cursor: |sel|::Declarations;
                     walk(
-                        @names[app.name_start..n],
-                        @operands[app.operand_start..o],
-                        @captures[app.source_start..c],
+                        @names[app.name_start..count],
+                        @operands[app.operand_start..offset],
+                        @captures[app.source_start..third],
                         text,
                         selected,
                         out,

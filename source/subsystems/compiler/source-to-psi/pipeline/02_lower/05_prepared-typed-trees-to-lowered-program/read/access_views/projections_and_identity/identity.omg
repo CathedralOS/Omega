@@ -160,16 +160,16 @@ public machine validate_identity_inputs(
 machine all_leading_levels_loop(
     binder_kinds: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count && count <= binder_kinds.length
-    terminates by count - idx {
-    match idx >= count {
+    requires index <= count && count <= binder_kinds.length
+    terminates by count - index {
+    match index >= count {
         true -> true,
         false ->
-            match binder_kinds[idx] != BINDER_LEVEL {
+            match binder_kinds[index] != BINDER_LEVEL {
                 true -> false,
-                false -> all_leading_levels_loop(binder_kinds, count, idx + 1u64)
+                false -> all_leading_levels_loop(binder_kinds, count, index + 1u64)
             }
     }
 }

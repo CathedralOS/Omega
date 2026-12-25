@@ -139,9 +139,9 @@ public data ExecutionOutcome [copy] {
 
 machine opt_u32_eq(
     has_a: bool8,
-    a: u32,
+    left: u32,
     has_b: bool8,
-    b: u32
+    right: u32
 ) -> bool8 {
     transition (has_a != has_b) {
         true -> false,
@@ -149,7 +149,7 @@ machine opt_u32_eq(
             transition (!has_a) {
                 true -> true,
                 false -> {
-                    a == b
+                    left == right
                 }
             }
         }
@@ -219,13 +219,13 @@ machine find_numeric_iter(
     plan: PlanSummary,
     row: PlanRowSummary,
     machine_id: u32,
-    idx: u64,
+    index: u64,
     found_count: u64,
     first_idx: u64
 ) -> ExternalSelectionOutcome
-    requires idx <= providers.length
-    terminates by providers.length - idx {
-    transition (idx >= providers.length) {
+    requires index <= providers.length
+    terminates by providers.length - index {
+    transition (index >= providers.length) {
         true -> {
             transition (found_count == 0u64) {
                 true -> ExternalSelectionOutcome { status: EXT_OK, found: false, provider_index: 0u64 },
@@ -260,7 +260,7 @@ machine find_numeric_iter(
             }
         },
         false -> {
-            let cand: ExternalProviderRecord = providers[idx];
+            let cand: ExternalProviderRecord = providers[index];
             let real_ok: bool8 = !has_realization || cand.realization_machine_id == realization_id;
             let is_match: bool8 = cand.requirement_decl_id == requirement_decl_id && real_ok && matches_external_selection(cand, plan, row, machine_id);
             transition (!is_match) {
@@ -273,13 +273,14 @@ machine find_numeric_iter(
                         plan,
                         row,
                         machine_id,
-                        idx + 1u64,
+                        index + 1u64,
                         found_count,
                         first_idx
                     ),
                 false -> {
                     transition (found_count == 0u64) {
-                        true -> find_numeric_iter(providers, requirement_decl_id, has_realization, realization_id, plan, row, machine_id, idx + 1u64, 1u64, idx),
+                        true ->
+                            find_numeric_iter(providers, requirement_decl_id, has_realization, realization_id, plan, row, machine_id, index + 1u64, 1u64, index),
                         false -> ExternalSelectionOutcome {
                                 status: EXT_ERR_AMBIGUOUS_NUMERIC,
                                 found: false,
@@ -555,13 +556,13 @@ machine find_sealed_iter(
     realization_id: u32,
     plan: PlanSummary,
     machine_id: u32,
-    idx: u64,
+    index: u64,
     found_count: u64,
     first_idx: u64
 ) -> ExternalSelectionOutcome
-    requires idx <= providers.length
-    terminates by providers.length - idx {
-    transition (idx >= providers.length) {
+    requires index <= providers.length
+    terminates by providers.length - index {
+    transition (index >= providers.length) {
         true -> {
             transition (found_count == 0u64) {
                 true -> ExternalSelectionOutcome { status: EXT_OK, found: false, provider_index: 0u64 },
@@ -596,7 +597,7 @@ machine find_sealed_iter(
             }
         },
         false -> {
-            let cand: ExternalProviderRecord = providers[idx];
+            let cand: ExternalProviderRecord = providers[index];
             let target_ok: bool8 = !cand.has_target || cand.target_id == plan.target_id;
             let real_ok: bool8 = !has_realization || cand.realization_machine_id == realization_id;
             let decl_ok: bool8 = req_or_real_decl_id != 0u32 && (cand.requirement_decl_id == req_or_real_decl_id || cand.realization_machine_id == req_or_real_decl_id);
@@ -604,10 +605,11 @@ machine find_sealed_iter(
                 && target_ok && opt_u32_eq(cand.has_realization_package, cand.realization_package_id, plan.has_origin_package, plan.origin_package_id)
                 && cand.realization_callable_id == machine_id && decl_ok && real_ok && matches_provider_binding_identity(cand, plan);
             transition (!is_match) {
-                true -> find_sealed_iter(providers, req_or_real_decl_id, has_realization, realization_id, plan, machine_id, idx + 1u64, found_count, first_idx),
+                true ->
+                    find_sealed_iter(providers, req_or_real_decl_id, has_realization, realization_id, plan, machine_id, index + 1u64, found_count, first_idx),
                 false -> {
                     transition (found_count == 0u64) {
-                        true -> find_sealed_iter(providers, req_or_real_decl_id, has_realization, realization_id, plan, machine_id, idx + 1u64, 1u64, idx),
+                        true -> find_sealed_iter(providers, req_or_real_decl_id, has_realization, realization_id, plan, machine_id, index + 1u64, 1u64, index),
                         false -> ExternalSelectionOutcome {
                                 status: EXT_ERR_AMBIGUOUS_SEALED,
                                 found: false,

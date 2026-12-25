@@ -365,8 +365,8 @@ public machine hash_application_key(
     let h_req: u64 = match key.has_requirement {
         false -> mix_u32(h2, 0u32),
         true -> {
-            let r1: u64 = mix_u32(h2, 1u32);
-            let r2: u64 = mix_u32(r1, key.requirement_arena);
+            let second_value: u64 = mix_u32(h2, 1u32);
+            let r2: u64 = mix_u32(second_value, key.requirement_arena);
             mix_u32(r2, key.requirement_generation)
         }
     };

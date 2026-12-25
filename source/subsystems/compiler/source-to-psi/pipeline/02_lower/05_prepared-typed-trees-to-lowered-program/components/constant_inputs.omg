@@ -99,22 +99,22 @@ public machine verify_cycle_invariant_const_csr(
         members: @[u32],
         selected: @mutable [u32],
         count: u64,
-        pos: u64,
+        position: u64,
         end_pos: u64
     )
-        requires end_pos <= members.length && count <= selected.length && pos <= end_pos
-        terminates by end_pos - pos {
-        transition pos < end_pos {
+        requires end_pos <= members.length && count <= selected.length && position <= end_pos
+        terminates by end_pos - position {
+        transition position < end_pos {
             false -> {},
             true -> {
-                let m: u64 = members[pos] as u64;
-                match m < selected.length {
+                let mask: u64 = members[position] as u64;
+                match mask < selected.length {
                     true -> {
-                        selected[m] = UNSELECTED_SLOT;
+                        selected[mask] = UNSELECTED_SLOT;
                     },
                     false -> {}
                 };
-                clear_members_csr(members, selected, count, pos + 1u64, end_pos)
+                clear_members_csr(members, selected, count, position + 1u64, end_pos)
             }
         }
     }
@@ -123,18 +123,18 @@ public machine verify_cycle_invariant_const_csr(
         members: @[u32],
         selected: @[u32],
         count: u64,
-        pos: u64,
+        position: u64,
         end_pos: u64
     ) -> bool8
-        requires end_pos <= members.length && count <= selected.length && pos <= end_pos
-        terminates by end_pos - pos {
-        transition pos < end_pos {
+        requires end_pos <= members.length && count <= selected.length && position <= end_pos
+        terminates by end_pos - position {
+        transition position < end_pos {
             false -> true,
             true -> {
-                let m: u64 = members[pos] as u64;
-                match m < selected.length && selected[m] != UNSELECTED_SLOT {
+                let mask: u64 = members[position] as u64;
+                match mask < selected.length && selected[mask] != UNSELECTED_SLOT {
                     false -> false,
-                    true -> all_selected_csr(members, selected, count, pos + 1u64, end_pos)
+                    true -> all_selected_csr(members, selected, count, position + 1u64, end_pos)
                 }
             }
         }

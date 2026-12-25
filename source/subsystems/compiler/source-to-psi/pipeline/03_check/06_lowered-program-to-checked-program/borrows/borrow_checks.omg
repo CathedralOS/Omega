@@ -123,32 +123,32 @@ machine projection_depth(
 machine different_fields(
     program: @|lpir|::LoweredProgram,
     left: u32,
-    a: u64,
+    first: u64,
     right: u32,
-    b: u64
+    second: u64
 ) -> bool8
-    terminates by (a, b) {
+    terminates by (first, second) {
     transition {
-        a == 0 || b == 0 || left == 0 || left > program.insts.length || right == 0 || right > program.insts.length -> false,
+        first == 0 || second == 0 || left == 0 || left > program.insts.length || right == 0 || right > program.insts.length -> false,
         _ -> {
-            let x: |lpir|::LoweredInst = program.insts[left - 1];
-            let y: |lpir|::LoweredInst = program.insts[right - 1];
-            let x_field: bool8 = x.op == |lpir|::OP_FIELD_READ || x.op == |lpir|::OP_FIELD_WRITE;
-            let y_field: bool8 = y.op == |lpir|::OP_FIELD_READ || y.op == |lpir|::OP_FIELD_WRITE;
-            let x_off: u64 = match x.op == |lpir|::OP_FIELD_WRITE {
-                true -> x.imm_u64,
-                false -> x.arg_b as u64
+            let first_value: |lpir|::LoweredInst = program.insts[left - 1];
+            let second_value: |lpir|::LoweredInst = program.insts[right - 1];
+            let x_field: bool8 = first_value.op == |lpir|::OP_FIELD_READ || first_value.op == |lpir|::OP_FIELD_WRITE;
+            let y_field: bool8 = second_value.op == |lpir|::OP_FIELD_READ || second_value.op == |lpir|::OP_FIELD_WRITE;
+            let x_off: u64 = match first_value.op == |lpir|::OP_FIELD_WRITE {
+                true -> first_value.imm_u64,
+                false -> first_value.arg_b as u64
             };
-            let y_off: u64 = match y.op == |lpir|::OP_FIELD_WRITE {
-                true -> y.imm_u64,
-                false -> y.arg_b as u64
+            let y_off: u64 = match second_value.op == |lpir|::OP_FIELD_WRITE {
+                true -> second_value.imm_u64,
+                false -> second_value.arg_b as u64
             };
             transition {
-                a > b -> different_fields(program, x.arg_a, a - 1, right, b),
-                b > a -> different_fields(program, left, a, y.arg_a, b - 1),
+                first > second -> different_fields(program, first_value.arg_a, first - 1, right, second),
+                second > first -> different_fields(program, left, first, second_value.arg_a, second - 1),
                 x_field && y_field && x_off != y_off -> true,
-                !(x_field && y_field) && x.op != y.op -> false,
-                _ -> different_fields(program, x.arg_a, a - 1, y.arg_a, b - 1)
+                !(x_field && y_field) && first_value.op != second_value.op -> false,
+                _ -> different_fields(program, first_value.arg_a, first - 1, second_value.arg_a, second - 1)
             }
         }
     }
@@ -171,18 +171,18 @@ machine matches_loan(
         }
     ];
     let nested: bool8 = existing.field && requested.field && existing.offset == requested.offset && existing.value != 0 && requested.value != 0;
-    let a: u64 = match nested {
+    let left: u64 = match nested {
         true -> projection_depth(program, existing.root, existing.value, 0, program.insts.length),
         false -> 0
     };
-    let b: u64 = match nested {
+    let right: u64 = match nested {
         true -> projection_depth(program, requested.root, requested.value, 0, program.insts.length),
         false -> 0
     };
-    let separate: bool8 = a > 1 && b > 1 && different_fields(program, existing.value, a, requested.value, b);
+    let separate: bool8 = left > 1 && right > 1 && different_fields(program, existing.value, left, requested.value, right);
     match query {
         LoanQuery::Inherited { incoming } ->
-            !separate && a == b && access == incoming && existing.field == requested.field && (!existing.field || existing.offset == requested.offset),
+            !separate && left == right && access == incoming && existing.field == requested.field && (!existing.field || existing.offset == requested.offset),
         LoanQuery::Write -> !separate && |s6_loans|::storage_regions_overlap(region(existing, 0), region(requested, 1), @segments[..]),
         LoanQuery::WriteThrough { .. } -> !separate && |s6_loans|::storage_regions_overlap(region(existing, 0), region(requested, 1), @segments[..]),
         LoanQuery::Borrow { incoming } ->
@@ -202,11 +202,11 @@ machine args_contain_ssa(
     transition offset == count {
         true -> false,
         false -> {
-            let idx: u64 = start +| offset;
-            transition idx >= program.args.length || idx >= (program.arg_count as u64) {
+            let index: u64 = start +| offset;
+            transition index >= program.args.length || index >= (program.arg_count as u64) {
                 true -> true,
                 false ->
-                    match program.args[idx] == target {
+                    match program.args[index] == target {
                         true -> true,
                         false -> args_contain_ssa(program, start, offset + 1u64, count, target)
                     }
@@ -228,9 +228,9 @@ data SsaUseShape [copy] {
 }
 
 machine classify_ssa_use_shape(
-    op: u8
+    operation: u8
 ) -> SsaUseShape {
-    match op {
+    match operation {
         |lpir|::OP_CONST_UINT -> SsaUseShape::None,
         |lpir|::OP_CONST_INT -> SsaUseShape::None,
         |lpir|::OP_CONST_INTEGER128 -> SsaUseShape::None,
@@ -415,18 +415,18 @@ machine check_derived_use(
 ) -> StepDerived
     requires derived_count <= 128u64
     ensures result.next_count <= 128u64 {
-    let op: u8 = inst.op;
+    let operation: u8 = inst.op;
     let a_in: bool8 = in_derived_list(derived, derived_count, 0u64, inst.arg_a);
     let b_in: bool8 = in_derived_list(derived, derived_count, 0u64, inst.arg_b);
     let imm_in: bool8 = inst.imm_u64 <= 4294967295u64 && in_derived_list(derived, derived_count, 0u64, inst.imm_u64 as u32);
-    let plain_read: bool8 = (op == |lpir|::OP_FIELD_READ && a_in && |value_storage|::reference_free(program, @program.types, inst.type_id as u32))
-        || (op == |lpir|::OP_INDEX_READ && a_in && !b_in && |value_storage|::reference_free(program, @program.types, inst.type_id as u32)) || (op == |lpir|::OP_BYTE_WORD_READ
-        && a_in && !b_in);
-    let propagates: bool8 = !plain_read && ((op == |lpir|::OP_FIELD_READ && a_in) || (op == |lpir|::OP_INDEX_READ && a_in && !b_in) || (op == |lpir|::OP_BORROW
-        && a_in) || (op == |lpir|::OP_COLLECTION_WINDOW && a_in && !b_in && !imm_in));
-    let terminal_safe: bool8 = plain_read || (op == |lpir|::OP_FIELD_WRITE && a_in && !b_in) || ((op == |lpir|::OP_INDEX_WRITE || op == |lpir|::OP_BYTE_WORD_WRITE)
-        && a_in && !b_in && !imm_in) || ((op == |lpir|::OP_COLLECTION_LENGTH || op == |lpir|::OP_STORAGE_ADDRESS || op == |lpir|::OP_STORAGE_ALIGNMENT
-        || op == |lpir|::OP_BYTE_PREDICATE) && a_in);
+    let plain_read: bool8 = (operation == |lpir|::OP_FIELD_READ && a_in && |value_storage|::reference_free(program, @program.types, inst.type_id as u32))
+        || (operation == |lpir|::OP_INDEX_READ && a_in && !b_in && |value_storage|::reference_free(program, @program.types, inst.type_id as u32))
+        || (operation == |lpir|::OP_BYTE_WORD_READ && a_in && !b_in);
+    let propagates: bool8 = !plain_read && ((operation == |lpir|::OP_FIELD_READ && a_in) || (operation == |lpir|::OP_INDEX_READ && a_in && !b_in)
+        || (operation == |lpir|::OP_BORROW && a_in) || (operation == |lpir|::OP_COLLECTION_WINDOW && a_in && !b_in && !imm_in));
+    let terminal_safe: bool8 = plain_read || (operation == |lpir|::OP_FIELD_WRITE && a_in && !b_in) || ((operation == |lpir|::OP_INDEX_WRITE || operation == |lpir|::OP_BYTE_WORD_WRITE)
+        && a_in && !b_in && !imm_in) || ((operation == |lpir|::OP_COLLECTION_LENGTH || operation == |lpir|::OP_STORAGE_ADDRESS || operation == |lpir|::OP_STORAGE_ALIGNMENT
+        || operation == |lpir|::OP_BYTE_PREDICATE) && a_in);
     transition {
         propagates && derived_count < 128u64 -> {
             derived[derived_count] = cur_id;
@@ -456,9 +456,9 @@ machine scan_current_block_for_death(
         false -> {
             let cur_id: u32 = (slot + 1u64) as u32;
             let inst: |lpir|::LoweredInst = program.insts[slot];
-            let op: u8 = inst.op;
-            let touches_storage_store: bool8 = op == |lpir|::OP_STORE_LOCAL && inst.arg_a == storage_id;
-            let touches_storage_load: bool8 = op == |lpir|::OP_LOAD_LOCAL && inst.arg_a == storage_id;
+            let operation: u8 = inst.op;
+            let touches_storage_store: bool8 = operation == |lpir|::OP_STORE_LOCAL && inst.arg_a == storage_id;
+            let touches_storage_load: bool8 = operation == |lpir|::OP_LOAD_LOCAL && inst.arg_a == storage_id;
             let uses_loan: bool8 = cur_id != store_id && inst_uses_ssa_target(program, inst, loan_id);
             let uses_derived: bool8 = inst_uses_any_derived(program, inst, derived, derived_count, 0u64);
             transition {
@@ -533,15 +533,15 @@ machine other_blocks_clean(
                     other_blocks_clean(program, block_start, offset + 1u64, block_count, skip_block_slot, loan_id, storage_id, derived, derived_count),
                 b_slot >= program.blocks.length || b_slot >= (program.block_count as u64) -> false,
                 _ -> {
-                    let blk: |lpir|::LoweredBlock = program.blocks[b_slot];
-                    let start: u64 = blk.inst_start as u64;
-                    let end: u64 = start +| (blk.inst_count as u64);
-                    let term_dirty: bool8 = blk.term_val_a == loan_id || blk.term_val_b == loan_id || in_derived_list(
+                    let block: |lpir|::LoweredBlock = program.blocks[b_slot];
+                    let start: u64 = block.inst_start as u64;
+                    let end: u64 = start +| (block.inst_count as u64);
+                    let term_dirty: bool8 = block.term_val_a == loan_id || block.term_val_b == loan_id || in_derived_list(
                         derived,
                         derived_count,
                         0u64,
-                        blk.term_val_a
-                    ) || in_derived_list(derived, derived_count, 0u64, blk.term_val_b);
+                        block.term_val_a
+                    ) || in_derived_list(derived, derived_count, 0u64, block.term_val_b);
                     match !term_dirty && start <= end && end <= program.insts.length && end <= (program.inst_count as u64) && other_block_insts_clean(
                             program,
                             start,
@@ -595,9 +595,9 @@ machine scan_temp_block_for_death(
 
 machine temp_loan_dead_before(
     program: @|lpir|::LoweredProgram,
-    m: |lpir|::LoweredMachine,
+    machine_entry: |lpir|::LoweredMachine,
     b_slot: u64,
-    blk: |lpir|::LoweredBlock,
+    block: |lpir|::LoweredBlock,
     start_slot: u64,
     b_end: u64,
     loan_id: u32,
@@ -607,10 +607,21 @@ machine temp_loan_dead_before(
     mutable derived: [u32; 128];
     derived[0] = loan_id;
     let death: BlockDeathResult = scan_temp_block_for_death(program, start_slot, b_end, inst_id, @mutable derived, 1u64);
-    let term_dirty: bool8 = blk.term_val_a == loan_id || blk.term_val_b == loan_id || in_derived_list(@derived, death.derived_count, 0u64, blk.term_val_a)
-        || in_derived_list(@derived, death.derived_count, 0u64, blk.term_val_b);
+    let term_dirty: bool8 = block.term_val_a == loan_id || block.term_val_b == loan_id || in_derived_list(@derived, death.derived_count, 0u64, block.term_val_a)
+        || in_derived_list(@derived, death.derived_count, 0u64, block.term_val_b);
     match death.ok && !term_dirty && death.derived_count <= 128u64 {
-        true -> other_blocks_clean(program, m.block_start as u64, 0u64, m.block_count as u64, b_slot, loan_id, 0u32, @derived, death.derived_count),
+        true ->
+            other_blocks_clean(
+                program,
+                machine_entry.block_start as u64,
+                0u64,
+                machine_entry.block_count as u64,
+                b_slot,
+                loan_id,
+                0u32,
+                @derived,
+                death.derived_count
+            ),
         false -> false
     }
 }
@@ -686,12 +697,12 @@ machine block_reaches(
             fuel == 0u64 -> true,
             _ -> {
                 let popped: u64 = stack_len - 1u64;
-                let cur: u64 = stack[popped];
-                transition cur >= block_count || cur + 1u64 >= workspace.succ_offsets.length {
+                let current: u64 = stack[popped];
+                transition current >= block_count || current + 1u64 >= workspace.succ_offsets.length {
                     true -> true,
                     false -> {
-                        let start: u64 = workspace.succ_offsets[cur];
-                        let end: u64 = workspace.succ_offsets[cur + 1u64];
+                        let start: u64 = workspace.succ_offsets[current];
+                        let end: u64 = workspace.succ_offsets[current + 1u64];
                         transition start > end || end > |check_workspace|::MAX_MACHINE_EDGES {
                             true -> true,
                             false -> {
@@ -725,10 +736,10 @@ machine find_block_of_inst(
             transition bs >= program.blocks.length {
                 true -> program.blocks.length,
                 false -> {
-                    let blk: |lpir|::LoweredBlock = program.blocks[bs];
-                    let s: u64 = blk.inst_start as u64;
-                    let e: u64 = s +| (blk.inst_count as u64);
-                    transition target_slot >= s && target_slot < e {
+                    let block: |lpir|::LoweredBlock = program.blocks[bs];
+                    let state: u64 = block.inst_start as u64;
+                    let entry: u64 = state +| (block.inst_count as u64);
+                    transition target_slot >= state && target_slot < entry {
                         true -> bs,
                         false -> find_block_of_inst(program, m_bstart, offset + 1u64, m_bcount, target_slot)
                     }
@@ -778,18 +789,18 @@ machine call_args_safe_for_dead_loan(
 
 machine none_uses_ssa_in_range(
     program: @|lpir|::LoweredProgram,
-    idx: u64,
+    index: u64,
     end: u64,
     target: u32
 ) -> bool8
-    requires idx <= end && end <= program.insts.length
-    terminates by end - idx {
-    transition idx == end {
+    requires index <= end && end <= program.insts.length
+    terminates by end - index {
+    transition index == end {
         true -> true,
         false -> {
-            transition inst_uses_ssa_target(program, program.insts[idx], target) {
+            transition inst_uses_ssa_target(program, program.insts[index], target) {
                 true -> false,
-                false -> none_uses_ssa_in_range(program, idx + 1u64, end, target)
+                false -> none_uses_ssa_in_range(program, index + 1u64, end, target)
             }
         }
     }
@@ -815,15 +826,11 @@ machine other_blocks_no_value_use(
                     transition bs >= program.blocks.length || bs >= (program.block_count as u64) {
                         true -> false,
                         false -> {
-                            let blk: |lpir|::LoweredBlock = program.blocks[bs];
-                            let s: u64 = blk.inst_start as u64;
-                            let e: u64 = s +| (blk.inst_count as u64);
-                            transition s <= e && e <= program.insts.length && blk.term_val_a != target && blk.term_val_b != target && none_uses_ssa_in_range(
-                                    program,
-                                    s,
-                                    e,
-                                    target
-                                ) {
+                            let block: |lpir|::LoweredBlock = program.blocks[bs];
+                            let state: u64 = block.inst_start as u64;
+                            let entry: u64 = state +| (block.inst_count as u64);
+                            transition state <= entry && entry <= program.insts.length && block.term_val_a != target && block.term_val_b != target
+                                    && none_uses_ssa_in_range(program, state, entry, target) {
                                 true -> other_blocks_no_value_use(program, block_start, offset + 1u64, block_count, skip_block_slot, target),
                                 false -> false
                             }
@@ -837,7 +844,7 @@ machine other_blocks_no_value_use(
 
 machine find_unique_loan_call_store(
     program: @|lpir|::LoweredProgram,
-    m: |lpir|::LoweredMachine,
+    machine_entry: |lpir|::LoweredMachine,
     loan_b_slot: u64,
     loan_blk: |lpir|::LoweredBlock,
     loan_id: u32,
@@ -853,19 +860,19 @@ machine find_unique_loan_call_store(
             let inst: |lpir|::LoweredInst = program.insts[slot];
             let uses: bool8 = inst_uses_ssa_target(program, inst, loan_id);
             transition !uses {
-                true -> find_unique_loan_call_store(program, m, loan_b_slot, loan_blk, loan_id, b_end, slot + 1u64),
+                true -> find_unique_loan_call_store(program, machine_entry, loan_b_slot, loan_blk, loan_id, b_end, slot + 1u64),
                 false ->
                     match inst.op == |lpir|::OP_CALL && inst.imm_u64 > 0u64 && |lowered_types|::type_kind(@program.types.pool, inst.type_id as u32) == |lowered_types|::TY_KIND_REFERENCE
                             && call_args_safe_for_dead_loan(program, inst, loan_id, 0u64, inst.imm_u64) && loan_blk.term_val_a != loan_id && loan_blk.term_val_b != loan_id
                             && loan_blk.term_val_a != cur_id && loan_blk.term_val_b != cur_id && none_uses_ssa_in_range(program, slot + 1u64, b_end, loan_id)
-                            && other_blocks_no_value_use(program, m.block_start as u64, 0u64, m.block_count as u64, loan_b_slot, loan_id) && other_blocks_no_value_use(
+                            && other_blocks_no_value_use(
                             program,
-                            m.block_start as u64,
+                            machine_entry.block_start as u64,
                             0u64,
-                            m.block_count as u64,
+                            machine_entry.block_count as u64,
                             loan_b_slot,
-                            cur_id
-                        ) {
+                            loan_id
+                        ) && other_blocks_no_value_use(program, machine_entry.block_start as u64, 0u64, machine_entry.block_count as u64, loan_b_slot, cur_id) {
                         true -> find_unique_loan_store(program, slot + 1u64, b_end, cur_id, (b_end + 1u64) as u32, UniqueLoanStore { .. }),
                         false -> UniqueLoanStore { .. }
                     }
@@ -877,14 +884,14 @@ machine find_unique_loan_call_store(
 machine multi_block_call_loan_dead_before(
     program: @|lpir|::LoweredProgram,
     workspace: @|check_workspace|::MachineCheckWorkspace,
-    m: |lpir|::LoweredMachine,
+    machine_entry: |lpir|::LoweredMachine,
     cur_b_slot: u64,
     inst_id: u32,
     loan_id: u32,
     loan_slot: u64
 ) -> bool8 {
-    let m_bstart: u64 = m.block_start as u64;
-    let m_bcount: u64 = m.block_count as u64;
+    let m_bstart: u64 = machine_entry.block_start as u64;
+    let m_bcount: u64 = machine_entry.block_count as u64;
     let loan_b_slot: u64 = find_block_of_inst(program, m_bstart, 0u64, m_bcount, loan_slot);
     transition loan_b_slot >= program.blocks.length || loan_b_slot >= (program.block_count as u64) || cur_b_slot < m_bstart || cur_b_slot >= m_bstart +| m_bcount {
         true -> false,
@@ -900,11 +907,19 @@ machine multi_block_call_loan_dead_before(
                     transition next_loan_slot <= loan_b_end && loan_b_end <= program.insts.length {
                         false -> false,
                         true -> {
-                            let binding: UniqueLoanStore = find_unique_loan_call_store(program, m, loan_b_slot, loan_blk, loan_id, loan_b_end, next_loan_slot);
+                            let binding: UniqueLoanStore = find_unique_loan_call_store(
+                                program,
+                                machine_entry,
+                                loan_b_slot,
+                                loan_blk,
+                                loan_id,
+                                loan_b_end,
+                                next_loan_slot
+                            );
                             let storage_id: u32 = binding.storage_id;
                             let storage_slot: u64 = (storage_id as u64) -| 1u64;
-                            let m_lstart: u64 = m.local_start as u64;
-                            let m_lend: u64 = m_lstart +| (m.local_count as u64);
+                            let m_lstart: u64 = machine_entry.local_start as u64;
+                            let m_lend: u64 = m_lstart +| (machine_entry.local_count as u64);
                             let store_order_ok: bool8 = loan_b_slot != cur_b_slot || binding.store_id < inst_id;
                             transition !binding.ok || !store_order_ok || storage_id == 0u32 || storage_slot < m_lstart || storage_slot >= m_lend
                                     || storage_slot >= program.locals.length || program.locals[storage_slot].is_mutable || program.locals[storage_slot].is_param {
@@ -920,21 +935,21 @@ machine multi_block_call_loan_dead_before(
 
     machine check_load_uses_in_block(
         program: @|lpir|::LoweredProgram,
-        s: u64,
-        e: u64,
+        state: u64,
+        entry: u64,
         load_id: u32,
         inst_id: u32,
         is_current_block: bool8
     ) -> bool8
-        requires s <= e && e <= program.insts.length
-        terminates by e - s {
-        transition s == e {
+        requires state <= entry && entry <= program.insts.length
+        terminates by entry - state {
+        transition state == entry {
             true -> true,
             false -> {
-                let cid: u32 = (s + 1u64) as u32;
-                let row: |lpir|::LoweredInst = program.insts[s];
+                let cid: u32 = (state + 1u64) as u32;
+                let row: |lpir|::LoweredInst = program.insts[state];
                 transition !inst_uses_ssa_target(program, row, load_id) {
-                    true -> check_load_uses_in_block(program, s + 1u64, e, load_id, inst_id, is_current_block),
+                    true -> check_load_uses_in_block(program, state + 1u64, entry, load_id, inst_id, is_current_block),
                     false -> {
                         let ok: bool8 = (!is_current_block || cid < inst_id) && row.op == |lpir|::OP_CALL && |value_storage|::reference_free(
                             program,
@@ -942,7 +957,7 @@ machine multi_block_call_loan_dead_before(
                             row.type_id as u32
                         ) && call_args_safe_for_dead_loan(program, row, load_id, 0u64, row.imm_u64);
                         transition ok {
-                            true -> check_load_uses_in_block(program, s + 1u64, e, load_id, inst_id, is_current_block),
+                            true -> check_load_uses_in_block(program, state + 1u64, entry, load_id, inst_id, is_current_block),
                             false -> false
                         }
                     }
@@ -957,20 +972,20 @@ machine multi_block_call_loan_dead_before(
         m_bcount: u64,
         cur_local_blk: u64,
         other_local_blk: u64,
-        blk: |lpir|::LoweredBlock,
-        e: u64,
-        idx: u64,
+        block: |lpir|::LoweredBlock,
+        entry: u64,
+        index: u64,
         inst_id: u32,
         storage_id: u32,
         store_id: u32
     ) -> bool8
-        requires idx <= e && e <= program.insts.length
-        terminates by e - idx {
-        transition idx == e {
+        requires index <= entry && entry <= program.insts.length
+        terminates by entry - index {
+        transition index == entry {
             true -> true,
             false -> {
-                let cid: u32 = (idx + 1u64) as u32;
-                let row: |lpir|::LoweredInst = program.insts[idx];
+                let cid: u32 = (index + 1u64) as u32;
+                let row: |lpir|::LoweredInst = program.insts[index];
                 let is_cur: bool8 = other_local_blk == cur_local_blk;
                 transition {
                     row.op == |lpir|::OP_STORE_LOCAL && row.arg_a == storage_id -> {
@@ -982,9 +997,9 @@ machine multi_block_call_loan_dead_before(
                                     m_bcount,
                                     cur_local_blk,
                                     other_local_blk,
-                                    blk,
-                                    e,
-                                    idx + 1u64,
+                                    block,
+                                    entry,
+                                    index + 1u64,
                                     inst_id,
                                     storage_id,
                                     store_id
@@ -997,8 +1012,8 @@ machine multi_block_call_loan_dead_before(
                             true -> cid < inst_id && !block_reaches(workspace, m_bcount, cur_local_blk, cur_local_blk),
                             false -> !block_reaches(workspace, m_bcount, cur_local_blk, other_local_blk)
                         };
-                        let ok_term: bool8 = blk.term_val_a != cid && blk.term_val_b != cid;
-                        transition ok_pos && ok_term && check_load_uses_in_block(program, idx + 1u64, e, cid, inst_id, is_cur) {
+                        let ok_term: bool8 = block.term_val_a != cid && block.term_val_b != cid;
+                        transition ok_pos && ok_term && check_load_uses_in_block(program, index + 1u64, entry, cid, inst_id, is_cur) {
                             true ->
                                 check_block_for_storage(
                                     program,
@@ -1006,9 +1021,9 @@ machine multi_block_call_loan_dead_before(
                                     m_bcount,
                                     cur_local_blk,
                                     other_local_blk,
-                                    blk,
-                                    e,
-                                    idx + 1u64,
+                                    block,
+                                    entry,
+                                    index + 1u64,
                                     inst_id,
                                     storage_id,
                                     store_id
@@ -1017,7 +1032,19 @@ machine multi_block_call_loan_dead_before(
                         }
                     },
                     _ ->
-                        check_block_for_storage(program, workspace, m_bcount, cur_local_blk, other_local_blk, blk, e, idx + 1u64, inst_id, storage_id, store_id)
+                        check_block_for_storage(
+                            program,
+                            workspace,
+                            m_bcount,
+                            cur_local_blk,
+                            other_local_blk,
+                            block,
+                            entry,
+                            index + 1u64,
+                            inst_id,
+                            storage_id,
+                            store_id
+                        )
                 }
             }
         }
@@ -1043,10 +1070,10 @@ machine multi_block_call_loan_dead_before(
                 transition bs >= program.blocks.length {
                     true -> false,
                     false -> {
-                        let blk: |lpir|::LoweredBlock = program.blocks[bs];
-                        let s: u64 = blk.inst_start as u64;
-                        let e: u64 = s +| (blk.inst_count as u64);
-                        transition s > e || e > program.insts.length {
+                        let block: |lpir|::LoweredBlock = program.blocks[bs];
+                        let state: u64 = block.inst_start as u64;
+                        let entry: u64 = state +| (block.inst_count as u64);
+                        transition state > entry || entry > program.insts.length {
                             true -> false,
                             false -> {
                                 transition check_block_for_storage(
@@ -1055,9 +1082,9 @@ machine multi_block_call_loan_dead_before(
                                         m_bcount,
                                         cur_local_blk,
                                         offset,
-                                        blk,
-                                        e,
-                                        s,
+                                        block,
+                                        entry,
+                                        state,
                                         inst_id,
                                         storage_id,
                                         store_id
@@ -1091,14 +1118,23 @@ machine loan_dead_before(
             || loan_slot >= (program.inst_count as u64) {
         true -> false,
         false -> {
-            let m: |lpir|::LoweredMachine = program.machines[m_slot];
-            let blk: |lpir|::LoweredBlock = program.blocks[b_slot];
-            let b_start: u64 = blk.inst_start as u64;
-            let b_end: u64 = b_start +| (blk.inst_count as u64);
+            let machine_entry: |lpir|::LoweredMachine = program.machines[m_slot];
+            let block: |lpir|::LoweredBlock = program.blocks[b_slot];
+            let b_start: u64 = block.inst_start as u64;
+            let b_end: u64 = b_start +| (block.inst_count as u64);
             let loan_inst: |lpir|::LoweredInst = program.insts[loan_slot];
             transition b_start > b_end || loan_slot < b_start || loan_slot >= b_end || loan_slot + 1u64 > b_end || b_end > program.insts.length
                     || b_end >(program.inst_count as u64) {
-                true -> loan_inst.op == |lpir|::OP_BORROW && multi_block_call_loan_dead_before(program, workspace, m, b_slot, inst_id, loan_id, loan_slot),
+                true ->
+                    loan_inst.op == |lpir|::OP_BORROW && multi_block_call_loan_dead_before(
+                        program,
+                        workspace,
+                        machine_entry,
+                        b_slot,
+                        inst_id,
+                        loan_id,
+                        loan_slot
+                    ),
                 false -> {
                     let binding: UniqueLoanStore = match {
                         loan_inst.op == |lpir|::OP_STORE_LOCAL -> UniqueLoanStore { ok: true, storage_id: loan_inst.arg_a, store_id: loan_id },
@@ -1107,16 +1143,16 @@ machine loan_dead_before(
                         _ -> UniqueLoanStore { .. }
                     };
                     let storage_slot: u64 = (binding.storage_id as u64) -| 1u64;
-                    let m_local_start: u64 = m.local_start as u64;
-                    let m_local_end: u64 = m_local_start +| (m.local_count as u64);
+                    let m_local_start: u64 = machine_entry.local_start as u64;
+                    let m_local_end: u64 = m_local_start +| (machine_entry.local_count as u64);
                     transition !binding.ok || binding.storage_id == 0u32 || binding.store_id >= inst_id || storage_slot < m_local_start || storage_slot >= m_local_end
                             || storage_slot >= program.locals.length || storage_slot >= (program.local_count as u64) {
                         true ->
                             (loan_inst.op == |lpir|::OP_BORROW || loan_inst.op == |lpir|::OP_COLLECTION_WINDOW) && (temp_loan_dead_before(
                                 program,
-                                m,
+                                machine_entry,
                                 b_slot,
-                                blk,
+                                block,
                                 loan_slot + 1u64,
                                 b_end,
                                 loan_id,
@@ -1124,7 +1160,7 @@ machine loan_dead_before(
                             ) || (loan_inst.op == |lpir|::OP_BORROW && multi_block_call_loan_dead_before(
                                 program,
                                 workspace,
-                                m,
+                                machine_entry,
                                 b_slot,
                                 inst_id,
                                 loan_id,
@@ -1147,19 +1183,19 @@ machine loan_dead_before(
                                         @mutable derived,
                                         0u64
                                     );
-                                    let term_dirty: bool8 = blk.term_val_a == loan_id || blk.term_val_b == loan_id || in_derived_list(
+                                    let term_dirty: bool8 = block.term_val_a == loan_id || block.term_val_b == loan_id || in_derived_list(
                                         @derived,
                                         death.derived_count,
                                         0u64,
-                                        blk.term_val_a
-                                    ) || in_derived_list(@derived, death.derived_count, 0u64, blk.term_val_b);
+                                        block.term_val_a
+                                    ) || in_derived_list(@derived, death.derived_count, 0u64, block.term_val_b);
                                     match death.ok && !term_dirty && death.derived_count <= 128u64 {
                                         true ->
                                             other_blocks_clean(
                                                 program,
-                                                m.block_start as u64,
+                                                machine_entry.block_start as u64,
                                                 0u64,
-                                                m.block_count as u64,
+                                                machine_entry.block_count as u64,
                                                 b_slot,
                                                 loan_id,
                                                 binding.storage_id,
@@ -1647,9 +1683,9 @@ machine find_local_owner_machine(
     transition machine_idx >= machine_count {
         true -> machine_count,
         false -> {
-            let m: |lpir|::LoweredMachine = program.machines[machine_idx];
-            let start: u64 = m.local_start as u64;
-            let end: u64 = start +| (m.local_count as u64);
+            let machine_entry: |lpir|::LoweredMachine = program.machines[machine_idx];
+            let start: u64 = machine_entry.local_start as u64;
+            let end: u64 = start +| (machine_entry.local_count as u64);
             transition local_slot >= start && local_slot < end {
                 true -> machine_idx,
                 false -> find_local_owner_machine(program, local_slot, machine_idx + 1u64, machine_count)
@@ -1721,13 +1757,13 @@ machine scan_local_uses_in_machine(
             transition b_slot >= program.blocks.length || b_slot >= (program.block_count as u64) {
                 true -> LocalUseScan { ok: false, .. },
                 false -> {
-                    let blk: |lpir|::LoweredBlock = program.blocks[b_slot];
+                    let block: |lpir|::LoweredBlock = program.blocks[b_slot];
                     let next_state: LocalUseScan = scan_local_uses_in_block(
                         program,
                         (b_slot + 1u64) as u32,
-                        blk.inst_start as u64,
+                        block.inst_start as u64,
                         0u64,
-                        blk.inst_count as u64,
+                        block.inst_count as u64,
                         local_id,
                         expected_load_id,
                         state
@@ -1765,12 +1801,12 @@ machine resolve_single_use_local_call(
             transition owner >= machine_count {
                 true -> LocalCallOrigin { .. },
                 false -> {
-                    let m: |lpir|::LoweredMachine = program.machines[owner];
+                    let machine_entry: |lpir|::LoweredMachine = program.machines[owner];
                     let scan: LocalUseScan = scan_local_uses_in_machine(
                         program,
-                        m.block_start as u64,
+                        machine_entry.block_start as u64,
                         0u64,
-                        m.block_count as u64,
+                        machine_entry.block_count as u64,
                         local_id,
                         load_id,
                         LocalUseScan { ok: true, .. }
@@ -2220,7 +2256,7 @@ machine try_peel_one_deferred(
         false -> {
             let item: DeferredLocalCall = deferred[index];
             let cid: u64 = item.call_id as u64;
-            let p: PeelCallLoans = match !item.peeled && cid > 0u64 && cid <= program.insts.length {
+            let position: PeelCallLoans = match !item.peeled && cid > 0u64 && cid <= program.insts.length {
                 true ->
                     peel_call_loans(
                         program,
@@ -2241,7 +2277,8 @@ machine try_peel_one_deferred(
                         preserve_mask: 0u64
                     }
             };
-            transition p.ok && p.next_active < active && peeled_values.length >= 2u64 && peeled_count <= peeled_values.length - 2u64 && peeled_local_count < peeled_locals.length {
+            transition position.ok && position.next_active < active && peeled_values.length >= 2u64 && peeled_count <= peeled_values.length - 2u64
+                    && peeled_local_count < peeled_locals.length {
                 true -> {
                     deferred[index].peeled = true;
                     peeled_values[peeled_count] = item.load_id;
@@ -2249,11 +2286,11 @@ machine try_peel_one_deferred(
                     peeled_locals[peeled_local_count] = item.local_id;
                     DeferredPeelStep {
                         matched: true,
-                        next_active: p.next_active,
-                        next_isolated: isolated && item.ref_safe && p.isolated,
+                        next_active: position.next_active,
+                        next_isolated: isolated && item.ref_safe && position.isolated,
                         next_peeled: peeled_count + 2u64,
                         next_peeled_locals: peeled_local_count + 1u64,
-                        preserve_mask: p.preserve_mask
+                        preserve_mask: position.preserve_mask
                     }
                 },
                 false ->
@@ -3237,9 +3274,9 @@ machine scan_machine_stored_references(
     transition !state.ok || block_idx >= block_limit {
         true -> state,
         false -> {
-            let blk: |lpir|::LoweredBlock = program.blocks[block_idx];
-            let istart: u64 = blk.inst_start as u64;
-            let ilimit: u64 = istart +| (blk.inst_count as u64);
+            let block: |lpir|::LoweredBlock = program.blocks[block_idx];
+            let istart: u64 = block.inst_start as u64;
+            let ilimit: u64 = istart +| (block.inst_count as u64);
             let next: StoredRefScan = match istart <= ilimit && ilimit <= program.insts.length {
                 true -> scan_block_stored_references(program, facts, queue, istart, ilimit, state),
                 false -> StoredRefScan { ok: false, tail: state.tail }
@@ -3262,9 +3299,9 @@ machine scan_single_queued_machine(
     transition m_id == 0u32 || mslot >= program.machines.length {
         true -> StoredRefScan { ok: false, tail: tail },
         false -> {
-            let m: |lpir|::LoweredMachine = program.machines[mslot];
-            let bstart: u64 = m.block_start as u64;
-            let blimit: u64 = bstart +| (m.block_count as u64);
+            let machine_entry: |lpir|::LoweredMachine = program.machines[mslot];
+            let bstart: u64 = machine_entry.block_start as u64;
+            let blimit: u64 = bstart +| (machine_entry.block_count as u64);
             transition bstart <= blimit && blimit <= program.blocks.length {
                 false -> StoredRefScan { ok: false, tail: tail },
                 true -> scan_machine_stored_references(program, facts, queue, bstart, blimit, StoredRefScan { ok: true, tail: tail })
@@ -3287,9 +3324,9 @@ machine walk_stored_ref_queue(
         head >= tail -> true,
         fuel == 0u64 -> false,
         _ -> {
-            let res: StoredRefScan = scan_single_queued_machine(program, facts, queue, queue[head], tail);
-            transition res.ok && head + 1u64 <= res.tail {
-                true -> walk_stored_ref_queue(program, facts, queue, head + 1u64, res.tail, fuel - 1u64),
+            let outcome: StoredRefScan = scan_single_queued_machine(program, facts, queue, queue[head], tail);
+            transition outcome.ok && head + 1u64 <= outcome.tail {
+                true -> walk_stored_ref_queue(program, facts, queue, head + 1u64, outcome.tail, fuel - 1u64),
                 false -> false
             }
         }
@@ -3437,8 +3474,8 @@ machine windows_provably_disjoint(
             transition slot == limit {
                 true -> false,
                 false -> {
-                    let g: |lpir|::EntryGuard = program.guards[slot];
-                    let ok: bool8 = g.machine_id == machine_idx && g.carrier == |lowered_types|::TYPE_U64 && match g.predicate {
+                    let group: |lpir|::EntryGuard = program.guards[slot];
+                    let ok: bool8 = group.machine_id == machine_idx && group.carrier == |lowered_types|::TYPE_U64 && match group.predicate {
                         |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } ->
                             upper_prefix == 0u32 && !lower.is_length && !upper.is_length && lower.field == 0u32 && upper.field == 0u32 && lower.local == lo_loc
                                 && upper.local == hi_loc,
@@ -3465,9 +3502,9 @@ machine windows_provably_disjoint(
             transition slot == limit {
                 true -> false,
                 false -> {
-                    let c: |lpir|::ParameterComparison = program.comparisons[slot];
-                    let ok: bool8 = c.owner == owner && c.carrier == |lowered_types|::TYPE_U64 && !c.left_length && !c.right_length && c.left == lo_loc
-                        && c.right == hi_loc;
+                    let count: |lpir|::ParameterComparison = program.comparisons[slot];
+                    let ok: bool8 = count.owner == owner && count.carrier == |lowered_types|::TYPE_U64 && !count.left_length && !count.right_length
+                        && count.left == lo_loc && count.right == hi_loc;
                     transition ok {
                         true -> true,
                         false -> scan_c(program, owner, lo_loc, hi_loc, slot + 1u64, limit)
@@ -3506,8 +3543,8 @@ machine windows_provably_disjoint(
             transition slot == limit {
                 true -> false,
                 false -> {
-                    let g: |lpir|::EntryGuard = program.guards[slot];
-                    let ok: bool8 = g.machine_id == machine_idx && g.carrier == |lowered_types|::TYPE_U64 && match g.predicate {
+                    let group: |lpir|::EntryGuard = program.guards[slot];
+                    let ok: bool8 = group.machine_id == machine_idx && group.carrier == |lowered_types|::TYPE_U64 && match group.predicate {
                         |lpir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
                             !value.is_length && !lower.is_length && !upper.is_length && value.field == 0u32 && lower.field == 0u32 && upper.field == 0u32
                                 && upper.local == hi_loc && ((value.local == la && lower.local == lb) || (value.local == lb && lower.local == la)),

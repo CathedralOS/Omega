@@ -63,17 +63,17 @@ machine find_block_text_offset(
     machine scan(
         bids: @[u64],
         boffs: @[u64],
-        idx: u64,
+        index: u64,
         limit: u64,
         wanted_id: u64
     ) -> u64
-        requires idx <= limit && limit <= bids.length && limit <= boffs.length
-        terminates by limit - idx {
-        transition idx < limit {
+        requires index <= limit && limit <= bids.length && limit <= boffs.length
+        terminates by limit - index {
+        transition index < limit {
             true ->
-                match bids[idx] == wanted_id {
-                    true -> boffs[idx],
-                    false -> scan(bids, boffs, idx + 1u64, limit, wanted_id)
+                match bids[index] == wanted_id {
+                    true -> boffs[index],
+                    false -> scan(bids, boffs, index + 1u64, limit, wanted_id)
                 },
             false -> |text|::INVALID_OFFSET
         }
@@ -148,25 +148,25 @@ machine apply_branch_patches(
         ptblks: @[u64],
         pkinds: @[u8],
         pconds: @[u8],
-        idx: u64,
+        index: u64,
         limit: u64,
         bcount: u64
     ) -> bool8
-        requires idx <= limit
+        requires index <= limit
             && limit <= ptoffs.length
             && limit <= ptblks.length
             && limit <= pkinds.length
             && limit <= pconds.length
             && bcount <= bids.length
             && bcount <= boffs.length
-        terminates by limit - idx {
-        transition idx < limit {
+        terminates by limit - index {
+        transition index < limit {
             false -> true,
             true -> {
-                let patch_off: u64 = ptoffs[idx];
-                let target_blk: u64 = ptblks[idx];
-                let kind: u8 = pkinds[idx];
-                let cond_code: u8 = pconds[idx];
+                let patch_off: u64 = ptoffs[index];
+                let target_blk: u64 = ptblks[index];
+                let kind: u8 = pkinds[index];
+                let cond_code: u8 = pconds[index];
                 let target_off: u64 = find_block_text_offset(ws, bids, boffs, bcount, target_blk);
                 let text_len: u64 = text_store.length;
                 transition target_off >= text_len || text_len < 4u64 || patch_off > text_len - 4u64 || patch_off > 18446744073709551611u64 || !branch_fits(
@@ -228,7 +228,7 @@ machine apply_branch_patches(
                                 text_store[patch_off + 1u64] = ((word >> 8u32) & 255u32) as u8;
                                 text_store[patch_off + 2u64] = ((word >> 16u32) & 255u32) as u8;
                                 text_store[patch_off + 3u64] = ((word >> 24u32) & 255u32) as u8;
-                                patch_loop(text_store, ws, bids, boffs, ptoffs, ptblks, pkinds, pconds, idx + 1u64, limit, bcount)
+                                patch_loop(text_store, ws, bids, boffs, ptoffs, ptblks, pkinds, pconds, index + 1u64, limit, bcount)
                             }
                         }
                     }

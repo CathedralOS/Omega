@@ -174,22 +174,22 @@ machine check_window_safe(
     machine walk(
         insts: @[PairInst],
         removed: @[bool8],
-        k: u64,
+        key: u64,
         i2: u64,
         c1: PairInst,
         c2: PairInst,
         stride: u32,
         is_load: bool8
     ) -> bool8
-        requires k <= i2 && i2 <= insts.length && i2 <= removed.length
-        terminates by i2 - k {
-        transition k < i2 {
+        requires key <= i2 && i2 <= insts.length && i2 <= removed.length
+        terminates by i2 - key {
+        transition key < i2 {
             false -> true,
             true ->
-                match removed[k] {
-                    true -> walk(insts, removed, k + 1u64, i2, c1, c2, stride, is_load),
+                match removed[key] {
+                    true -> walk(insts, removed, key + 1u64, i2, c1, c2, stride, is_load),
                     false -> {
-                        let mid: PairInst = insts[k];
+                        let mid: PairInst = insts[key];
                         let base_broken: bool8 = is_barrier_or_unknown_kind(mid.kind) || inst_writes_vreg(mid, c1.base);
                         match base_broken {
                             true -> false,
@@ -200,7 +200,7 @@ machine check_window_safe(
                                         let mem_clash: bool8 = mid.writes_mem && !is_disjoint_from_ptr_access(mid, c2.base, c2.byte_offset, stride);
                                         match v_clash || mem_clash {
                                             true -> false,
-                                            false -> walk(insts, removed, k + 1u64, i2, c1, c2, stride, is_load)
+                                            false -> walk(insts, removed, key + 1u64, i2, c1, c2, stride, is_load)
                                         }
                                     },
                                     false -> {
@@ -213,7 +213,7 @@ machine check_window_safe(
                                         );
                                         match v_clash || mem_clash {
                                             true -> false,
-                                            false -> walk(insts, removed, k + 1u64, i2, c1, c2, stride, is_load)
+                                            false -> walk(insts, removed, key + 1u64, i2, c1, c2, stride, is_load)
                                         }
                                     }
                                 }
@@ -471,28 +471,28 @@ public machine apply_mem_remaps(
         access_insts: @mutable [u32],
         access_is_write: @[bool8],
         mem_remaps: @[MemRemap],
-        idx: u64,
+        index: u64,
         updated: u64
     ) -> u64
-        requires idx <= access_insts.length && updated <= idx
-        terminates by access_insts.length - idx {
-        transition idx < access_insts.length && idx < access_is_write.length {
+        requires index <= access_insts.length && updated <= index
+        terminates by access_insts.length - index {
+        transition index < access_insts.length && index < access_is_write.length {
             false -> updated,
             true -> {
-                let inst_id: u64 = access_insts[idx] as u64;
-                let is_write: bool8 = access_is_write[idx];
+                let inst_id: u64 = access_insts[index] as u64;
+                let is_write: bool8 = access_is_write[index];
                 match inst_id < mem_remaps.length {
                     true -> {
                         let remap: MemRemap = mem_remaps[inst_id];
                         match remap.active && remap.target_is_read != is_write {
                             true -> {
-                                access_insts[idx] = remap.surviving_inst;
-                                walk(access_insts, access_is_write, mem_remaps, idx + 1u64, updated + 1u64)
+                                access_insts[index] = remap.surviving_inst;
+                                walk(access_insts, access_is_write, mem_remaps, index + 1u64, updated + 1u64)
                             },
-                            false -> walk(access_insts, access_is_write, mem_remaps, idx + 1u64, updated)
+                            false -> walk(access_insts, access_is_write, mem_remaps, index + 1u64, updated)
                         }
                     },
-                    false -> walk(access_insts, access_is_write, mem_remaps, idx + 1u64, updated)
+                    false -> walk(access_insts, access_is_write, mem_remaps, index + 1u64, updated)
                 }
             }
         }

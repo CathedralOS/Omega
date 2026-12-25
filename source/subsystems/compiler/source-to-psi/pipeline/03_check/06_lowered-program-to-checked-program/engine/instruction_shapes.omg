@@ -83,9 +83,9 @@ machine valid_float_operation(
 ) -> bool8 {
     let key: u32 = inst.arg_a;
     let start: u64 = inst.arg_b as u64;
-    let n: u64 = inst.imm_u64;
+    let count: u64 = inst.imm_u64;
     transition {
-        n == 0 || n > 3 || start +| n > program.args.length || start +| n >(program.arg_count as u64) -> false,
+        count == 0 || count > 3 || start +| count > program.args.length || start +| count >(program.arg_count as u64) -> false,
         inst.op != |lpir|::OP_FLOAT_OPERATION || (key as u64) >= |floats|::CANONICAL_FLOAT_OPERATION_COUNT -> false,
         // Operator spellings use arithmetic instructions.
         key < 10 -> false,
@@ -121,7 +121,7 @@ machine valid_float_operation(
                 key < 16 || key >= 98 -> 3,
                 _ -> 2
             };
-            valid_result && n == arity && operands(program, start, n, input)
+            valid_result && count == arity && operands(program, start, count, input)
         }
     }
 
@@ -143,17 +143,17 @@ machine valid_float_operation(
     machine operands(
         program: @|lpir|::LoweredProgram,
         at: u64,
-        n: u64,
+        count: u64,
         ty: u32
     ) -> bool8
-        terminates by n {
+        terminates by count {
         transition {
-            n == 0 -> true,
+            count == 0 -> true,
             at >= program.args.length -> false,
             _ -> {
                 let value: u64 = program.args[at] as u64;
                 transition value > 0 && value <= (program.inst_count as u64) && value <= program.insts.length && program.insts[value - 1].type_id == ty {
-                    true -> operands(program, at + 1, n - 1, ty),
+                    true -> operands(program, at + 1, count - 1, ty),
                     false -> false
                 }
             }
@@ -1232,9 +1232,9 @@ machine case_type_equations_satisfied(
                 let ok: bool8 = match eq.owner == owner && eq.case_symbol == case_symbol {
                     false -> true,
                     true -> {
-                        let pos: u64 = eq.param_position as u64;
-                        let arg_idx: u64 = arg_start +| pos;
-                        pos < arg_count && arg_start <= facts.pool.args.length && pos < facts.pool.args.length - arg_start && arg_idx < facts.pool.args.length
+                        let position: u64 = eq.param_position as u64;
+                        let arg_idx: u64 = arg_start +| position;
+                        position < arg_count && arg_start <= facts.pool.args.length && position < facts.pool.args.length - arg_start && arg_idx < facts.pool.args.length
                             && |lowered_types|::types_compatible(@facts.pool, eq.required_type, facts.pool.args[arg_idx])
                     }
                 };

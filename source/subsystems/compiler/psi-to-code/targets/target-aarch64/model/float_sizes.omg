@@ -103,7 +103,7 @@ public machine ieee_float_arithmetic_size(
 
     machine trunc_size(
         is_f32: bool8,
-        c: u8,
+        byte: u8,
         dom: u8
     ) -> u16 {
         let f32_extra: u16 = match is_f32 {
@@ -112,7 +112,7 @@ public machine ieee_float_arithmetic_size(
         };
         match dom {
             1u8 ->
-                match c {
+                match byte {
                     0u8 -> 64u16 + f32_extra,
                     1u8 -> 64u16 + f32_extra,
                     2u8 -> 64u16 + f32_extra,
@@ -120,7 +120,7 @@ public machine ieee_float_arithmetic_size(
                     _ -> 56u16 + f32_extra
                 },
             _ ->
-                match c {
+                match byte {
                     0u8 -> 40u16 + f32_extra,
                     1u8 -> 40u16 + f32_extra,
                     2u8 -> 12u16,

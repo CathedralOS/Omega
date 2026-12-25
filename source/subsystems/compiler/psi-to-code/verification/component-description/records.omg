@@ -397,27 +397,27 @@ public machine span_cmp_slice(
 }
 
 public machine digest32_cmp(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> i8
-    requires a.length == 32u64 && b.length == 32u64 {
-    cmp_loop(a, b, 0u64)
+    requires left_slice.length == 32u64 && bytes.length == 32u64 {
+    cmp_loop(left_slice, bytes, 0u64)
 
     machine cmp_loop(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> i8
-        requires a.length == 32u64 && b.length == 32u64 && i <= 32u64
-        terminates by 32u64 - i {
-        match i < 32u64 {
+        requires left_slice.length == 32u64 && bytes.length == 32u64 && index <= 32u64
+        terminates by 32u64 - index {
+        match index < 32u64 {
             true ->
-                match a[i] < b[i] {
+                match left_slice[index] < bytes[index] {
                     true -> -1i8,
                     false ->
-                        match a[i] > b[i] {
+                        match left_slice[index] > bytes[index] {
                             true -> 1i8,
-                            false -> cmp_loop(a, b, i + 1u64)
+                            false -> cmp_loop(left_slice, bytes, index + 1u64)
                         }
                 },
             false -> 0i8

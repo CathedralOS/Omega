@@ -60,16 +60,16 @@ public machine check(
     types: @mutable |typed|::TypedSyntaxSideTable
 ) -> Plan {
     let missing: Plan = Plan { .. };
-    let a: u64 = file.source.offset;
+    let left: u64 = file.source.offset;
     let size: u64 = file.source.length;
-    let b: u64 = imported.source.offset;
+    let right: u64 = imported.source.offset;
     let width: u64 = imported.source.length;
     let route: u64 = imported.relative_source.offset;
     let length: u64 = imported.relative_source.length;
     transition {
         route > input.length || length > input.length - route -> missing,
         row.machine == 0 || row.generation == 0 || !file.is_selected || !imported.is_selected || file.source_id == imported.source_id -> missing,
-        a > input.length || size > input.length - a || b > input.length || width > input.length - b || file.package_root_id != imported.package_root_id ->
+        left > input.length || size > input.length - left || right > input.length || width > input.length - right || file.package_root_id != imported.package_root_id ->
             missing,
         _ ->
             match binding {
@@ -79,14 +79,19 @@ public machine check(
                         true ->
                             match provider {
                                 |calling|::Policy::Named { import_index, conformance_index,.. } ->
-                                    match |import_path|::imports_file(@input[a..a + size], @workspace.page.roots, import_index, @input[route..route + length]) {
+                                    match |import_path|::imports_file(
+                                            @input[left..left + size],
+                                            @workspace.page.roots,
+                                            import_index,
+                                            @input[route..route + length]
+                                        ) {
                                         false -> missing,
                                         true ->
                                             bind(
                                                 records_page,
-                                                @input[a..a + size],
+                                                @input[left..left + size],
                                                 file.source_id,
-                                                @input[b..b + width],
+                                                @input[right..right + width],
                                                 vocabulary,
                                                 imported.source_id,
                                                 policy_index,
@@ -435,9 +440,9 @@ machine forwarding_body(
     let missing: Plan = Plan { .. };
     let declaration: |machines|::Machine = machine_at(roots, row.root_index);
     let call: |rel|::PageHandle = single_call(roots, declaration);
-    let pos: u64 = call.arena_index as u64;
+    let position: u64 = call.arena_index as u64;
     transition {
-        call.generation != row.generation || pos == 0 || pos > table.expr_syms.length || pos > typed.expr_types.length -> missing,
+        call.generation != row.generation || position == 0 || position > table.expr_syms.length || position > typed.expr_types.length -> missing,
         _ -> {
             |resolve|::resolve_machine_body(
                 source,
@@ -469,7 +474,7 @@ machine forwarding_body(
                                     |typing|::type_machine_body(@roots.tables, table, @roots.parameters, @roots.clauses, declaration, row.machine, typed);
                                     let ty: u32 = |types|::get_sym_type(typed, row.machine);
                                     let other: u32 = |types|::get_sym_type(typed, target);
-                                    let result: u32 = typed.expr_types[pos - 1];
+                                    let result: u32 = typed.expr_types[position - 1];
                                     transition |typed|::is_ok(typed) && result != |typed|::TYPE_NONE && |typed|::type_data_c(@typed.pool, ty) == result
                                             && |typed|::type_data_c(@typed.pool, other) == result {
                                         true ->
@@ -638,8 +643,8 @@ public machine bind_shapes(
     let calling_path: u64 = calling_file.relative_source.offset;
     let calling_len: u64 = calling_file.relative_source.length;
     let start: u64 = shapes.source.offset;
-    let len: u64 = shapes.source.length;
-    let pos: u64 = entry.source.offset;
+    let byte_length: u64 = shapes.source.length;
+    let position: u64 = entry.source.offset;
     let size: u64 = entry.source.length;
     let scope: u32 = plan.scope;
     let first: u64 = workspace.symbols.symbol_count as u64;
@@ -648,12 +653,12 @@ public machine bind_shapes(
         shape_path > input.length || shape_len > input.length - shape_path || calling_path > input.length || calling_len > input.length - calling_path -> false,
         !entry.is_selected || !shapes.is_selected || entry.package_root_id != shapes.package_root_id || entry.source_id == shapes.source_id || shapes.source_id > 4294967295 ->
             false,
-        start > input.length || len > input.length - start || pos > input.length || size > input.length - pos -> false,
+        start > input.length || byte_length > input.length - start || position > input.length || size > input.length - position -> false,
         generation == 0 || generation == 4294967295 || plan.call.generation != generation || scope <= |symbols|::ROOT_SYMBOL || workspace.symbols.file_alias_count != 1 ->
             false,
         workspace.symbols.file_aliases[0].scope != scope || workspace.symbols.file_aliases[0].importer != entry.source_id -> false,
         _ -> {
-            let source: @[u8] = @input[start..start + len];
+            let source: @[u8] = @input[start..start + byte_length];
             let id: u32 = shapes.source_id as u32;
             // prepare_with_entry visits additional sources in increasing
             // generation order. The provider owns the first page.
@@ -661,7 +666,7 @@ public machine bind_shapes(
             transition |syntax|::parse_page(source, id, next, @mutable page.parsed) in |syntax|::ParseResult::Complete {
                 false -> false,
                 true -> {
-                    let entry_source: @[u8] = @input[pos..pos + size];
+                    let entry_source: @[u8] = @input[position..position + size];
                     let shape_name: @[u8] = |calling|::text(
                         entry_source,
                         module_alias(entry_source, @workspace.page.roots, @input[shape_path..shape_path + shape_len], 0, |ids|::Identifier { .. })

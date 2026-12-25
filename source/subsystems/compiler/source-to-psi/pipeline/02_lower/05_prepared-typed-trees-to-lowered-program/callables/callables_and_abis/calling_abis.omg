@@ -97,16 +97,16 @@ public machine classify_calling_abi_parameter(
 machine verify_projections_loop(
     rows: @[AbiProjectionRow],
     purpose: u64,
-    idx: u64,
+    index: u64,
     has_first: bool8,
     first_idx: u64,
     matched_count: u64
 ) -> ProjectionVerifyResult
-    requires idx <= rows.length
-    requires matched_count <= idx
+    requires index <= rows.length
+    requires matched_count <= index
     requires !has_first || first_idx < rows.length
-    terminates by rows.length - idx {
-    match idx < rows.length {
+    terminates by rows.length - index {
+    match index < rows.length {
         false ->
             match has_first {
                 true -> ProjectionVerifyResult {
@@ -121,9 +121,9 @@ machine verify_projections_loop(
                     }
             },
         true -> {
-            let row: AbiProjectionRow = rows[idx];
+            let row: AbiProjectionRow = rows[index];
             match row.scope != purpose {
-                true -> verify_projections_loop(rows, purpose, idx + 1u64, has_first, first_idx, matched_count),
+                true -> verify_projections_loop(rows, purpose, index + 1u64, has_first, first_idx, matched_count),
                 false ->
                     match !row.telescope_ok || !row.storage_ok || row.storage_param_count != row.telescope_param_count {
                         true -> ProjectionVerifyResult {
@@ -133,7 +133,7 @@ machine verify_projections_loop(
                             },
                         false ->
                             match !has_first {
-                                true -> verify_projections_loop(rows, purpose, idx + 1u64, true, idx, matched_count + 1u64),
+                                true -> verify_projections_loop(rows, purpose, index + 1u64, true, index, matched_count + 1u64),
                                 false -> {
                                     let first: AbiProjectionRow = rows[first_idx];
                                     let agrees: bool8 = row.formals_hash == first.formals_hash && row.default_eligible == first.default_eligible
@@ -145,7 +145,7 @@ machine verify_projections_loop(
                                                 selected_index: first_idx,
                                                 matched_count: matched_count
                                             },
-                                        true -> verify_projections_loop(rows, purpose, idx + 1u64, true, first_idx, matched_count + 1u64)
+                                        true -> verify_projections_loop(rows, purpose, index + 1u64, true, first_idx, matched_count + 1u64)
                                     }
                                 }
                             }
@@ -166,17 +166,17 @@ machine u64_contains_loop(
     items: @[u64],
     count: u64,
     needle: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= items.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> false,
         true ->
-            match items[idx] == needle {
+            match items[index] == needle {
                 true -> true,
-                false -> u64_contains_loop(items, count, needle, idx + 1u64)
+                false -> u64_contains_loop(items, count, needle, index + 1u64)
             }
     }
 }
@@ -214,18 +214,18 @@ machine find_published_boundary_loop(
     published: @[BoundaryCallingRow],
     count: u64,
     boundary_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires count <= published.length
-    requires idx <= count
+    requires index <= count
     ensures result <= count
-    terminates by count - idx {
-    match idx < count {
+    terminates by count - index {
+    match index < count {
         false -> count,
         true ->
-            match published[idx].boundary_id == boundary_id {
-                true -> idx,
-                false -> find_published_boundary_loop(published, count, boundary_id, idx + 1u64)
+            match published[index].boundary_id == boundary_id {
+                true -> index,
+                false -> find_published_boundary_loop(published, count, boundary_id, index + 1u64)
             }
     }
 }
@@ -233,22 +233,22 @@ machine find_published_boundary_loop(
 machine publish_boundaries_loop(
     known_boundaries: @[u64],
     incoming: @[BoundaryCallingRow],
-    idx: u64,
+    index: u64,
     published: @mutable [BoundaryCallingRow],
     pub_count: u64,
     skipped_identities: bool8
 ) -> PublishCallingResult
-    requires idx <= incoming.length
+    requires index <= incoming.length
     requires pub_count <= published.length
-    terminates by incoming.length - idx {
-    match idx < incoming.length {
+    terminates by incoming.length - index {
+    match index < incoming.length {
         false -> PublishCallingResult {
                 status: ABI_OK,
                 published_count: pub_count,
                 skipped_identity_builder: skipped_identities
             },
         true -> {
-            let app: BoundaryCallingRow = incoming[idx];
+            let app: BoundaryCallingRow = incoming[index];
             match !u64_contains_loop(known_boundaries, known_boundaries.length, app.boundary_id, 0u64) {
                 true -> PublishCallingResult {
                         status: ABI_FOREIGN,
@@ -256,16 +256,16 @@ machine publish_boundaries_loop(
                         skipped_identity_builder: skipped_identities
                     },
                 false -> {
-                    let pos: u64 = find_published_boundary_loop(@published[..], pub_count, app.boundary_id, 0u64);
-                    match pos < pub_count {
+                    let position: u64 = find_published_boundary_loop(@published[..], pub_count, app.boundary_id, 0u64);
+                    match position < pub_count {
                         true ->
-                            match published[pos].abi_id != app.abi_id {
+                            match published[position].abi_id != app.abi_id {
                                 true -> PublishCallingResult {
                                         status: ABI_FOREIGN,
                                         published_count: pub_count,
                                         skipped_identity_builder: skipped_identities
                                     },
-                                false -> publish_boundaries_loop(known_boundaries, incoming, idx + 1u64, published, pub_count, skipped_identities)
+                                false -> publish_boundaries_loop(known_boundaries, incoming, index + 1u64, published, pub_count, skipped_identities)
                             },
                         false ->
                             match pub_count < published.length {
@@ -276,7 +276,7 @@ machine publish_boundaries_loop(
                                     },
                                 true -> {
                                     published[pub_count] = app;
-                                    publish_boundaries_loop(known_boundaries, incoming, idx + 1u64, published, pub_count + 1u64, skipped_identities)
+                                    publish_boundaries_loop(known_boundaries, incoming, index + 1u64, published, pub_count + 1u64, skipped_identities)
                                 }
                             }
                     }
@@ -311,15 +311,15 @@ machine hash_u64_exact(
 
 machine clear_abi_index_slots(
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         false -> {},
         true -> {
-            slots[idx] = ABI_INDEX_EMPTY_SLOT;
-            clear_abi_index_slots(slots, idx + 1u64)
+            slots[index] = ABI_INDEX_EMPTY_SLOT;
+            clear_abi_index_slots(slots, index + 1u64)
         }
     }
 }
@@ -379,15 +379,15 @@ machine insert_known_boundary_slot(
 machine build_known_boundaries_index_loop(
     known_boundaries: @[u64],
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= known_boundaries.length
-    terminates by known_boundaries.length - idx {
-    transition idx < known_boundaries.length {
+    requires index <= known_boundaries.length
+    terminates by known_boundaries.length - index {
+    transition index < known_boundaries.length {
         false -> {},
         true -> {
-            insert_known_boundary_slot(known_boundaries, slots, idx, known_boundaries[idx]);
-            build_known_boundaries_index_loop(known_boundaries, slots, idx + 1u64)
+            insert_known_boundary_slot(known_boundaries, slots, index, known_boundaries[index]);
+            build_known_boundaries_index_loop(known_boundaries, slots, index + 1u64)
         }
     }
 }
@@ -497,15 +497,15 @@ machine build_published_index_loop(
     published: @[BoundaryCallingRow],
     pub_count: u64,
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires pub_count <= published.length && idx <= pub_count
-    terminates by pub_count - idx {
-    transition idx < pub_count {
+    requires pub_count <= published.length && index <= pub_count
+    terminates by pub_count - index {
+    transition index < pub_count {
         false -> {},
         true -> {
-            insert_existing_published_slot(published, pub_count, slots, idx, published[idx].boundary_id);
-            build_published_index_loop(published, pub_count, slots, idx + 1u64)
+            insert_existing_published_slot(published, pub_count, slots, index, published[index].boundary_id);
+            build_published_index_loop(published, pub_count, slots, index + 1u64)
         }
     }
 }
@@ -592,23 +592,23 @@ machine publish_boundaries_indexed_loop(
     known_boundaries: @[u64],
     known_slots: @[u64],
     incoming: @[BoundaryCallingRow],
-    idx: u64,
+    index: u64,
     published: @mutable [BoundaryCallingRow],
     published_slots: @mutable [u64],
     pub_count: u64,
     skipped_identities: bool8
 ) -> PublishCallingResult
-    requires idx <= incoming.length
+    requires index <= incoming.length
     requires pub_count <= published.length
-    terminates by incoming.length - idx {
-    transition idx < incoming.length {
+    terminates by incoming.length - index {
+    transition index < incoming.length {
         false -> PublishCallingResult {
                 status: ABI_OK,
                 published_count: pub_count,
                 skipped_identity_builder: skipped_identities
             },
         true -> {
-            let app: BoundaryCallingRow = incoming[idx];
+            let app: BoundaryCallingRow = incoming[index];
             match !known_boundary_contains_indexed(known_boundaries, known_slots, app.boundary_id) {
                 true -> PublishCallingResult {
                         status: ABI_FOREIGN,
@@ -628,7 +628,7 @@ machine publish_boundaries_indexed_loop(
                                 known_boundaries,
                                 known_slots,
                                 incoming,
-                                idx + 1u64,
+                                index + 1u64,
                                 published,
                                 published_slots,
                                 step.next_pub_count,
@@ -996,14 +996,14 @@ machine dedup_sorted_u64_tail(
     transition read_idx < end_idx {
         false -> write_idx,
         true -> {
-            let cur: u64 = values[read_idx];
+            let current: u64 = values[read_idx];
             let is_new: bool8 = match write_idx == 1u64 {
                 true -> true,
-                false -> values[write_idx - 1u64] != cur
+                false -> values[write_idx - 1u64] != current
             };
             match is_new {
                 true -> {
-                    values[write_idx] = cur;
+                    values[write_idx] = current;
                     dedup_sorted_u64_tail(values, read_idx + 1u64, end_idx, write_idx + 1u64)
                 },
                 false -> dedup_sorted_u64_tail(values, read_idx + 1u64, end_idx, write_idx)
@@ -1065,12 +1065,12 @@ machine lower_bound_u64_range(
         true -> lo,
         false -> {
             let half: u64 = span / 2u64;
-            let rem: u64 = span - half;
-            match half < span && half < end_bound - lo && rem >= 1u64 {
+            let remaining: u64 = span - half;
+            match half < span && half < end_bound - lo && remaining >= 1u64 {
                 true -> {
                     let mid: u64 = lo + half;
                     match owners[mid] < candidate_owner {
-                        true -> lower_bound_u64_range(owners, end_bound, mid + 1u64, rem - 1u64, candidate_owner),
+                        true -> lower_bound_u64_range(owners, end_bound, mid + 1u64, remaining - 1u64, candidate_owner),
                         false -> lower_bound_u64_range(owners, end_bound, lo, half, candidate_owner)
                     }
                 },

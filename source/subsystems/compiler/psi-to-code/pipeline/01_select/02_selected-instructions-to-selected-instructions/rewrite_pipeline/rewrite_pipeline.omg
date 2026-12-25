@@ -4494,13 +4494,13 @@ machine rewrite_functions_local(
         false -> true,
         true -> {
             let start: u64 = si_functions[index].blocks_start;
-            let len: u64 = si_functions[index].blocks_len;
+            let byte_length: u64 = si_functions[index].blocks_len;
             let entry: u64 = si_functions[index].entry_block_id;
             let parameters: u64 = si_functions[index].parameter_count;
-            transition start <= |selected_ir|::MAX_SELECTED_BLOCKS && len <= |selected_ir|::MAX_SELECTED_BLOCKS - start && len <= 524288u64 {
+            transition start <= |selected_ir|::MAX_SELECTED_BLOCKS && byte_length <= |selected_ir|::MAX_SELECTED_BLOCKS - start && byte_length <= 524288u64 {
                 false -> false,
                 true -> {
-                    let end: u64 = start + len;
+                    let end: u64 = start + byte_length;
                     let ok: bool8 = rewrite_function_local(
                         program,
                         si_functions,
@@ -4645,13 +4645,13 @@ machine rewrite_functions_cleanup(
         false -> true,
         true -> {
             let start: u64 = si_functions[index].blocks_start;
-            let len: u64 = si_functions[index].blocks_len;
+            let byte_length: u64 = si_functions[index].blocks_len;
             let entry: u64 = si_functions[index].entry_block_id;
             let parameters: u64 = si_functions[index].parameter_count;
-            transition start <= |selected_ir|::MAX_SELECTED_BLOCKS && len <= |selected_ir|::MAX_SELECTED_BLOCKS - start && len <= 524288u64 {
+            transition start <= |selected_ir|::MAX_SELECTED_BLOCKS && byte_length <= |selected_ir|::MAX_SELECTED_BLOCKS - start && byte_length <= 524288u64 {
                 false -> false,
                 true -> {
-                    let end: u64 = start + len;
+                    let end: u64 = start + byte_length;
                     let ok: bool8 = rewrite_function_cleanup(
                         program,
                         si_functions,
@@ -4779,15 +4779,15 @@ machine rewrite_functions_return_branches(
         false -> true,
         true -> {
             let start: u64 = si_functions[index].blocks_start;
-            let len: u64 = si_functions[index].blocks_len;
+            let byte_length: u64 = si_functions[index].blocks_len;
             let entry_block_id: u64 = si_functions[index].entry_block_id;
             let parameters: u64 = si_functions[index].parameter_count;
-            transition start <= |selected_ir|::MAX_SELECTED_BLOCKS && len <= |selected_ir|::MAX_SELECTED_BLOCKS - start && len <= 524288u64 {
+            transition start <= |selected_ir|::MAX_SELECTED_BLOCKS && byte_length <= |selected_ir|::MAX_SELECTED_BLOCKS - start && byte_length <= 524288u64 {
                 false -> false,
                 true -> {
-                    let end: u64 = start + len;
+                    let end: u64 = start + byte_length;
                     let before_ifconv: u64 = program.redundant_copies_removed;
-                    match len >= 3u64 && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA {
+                    match byte_length >= 3u64 && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA {
                         true ->
                             if_convert_return_branches_in_range(
                                 program,
@@ -4828,13 +4828,13 @@ machine rewrite_functions_return_branches(
                                     false,
                                 _ -> {
                                     let live: u64 = |reachability|::mark_reachable_blocks(
-                                        @succ_spans[..len],
-                                        @succ_targets[..len * 2],
+                                        @succ_spans[..byte_length],
+                                        @succ_targets[..byte_length * 2],
                                         entry - start,
-                                        @mutable fw_reach[..len],
-                                        @mutable fw_work[..len]
+                                        @mutable fw_reach[..byte_length],
+                                        @mutable fw_work[..byte_length]
                                     );
-                                    transition live > 0 && live <= len {
+                                    transition live > 0 && live <= byte_length {
                                         false -> false,
                                         true -> {
                                             clear_unreachable_loop(

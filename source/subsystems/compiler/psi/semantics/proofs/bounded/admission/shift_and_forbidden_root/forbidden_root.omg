@@ -43,41 +43,41 @@ public data ForbiddenRootResult [copy] {
 // 5 = PartiallyUnsafeInterval
 
 machine checked_neg_i64(
-    x: i64
+    first_value: i64
 ) -> AffineForm {
-    match x < -1000000000i64 || x > 1000000000i64 {
+    match first_value < -1000000000i64 || first_value > 1000000000i64 {
         true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
-        false -> AffineForm { ok: true, coeff: -x, offset: 0i64 }
+        false -> AffineForm { ok: true, coeff: -first_value, offset: 0i64 }
     }
 }
 
 machine checked_add_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> AffineForm {
-    match a < -1000000000i64 || a > 1000000000i64 || b < -1000000000i64 || b > 1000000000i64 {
+    match left < -1000000000i64 || left > 1000000000i64 || right < -1000000000i64 || right > 1000000000i64 {
         true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
-        false -> AffineForm { ok: true, coeff: a + b, offset: 0i64 }
+        false -> AffineForm { ok: true, coeff: left + right, offset: 0i64 }
     }
 }
 
 machine checked_sub_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> AffineForm {
-    match a < -1000000000i64 || a > 1000000000i64 || b < -1000000000i64 || b > 1000000000i64 {
+    match left < -1000000000i64 || left > 1000000000i64 || right < -1000000000i64 || right > 1000000000i64 {
         true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
-        false -> AffineForm { ok: true, coeff: a - b, offset: 0i64 }
+        false -> AffineForm { ok: true, coeff: left - right, offset: 0i64 }
     }
 }
 
 machine checked_mul_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> AffineForm {
-    match a < -1000000i64 || a > 1000000i64 || b < -1000000i64 || b > 1000000i64 {
+    match left < -1000000i64 || left > 1000000i64 || right < -1000000i64 || right > 1000000i64 {
         true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
-        false -> AffineForm { ok: true, coeff: a * b, offset: 0i64 }
+        false -> AffineForm { ok: true, coeff: left * right, offset: 0i64 }
     }
 }
 
@@ -128,16 +128,16 @@ public machine solve_affine_root(
     match coeff == 0i64 {
         true -> RootSolveResult { ok: false, has_root: false, root: 0i64 },
         false -> {
-            let num: AffineForm = checked_sub_i64(target, offset);
-            match !num.ok {
+            let number: AffineForm = checked_sub_i64(target, offset);
+            match !number.ok {
                 true -> RootSolveResult { ok: false, has_root: false, root: 0i64 },
                 false ->
-                    match coeff < -1000000000i64 || coeff > 1000000000i64 || num.coeff < -1000000000i64 || num.coeff > 1000000000i64 {
+                    match coeff < -1000000000i64 || coeff > 1000000000i64 || number.coeff < -1000000000i64 || number.coeff > 1000000000i64 {
                         true -> RootSolveResult { ok: false, has_root: false, root: 0i64 },
                         false ->
-                            match num.coeff % coeff != 0i64 {
+                            match number.coeff % coeff != 0i64 {
                                 true -> RootSolveResult { ok: true, has_root: false, root: 0i64 },
-                                false -> RootSolveResult { ok: true, has_root: true, root: num.coeff / coeff }
+                                false -> RootSolveResult { ok: true, has_root: true, root: number.coeff / coeff }
                             }
                     }
             }
@@ -148,9 +148,9 @@ public machine solve_affine_root(
 public machine eval_affine(
     coeff: i64,
     offset: i64,
-    x: i64
+    first_value: i64
 ) -> AffineForm {
-    let prod: AffineForm = checked_mul_i64(coeff, x);
+    let prod: AffineForm = checked_mul_i64(coeff, first_value);
     match !prod.ok {
         true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
         false -> checked_add_i64(prod.coeff, offset)

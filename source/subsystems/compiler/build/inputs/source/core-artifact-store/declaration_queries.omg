@@ -30,40 +30,40 @@ public machine extract_qualified_alias(
     // 3-state matcher for `"|::"` (124, 58, 58) scanning 1 byte at a time.
     machine scan_delim(
         bytes: @[u8],
-        idx: u64,
+        index: u64,
         state: u8
     ) -> AliasSpanResult
-        requires idx <= bytes.length
-        terminates by bytes.length - idx {
-        transition idx < bytes.length {
+        requires index <= bytes.length
+        terminates by bytes.length - index {
+        transition index < bytes.length {
             true -> {
-                let b: u8 = bytes[idx];
-                let next_idx: u64 = idx + 1u64;
+                let byte: u8 = bytes[index];
+                let next_idx: u64 = index + 1u64;
                 match state {
                     0u8 ->
-                        match b == 124u8 {
+                        match byte == 124u8 {
                             true -> scan_delim(bytes, next_idx, 1u8),
                             false -> scan_delim(bytes, next_idx, 0u8)
                         },
                     1u8 ->
-                        match b == 58u8 {
+                        match byte == 58u8 {
                             true -> scan_delim(bytes, next_idx, 2u8),
                             false ->
-                                match b == 124u8 {
+                                match byte == 124u8 {
                                     true -> scan_delim(bytes, next_idx, 1u8),
                                     false -> scan_delim(bytes, next_idx, 0u8)
                                 }
                         },
                     _ ->
-                        match b == 58u8 {
+                        match byte == 58u8 {
                             true -> {
-                                transition idx >= 3u64 {
-                                    true -> AliasSpanResult { has_alias: true, start: 1u64, len: idx - 3u64 },
+                                transition index >= 3u64 {
+                                    true -> AliasSpanResult { has_alias: true, start: 1u64, len: index - 3u64 },
                                     false -> AliasSpanResult { has_alias: false, start: 0u64, len: 0u64 }
                                 }
                             },
                             false ->
-                                match b == 124u8 {
+                                match byte == 124u8 {
                                     true -> scan_delim(bytes, next_idx, 1u8),
                                     false -> scan_delim(bytes, next_idx, 0u8)
                                 }
@@ -76,25 +76,25 @@ public machine extract_qualified_alias(
 }
 
 machine slice_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    transition a.length != b.length {
+    transition left_slice.length != bytes.length {
         true -> false,
-        false -> walk(a, b, 0u64)
+        false -> walk(left_slice, bytes, 0u64)
     }
 
     machine walk(
-        x: @[u8],
-        y: @[u8],
-        idx: u64
+        first_value: @[u8],
+        second_value: @[u8],
+        index: u64
     ) -> bool8
-        requires x.length == y.length && idx <= x.length
-        terminates by x.length - idx {
-        transition idx < x.length {
+        requires first_value.length == second_value.length && index <= first_value.length
+        terminates by first_value.length - index {
+        transition index < first_value.length {
             true ->
-                match x[idx] == y[idx] {
-                    true -> walk(x, y, idx + 1u64),
+                match first_value[index] == second_value[index] {
+                    true -> walk(first_value, second_value, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -174,15 +174,15 @@ public machine insert_unique_declaration_lookup(
         rows: @[DeclarationLookupRow],
         target: DeclarationLookupRow,
         pool: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true ->
-                match declaration_lookup_eq(rows[idx], target, pool) {
+                match declaration_lookup_eq(rows[index], target, pool) {
                     true -> true,
-                    false -> contains_row(rows, target, pool, idx + 1u64)
+                    false -> contains_row(rows, target, pool, index + 1u64)
                 },
             false -> false
         }
@@ -219,15 +219,15 @@ public machine try_insert_unique_declaration_lookup(
     machine all_spans_valid(
         rows: @[DeclarationLookupRow],
         pool: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> true,
             true ->
-                match declaration_alias_span_valid(rows[idx], pool) {
-                    true -> all_spans_valid(rows, pool, idx + 1u64),
+                match declaration_alias_span_valid(rows[index], pool) {
+                    true -> all_spans_valid(rows, pool, index + 1u64),
                     false -> false
                 }
         }
@@ -237,15 +237,15 @@ public machine try_insert_unique_declaration_lookup(
         rows: @[DeclarationLookupRow],
         target: DeclarationLookupRow,
         pool: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true ->
-                match declaration_lookup_eq(rows[idx], target, pool) {
+                match declaration_lookup_eq(rows[index], target, pool) {
                     true -> true,
-                    false -> contains_row(rows, target, pool, idx + 1u64)
+                    false -> contains_row(rows, target, pool, index + 1u64)
                 },
             false -> false
         }
@@ -263,38 +263,38 @@ public machine dedup_source_target_profiles(
     machine contains_u8(
         xs: @[u8],
         target: u8,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= xs.length
-        terminates by xs.length - idx {
-        transition idx < xs.length {
+        requires index <= xs.length
+        terminates by xs.length - index {
+        transition index < xs.length {
             true ->
-                match xs[idx] == target {
+                match xs[index] == target {
                     true -> true,
-                    false -> contains_u8(xs, target, idx + 1u64)
+                    false -> contains_u8(xs, target, index + 1u64)
                 },
             false -> false
         }
     }
 
     machine walk(
-        src: @[u8],
-        dst: @mutable [u8],
-        idx: u64,
+        source: @[u8],
+        destination: @mutable [u8],
+        index: u64,
         count: u64
     ) -> u64
-        requires idx <= src.length && count <= dst.length
-        ensures result <= dst.length
-        terminates by src.length - idx {
-        transition idx < src.length {
+        requires index <= source.length && count <= destination.length
+        ensures result <= destination.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                let p: u8 = src[idx];
-                let seen: bool8 = contains_u8(@dst[0u64..count], p, 0u64);
-                transition seen || count >= dst.length {
-                    true -> walk(src, dst, idx + 1u64, count),
+                let position: u8 = source[index];
+                let seen: bool8 = contains_u8(@destination[0u64..count], position, 0u64);
+                transition seen || count >= destination.length {
+                    true -> walk(source, destination, index + 1u64, count),
                     false -> {
-                        dst[count] = p;
-                        walk(src, dst, idx + 1u64, count + 1u64)
+                        destination[count] = position;
+                        walk(source, destination, index + 1u64, count + 1u64)
                     }
                 }
             },
@@ -317,40 +317,40 @@ public machine try_dedup_source_target_profiles(
     }
 
     machine seen_before(
-        src: @[u8],
+        source: @[u8],
         limit: u64,
         target: u8,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= limit && limit <= src.length
-        terminates by limit - idx {
-        transition idx < limit {
+        requires index <= limit && limit <= source.length
+        terminates by limit - index {
+        transition index < limit {
             false -> false,
             true ->
-                match src[idx] == target {
+                match source[index] == target {
                     true -> true,
-                    false -> seen_before(src, limit, target, idx + 1u64)
+                    false -> seen_before(source, limit, target, index + 1u64)
                 }
         }
     }
 
     machine fits_unique(
-        src: @[u8],
-        cap: u64,
-        idx: u64,
-        acc: u64
+        source: @[u8],
+        capacity: u64,
+        index: u64,
+        accumulator: u64
     ) -> bool8
-        requires idx <= src.length && acc <= cap
-        terminates by src.length - idx {
-        transition idx < src.length {
+        requires index <= source.length && accumulator <= capacity
+        terminates by source.length - index {
+        transition index < source.length {
             false -> true,
             true ->
-                match seen_before(src, idx, src[idx], 0u64) {
-                    true -> fits_unique(src, cap, idx + 1u64, acc),
+                match seen_before(source, index, source[index], 0u64) {
+                    true -> fits_unique(source, capacity, index + 1u64, accumulator),
                     false ->
-                        match acc < cap {
+                        match accumulator < capacity {
                             false -> false,
-                            true -> fits_unique(src, cap, idx + 1u64, acc + 1u64)
+                            true -> fits_unique(source, capacity, index + 1u64, accumulator + 1u64)
                         }
                 }
         }

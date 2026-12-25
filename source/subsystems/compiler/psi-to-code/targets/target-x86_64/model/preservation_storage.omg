@@ -36,11 +36,11 @@ data GroupBuildCursor [copy] {
 }
 
 machine fail_cat(
-    err: u8,
+    failure: u8,
     val_err: u8
 ) -> X86PreservationCatalogResult {
     X86PreservationCatalogResult {
-        error: err,
+        error: failure,
         validation_error: val_err,
         group_count: 0u64,
         total_size_bytes: 0u64,
@@ -49,34 +49,34 @@ machine fail_cat(
 }
 
 machine copy_u8(
-    dst: @mutable [u8],
-    pos: u64,
-    src: @[u8],
+    destination: @mutable [u8],
+    position: u64,
+    source: @[u8],
     byte_index: u64
 )
-    requires pos <= dst.length && src.length <= dst.length - pos && byte_index <= src.length
-    terminates by src.length - byte_index {
-    transition byte_index < src.length {
+    requires position <= destination.length && source.length <= destination.length - position && byte_index <= source.length
+    terminates by source.length - byte_index {
+    transition byte_index < source.length {
         true -> {
-            dst[pos + byte_index] = src[byte_index];
-            copy_u8(dst, pos, src, byte_index + 1u64)
+            destination[position + byte_index] = source[byte_index];
+            copy_u8(destination, position, source, byte_index + 1u64)
         },
         false -> {}
     }
 }
 
 machine copy_u16(
-    dst: @mutable [u16],
-    pos: u64,
-    src: @[u16],
+    destination: @mutable [u16],
+    position: u64,
+    source: @[u16],
     unit_index: u64
 )
-    requires pos <= dst.length && src.length <= dst.length - pos && unit_index <= src.length
-    terminates by src.length - unit_index {
-    transition unit_index < src.length {
+    requires position <= destination.length && source.length <= destination.length - position && unit_index <= source.length
+    terminates by source.length - unit_index {
+    transition unit_index < source.length {
         true -> {
-            dst[pos + unit_index] = src[unit_index];
-            copy_u16(dst, pos, src, unit_index + 1u64)
+            destination[position + unit_index] = source[unit_index];
+            copy_u16(destination, position, source, unit_index + 1u64)
         },
         false -> {}
     }
@@ -88,17 +88,17 @@ data AppendU16Out [copy] {
 }
 
 machine append_u16_slice(
-    dst: @mutable [u16],
-    pos: u64,
-    src: @[u16]
+    destination: @mutable [u16],
+    position: u64,
+    source: @[u16]
 ) -> AppendU16Out
-    requires pos <= dst.length
-    ensures result.next_pos <= dst.length {
-    transition src.length > dst.length - pos {
-        true -> AppendU16Out { ok: false, next_pos: pos },
+    requires position <= destination.length
+    ensures result.next_pos <= destination.length {
+    transition source.length > destination.length - position {
+        true -> AppendU16Out { ok: false, next_pos: position },
         false -> {
-            copy_u16(dst, pos, src, 0u64);
-            AppendU16Out { ok: true, next_pos: pos + src.length }
+            copy_u16(destination, position, source, 0u64);
+            AppendU16Out { ok: true, next_pos: position + source.length }
         }
     }
 }
@@ -109,85 +109,87 @@ machine push_group(
     unit_pool_out: @mutable [u16],
     model_views: @[|rv|::RegisterView],
     model_unit_pool: @[u16],
-    cur: GroupBuildCursor,
+    current: GroupBuildCursor,
     name: @[u8],
     view_id: u16,
     is_vector: bool8
 ) -> GroupBuildCursor
-    requires cur.groups <= groups_out.length
-        && cur.names <= name_pool_out.length
-        && cur.units <= unit_pool_out.length
-        && cur.groups <= 65535u64
-        && cur.total_bytes <= 1000000u64
+    requires current.groups <= groups_out.length
+        && current.names <= name_pool_out.length
+        && current.units <= unit_pool_out.length
+        && current.groups <= 65535u64
+        && current.total_bytes <= 1000000u64
     ensures result.groups <= groups_out.length
         && result.names <= name_pool_out.length
         && result.units <= unit_pool_out.length
         && result.groups <= 65535u64
         && result.total_bytes <= 1000000u64 {
-    transition !cur.ok || cur.groups >= groups_out.length || cur.groups >= 65535u64 || (view_id as u64) >= model_views.length {
+    transition !current.ok || current.groups >= groups_out.length || current.groups >= 65535u64 || (view_id as u64) >= model_views.length {
         true -> GroupBuildCursor {
                 ok: false,
-                groups: cur.groups,
-                names: cur.names,
-                units: cur.units,
-                total_bytes: cur.total_bytes
+                groups: current.groups,
+                names: current.names,
+                units: current.units,
+                total_bytes: current.total_bytes
             },
         false -> {
-            let v: |rv|::RegisterView = model_views[view_id as u64];
-            let ur: |rv|::SliceRange = v.units;
+            let value: |rv|::RegisterView = model_views[view_id as u64];
+            let ur: |rv|::SliceRange = value.units;
             transition ur.start > ur.end || ur.end > model_unit_pool.length {
                 true -> GroupBuildCursor {
                         ok: false,
-                        groups: cur.groups,
-                        names: cur.names,
-                        units: cur.units,
-                        total_bytes: cur.total_bytes
+                        groups: current.groups,
+                        names: current.names,
+                        units: current.units,
+                        total_bytes: current.total_bytes
                     },
                 false -> {
                     let u_slice: @[u16] = model_unit_pool[ur.start..ur.end];
                     let nlen: u64 = name.length;
-                    transition nlen > name_pool_out.length - cur.names {
-                        true -> GroupBuildCursor {
+                    transition nlen > name_pool_out.length - current.names {
+                        true ->
+                            GroupBuildCursor {
                                 ok: false,
-                                groups: cur.groups,
-                                names: cur.names,
-                                units: cur.units,
-                                total_bytes: cur.total_bytes
+                                groups: current.groups,
+                                names: current.names,
+                                units: current.units,
+                                total_bytes: current.total_bytes
                             },
                         false -> {
-                            let uapp: AppendU16Out = append_u16_slice(unit_pool_out, cur.units, u_slice);
+                            let uapp: AppendU16Out = append_u16_slice(unit_pool_out, current.units, u_slice);
                             transition !uapp.ok {
-                                true -> GroupBuildCursor {
+                                true ->
+                                    GroupBuildCursor {
                                         ok: false,
-                                        groups: cur.groups,
-                                        names: cur.names,
-                                        units: cur.units,
-                                        total_bytes: cur.total_bytes
+                                        groups: current.groups,
+                                        names: current.names,
+                                        units: current.units,
+                                        total_bytes: current.total_bytes
                                     },
                                 false -> {
-                                    let next_names: u64 = cur.names + nlen;
-                                    copy_u8(name_pool_out, cur.names, name, 0u64);
-                                    let sz: u64 = match is_vector {
+                                    let next_names: u64 = current.names + nlen;
+                                    copy_u8(name_pool_out, current.names, name, 0u64);
+                                    let size: u64 = match is_vector {
                                         true -> 16u64,
                                         false -> 8u64
                                     };
-                                    groups_out[cur.groups] = |ps|::PreservationStorageGroup {
-                                        id: cur.groups as u16,
-                                        name: |rv|::SliceRange { start: cur.names, end: next_names },
-                                        storage_view: v.id,
-                                        preserved_units: |rv|::SliceRange { start: cur.units, end: uapp.next_pos },
-                                        size_bytes: sz,
-                                        alignment_bytes: sz
+                                    groups_out[current.groups] = |ps|::PreservationStorageGroup {
+                                        id: current.groups as u16,
+                                        name: |rv|::SliceRange { start: current.names, end: next_names },
+                                        storage_view: value.id,
+                                        preserved_units: |rv|::SliceRange { start: current.units, end: uapp.next_pos },
+                                        size_bytes: size,
+                                        alignment_bytes: size
                                     };
-                                    let next_bytes: u64 = match cur.total_bytes <= 999984u64 {
+                                    let next_bytes: u64 = match current.total_bytes <= 999984u64 {
                                         true -> {
-                                            cur.total_bytes + sz
+                                            current.total_bytes + size
                                         },
                                         false -> 1000000u64
                                     };
                                     GroupBuildCursor {
                                         ok: true,
-                                        groups: cur.groups + 1u64,
+                                        groups: current.groups + 1u64,
                                         names: next_names,
                                         units: uapp.next_pos,
                                         total_bytes: next_bytes

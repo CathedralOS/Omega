@@ -754,11 +754,11 @@ public machine plan_definition_selection_fast_path(
     requires argument_count <= query_actuals.length
     ensures result.key_slot <= entry_count {
     let empty_key: SymbolKey = SymbolKey { arena_index: 0u64, generation: 0u64 };
-    let err: u64 = validate_binder_application(binder_count, argument_count, checks);
-    match err != 0u64 {
+    let error: u64 = validate_binder_application(binder_count, argument_count, checks);
+    match error != 0u64 {
         true ->
             DefinitionSelectionOutcome {
-                validation_error: err,
+                validation_error: error,
                 cache_hit: false,
                 needs_name_formatting: false,
                 key_slot: 0u64,

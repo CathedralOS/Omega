@@ -52,8 +52,8 @@ public machine forwarded_callback(
             end == start -> true,
             end == 0 || end > program.insts.length -> false,
             _ -> {
-                let op: u8 = program.insts[end - 1].op;
-                transition op == |ir|::OP_LOAD_LOCAL || op == |ir|::OP_PARAM {
+                let operation: u8 = program.insts[end - 1].op;
+                transition operation == |ir|::OP_LOAD_LOCAL || operation == |ir|::OP_PARAM {
                     true -> only_inputs(program, start, end - 1),
                     false -> false
                 }

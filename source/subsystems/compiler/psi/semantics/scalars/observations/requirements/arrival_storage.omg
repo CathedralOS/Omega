@@ -37,23 +37,23 @@ data UniqueTypeHit [copy] {
 
 machine find_unique_arr_type_step(
     types: @[ArrivalTypeRow],
-    idx: u64,
-    len: u64,
+    entry_index: u64,
+    byte_length: u64,
     target: u32,
     count: u64,
     first_idx: u64
 ) -> UniqueTypeHit
-    requires idx <= len
-    requires len <= types.length
-    terminates by len - idx {
-    transition idx == len {
+    requires entry_index <= byte_length
+    requires byte_length <= types.length
+    terminates by byte_length - entry_index {
+    transition entry_index == byte_length {
         true -> UniqueTypeHit { unique: count == 1u64, index: first_idx },
         false -> {
-            transition types[idx].type_id != target {
-                true -> find_unique_arr_type_step(types, idx + 1u64, len, target, count, first_idx),
+            transition types[entry_index].type_id != target {
+                true -> find_unique_arr_type_step(types, entry_index + 1u64, byte_length, target, count, first_idx),
                 false -> {
                     transition count == 0u64 {
-                        true -> find_unique_arr_type_step(types, idx + 1u64, len, target, 1u64, idx),
+                        true -> find_unique_arr_type_step(types, entry_index + 1u64, byte_length, target, 1u64, entry_index),
                         false -> UniqueTypeHit { unique: false, index: 0u64 }
                     }
                 }
@@ -329,9 +329,9 @@ public machine finalize_sorted_block_roots(
                 };
                 match best_child > root && heap_len - best_child < heap_len - root && block_root_gt(rows[best_child], rows[root]) {
                     true -> {
-                        let tmp: BlockRootPair = rows[root];
+                        let temporary: BlockRootPair = rows[root];
                         rows[root] = rows[best_child];
-                        rows[best_child] = tmp;
+                        rows[best_child] = temporary;
                         sift_down(rows, heap_len, best_child)
                     },
                     false -> {}
@@ -351,9 +351,9 @@ public machine finalize_sorted_block_roots(
         transition remaining == 0u64 {
             true -> {},
             false -> {
-                let idx: u64 = remaining - 1u64;
-                sift_down(rows, heap_len, idx);
-                heapify_loop(rows, heap_len, idx)
+                let index: u64 = remaining - 1u64;
+                sift_down(rows, heap_len, index);
+                heapify_loop(rows, heap_len, index)
             }
         }
     }

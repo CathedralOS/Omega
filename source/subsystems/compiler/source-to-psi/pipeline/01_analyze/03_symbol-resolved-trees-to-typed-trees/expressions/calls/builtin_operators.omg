@@ -284,14 +284,14 @@ public machine address(
     end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
-    let op: u8 = match expression.operator {
+    let operation: u8 = match expression.operator {
         |exprs|::BinaryOperator::Add -> |primitive|::OP_ADD,
         |exprs|::BinaryOperator::Subtract -> |primitive|::OP_SUB,
         _ -> 0
     };
-    let lhs: u8 = primitive_tag(op, left, false);
-    let rhs: u8 = primitive_tag(op, right, true);
-    let result: u8 = |primitive|::builtin_integer_result_carrier(op, lhs, rhs);
+    let lhs: u8 = primitive_tag(operation, left, false);
+    let rhs: u8 = primitive_tag(operation, right, true);
+    let result: u8 = |primitive|::builtin_integer_result_carrier(operation, lhs, rhs);
     transition {
         scoped || expression.policy != |numeric|::ARITH_EXACT || result == |primitive|::PRIM_NONE || !admitted(tables, resolved, parameters, expression.left, left, typed) || !admitted(tables, resolved, parameters, expression.right, right, typed) -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, left, right);
@@ -308,14 +308,14 @@ public machine address(
     }
 
     machine primitive_tag(
-        op: u8,
+        operation: u8,
         ty: u32,
         right: bool8
     ) -> u8 {
         match {
             ty == |tside|::TYPE_ADDRESS -> |primitive|::PRIM_ADDR,
             ty == |tside|::TYPE_U64 -> |primitive|::PRIM_U64,
-            ty == |tside|::TYPE_UNTYPED_INT -> |primitive|::integer_peer_operand_carrier(op, |primitive|::PRIM_ADDR, right),
+            ty == |tside|::TYPE_UNTYPED_INT -> |primitive|::integer_peer_operand_carrier(operation, |primitive|::PRIM_ADDR, right),
             _ -> |primitive|::PRIM_NONE
         }
     }

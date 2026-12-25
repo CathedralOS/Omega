@@ -294,18 +294,18 @@ machine find_machine_param_range_loop(
     machine scan(
         rows: @[MachineParameterRange],
         limit: u64,
-        pos: u64,
+        position: u64,
         wanted: u64
     ) -> u64
-        requires pos <= limit, limit <= rows.length
+        requires position <= limit, limit <= rows.length
         ensures result <= limit
-        terminates by limit - pos {
-        transition pos < limit {
+        terminates by limit - position {
+        transition position < limit {
             false -> limit,
             true ->
-                match rows[pos].machine_symbol == wanted {
-                    true -> pos,
-                    false -> scan(rows, limit, pos + 1u64, wanted)
+                match rows[position].machine_symbol == wanted {
+                    true -> position,
+                    false -> scan(rows, limit, position + 1u64, wanted)
                 }
         }
     }

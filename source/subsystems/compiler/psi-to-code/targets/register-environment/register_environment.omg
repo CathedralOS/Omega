@@ -181,14 +181,14 @@ public machine admits_scalar_add_offset(
 }
 
 public machine digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    walk(a, b, 0u64)
+    walk(left_slice, bytes, 0u64)
 
     machine walk(
-        a: @[u8; 32],
-        b: @[u8; 32],
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
@@ -196,8 +196,8 @@ public machine digest32_eq(
         match byte_index < 32u64 {
             false -> true,
             _ ->
-                match a[byte_index] == b[byte_index] {
-                    true -> walk(a, b, byte_index + 1u64),
+                match left_slice[byte_index] == bytes[byte_index] {
+                    true -> walk(left_slice, bytes, byte_index + 1u64),
                     _ -> false
                 }
         }
@@ -220,9 +220,9 @@ machine overlays_contain_aarch64_platform(
         match overlay_index < overlays.length {
             false -> false,
             _ -> {
-                let r: |rv|::SliceRange = overlays[overlay_index];
-                let hit: bool8 = match r.start <= r.end && r.end <= pool.length {
-                    true -> |tp|::bytes_eq(@pool[r.start..r.end], |cat|::aarch64_platform_reservation_overlay()),
+                let range_value: |rv|::SliceRange = overlays[overlay_index];
+                let hit: bool8 = match range_value.start <= range_value.end && range_value.end <= pool.length {
+                    true -> |tp|::bytes_eq(@pool[range_value.start..range_value.end], |cat|::aarch64_platform_reservation_overlay()),
                     _ -> false
                 };
                 match hit {
@@ -290,19 +290,19 @@ public machine compute_target_register_environment_identity_checked(
 
     machine write_u32_list(
         out: @mutable [u8],
-        pos: u64,
+        position: u64,
         keys: @[u32],
         key_index: u64
     ) -> |cb|::WriteResult
-        requires pos <= out.length && key_index <= keys.length
+        requires position <= out.length && key_index <= keys.length
         terminates by keys.length - key_index {
         match key_index < keys.length {
-            false -> |cb|::WriteResult { ok: true, next_pos: pos },
+            false -> |cb|::WriteResult { ok: true, next_pos: position },
             _ -> {
-                let w: |cb|::WriteResult = |cb|::write_u32(out, pos, keys[key_index]);
-                match w.ok && w.next_pos <= out.length {
-                    true -> write_u32_list(out, w.next_pos, keys, key_index + 1u64),
-                    _ -> |cb|::WriteResult { ok: false, next_pos: pos }
+                let writer: |cb|::WriteResult = |cb|::write_u32(out, position, keys[key_index]);
+                match writer.ok && writer.next_pos <= out.length {
+                    true -> write_u32_list(out, writer.next_pos, keys, key_index + 1u64),
+                    _ -> |cb|::WriteResult { ok: false, next_pos: position }
                 }
             }
         }
@@ -330,11 +330,11 @@ public machine compute_target_register_environment_identity(
 }
 
 machine fail_env(
-    err: u8,
+    failure: u8,
     res_err: u8
 ) -> EnvironmentAssemblyResult {
     EnvironmentAssemblyResult {
-        error: err,
+        error: failure,
         reservation_error: res_err,
         reserved_unit_count: 0u64,
         reservation_identity: |af|::digest32_zero(),
@@ -377,7 +377,7 @@ public machine assemble_target_register_environment(
                                     match overlays_contain_aarch64_platform(active_overlays, active_name_pool) && !|cat|::aarch64_reserves_platform_register(target) {
                                         true -> fail_env(ENV_ERR_INAPPLICABLE_OVERLAY, 0u8),
                                         _ -> {
-                                            let res: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
+                                            let outcome: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
                                                 enc,
                                                 scratch,
                                                 reserved_out,
@@ -391,8 +391,8 @@ public machine assemble_target_register_environment(
                                                 model_name_pool,
                                                 model_unit_pool
                                             );
-                                            match res.error != |rp|::RES_PROF_OK {
-                                                true -> fail_env(ENV_ERR_RESERVATIONS_INVALID, res.error),
+                                            match outcome.error != |rp|::RES_PROF_OK {
+                                                true -> fail_env(ENV_ERR_RESERVATIONS_INVALID, outcome.error),
                                                 _ -> {
                                                     let env_id_res: EnvironmentIdentityResult = compute_target_register_environment_identity_checked(
                                                         enc,
@@ -400,7 +400,7 @@ public machine assemble_target_register_environment(
                                                         target,
                                                         physical_identity,
                                                         constraints_identity,
-                                                        @res.identity,
+                                                        @outcome.identity,
                                                         selected_key_tags
                                                     );
                                                     match !env_id_res.ok {
@@ -409,8 +409,8 @@ public machine assemble_target_register_environment(
                                                             EnvironmentAssemblyResult {
                                                                 error: ENV_OK,
                                                                 reservation_error: |rp|::RES_PROF_OK,
-                                                                reserved_unit_count: res.reserved_count,
-                                                                reservation_identity: res.identity,
+                                                                reserved_unit_count: outcome.reserved_count,
+                                                                reservation_identity: outcome.identity,
                                                                 environment_identity: env_id_res.identity
                                                             }
                                                     }

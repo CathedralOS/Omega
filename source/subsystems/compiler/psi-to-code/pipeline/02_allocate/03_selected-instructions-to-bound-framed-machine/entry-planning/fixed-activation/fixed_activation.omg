@@ -115,10 +115,10 @@ public machine checked_next_multiple_of_u64(
     match align == 0u64 {
         true -> CheckedU64 { ok: false, value: 0u64 },
         false -> {
-            let rem: u64 = value % align;
-            match rem == 0u64 {
+            let remaining: u64 = value % align;
+            match remaining == 0u64 {
                 true -> CheckedU64 { ok: true, value: value },
-                false -> checked_add_u64(value, align - rem)
+                false -> checked_add_u64(value, align - remaining)
             }
         }
     }
@@ -401,15 +401,15 @@ machine clear_index(
     index: @mutable [SwitchIndex],
     end: u64,
     sentinel: u64,
-    i: u64
+    entry_index: u64
 )
-    requires i <= end && end <= index.length
-    terminates by end - i {
-    transition i < end {
+    requires entry_index <= end && end <= index.length
+    terminates by end - entry_index {
+    transition entry_index < end {
         true -> {
-            index[i].first = sentinel;
-            index[i].prior = sentinel;
-            clear_index(index, end, sentinel, i + 1)
+            index[entry_index].first = sentinel;
+            index[entry_index].prior = sentinel;
+            clear_index(index, end, sentinel, entry_index + 1)
         },
         false -> {}
     }
@@ -428,20 +428,20 @@ machine link_switches(
     transition end == 0 {
         true -> FIX_STATUS_OK,
         false -> {
-            let i: u64 = end - 1;
-            let row: SplitCalleeDemandRow = rows[i];
+            let entry_index: u64 = end - 1;
+            let row: SplitCalleeDemandRow = rows[entry_index];
             let callee: u64 = |demand|::entry_machine(row.body.root);
-            index[i].emit = false;
+            index[entry_index].emit = false;
             transition {
                 row.caller >= suspends.length || callee >= suspends.length -> FIX_STATUS_CAPACITY_EXCEEDED,
-                !suspends[row.caller] || suspends[callee] -> link_switches(profile, suspends, rows, index, i),
+                !suspends[row.caller] || suspends[callee] -> link_switches(profile, suspends, rows, index, entry_index),
                 !demand_is_bounded(row.body, profile) -> FIX_STATUS_INVALID_DEMAND,
                 !is_power_of_two_u64(row.body.stack_alignment as u64) -> FIX_STATUS_INVALID_ALIGNMENT,
                 _ -> {
                     let next: u64 = index[row.caller].first;
-                    index[i].next = next;
-                    index[row.caller].first = i;
-                    link_switches(profile, suspends, rows, index, i)
+                    index[entry_index].next = next;
+                    index[row.caller].first = entry_index;
+                    link_switches(profile, suspends, rows, index, entry_index)
                 }
             }
         }
@@ -490,17 +490,17 @@ machine mark_switches(
     rows: @[SplitCalleeDemandRow],
     index: @mutable [SwitchIndex],
     callers: u64,
-    i: u64
+    entry_index: u64
 ) -> bool8
-    requires i <= callers && callers <= index.length && rows.length <= index.length
-    terminates by callers - i {
-    transition i < callers {
+    requires entry_index <= callers && callers <= index.length && rows.length <= index.length
+    terminates by callers - entry_index {
+    transition entry_index < callers {
         false -> true,
         true -> {
-            let first: u64 = index[i].first;
+            let first: u64 = index[entry_index].first;
             match first <= rows.length && mark_caller(rows, index, first) {
                 false -> false,
-                true -> mark_switches(rows, index, callers, i + 1)
+                true -> mark_switches(rows, index, callers, entry_index + 1)
             }
         }
     }
@@ -512,18 +512,18 @@ machine collect_switches(
     index: @[SwitchIndex],
     sites: @mutable [|physical|::SplitSwitchSite],
     stacks: @mutable StackPlan,
-    i: u64
+    entry_index: u64
 ) -> u64
-    requires i <= rows.length && rows.length <= index.length
-    terminates by rows.length - i {
+    requires entry_index <= rows.length && rows.length <= index.length
+    terminates by rows.length - entry_index {
     transition {
-        i == rows.length -> FIX_STATUS_OK,
-        !index[i].emit -> collect_switches(target, rows, index, sites, stacks, i + 1),
-        rows[i].outgoing_copy_bytes > MAX_U32_U64 -> FIX_STATUS_OVERFLOW,
+        entry_index == rows.length -> FIX_STATUS_OK,
+        !index[entry_index].emit -> collect_switches(target, rows, index, sites, stacks, entry_index + 1),
+        rows[entry_index].outgoing_copy_bytes > MAX_U32_U64 -> FIX_STATUS_OVERFLOW,
         stacks.switch_count >= sites.length -> FIX_STATUS_CAPACITY_EXCEEDED,
         _ -> {
-            let row: SplitCalleeDemandRow = rows[i];
-            let copy_bytes: u32 = rows[i].outgoing_copy_bytes as u32;
+            let row: SplitCalleeDemandRow = rows[entry_index];
+            let copy_bytes: u32 = rows[entry_index].outgoing_copy_bytes as u32;
             let stub: CheckedU64 = split_switch_stub_overhead(target, copy_bytes);
             let total: CheckedU64 = checked_add_u64(stub.value, row.body.known_stack_bytes);
             match stub.ok && total.ok {
@@ -537,7 +537,7 @@ machine collect_switches(
                     stacks.switch_count = stacks.switch_count + 1;
                     stacks.execution = max_u64(stacks.execution, total.value);
                     stacks.execution_alignment = max_u64(stacks.execution_alignment, row.body.stack_alignment as u64);
-                    collect_switches(target, rows, index, sites, stacks, i + 1)
+                    collect_switches(target, rows, index, sites, stacks, entry_index + 1)
                 }
             }
         }

@@ -27,112 +27,112 @@ public machine returns_record(
 // destination separately from the ABI scalar that will carry its field.
 public machine call_operands(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     routes: @mutable |crash_routes|::RoutePool,
-    op: @mutable |scalar|::ScalarOperation,
+    operation: @mutable |scalar|::ScalarOperation,
     site: |scalar|::CallSite,
     records: @mutable |inputs|::Table,
     arguments: @mutable [u64],
     locals: @mutable |local_records|::Locals,
     entry: bool8
 ) -> bool8 {
-    let compact: bool8 = op.kind == |structural|::OP_CALL_STRUCTURAL;
+    let compact: bool8 = operation.kind == |structural|::OP_CALL_STRUCTURAL;
     let target: |block_rows|::DecodedTarget = match compact {
         true -> {
-            let callee: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let callee: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
             match callee.ok {
                 true -> |block_rows|::DecodedTarget { id: callee.value, count: 0 },
                 false -> |block_rows|::DecodedTarget { id: 0, count: 0 }
             }
         },
-        false -> |block_rows|::read_target(bytes, pos, arguments, op.argument_start)
+        false -> |block_rows|::read_target(bytes, cursor_position, arguments, operation.argument_start)
     };
-    transition site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == op.id {
-        true -> call_payload(bytes, pos, routes, op, site, target, records, locals, entry),
+    transition site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == operation.id {
+        true -> call_payload(bytes, cursor_position, routes, operation, site, target, records, locals, entry),
         false -> false
     }
 }
 
 public machine call_payload(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     routes: @mutable |crash_routes|::RoutePool,
-    op: @mutable |scalar|::ScalarOperation,
+    operation: @mutable |scalar|::ScalarOperation,
     site: |scalar|::CallSite,
     target: |block_rows|::DecodedTarget,
     records: @mutable |inputs|::Table,
     locals: @mutable |local_records|::Locals,
     entry: bool8
 ) -> bool8 {
-    let compact: bool8 = op.kind == |structural|::OP_CALL_STRUCTURAL;
-    let record: bool8 = returns_record(op.kind);
+    let compact: bool8 = operation.kind == |structural|::OP_CALL_STRUCTURAL;
+    let record: bool8 = returns_record(operation.kind);
     let boundary: bool8 = site.boundary != 0;
     let expected: u64 = match boundary {
         true -> site.boundary,
         false -> site.callee
     };
-    op.callee = site.callee;
-    op.external = site.external;
-    op.argument_count = target.count;
+    operation.callee = site.callee;
+    operation.external = site.external;
+    operation.argument_count = target.count;
     transition {
         (site.callee == 0 && site.external in |scalar|::ExternalCall::None) || target.id == 0 || target.id != expected -> false,
-        !boundary && !compact && !|row_fields|::empty_lists(bytes, pos, 2) -> false,
-        (boundary || op.kind != |scalar|::SCALAR_CALL) && (!record_arguments(bytes, pos, op, records, locals, entry) || !|row_fields|::count_is(bytes, pos, 0)) ->
+        !boundary && !compact && !|row_fields|::empty_lists(bytes, cursor_position, 2) -> false,
+        (boundary || operation.kind != |scalar|::SCALAR_CALL) && (!record_arguments(bytes, cursor_position, operation, records, locals, entry) || !|row_fields|::count_is(bytes, cursor_position, 0)) ->
             false,
-        _ -> call_evidence(bytes, pos, routes, op, locals, boundary, record, site.boundary_crash_mask)
+        _ -> call_evidence(bytes, cursor_position, routes, operation, locals, boundary, record, site.boundary_crash_mask)
     }
 }
 
 public machine call_evidence(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     routes: @mutable |crash_routes|::RoutePool,
-    op: @mutable |scalar|::ScalarOperation,
+    operation: @mutable |scalar|::ScalarOperation,
     locals: @mutable |local_records|::Locals,
     boundary: bool8,
     record: bool8,
     crash_mask: u8
 ) -> bool8 {
     transition {
-        !|conditions|::read_obligations(bytes, pos, @mutable op.requirements) -> false,
+        !|conditions|::read_obligations(bytes, cursor_position, @mutable operation.requirements) -> false,
         // BoundaryCall ends after requirement obligations. Installation
         // checked the routes, so use the same coverage as a direct call
         // without consuming continuation bytes from the next operation.
         boundary -> {
-            op.constant = crash_mask as u64;
+            operation.constant = crash_mask as u64;
             true
         },
         _ -> {
             mutable decoded_routes: |crash_routes|::RoutePredicates = |crash_routes|::RoutePredicates { .. };
-            let mask: u8 = |crash_routes|::read(bytes, pos, locals, @mutable decoded_routes);
-            op.constant = mask as u64;
+            let mask: u8 = |crash_routes|::read(bytes, cursor_position, locals, @mutable decoded_routes);
+            operation.constant = mask as u64;
             let stored: bool8 = mask != 255u8 && (|crash_routes|::unconditional(decoded_routes) || |crash_routes|::alloc_route(
                 routes,
-                @mutable op.route_slot,
+                @mutable operation.route_slot,
                 decoded_routes
             ));
-            stored && (!record || |row_fields|::count_is(bytes, pos, 0))
+            stored && (!record || |row_fields|::count_is(bytes, cursor_position, 0))
         }
     }
 }
 
 machine record_arguments(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
-    op: @mutable |scalar|::ScalarOperation,
+    cursor_position: @mutable |cursor|::Cursor,
+    operation: @mutable |scalar|::ScalarOperation,
     records: @mutable |inputs|::Table,
     locals: @mutable |local_records|::Locals,
     entry: bool8
 ) -> bool8 {
-    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
     transition {
         !count.ok -> false,
-        count.value == 0 -> |scalar|::direct_call(op.kind) || returns_record(op.kind),
+        count.value == 0 -> |scalar|::direct_call(operation.kind) || returns_record(operation.kind),
         count.value > 64 -> false,
-        !read_record_arguments(bytes, pos, records, @mutable op.record_arguments, locals, count.value as u64, |inputs|::Uses { .. }) -> false,
+        !read_record_arguments(bytes, cursor_position, records, @mutable operation.record_arguments, locals, count.value as u64, |inputs|::Uses { .. }) -> false,
         _ -> {
             locals.ordered = locals.ordered || !entry;
-            op.kind = match op.kind == |scalar|::UNIT_CALL {
+            operation.kind = match operation.kind == |scalar|::UNIT_CALL {
                 true -> |scalar|::UNIT_CALL,
                 false -> |scalar|::SCALAR_CALL
             };
@@ -245,7 +245,7 @@ public machine pass_argument(
 
 public machine read_record_arguments(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     records: @mutable |inputs|::Table,
     span: @mutable |inputs|::Span,
     locals: @mutable |local_records|::Locals,
@@ -256,10 +256,10 @@ public machine read_record_arguments(
     transition remaining == 0 {
         true -> true,
         false -> {
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
             mutable source: |operands|::StructuralArgument;
             let status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source);
-            pos.offset = reader.offset;
+            cursor_position.offset = reader.offset;
             mutable uses: |inputs|::Uses = prior;
             transition {
                 status != |err|::CODEC_OK || source.place == 0 || source.place > locals.slots.length -> false,
@@ -290,7 +290,7 @@ public machine read_record_arguments(
                                 false -> {}
                             };
                             transition |inputs|::append(records, span, value) {
-                                true -> read_record_arguments(bytes, pos, records, span, locals, remaining - 1, uses),
+                                true -> read_record_arguments(bytes, cursor_position, records, span, locals, remaining - 1, uses),
                                 false -> false
                             }
                         }

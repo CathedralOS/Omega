@@ -69,8 +69,8 @@ public machine resolve_immutable_local_init(
             transition inst.op == |lpir|::OP_LOAD_LOCAL && local_id > 0u32 && local_slot < program.locals.length && !program.locals[local_slot].is_mutable {
                 false -> value_id,
                 true -> {
-                    let blk: |lpir|::LoweredBlock = program.blocks[blk_slot];
-                    let start: u64 = blk.inst_start as u64;
+                    let block: |lpir|::LoweredBlock = program.blocks[blk_slot];
+                    let start: u64 = block.inst_start as u64;
                     let limit: u64 = val_slot;
                     transition start <= limit && limit <= program.insts.length {
                         false -> value_id,

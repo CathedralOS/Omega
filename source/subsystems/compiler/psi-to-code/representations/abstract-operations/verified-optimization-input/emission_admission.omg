@@ -73,16 +73,16 @@ public machine build_emission_admission(
 }
 
 public machine emission_admission_eq(
-    a: EmissionAdmissionFacts,
-    b: EmissionAdmissionFacts
+    left: EmissionAdmissionFacts,
+    right: EmissionAdmissionFacts
 ) -> bool8 {
-    a.has_deployment == b.has_deployment && (!a.has_deployment || (a.deployment_terminal_digest == b.deployment_terminal_digest && a.deployment_target_id == b.deployment_target_id
-        && a.deployment_entry_ok == b.deployment_entry_ok)) && a.entry_has_body == b.entry_has_body && a.terminal_digest == b.terminal_digest
-        && a.entry_machine_id == b.entry_machine_id && a.original_entry_id == b.original_entry_id && a.identities_digest == b.identities_digest
-        && a.has_entry_declaration == b.has_entry_declaration && (!a.has_entry_declaration || a.entry_declaration_id == b.entry_declaration_id)
-        && a.has_native_scope == b.has_native_scope && (!a.has_native_scope || a.native_scope_owner_tag == b.native_scope_owner_tag) && a.has_provider_closure == b.has_provider_closure
-        && (!a.has_provider_closure || a.provider_closure_digest == b.provider_closure_digest) && a.native_callbacks_digest == b.native_callbacks_digest
-        && a.installed_interrupts_digest == b.installed_interrupts_digest
+    left.has_deployment == right.has_deployment && (!left.has_deployment || (left.deployment_terminal_digest == right.deployment_terminal_digest
+        && left.deployment_target_id == right.deployment_target_id && left.deployment_entry_ok == right.deployment_entry_ok)) && left.entry_has_body == right.entry_has_body
+        && left.terminal_digest == right.terminal_digest && left.entry_machine_id == right.entry_machine_id && left.original_entry_id == right.original_entry_id
+        && left.identities_digest == right.identities_digest && left.has_entry_declaration == right.has_entry_declaration && (!left.has_entry_declaration
+        || left.entry_declaration_id == right.entry_declaration_id) && left.has_native_scope == right.has_native_scope && (!left.has_native_scope
+        || left.native_scope_owner_tag == right.native_scope_owner_tag) && left.has_provider_closure == right.has_provider_closure && (!left.has_provider_closure
+        || left.provider_closure_digest == right.provider_closure_digest) && left.native_callbacks_digest == right.native_callbacks_digest && left.installed_interrupts_digest == right.installed_interrupts_digest
 }
 
 // Explicit audit retains the exact lowering owner that issued these records.

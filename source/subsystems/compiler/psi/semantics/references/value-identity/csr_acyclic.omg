@@ -112,9 +112,9 @@ public machine check_csr_acyclic_into(
                         let deg: u64 = indegree[target];
                         match deg > 0u64 {
                             true -> {
-                                let rem: u64 = deg - 1u64;
-                                indegree[target] = rem;
-                                match rem == 0u64 && work_len < node_count {
+                                let remaining: u64 = deg - 1u64;
+                                indegree[target] = remaining;
+                                match remaining == 0u64 && work_len < node_count {
                                     true -> {
                                         worklist[work_len] = target;
                                         work_len + 1u64
@@ -217,17 +217,17 @@ public machine require_acyclic_relevant_csr_into(
     }
 
     machine zero_u64(
-        buf: @mutable [u64],
-        len: u64,
-        idx: u64
+        buffer: @mutable [u64],
+        byte_length: u64,
+        index: u64
     )
-        requires len <= buf.length && idx <= len
-        terminates by len - idx {
-        match idx < len {
+        requires byte_length <= buffer.length && index <= byte_length
+        terminates by byte_length - index {
+        match index < byte_length {
             false -> {},
             true -> {
-                buf[idx] = 0u64;
-                zero_u64(buf, len, idx + 1u64)
+                buffer[index] = 0u64;
+                zero_u64(buffer, byte_length, index + 1u64)
             }
         }
     }
@@ -235,21 +235,21 @@ public machine require_acyclic_relevant_csr_into(
     machine count_relevant_nodes(
         node_count: u64,
         relevant_nodes: @[bool8],
-        idx: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
         requires node_count <= relevant_nodes.length
-        requires idx <= node_count
-        requires acc <= idx
-        terminates by node_count - idx {
-        match idx < node_count {
-            false -> acc,
+        requires index <= node_count
+        requires accumulator <= index
+        terminates by node_count - index {
+        match index < node_count {
+            false -> accumulator,
             true -> {
-                let next_acc: u64 = match relevant_nodes[idx] {
-                    true -> acc + 1u64,
-                    false -> acc
+                let next_acc: u64 = match relevant_nodes[index] {
+                    true -> accumulator + 1u64,
+                    false -> accumulator
                 };
-                count_relevant_nodes(node_count, relevant_nodes, idx + 1u64, next_acc)
+                count_relevant_nodes(node_count, relevant_nodes, index + 1u64, next_acc)
             }
         }
     }
@@ -275,19 +275,19 @@ public machine require_acyclic_relevant_csr_into(
                 match !relevant_edges[ei] {
                     true -> count_degrees(node_count, relevant_nodes, edges, relevant_edges, indegree, outdegree, ei + 1u64),
                     false -> {
-                        let e: |vi|::CutEdge = edges[ei];
-                        match e.src >= node_count || !relevant_nodes[e.src] {
+                        let edge: |vi|::CutEdge = edges[ei];
+                        match edge.src >= node_count || !relevant_nodes[edge.src] {
                             true -> count_degrees(node_count, relevant_nodes, edges, relevant_edges, indegree, outdegree, ei + 1u64),
                             false ->
-                                match e.dst < node_count && relevant_nodes[e.dst] {
+                                match edge.dst < node_count && relevant_nodes[edge.dst] {
                                     false -> false,
                                     true -> {
-                                        let cur_in: u64 = indegree[e.dst];
-                                        let cur_out: u64 = outdegree[e.src];
+                                        let cur_in: u64 = indegree[edge.dst];
+                                        let cur_out: u64 = outdegree[edge.src];
                                         match cur_in < edges.length && cur_out < edges.length {
                                             true -> {
-                                                indegree[e.dst] = cur_in + 1u64;
-                                                outdegree[e.src] = cur_out + 1u64;
+                                                indegree[edge.dst] = cur_in + 1u64;
+                                                outdegree[edge.src] = cur_out + 1u64;
                                                 count_degrees(node_count, relevant_nodes, edges, relevant_edges, indegree, outdegree, ei + 1u64)
                                             },
                                             false -> false
@@ -306,26 +306,26 @@ public machine require_acyclic_relevant_csr_into(
         outdegree: @[u64],
         edge_offsets: @mutable [u64],
         cursors: @mutable [u64],
-        idx: u64,
+        index: u64,
         running: u64
     ) -> u64
         requires node_count <= outdegree.length
         requires node_count < edge_offsets.length
         requires node_count <= cursors.length
-        requires idx <= node_count
+        requires index <= node_count
         requires running <= max_edges
-        terminates by node_count - idx {
-        match idx < node_count {
+        terminates by node_count - index {
+        match index < node_count {
             false -> {
-                edge_offsets[idx] = running;
+                edge_offsets[index] = running;
                 running
             },
             true -> {
-                edge_offsets[idx] = running;
-                cursors[idx] = running;
-                let deg: u64 = outdegree[idx];
+                edge_offsets[index] = running;
+                cursors[index] = running;
+                let deg: u64 = outdegree[index];
                 match deg <= max_edges - running {
-                    true -> prefix_sum_offsets(node_count, max_edges, outdegree, edge_offsets, cursors, idx + 1u64, running + deg),
+                    true -> prefix_sum_offsets(node_count, max_edges, outdegree, edge_offsets, cursors, index + 1u64, running + deg),
                     false ->
                         match max_edges < 18446744073709551615u64 {
                             true -> max_edges + 1u64,
@@ -356,14 +356,14 @@ public machine require_acyclic_relevant_csr_into(
             true -> {
                 match relevant_edges[ei] {
                     true -> {
-                        let e: |vi|::CutEdge = edges[ei];
-                        match e.src < node_count && relevant_nodes[e.src] {
+                        let edge: |vi|::CutEdge = edges[ei];
+                        match edge.src < node_count && relevant_nodes[edge.src] {
                             true -> {
-                                let slot: u64 = cursors[e.src];
+                                let slot: u64 = cursors[edge.src];
                                 match slot < edge_targets.length {
                                     true -> {
-                                        edge_targets[slot] = e.dst;
-                                        cursors[e.src] = slot + 1u64;
+                                        edge_targets[slot] = edge.dst;
+                                        cursors[edge.src] = slot + 1u64;
                                     },
                                     false -> {}
                                 };

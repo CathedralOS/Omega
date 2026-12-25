@@ -303,11 +303,11 @@ public machine scalar_term_hash_into_slice(
             true -> stack_len,
             false -> {
                 let offset: u64 = remaining - 1u64;
-                let pos: u64 = start + offset;
-                match pos < arguments.length {
+                let position: u64 = start + offset;
+                match position < arguments.length {
                     false -> stack_len,
                     true -> {
-                        let next_len: u64 = |eops|::push_hash_node_slice(hash_stack, overflowed, stack_len, arguments[pos]);
+                        let next_len: u64 = |eops|::push_hash_node_slice(hash_stack, overflowed, stack_len, arguments[position]);
                         push_args_rev(arguments, start, offset, hash_stack, overflowed, next_len)
                     }
                 }
@@ -328,7 +328,7 @@ public machine scalar_term_hash_into_slice(
     }
 
     machine scan_headers(
-        acc: u64,
+        accumulator: u64,
         projections: @[|scalar_terms|::ScalarReadProjectionEntry],
         position: u64,
         end: u64
@@ -336,10 +336,10 @@ public machine scalar_term_hash_into_slice(
         requires position <= end && end <= projections.length
         terminates by end - position {
         match position < end {
-            false -> acc,
+            false -> accumulator,
             true -> {
                 let entry: |scalar_terms|::ScalarReadProjectionEntry = projections[position];
-                let with_rank: u64 = |eops|::hash_mix_u8(acc, |eops|::scalar_read_projection_rank(entry.kind));
+                let with_rank: u64 = |eops|::hash_mix_u8(accumulator, |eops|::scalar_read_projection_rank(entry.kind));
                 let next_acc: u64 = match entry.kind == |scalar_terms|::PROJ_STATIC {
                     true -> |eops|::hash_canonical_segment(with_rank, entry.static_segment),
                     false -> with_rank
@@ -364,13 +364,13 @@ public machine scalar_term_hash_into_slice(
             true -> stack_len,
             false -> {
                 let offset: u64 = remaining - 1u64;
-                let pos: u64 = start + offset;
-                match pos < projections.length {
+                let position: u64 = start + offset;
+                match position < projections.length {
                     false -> stack_len,
                     true ->
-                        match projections[pos].kind == |scalar_terms|::PROJ_INDEX {
+                        match projections[position].kind == |scalar_terms|::PROJ_INDEX {
                             true -> {
-                                let next_len: u64 = |eops|::push_hash_node_slice(hash_stack, overflowed, stack_len, projections[pos].index_node);
+                                let next_len: u64 = |eops|::push_hash_node_slice(hash_stack, overflowed, stack_len, projections[position].index_node);
                                 push_proj_indices_rev(projections, start, offset, hash_stack, overflowed, next_len)
                             },
                             false -> push_proj_indices_rev(projections, start, offset, hash_stack, overflowed, stack_len)

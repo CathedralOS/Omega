@@ -113,23 +113,27 @@ machine search_defer_anchor_loop(
     istart: u64,
     ilen: u64,
     store_clobber_mask: u64,
-    k: u64
+    key: u64
 ) -> DeferSearchResult
-    requires k <= ilen
-    terminates by ilen - k {
-    transition k < ilen {
+    requires key <= ilen
+    terminates by ilen - key {
+    transition key < ilen {
         true -> {
-            let pos: u64 = index_in_bounds(istart, k, insts.length);
-            match pos < insts.length {
+            let position: u64 = index_in_bounds(istart, key, insts.length);
+            match position < insts.length {
                 false -> DeferSearchResult { found: false, deferred_inst_id: 0u32, anchor_index: 0u64 },
                 true -> {
-                    let row: UnitInstLiveness = insts[pos];
+                    let row: UnitInstLiveness = insts[position];
                     match row.touches_victim_reg {
                         true -> DeferSearchResult { found: false, deferred_inst_id: 0u32, anchor_index: 0u64 },
                         false ->
                             match (row.unit_live_out_mask & store_clobber_mask) == 0u64 {
-                                true -> DeferSearchResult { found: true, deferred_inst_id: row.inst_id, anchor_index: k },
-                                false -> search_defer_anchor_loop(insts, istart, ilen, store_clobber_mask, k + 1u64)
+                                true -> DeferSearchResult {
+                                        found: true,
+                                        deferred_inst_id: row.inst_id,
+                                        anchor_index: key
+                                    },
+                                false -> search_defer_anchor_loop(insts, istart, ilen, store_clobber_mask, key + 1u64)
                             }
                     }
                 }
@@ -157,24 +161,24 @@ machine check_defs_live_units_loop(
             match def_spec.block_index < blocks.length {
                 false -> UNIT_STATUS_SOURCE_MISMATCH,
                 true -> {
-                    let blk: UnitBlockLiveness = blocks[def_spec.block_index];
-                    let istart: u64 = blk.inst_start as u64;
-                    let ilen: u64 = blk.inst_len as u64;
+                    let block: UnitBlockLiveness = blocks[def_spec.block_index];
+                    let istart: u64 = block.inst_start as u64;
+                    let ilen: u64 = block.inst_len as u64;
                     let step_status: u8 = match def_spec.position_kind > STORAGE_POS_AFTER_USE_DEF {
                         true -> UNIT_STATUS_SOURCE_MISMATCH,
                         false ->
                             match def_spec.position_kind == STORAGE_POS_BLOCK_START {
                                 true ->
-                                    match (blk.unit_live_in_mask & store_clobber_mask) != 0u64 {
+                                    match (block.unit_live_in_mask & store_clobber_mask) != 0u64 {
                                         true -> UNIT_STATUS_UNSUPPORTED_USE,
                                         false -> UNIT_STATUS_OK
                                     },
                                 false -> {
-                                    let pos: u64 = index_in_bounds(istart, def_spec.inst_index, insts.length);
-                                    match istart <= insts.length && ilen <= insts.length - istart && def_spec.inst_index < ilen && pos < insts.length {
+                                    let position: u64 = index_in_bounds(istart, def_spec.inst_index, insts.length);
+                                    match istart <= insts.length && ilen <= insts.length - istart && def_spec.inst_index < ilen && position < insts.length {
                                         false -> UNIT_STATUS_SOURCE_MISMATCH,
                                         true -> {
-                                            let row: UnitInstLiveness = insts[pos];
+                                            let row: UnitInstLiveness = insts[position];
                                             match (row.unit_live_out_mask & store_clobber_mask) == 0u64 {
                                                 true -> UNIT_STATUS_OK,
                                                 false ->
@@ -234,24 +238,24 @@ machine check_uses_live_units_loop(
             match site.block_index < blocks.length {
                 false -> UNIT_STATUS_SOURCE_MISMATCH,
                 true -> {
-                    let blk: UnitBlockLiveness = blocks[site.block_index];
+                    let block: UnitBlockLiveness = blocks[site.block_index];
                     let step_status: u8 = match site.is_end_of_block {
                         true ->
-                            match !blk.has_terminator {
+                            match !block.has_terminator {
                                 true -> UNIT_STATUS_SOURCE_MISMATCH,
                                 false ->
-                                    match ((blk.term_live_in_mask | blk.term_live_out_mask) & reload_clobber_mask) != 0u64 {
+                                    match ((block.term_live_in_mask | block.term_live_out_mask) & reload_clobber_mask) != 0u64 {
                                         true -> UNIT_STATUS_UNSUPPORTED_USE,
                                         false -> UNIT_STATUS_OK
                                     }
                             },
                         false -> {
-                            let ilen: u64 = blk.inst_len as u64;
-                            let pos: u64 = index_in_bounds(blk.inst_start as u64, site.inst_index, insts.length);
-                            match site.inst_index < ilen && pos < insts.length {
+                            let ilen: u64 = block.inst_len as u64;
+                            let position: u64 = index_in_bounds(block.inst_start as u64, site.inst_index, insts.length);
+                            match site.inst_index < ilen && position < insts.length {
                                 false -> UNIT_STATUS_SOURCE_MISMATCH,
                                 true ->
-                                    match (insts[pos].unit_live_in_mask & reload_clobber_mask) != 0u64 {
+                                    match (insts[position].unit_live_in_mask & reload_clobber_mask) != 0u64 {
                                         true -> UNIT_STATUS_UNSUPPORTED_USE,
                                         false -> UNIT_STATUS_OK
                                     }

@@ -374,12 +374,12 @@ machine compare_prefix_step(
 }
 
 machine min_u64(
-    x: u64,
-    y: u64
+    first_value: u64,
+    second_value: u64
 ) -> u64 {
-    transition x < y {
-        true -> x,
-        false -> y
+    transition first_value < second_value {
+        true -> first_value,
+        false -> second_value
     }
 }
 
@@ -422,19 +422,19 @@ public machine structural_path_may_overlap_projection(
 machine all_projected_disjoint_step(
     segs: @[PathSegment],
     projected: @[PathSpan],
-    idx: u64,
+    index: u64,
     proj_len: u64,
     written: PathSpan
 ) -> bool8
-    requires idx <= proj_len
+    requires index <= proj_len
     requires proj_len <= projected.length
-    terminates by proj_len - idx {
-    transition idx == proj_len {
+    terminates by proj_len - index {
+    transition index == proj_len {
         true -> true,
         false -> {
-            transition structural_paths_may_overlap(segs, projected[idx], written) {
+            transition structural_paths_may_overlap(segs, projected[index], written) {
                 true -> false,
-                false -> all_projected_disjoint_step(segs, projected, idx + 1u64, proj_len, written)
+                false -> all_projected_disjoint_step(segs, projected, index + 1u64, proj_len, written)
             }
         }
     }

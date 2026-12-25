@@ -104,10 +104,10 @@ machine align_up_ok(
     match alignment == 0u64 || !is_power_of_two_u64(alignment) {
         true -> false,
         false -> {
-            let rem: u64 = value % alignment;
-            match rem == 0u64 {
+            let remaining: u64 = value % alignment;
+            match remaining == 0u64 {
                 true -> true,
-                false -> rem < alignment && alignment - rem <= 18446744073709551615u64 - value
+                false -> remaining < alignment && alignment - remaining <= 18446744073709551615u64 - value
             }
         }
     }
@@ -120,12 +120,12 @@ machine align_up_val(
     match alignment == 0u64 {
         true -> value,
         false -> {
-            let rem: u64 = value % alignment;
-            match rem == 0u64 {
+            let remaining: u64 = value % alignment;
+            match remaining == 0u64 {
                 true -> value,
                 false ->
-                    match rem < alignment && alignment - rem <= 18446744073709551615u64 - value {
-                        true -> value + (alignment - rem),
+                    match remaining < alignment && alignment - remaining <= 18446744073709551615u64 - value {
+                        true -> value + (alignment - remaining),
                         false -> value
                     }
             }
@@ -140,20 +140,20 @@ machine align_up_val(
 machine fields_have_direct_borrowed_bytes(
     fields: @[LayoutFieldDecl],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64
 ) -> bool8
     requires start <= fields.length
-    requires len <= fields.length - start
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires byte_length <= fields.length - start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> false,
         false -> {
             let field: LayoutFieldDecl = fields[start + offset];
             match !field.is_erased && field.kind == LPROP_FIELD_BORROWED_BYTES {
                 true -> true,
-                false -> fields_have_direct_borrowed_bytes(fields, start, len, offset + 1u64)
+                false -> fields_have_direct_borrowed_bytes(fields, start, byte_length, offset + 1u64)
             }
         }
     }
@@ -207,23 +207,23 @@ machine seed_borrowed_flags(
 machine any_direct_field_borrowed(
     fields: @[LayoutFieldDecl],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     type_count: u64,
     out_flags: @[u32]
 ) -> bool8
     requires type_count <= out_flags.length
     requires start <= fields.length
-    requires len <= fields.length - start
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires byte_length <= fields.length - start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> false,
         false -> {
             let field: LayoutFieldDecl = fields[start + offset];
             match field.kind == LPROP_FIELD_STRUCTURAL && field.child_type < type_count && (out_flags[field.child_type] & TYF_HAS_BORROWED_STORAGE) != 0u32 {
                 true -> true,
-                false -> any_direct_field_borrowed(fields, start, len, offset + 1u64, type_count, out_flags)
+                false -> any_direct_field_borrowed(fields, start, byte_length, offset + 1u64, type_count, out_flags)
             }
         }
     }
@@ -334,7 +334,7 @@ machine propagate_borrowed_fixed_point(
 machine eval_record_all_bits(
     fields: @[LayoutFieldDecl],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     any_qualified: bool8,
     any_unknown: bool8,
@@ -343,10 +343,10 @@ machine eval_record_all_bits(
 ) -> u8
     requires type_count <= states.length
     requires start <= fields.length
-    requires len <= fields.length - start
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires byte_length <= fields.length - start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true ->
             match any_unknown {
                 true -> STATE_UNKNOWN,
@@ -359,11 +359,11 @@ machine eval_record_all_bits(
         false -> {
             let field: LayoutFieldDecl = fields[start + offset];
             match field.is_erased {
-                true -> eval_record_all_bits(fields, start, len, offset + 1u64, any_qualified, any_unknown, type_count, states),
+                true -> eval_record_all_bits(fields, start, byte_length, offset + 1u64, any_qualified, any_unknown, type_count, states),
                 false -> {
                     let next_qual: bool8 = any_qualified || field.has_nonzero_qual;
                     match field.kind {
-                        1u8 -> eval_record_all_bits(fields, start, len, offset + 1u64, next_qual, any_unknown, type_count, states),
+                        1u8 -> eval_record_all_bits(fields, start, byte_length, offset + 1u64, next_qual, any_unknown, type_count, states),
                         3u8 ->
                             match field.child_type >= type_count {
                                 true -> STATE_MISSING,
@@ -371,8 +371,8 @@ machine eval_record_all_bits(
                                     match states[field.child_type] {
                                         3u8 -> STATE_MISSING,
                                         2u8 -> STATE_INVALID,
-                                        0u8 -> eval_record_all_bits(fields, start, len, offset + 1u64, next_qual, true, type_count, states),
-                                        _ -> eval_record_all_bits(fields, start, len, offset + 1u64, next_qual, any_unknown, type_count, states)
+                                        0u8 -> eval_record_all_bits(fields, start, byte_length, offset + 1u64, next_qual, true, type_count, states),
+                                        _ -> eval_record_all_bits(fields, start, byte_length, offset + 1u64, next_qual, any_unknown, type_count, states)
                                     }
                             },
                         _ -> STATE_INVALID
@@ -490,13 +490,13 @@ machine commit_all_bits_flags(
     match slot == count {
         true -> {},
         false -> {
-            let s: u8 = states[slot];
-            match s == STATE_VALID {
+            let state: u8 = states[slot];
+            match state == STATE_VALID {
                 true -> {
                     out_flags[slot] = out_flags[slot] | TYF_ALL_BITS_VALID;
                 },
                 false ->
-                    match s == STATE_MISSING {
+                    match state == STATE_MISSING {
                         true -> {
                             out_flags[slot] = out_flags[slot] | INTERNAL_MISSING_DECLARATION;
                         },
@@ -526,9 +526,9 @@ machine intervals_overlap_with(
     match index == count {
         true -> false,
         false -> {
-            let s: u64 = starts[index];
-            let e: u64 = ends[index];
-            match cand_start < e && s < cand_end {
+            let state: u64 = starts[index];
+            let entry: u64 = ends[index];
+            match cand_start < entry && state < cand_end {
                 true -> true,
                 false -> intervals_overlap_with(starts, ends, count, index + 1u64, cand_start, cand_end)
             }
@@ -623,7 +623,7 @@ machine field_closed_geom(
 machine scan_packed_geom(
     fields: @[LayoutFieldDecl],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     current_end: u64,
     max_align: u64,
@@ -642,10 +642,10 @@ machine scan_packed_geom(
     requires type_count <= out_byte_align.length
     requires type_count <= out_has_geom.length
     requires start <= fields.length
-    requires len <= fields.length - start
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires byte_length <= fields.length - start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true ->
             match align_up_ok(current_end, max_align) {
                 false -> GeomStepOutcome {
@@ -673,7 +673,7 @@ machine scan_packed_geom(
                     scan_packed_geom(
                         fields,
                         start,
-                        len,
+                        byte_length,
                         offset + 1u64,
                         current_end,
                         max_align,
@@ -696,11 +696,19 @@ machine scan_packed_geom(
                                 byte_alignment: 1u64
                             },
                         false -> {
-                            let f: GeomStepOutcome = field_closed_geom(field, type_count, geom_states, out_flags, out_byte_size, out_byte_align, out_has_geom);
-                            match !f.ready {
-                                true -> f,
+                            let field_value: GeomStepOutcome = field_closed_geom(
+                                field,
+                                type_count,
+                                geom_states,
+                                out_flags,
+                                out_byte_size,
+                                out_byte_align,
+                                out_has_geom
+                            );
+                            match !field_value.ready {
+                                true -> field_value,
                                 false ->
-                                    match !f.has_geom || !align_up_ok(current_end, f.byte_alignment) {
+                                    match !field_value.has_geom || !align_up_ok(current_end, field_value.byte_alignment) {
                                         true -> GeomStepOutcome {
                                                 ready: true,
                                                 no_padding: false,
@@ -709,8 +717,8 @@ machine scan_packed_geom(
                                                 byte_alignment: 1u64
                                             },
                                         false -> {
-                                            let aligned_start: u64 = align_up_val(current_end, f.byte_alignment);
-                                            match f.byte_size > 18446744073709551615u64 - aligned_start || f.byte_size > 18446744073709551615u64 - covered_bytes {
+                                            let aligned_start: u64 = align_up_val(current_end, field_value.byte_alignment);
+                                            match field_value.byte_size > 18446744073709551615u64 - aligned_start || field_value.byte_size > 18446744073709551615u64 - covered_bytes {
                                                 true ->
                                                     GeomStepOutcome {
                                                         ready: true,
@@ -720,19 +728,19 @@ machine scan_packed_geom(
                                                         byte_alignment: 1u64
                                                     },
                                                 false -> {
-                                                    let next_align: u64 = match f.byte_alignment > max_align {
-                                                        true -> f.byte_alignment,
+                                                    let next_align: u64 = match field_value.byte_alignment > max_align {
+                                                        true -> field_value.byte_alignment,
                                                         false -> max_align
                                                     };
                                                     scan_packed_geom(
                                                         fields,
                                                         start,
-                                                        len,
+                                                        byte_length,
                                                         offset + 1u64,
-                                                        aligned_start + f.byte_size,
+                                                        aligned_start + field_value.byte_size,
                                                         next_align,
-                                                        covered_bytes + f.byte_size,
-                                                        all_no_pad && f.no_padding,
+                                                        covered_bytes + field_value.byte_size,
+                                                        all_no_pad && field_value.no_padding,
                                                         type_count,
                                                         geom_states,
                                                         out_flags,
@@ -755,7 +763,7 @@ machine scan_packed_geom(
 machine scan_authored_geom(
     fields: @[LayoutFieldDecl],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     record_size: u64,
     record_align: u64,
@@ -779,10 +787,10 @@ machine scan_authored_geom(
     requires interval_starts.length == interval_ends.length
     requires interval_count <= interval_starts.length
     requires start <= fields.length
-    requires len <= fields.length - start
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires byte_length <= fields.length - start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true ->
             GeomStepOutcome {
                 ready: true,
@@ -798,7 +806,7 @@ machine scan_authored_geom(
                     scan_authored_geom(
                         fields,
                         start,
-                        len,
+                        byte_length,
                         offset + 1u64,
                         record_size,
                         record_align,
@@ -824,12 +832,20 @@ machine scan_authored_geom(
                                 byte_alignment: record_align
                             },
                         false -> {
-                            let f: GeomStepOutcome = field_closed_geom(field, type_count, geom_states, out_flags, out_byte_size, out_byte_align, out_has_geom);
-                            match !f.ready {
-                                true -> f,
+                            let field_value: GeomStepOutcome = field_closed_geom(
+                                field,
+                                type_count,
+                                geom_states,
+                                out_flags,
+                                out_byte_size,
+                                out_byte_align,
+                                out_has_geom
+                            );
+                            match !field_value.ready {
+                                true -> field_value,
                                 false ->
-                                    match f.has_geom && f.byte_size <= 18446744073709551615u64 - field.byte_offset && field.byte_offset + f.byte_size <= record_size
-                                            && f.byte_size <= 18446744073709551615u64 - covered_bytes && interval_count < interval_starts.length {
+                                    match field_value.has_geom && field_value.byte_size <= 18446744073709551615u64 - field.byte_offset && field.byte_offset + field_value.byte_size <= record_size
+                                            && field_value.byte_size <= 18446744073709551615u64 - covered_bytes && interval_count < interval_starts.length {
                                         false ->
                                             GeomStepOutcome {
                                                 ready: true,
@@ -839,7 +855,7 @@ machine scan_authored_geom(
                                                 byte_alignment: record_align
                                             },
                                         true -> {
-                                            let field_end: u64 = field.byte_offset + f.byte_size;
+                                            let field_end: u64 = field.byte_offset + field_value.byte_size;
                                             match intervals_overlap_with(
                                                     @interval_starts[..],
                                                     @interval_ends[..],
@@ -862,12 +878,12 @@ machine scan_authored_geom(
                                                     scan_authored_geom(
                                                         fields,
                                                         start,
-                                                        len,
+                                                        byte_length,
                                                         offset + 1u64,
                                                         record_size,
                                                         record_align,
-                                                        covered_bytes + f.byte_size,
-                                                        all_no_pad && f.no_padding,
+                                                        covered_bytes + field_value.byte_size,
+                                                        all_no_pad && field_value.no_padding,
                                                         interval_count + 1u64,
                                                         type_count,
                                                         geom_states,
@@ -1260,18 +1276,18 @@ machine resolve_geom_fixed_point(
 }
 
 machine clear_u8_slice(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     index: u64,
     count: u64
 )
-    requires count <= buf.length
+    requires count <= buffer.length
     requires index <= count
     terminates by count - index {
     match index == count {
         true -> {},
         false -> {
-            buf[index] = 0u8;
-            clear_u8_slice(buf, index + 1u64, count)
+            buffer[index] = 0u8;
+            clear_u8_slice(buffer, index + 1u64, count)
         }
     }
 }

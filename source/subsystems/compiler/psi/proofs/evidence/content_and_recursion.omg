@@ -68,14 +68,14 @@ public data PlaceRemap [copy] {
 }
 
 machine cmp_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> i8
     reaches none {
-    match a < b {
+    match left < right {
         true -> -1i8,
         false ->
-            match a > b {
+            match left > right {
                 true -> 1i8,
                 false -> 0i8
             }
@@ -83,14 +83,14 @@ machine cmp_u64(
 }
 
 machine cmp_u8(
-    a: u8,
-    b: u8
+    first_byte: u8,
+    byte: u8
 ) -> i8
     reaches none {
-    match a < b {
+    match first_byte < byte {
         true -> -1i8,
         false ->
-            match a > b {
+            match first_byte > byte {
                 true -> 1i8,
                 false -> 0i8
             }
@@ -98,22 +98,22 @@ machine cmp_u8(
 }
 
 public machine claim_projection_cmp(
-    a: ContentClaimProjection,
-    b: ContentClaimProjection
+    left: ContentClaimProjection,
+    right: ContentClaimProjection
 ) -> i8
     reaches none {
-    let c1: i8 = cmp_u64(a.claim, b.claim);
+    let c1: i8 = cmp_u64(left.claim, right.claim);
     match c1 != 0i8 {
         true -> c1,
         false -> {
-            let c2: i8 = cmp_u64(a.projection, b.projection);
+            let c2: i8 = cmp_u64(left.projection, right.projection);
             match c2 != 0i8 {
                 true -> c2,
                 false -> {
-                    let c3: i8 = cmp_u64(a.place_root, b.place_root);
+                    let c3: i8 = cmp_u64(left.place_root, right.place_root);
                     match c3 != 0i8 {
                         true -> c3,
-                        false -> cmp_u64(a.path_hash, b.path_hash)
+                        false -> cmp_u64(left.path_hash, right.path_hash)
                     }
                 }
             }
@@ -122,22 +122,22 @@ public machine claim_projection_cmp(
 }
 
 public machine address_transport_cmp(
-    a: ContentBackingAddressTransport,
-    b: ContentBackingAddressTransport
+    left: ContentBackingAddressTransport,
+    right: ContentBackingAddressTransport
 ) -> i8
     reaches none {
-    let c1: i8 = cmp_u64(a.in_claim, b.in_claim);
+    let c1: i8 = cmp_u64(left.in_claim, right.in_claim);
     match c1 != 0i8 {
         true -> c1,
         false -> {
-            let c2: i8 = cmp_u64(a.in_place_root, b.in_place_root);
+            let c2: i8 = cmp_u64(left.in_place_root, right.in_place_root);
             match c2 != 0i8 {
                 true -> c2,
                 false -> {
-                    let c3: i8 = cmp_u64(a.out_claim, b.out_claim);
+                    let c3: i8 = cmp_u64(left.out_claim, right.out_claim);
                     match c3 != 0i8 {
                         true -> c3,
-                        false -> cmp_u64(a.out_place_root, b.out_place_root)
+                        false -> cmp_u64(left.out_place_root, right.out_place_root)
                     }
                 }
             }
@@ -146,37 +146,37 @@ public machine address_transport_cmp(
 }
 
 machine canonicalize_conservation(
-    c: ContentConservationPair
+    count: ContentConservationPair
 ) -> ContentConservationPair
     reaches none {
-    let swap: bool8 = c.left_proj > c.right_proj || (c.left_proj == c.right_proj && c.left_root > c.right_root);
+    let swap: bool8 = count.left_proj > count.right_proj || (count.left_proj == count.right_proj && count.left_root > count.right_root);
     match swap {
         true ->
             ContentConservationPair {
-                algebra: c.algebra,
-                left_proj: c.right_proj,
-                left_root: c.right_root,
-                right_proj: c.left_proj,
-                right_root: c.left_root
+                algebra: count.algebra,
+                left_proj: count.right_proj,
+                left_root: count.right_root,
+                right_proj: count.left_proj,
+                right_root: count.left_root
             },
-        false -> c
+        false -> count
     }
 }
 
 machine lookup_place_map_loop(
     mapping: @[PlaceRemap],
     root: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= mapping.length
+    requires index <= mapping.length
     reaches none
-    terminates by mapping.length - idx {
-    match idx >= mapping.length {
+    terminates by mapping.length - index {
+    match index >= mapping.length {
         true -> root,
         false ->
-            match mapping[idx].old_root == root {
-                true -> mapping[idx].new_root,
-                false -> lookup_place_map_loop(mapping, root, idx + 1u64)
+            match mapping[index].old_root == root {
+                true -> mapping[index].new_root,
+                false -> lookup_place_map_loop(mapping, root, index + 1u64)
             }
     }
 }
@@ -184,17 +184,17 @@ machine lookup_place_map_loop(
 machine map_projections_loop(
     projs: @mutable [ContentClaimProjection],
     mapping: @[PlaceRemap],
-    idx: u64
+    index: u64
 )
-    requires idx <= projs.length
+    requires index <= projs.length
     reaches none
-    terminates by projs.length - idx {
-    match idx >= projs.length {
+    terminates by projs.length - index {
+    match index >= projs.length {
         true -> {},
         false -> {
-            let old_root: u64 = projs[idx].place_root;
-            projs[idx].place_root = lookup_place_map_loop(mapping, old_root, 0u64);
-            map_projections_loop(projs, mapping, idx + 1u64)
+            let old_root: u64 = projs[index].place_root;
+            projs[index].place_root = lookup_place_map_loop(mapping, old_root, 0u64);
+            map_projections_loop(projs, mapping, index + 1u64)
         }
     }
 }
@@ -224,9 +224,9 @@ machine sift_down_projs(
             };
             match largest > root && heap_len - largest < heap_len - root && claim_projection_cmp(projs[root], projs[largest]) < 0i8 {
                 true -> {
-                    let tmp: ContentClaimProjection = projs[root];
+                    let temporary: ContentClaimProjection = projs[root];
                     projs[root] = projs[largest];
-                    projs[largest] = tmp;
+                    projs[largest] = temporary;
                     sift_down_projs(projs, largest, heap_len)
                 },
                 false -> {}
@@ -238,18 +238,18 @@ machine sift_down_projs(
 
 machine heapify_projs(
     projs: @mutable [ContentClaimProjection],
-    len: u64,
+    byte_length: u64,
     remaining: u64
 )
-    requires len <= projs.length && remaining <= len
+    requires byte_length <= projs.length && remaining <= byte_length
     reaches none
     terminates by remaining {
     match remaining == 0u64 {
         true -> {},
         false -> {
             let root: u64 = remaining - 1u64;
-            sift_down_projs(projs, root, len);
-            heapify_projs(projs, len, root)
+            sift_down_projs(projs, root, byte_length);
+            heapify_projs(projs, byte_length, root)
         }
     }
 }
@@ -265,9 +265,9 @@ machine drain_heap_projs(
         true -> {},
         false -> {
             let last: u64 = heap_len - 1u64;
-            let tmp: ContentClaimProjection = projs[0u64];
+            let temporary: ContentClaimProjection = projs[0u64];
             projs[0u64] = projs[last];
-            projs[last] = tmp;
+            projs[last] = temporary;
             sift_down_projs(projs, 0u64, last);
             drain_heap_projs(projs, last)
         }
@@ -278,12 +278,12 @@ machine heapsort_projs(
     projs: @mutable [ContentClaimProjection]
 )
     reaches none {
-    let len: u64 = projs.length;
-    match len <= 1u64 {
+    let byte_length: u64 = projs.length;
+    match byte_length <= 1u64 {
         true -> {},
         false -> {
-            heapify_projs(projs, len, len / 2u64);
-            drain_heap_projs(projs, len)
+            heapify_projs(projs, byte_length, byte_length / 2u64);
+            drain_heap_projs(projs, byte_length)
         }
     }
 }
@@ -291,19 +291,19 @@ machine heapsort_projs(
 machine map_addrs_loop(
     addrs: @mutable [ContentBackingAddressTransport],
     mapping: @[PlaceRemap],
-    idx: u64
+    index: u64
 )
-    requires idx <= addrs.length
+    requires index <= addrs.length
     reaches none
-    terminates by addrs.length - idx {
-    match idx >= addrs.length {
+    terminates by addrs.length - index {
+    match index >= addrs.length {
         true -> {},
         false -> {
-            let in_r: u64 = addrs[idx].in_place_root;
-            let out_r: u64 = addrs[idx].out_place_root;
-            addrs[idx].in_place_root = lookup_place_map_loop(mapping, in_r, 0u64);
-            addrs[idx].out_place_root = lookup_place_map_loop(mapping, out_r, 0u64);
-            map_addrs_loop(addrs, mapping, idx + 1u64)
+            let in_r: u64 = addrs[index].in_place_root;
+            let out_r: u64 = addrs[index].out_place_root;
+            addrs[index].in_place_root = lookup_place_map_loop(mapping, in_r, 0u64);
+            addrs[index].out_place_root = lookup_place_map_loop(mapping, out_r, 0u64);
+            map_addrs_loop(addrs, mapping, index + 1u64)
         }
     }
 }
@@ -333,9 +333,9 @@ machine sift_down_addrs(
             };
             match largest > root && heap_len - largest < heap_len - root && address_transport_cmp(addrs[root], addrs[largest]) < 0i8 {
                 true -> {
-                    let tmp: ContentBackingAddressTransport = addrs[root];
+                    let temporary: ContentBackingAddressTransport = addrs[root];
                     addrs[root] = addrs[largest];
-                    addrs[largest] = tmp;
+                    addrs[largest] = temporary;
                     sift_down_addrs(addrs, largest, heap_len)
                 },
                 false -> {}
@@ -347,18 +347,18 @@ machine sift_down_addrs(
 
 machine heapify_addrs(
     addrs: @mutable [ContentBackingAddressTransport],
-    len: u64,
+    byte_length: u64,
     remaining: u64
 )
-    requires len <= addrs.length && remaining <= len
+    requires byte_length <= addrs.length && remaining <= byte_length
     reaches none
     terminates by remaining {
     match remaining == 0u64 {
         true -> {},
         false -> {
             let root: u64 = remaining - 1u64;
-            sift_down_addrs(addrs, root, len);
-            heapify_addrs(addrs, len, root)
+            sift_down_addrs(addrs, root, byte_length);
+            heapify_addrs(addrs, byte_length, root)
         }
     }
 }
@@ -374,9 +374,9 @@ machine drain_heap_addrs(
         true -> {},
         false -> {
             let last: u64 = heap_len - 1u64;
-            let tmp: ContentBackingAddressTransport = addrs[0u64];
+            let temporary: ContentBackingAddressTransport = addrs[0u64];
             addrs[0u64] = addrs[last];
-            addrs[last] = tmp;
+            addrs[last] = temporary;
             sift_down_addrs(addrs, 0u64, last);
             drain_heap_addrs(addrs, last)
         }
@@ -387,46 +387,46 @@ machine heapsort_addrs(
     addrs: @mutable [ContentBackingAddressTransport]
 )
     reaches none {
-    let len: u64 = addrs.length;
-    match len <= 1u64 {
+    let byte_length: u64 = addrs.length;
+    match byte_length <= 1u64 {
         true -> {},
         false -> {
-            heapify_addrs(addrs, len, len / 2u64);
-            drain_heap_addrs(addrs, len)
+            heapify_addrs(addrs, byte_length, byte_length / 2u64);
+            drain_heap_addrs(addrs, byte_length)
         }
     }
 }
 
 machine projs_is_sorted(
     projs: @[ContentClaimProjection],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= projs.length
+    requires index <= projs.length
     reaches none
-    terminates by projs.length - i {
-    match i == 0u64 || i >= projs.length {
+    terminates by projs.length - index {
+    match index == 0u64 || index >= projs.length {
         true -> true,
         false ->
-            match claim_projection_cmp(projs[i - 1u64], projs[i]) > 0i8 {
+            match claim_projection_cmp(projs[index - 1u64], projs[index]) > 0i8 {
                 true -> false,
-                false -> projs_is_sorted(projs, i + 1u64)
+                false -> projs_is_sorted(projs, index + 1u64)
             }
     }
 }
 
 machine addrs_is_sorted(
     addrs: @[ContentBackingAddressTransport],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= addrs.length
+    requires index <= addrs.length
     reaches none
-    terminates by addrs.length - i {
-    match i == 0u64 || i >= addrs.length {
+    terminates by addrs.length - index {
+    match index == 0u64 || index >= addrs.length {
         true -> true,
         false ->
-            match address_transport_cmp(addrs[i - 1u64], addrs[i]) > 0i8 {
+            match address_transport_cmp(addrs[index - 1u64], addrs[index]) > 0i8 {
                 true -> false,
-                false -> addrs_is_sorted(addrs, i + 1u64)
+                false -> addrs_is_sorted(addrs, index + 1u64)
             }
     }
 }
@@ -478,11 +478,11 @@ public data OperationCrashContractHeader [copy] {
 }
 
 public machine crash_contract_covers_routes(
-    c: OperationCrashContractHeader,
+    count: OperationCrashContractHeader,
     required_mask: u32
 ) -> bool8
     reaches none {
-    let covered: u32 = c.published_routes_mask | c.crash_continuations_mask;
+    let covered: u32 = count.published_routes_mask | count.crash_continuations_mask;
     (required_mask & covered) == required_mask
 }
 
@@ -503,25 +503,25 @@ public data ProofRecursiveEdgeHeader [copy] {
 }
 
 public machine recursive_call_site_cmp(
-    a: ProofRecursiveCallSite,
-    b: ProofRecursiveCallSite
+    left: ProofRecursiveCallSite,
+    right: ProofRecursiveCallSite
 ) -> i8
     reaches none {
-    let c1: i8 = cmp_u8(a.kind, b.kind);
+    let c1: i8 = cmp_u8(left.kind, right.kind);
     match c1 != 0i8 {
         true -> c1,
         false -> {
-            let c2: i8 = cmp_u64(a.state_identity as u64, b.state_identity as u64);
+            let c2: i8 = cmp_u64(left.state_identity as u64, right.state_identity as u64);
             match c2 != 0i8 {
                 true -> c2,
                 false -> {
-                    let c3: i8 = cmp_u64(a.statement_index, b.statement_index);
+                    let c3: i8 = cmp_u64(left.statement_index, right.statement_index);
                     match c3 != 0i8 {
                         true -> c3,
                         false ->
-                            match a.kind {
-                                1u8 -> cmp_u64(a.expression_ordinal, b.expression_ordinal),
-                                2u8 -> cmp_u8(a.lane, b.lane),
+                            match left.kind {
+                                1u8 -> cmp_u64(left.expression_ordinal, right.expression_ordinal),
+                                2u8 -> cmp_u8(left.lane, right.lane),
                                 _ -> 0i8
                             }
                     }

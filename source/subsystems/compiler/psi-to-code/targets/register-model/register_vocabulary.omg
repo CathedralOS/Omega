@@ -54,20 +54,20 @@ public data RegisterUnitList6 [copy] {
 
 public machine slice_range(
     start: u64,
-    len: u64
+    length: u64
 ) -> SliceRange
-    requires len <= 18446744073709551615u64 - start {
-    SliceRange { start: start, end: start + len }
+    requires length <= 18446744073709551615u64 - start {
+    SliceRange { start: start, end: start + length }
 }
 
 public machine range_valid(
-    r: SliceRange,
+    range_value: SliceRange,
     pool_len: u64
 ) -> bool8
-    ensures !result || (r.start <= r.end && r.end <= pool_len) {
-    transition r.start <= r.end {
+    ensures !result || (range_value.start <= range_value.end && range_value.end <= pool_len) {
+    transition range_value.start <= range_value.end {
         true -> {
-            transition r.end <= pool_len {
+            transition range_value.end <= pool_len {
                 true -> true,
                 false -> false
             }
@@ -77,37 +77,37 @@ public machine range_valid(
 }
 
 public machine bytes_cmp(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> i8 {
-    walk(a, b, 0u64)
+    walk(left_slice, bytes, 0u64)
 
     machine walk(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         byte_index: u64
     ) -> i8
-        requires byte_index <= a.length && byte_index <= b.length
-        terminates by a.length - byte_index {
-        transition byte_index < a.length && byte_index < b.length {
+        requires byte_index <= left_slice.length && byte_index <= bytes.length
+        terminates by left_slice.length - byte_index {
+        transition byte_index < left_slice.length && byte_index < bytes.length {
             true -> {
-                let ab: u8 = a[byte_index];
-                let bb: u8 = b[byte_index];
+                let ab: u8 = left_slice[byte_index];
+                let bb: u8 = bytes[byte_index];
                 transition ab < bb {
                     true -> -1i8,
                     false -> {
                         transition ab > bb {
                             true -> 1i8,
-                            false -> walk(a, b, byte_index + 1u64)
+                            false -> walk(left_slice, bytes, byte_index + 1u64)
                         }
                     }
                 }
             },
             false ->
-                match a.length < b.length {
+                match left_slice.length < bytes.length {
                     true -> -1i8,
                     false ->
-                        match a.length > b.length {
+                        match left_slice.length > bytes.length {
                             true -> 1i8,
                             false -> 0i8
                         }
@@ -117,10 +117,10 @@ public machine bytes_cmp(
 }
 
 public machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    bytes_cmp(a, b) == 0i8
+    bytes_cmp(left_slice, bytes) == 0i8
 }
 
 public machine u16_slice_is_strictly_sorted(
@@ -219,25 +219,25 @@ public machine u16_slice_contains_linear(
 }
 
 public machine u16_slices_eq(
-    a: @[u16],
-    b: @[u16]
+    left_slice: @[u16],
+    bytes: @[u16]
 ) -> bool8 {
-    transition a.length == b.length {
-        true -> walk(a, b, 0u64),
+    transition left_slice.length == bytes.length {
+        true -> walk(left_slice, bytes, 0u64),
         false -> false
     }
 
     machine walk(
-        a: @[u16],
-        b: @[u16],
+        left_slice: @[u16],
+        bytes: @[u16],
         element_index: u64
     ) -> bool8
-        requires a.length == b.length && element_index <= a.length
-        terminates by a.length - element_index {
-        transition element_index < a.length {
+        requires left_slice.length == bytes.length && element_index <= left_slice.length
+        terminates by left_slice.length - element_index {
+        transition element_index < left_slice.length {
             true -> {
-                transition a[element_index] == b[element_index] {
-                    true -> walk(a, b, element_index + 1u64),
+                transition left_slice[element_index] == bytes[element_index] {
+                    true -> walk(left_slice, bytes, element_index + 1u64),
                     false -> false
                 }
             },
@@ -253,29 +253,29 @@ const U16_INSERTION_CUTOFF: u64 = 24u64;
 // slices (`<= 24`), and O(N log N) in-place max-heapsort for larger slices.
 public machine sort_dedup_u16(
     vals: @mutable [u16],
-    len: u64
+    byte_length: u64
 ) -> u64
-    requires len <= vals.length
-    ensures result <= len {
-    transition len <= 1u64 {
-        true -> len,
+    requires byte_length <= vals.length
+    ensures result <= byte_length {
+    transition byte_length <= 1u64 {
+        true -> byte_length,
         false ->
-            match is_strictly_sorted(@vals[..], len, 1u64) {
-                true -> len,
+            match is_strictly_sorted(@vals[..], byte_length, 1u64) {
+                true -> byte_length,
                 false -> {
-                    match is_non_decreasing(@vals[..], len, 1u64) {
-                        true -> dedup_walk(vals, len, 1u64, 1u64),
+                    match is_non_decreasing(@vals[..], byte_length, 1u64) {
+                        true -> dedup_walk(vals, byte_length, 1u64, 1u64),
                         false -> {
-                            match len <= U16_INSERTION_CUTOFF {
+                            match byte_length <= U16_INSERTION_CUTOFF {
                                 true -> {
-                                    sort_outer(vals, len, 1u64);
+                                    sort_outer(vals, byte_length, 1u64);
                                 },
                                 false -> {
-                                    heapify_u16(vals, len, len / 2u64);
-                                    extract_u16(vals, len);
+                                    heapify_u16(vals, byte_length, byte_length / 2u64);
+                                    extract_u16(vals, byte_length);
                                 }
                             };
-                            dedup_walk(vals, len, 1u64, 1u64)
+                            dedup_walk(vals, byte_length, 1u64, 1u64)
                         }
                     }
                 }
@@ -284,15 +284,15 @@ public machine sort_dedup_u16(
 
     machine is_strictly_sorted(
         vals: @[u16],
-        len: u64,
+        byte_length: u64,
         element_index: u64
     ) -> bool8
-        requires len <= vals.length && element_index >= 1u64 && element_index <= len
-        terminates by len - element_index {
-        transition element_index < len {
+        requires byte_length <= vals.length && element_index >= 1u64 && element_index <= byte_length
+        terminates by byte_length - element_index {
+        transition element_index < byte_length {
             true ->
                 match vals[element_index - 1u64] < vals[element_index] {
-                    true -> is_strictly_sorted(vals, len, element_index + 1u64),
+                    true -> is_strictly_sorted(vals, byte_length, element_index + 1u64),
                     false -> false
                 },
             false -> true
@@ -301,15 +301,15 @@ public machine sort_dedup_u16(
 
     machine is_non_decreasing(
         vals: @[u16],
-        len: u64,
+        byte_length: u64,
         element_index: u64
     ) -> bool8
-        requires len <= vals.length && element_index >= 1u64 && element_index <= len
-        terminates by len - element_index {
-        transition element_index < len {
+        requires byte_length <= vals.length && element_index >= 1u64 && element_index <= byte_length
+        terminates by byte_length - element_index {
+        transition element_index < byte_length {
             true ->
                 match vals[element_index - 1u64] <= vals[element_index] {
-                    true -> is_non_decreasing(vals, len, element_index + 1u64),
+                    true -> is_non_decreasing(vals, byte_length, element_index + 1u64),
                     false -> false
                 },
             false -> true
@@ -318,19 +318,19 @@ public machine sort_dedup_u16(
 
     machine sort_outer(
         vals: @mutable [u16],
-        len: u64,
+        byte_length: u64,
         element_index: u64
     )
-        requires len <= vals.length && element_index >= 1u64 && element_index <= len
-        terminates by len - element_index {
-        transition element_index < len {
+        requires byte_length <= vals.length && element_index >= 1u64 && element_index <= byte_length
+        terminates by byte_length - element_index {
+        transition element_index < byte_length {
             true -> {
                 let key: u16 = vals[element_index];
                 match vals[element_index - 1u64] <= key {
-                    true -> sort_outer(vals, len, element_index + 1u64),
+                    true -> sort_outer(vals, byte_length, element_index + 1u64),
                     false -> {
                         sort_shift(vals, key, element_index);
-                        sort_outer(vals, len, element_index + 1u64)
+                        sort_outer(vals, byte_length, element_index + 1u64)
                     }
                 }
             },
@@ -409,9 +409,9 @@ public machine sort_dedup_u16(
         terminates by remaining {
         transition remaining > 0u64 {
             true -> {
-                let idx: u64 = remaining - 1u64;
-                sift_down_u16(vals, idx, count);
-                heapify_u16(vals, count, idx)
+                let index: u64 = remaining - 1u64;
+                sift_down_u16(vals, index, count);
+                heapify_u16(vals, count, index)
             },
             false -> {}
         }
@@ -438,14 +438,14 @@ public machine sort_dedup_u16(
 
     machine dedup_walk(
         vals: @mutable [u16],
-        len: u64,
+        byte_length: u64,
         read_index: u64,
         write_index: u64
     ) -> u64
-        requires len <= vals.length && len >= 1u64 && read_index <= len && write_index >= 1u64 && write_index <= read_index
-        ensures result <= len
-        terminates by len - read_index {
-        transition read_index < len {
+        requires byte_length <= vals.length && byte_length >= 1u64 && read_index <= byte_length && write_index >= 1u64 && write_index <= read_index
+        ensures result <= byte_length
+        terminates by byte_length - read_index {
+        transition read_index < byte_length {
             true -> {
                 let current_value: u16 = vals[read_index];
                 let last_value: u16 = vals[write_index - 1u64];
@@ -457,9 +457,9 @@ public machine sort_dedup_u16(
                             },
                             false -> {}
                         };
-                        dedup_walk(vals, len, read_index + 1u64, write_index + 1u64)
+                        dedup_walk(vals, byte_length, read_index + 1u64, write_index + 1u64)
                     },
-                    false -> dedup_walk(vals, len, read_index + 1u64, write_index)
+                    false -> dedup_walk(vals, byte_length, read_index + 1u64, write_index)
                 }
             },
             false -> write_index
@@ -468,19 +468,20 @@ public machine sort_dedup_u16(
 }
 
 public machine view_footprints_overlap(
-    a: RegisterView,
-    b: RegisterView,
+    left: RegisterView,
+    right: RegisterView,
     unit_pool: @[u16]
 ) -> bool8 {
-    transition a.units.start <= a.units.end && a.units.end <= unit_pool.length && a.write_units.start <= a.write_units.end && a.write_units.end <= unit_pool.length
-            && b.units.start <= b.units.end && b.units.end <= unit_pool.length && b.write_units.start <= b.write_units.end && b.write_units.end <= unit_pool.length {
+    transition left.units.start <= left.units.end && left.units.end <= unit_pool.length && left.write_units.start <= left.write_units.end && left.write_units.end <= unit_pool.length
+            && right.units.start <= right.units.end && right.units.end <= unit_pool.length && right.write_units.start <= right.write_units.end
+            && right.write_units.end <= unit_pool.length {
         true -> {
-            let au: @[u16] = unit_pool[a.units.start..a.units.end];
-            let aw: @[u16] = unit_pool[a.write_units.start..a.write_units.end];
-            let bu: @[u16] = unit_pool[b.units.start..b.units.end];
-            let bw: @[u16] = unit_pool[b.write_units.start..b.write_units.end];
-            let a_same_writes: bool8 = (a.write_units.start == a.units.start && a.write_units.end == a.units.end) || u16_slices_eq(au, aw);
-            let b_same_writes: bool8 = (b.write_units.start == b.units.start && b.write_units.end == b.units.end) || u16_slices_eq(bu, bw);
+            let au: @[u16] = unit_pool[left.units.start..left.units.end];
+            let aw: @[u16] = unit_pool[left.write_units.start..left.write_units.end];
+            let bu: @[u16] = unit_pool[right.units.start..right.units.end];
+            let bw: @[u16] = unit_pool[right.write_units.start..right.write_units.end];
+            let a_same_writes: bool8 = (left.write_units.start == left.units.start && left.write_units.end == left.units.end) || u16_slices_eq(au, aw);
+            let b_same_writes: bool8 = (right.write_units.start == right.units.start && right.write_units.end == right.units.end) || u16_slices_eq(bu, bw);
             transition a_same_writes && b_same_writes && au.length == 1u64 && bu.length == 1u64 {
                 true -> au[0u64] == bu[0u64],
                 false -> any_in(au, bu, bw, b_same_writes, 0u64) || (!a_same_writes && any_in(aw, bu, bw, b_same_writes, 0u64))
@@ -490,20 +491,20 @@ public machine view_footprints_overlap(
     }
 
     machine any_in(
-        src: @[u16],
+        source: @[u16],
         bu: @[u16],
         bw: @[u16],
         b_same_writes: bool8,
         unit_index: u64
     ) -> bool8
-        requires unit_index <= src.length
-        terminates by src.length - unit_index {
-        transition unit_index < src.length {
+        requires unit_index <= source.length
+        terminates by source.length - unit_index {
+        transition unit_index < source.length {
             true -> {
-                let unit_id: u16 = src[unit_index];
+                let unit_id: u16 = source[unit_index];
                 transition u16_slice_contains_linear(bu, unit_id) || (!b_same_writes && u16_slice_contains_linear(bw, unit_id)) {
                     true -> true,
-                    false -> any_in(src, bu, bw, b_same_writes, unit_index + 1u64)
+                    false -> any_in(source, bu, bw, b_same_writes, unit_index + 1u64)
                 }
             },
             false -> false

@@ -60,16 +60,16 @@ public data DomainResolveOutcome [copy] {
 
 machine da_clear_visited_slice(
     visited: @mutable [u8],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires n <= visited.length && i <= n
+    requires count <= visited.length && index <= count
     reaches none
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            visited[i] = DA_VISIT_UNSEEN;
-            da_clear_visited_slice(visited, i + 1u64, n)
+            visited[index] = DA_VISIT_UNSEEN;
+            da_clear_visited_slice(visited, index + 1u64, count)
         },
         false -> {}
     }
@@ -78,21 +78,21 @@ machine da_clear_visited_slice(
 machine da_find_domain_slice(
     defs: @[DomainDefRow],
     symbol: u32,
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 ) -> u64
-    requires n <= defs.length && i <= n
-    ensures result <= n
+    requires count <= defs.length && index <= count
+    ensures result <= count
     reaches none
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            transition defs[i].symbol == symbol {
-                true -> i,
-                _ -> da_find_domain_slice(defs, symbol, i + 1u64, n)
+            transition defs[index].symbol == symbol {
+                true -> index,
+                _ -> da_find_domain_slice(defs, symbol, index + 1u64, count)
             }
         },
-        _ -> n
+        _ -> count
     }
 }
 
@@ -100,18 +100,18 @@ machine da_has_leaf_slice(
     leaves: @[DomainLeaf],
     symbol: u32,
     semantic_id: u32,
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 ) -> bool8
-    requires n <= leaves.length && i <= n
+    requires count <= leaves.length && index <= count
     reaches none
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let l: DomainLeaf = leaves[i];
-            transition l.symbol == symbol && l.semantic_id == semantic_id {
+            let left_bound: DomainLeaf = leaves[index];
+            transition left_bound.symbol == symbol && left_bound.semantic_id == semantic_id {
                 true -> true,
-                _ -> da_has_leaf_slice(leaves, symbol, semantic_id, i + 1u64, n)
+                _ -> da_has_leaf_slice(leaves, symbol, semantic_id, index + 1u64, count)
             }
         },
         _ -> false
@@ -134,16 +134,16 @@ machine da_push_members_rev_slice(
             let elen: u64 = $edges_len;
             transition elen < edges.length {
                 true -> {
-                    let idx: u64 = end - 1u64;
-                    let m: DomainMemberEdge = members[idx];
+                    let index: u64 = end - 1u64;
+                    let mask: DomainMemberEdge = members[index];
                     edges[elen] = DomainStackEdge {
                         kind: DA_EDGE_ENTER,
-                        symbol: m.domain_symbol,
-                        semantic_id: m.semantic_id,
+                        symbol: mask.domain_symbol,
+                        semantic_id: mask.semantic_id,
                         position: 0u64
                     };
                     $edges_len = elen + 1u64;
-                    da_push_members_rev_slice(members, edges, edges_len, start, idx)
+                    da_push_members_rev_slice(members, edges, edges_len, start, index)
                 },
                 _ -> false
             }
@@ -160,7 +160,7 @@ data DaAliasExpandResult [copy] {
 
 machine da_expand_alias_edge(
     def: DomainDefRow,
-    pos: u64,
+    cursor_position: u64,
     members: @[DomainMemberEdge],
     mlen: u64,
     visited: @mutable [u8],
@@ -168,9 +168,9 @@ machine da_expand_alias_edge(
     top: u64,
     rem_unvisited: u64
 ) -> DaAliasExpandResult
-    requires pos < visited.length && mlen <= members.length && top < edges.length
+    requires cursor_position < visited.length && mlen <= members.length && top < edges.length
     reaches none {
-    let state: u8 = visited[pos];
+    let state: u8 = visited[cursor_position];
     let i_start: u64 = def.inherited_start as u64;
     let i_end: u64 = i_start + (def.inherited_len as u64);
     let c_start: u64 = def.constituents_start as u64;
@@ -192,7 +192,7 @@ machine da_expand_alias_edge(
                 next_edges_len: top
             },
         def.constituents_len == 0u32 -> {
-            visited[pos] = DA_VISIT_ACTIVE;
+            visited[cursor_position] = DA_VISIT_ACTIVE;
             DaAliasExpandResult {
                 status: DA_ERR_EMPTY_ALIAS,
                 consumed_unvisited: false,
@@ -200,7 +200,7 @@ machine da_expand_alias_edge(
             }
         },
         !(i_start <= i_end && i_end <= mlen && c_start <= c_end && c_end <= mlen) -> {
-            visited[pos] = DA_VISIT_ACTIVE;
+            visited[cursor_position] = DA_VISIT_ACTIVE;
             DaAliasExpandResult {
                 status: DA_ERR_OVERFLOW,
                 consumed_unvisited: false,
@@ -208,12 +208,12 @@ machine da_expand_alias_edge(
             }
         },
         _ -> {
-            visited[pos] = DA_VISIT_ACTIVE;
+            visited[cursor_position] = DA_VISIT_ACTIVE;
             edges[top] = DomainStackEdge {
                 kind: DA_EDGE_FINISH,
                 symbol: 0u32,
                 semantic_id: 0u32,
-                position: pos
+                position: cursor_position
             };
             mutable cur_e: u64 = top + 1u64;
             let ok1: bool8 = da_push_members_rev_slice(members, edges, @mutable cur_e, i_start, i_end);
@@ -302,14 +302,23 @@ machine da_dfs_loop_slice(
                         false -> DA_ERR_OVERFLOW
                     },
                 false -> {
-                    let pos: u64 = da_find_domain_slice(defs, edge.symbol, 0u64, dlen);
-                    match pos == dlen {
+                    let cursor_position: u64 = da_find_domain_slice(defs, edge.symbol, 0u64, dlen);
+                    match cursor_position == dlen {
                         true -> DA_ERR_NO_DECLARATION,
                         false -> {
-                            let def: DomainDefRow = defs[pos];
+                            let def: DomainDefRow = defs[cursor_position];
                             match def.is_alias {
                                 true -> {
-                                    let expanded: DaAliasExpandResult = da_expand_alias_edge(def, pos, members, mlen, visited, edges, top, rem_unvisited);
+                                    let expanded: DaAliasExpandResult = da_expand_alias_edge(
+                                        def,
+                                        cursor_position,
+                                        members,
+                                        mlen,
+                                        visited,
+                                        edges,
+                                        top,
+                                        rem_unvisited
+                                    );
                                     match {
                                         expanded.status != DA_OK -> expanded.status,
                                         !expanded.consumed_unvisited ->

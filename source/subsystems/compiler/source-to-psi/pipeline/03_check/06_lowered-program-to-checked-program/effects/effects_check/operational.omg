@@ -38,17 +38,17 @@ public data OpMachineContractSpec [copy] {
 
 machine clear_bools(
     count: u64,
-    i: u64,
-    buf: @mutable [bool8]
+    index: u64,
+    buffer: @mutable [bool8]
 ) -> u64
-    requires count <= buf.length
-    requires i <= count
-    terminates by count - i {
-    transition i == count {
+    requires count <= buffer.length
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> count,
         false -> {
-            buf[i] = false;
-            clear_bools(count, i + 1u64, buf)
+            buffer[index] = false;
+            clear_bools(count, index + 1u64, buffer)
         }
     }
 }
@@ -118,21 +118,21 @@ machine dfs_normal_return(
             match budget == 0u64 {
                 true -> true,
                 false -> {
-                    let rem: u64 = s_len - 1u64;
-                    let idx: u64 = stack[rem] as u64;
-                    match idx < block_count && idx < blocks.length {
+                    let remaining: u64 = s_len - 1u64;
+                    let index: u64 = stack[remaining] as u64;
+                    match index < block_count && index < blocks.length {
                         false -> true,
                         true -> {
-                            let blk: OpEffectBlock = blocks[idx];
-                            match blk.is_return {
+                            let block: OpEffectBlock = blocks[index];
+                            match block.is_return {
                                 true -> true,
                                 false -> {
-                                    let ss: u64 = blk.succ_start as u64;
-                                    let se: u64 = blk.succ_end as u64;
+                                    let ss: u64 = block.succ_start as u64;
+                                    let se: u64 = block.succ_end as u64;
                                     match ss <= se && se <= succs.length {
                                         false -> true,
                                         true -> {
-                                            let pushed: WorklistPushResult = push_unvisited_succs(ss, se, block_count, succs, reachable, stack, rem);
+                                            let pushed: WorklistPushResult = push_unvisited_succs(ss, se, block_count, succs, reachable, stack, remaining);
                                             match pushed.ok {
                                                 false -> true,
                                                 true -> dfs_normal_return(budget - 1u64, pushed.len, block_count, blocks, succs, reachable, stack)
@@ -395,33 +395,33 @@ data ReturnMustAcc [copy] {
 }
 
 machine intersect_returns_step(
-    idx: u64,
+    index: u64,
     block_count: u64,
     blocks: @[OpEffectBlock],
     reachable: @[bool8],
     in_must: @[u8],
-    acc: ReturnMustAcc
+    accumulator: ReturnMustAcc
 ) -> ReturnMustAcc
     requires block_count <=
     blocks.length
     requires block_count <= reachable.length
     requires block_count <= in_must.length
-    requires idx <= block_count
-    terminates by block_count - idx {
-    transition idx == block_count {
-        true -> acc,
+    requires index <= block_count
+    terminates by block_count - index {
+    transition index == block_count {
+        true -> accumulator,
         false ->
-            match reachable[idx] && blocks[idx].is_return {
-                false -> intersect_returns_step(idx + 1u64, block_count, blocks, reachable, in_must, acc),
+            match reachable[index] && blocks[index].is_return {
+                false -> intersect_returns_step(index + 1u64, block_count, blocks, reachable, in_must, accumulator),
                 true -> {
-                    let cur: u8 = in_must[idx] | blocks[idx].body_must_mask;
+                    let current: u8 = in_must[index] | blocks[index].body_must_mask;
                     intersect_returns_step(
-                        idx + 1u64,
+                        index + 1u64,
                         block_count,
                         blocks,
                         reachable,
                         in_must,
-                        ReturnMustAcc { saw_return: true, ret_must: acc.ret_must & cur }
+                        ReturnMustAcc { saw_return: true, ret_must: accumulator.ret_must & current }
                     )
                 }
             }
@@ -466,7 +466,7 @@ public machine compute_machine_must(
                     match converged {
                         false -> 0u8,
                         true -> {
-                            let res: ReturnMustAcc = intersect_returns_step(
+                            let outcome: ReturnMustAcc = intersect_returns_step(
                                 0u64,
                                 block_count,
                                 blocks,
@@ -474,8 +474,8 @@ public machine compute_machine_must(
                                 in_must,
                                 ReturnMustAcc { saw_return: false, ret_must: 3u8 }
                             );
-                            match res.saw_return {
-                                true -> res.ret_must,
+                            match outcome.saw_return {
+                                true -> outcome.ret_must,
                                 false -> 0u8
                             }
                         }
@@ -731,13 +731,13 @@ public machine propagate_inferred_operational_worklist(
 }
 
 machine bsearch_u64(
-    arr: @[u64],
+    array: @[u64],
     count: u64,
     target: u64,
     lo: u64,
     hi: u64
 ) -> bool8
-    requires count <= arr.length
+    requires count <= array.length
     requires lo <= hi
     requires hi <= count
     terminates by hi - lo {
@@ -749,13 +749,13 @@ machine bsearch_u64(
             match mid >= lo && mid < hi && (mid - lo) < span && (hi - (mid + 1u64)) < span {
                 false -> false,
                 true -> {
-                    let v: u64 = arr[mid];
-                    match v == target {
+                    let value: u64 = array[mid];
+                    match value == target {
                         true -> true,
                         false ->
-                            match v < target {
-                                true -> bsearch_u64(arr, count, target, mid + 1u64, hi),
-                                false -> bsearch_u64(arr, count, target, lo, mid)
+                            match value < target {
+                                true -> bsearch_u64(array, count, target, mid + 1u64, hi),
+                                false -> bsearch_u64(array, count, target, lo, mid)
                             }
                     }
                 }
@@ -768,15 +768,15 @@ machine find_service_decl(
     decls: @[ServiceDeclRow],
     decl_count: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires decl_count <= decls.length
-    requires idx <= decl_count
+    requires index <= decl_count
     ensures result <= decl_count {
     transition {
-        target > 0u64 && target <= decl_count && target -1u64 >= idx && decls[target -1u64].service_id == target -> target -1u64,
-        target < decl_count && target >= idx && decls[target].service_id == target -> target,
-        _ -> scan(decls, decl_count, target, idx)
+        target > 0u64 && target <= decl_count && target -1u64 >= index && decls[target -1u64].service_id == target -> target -1u64,
+        target < decl_count && target >= index && decls[target].service_id == target -> target,
+        _ -> scan(decls, decl_count, target, index)
     }
 
     machine scan(
@@ -822,26 +822,26 @@ machine check_parents_present(
 }
 
 machine check_row_strictly_increasing(
-    idx: u64,
+    index: u64,
     row_len: u64,
     row: @[u64]
 ) -> bool8
     requires row_len <= row.length
     requires row_len < 18446744073709551615u64
-    requires idx <= row_len
-    terminates by row_len - idx {
-    transition idx + 1u64 >= row_len {
+    requires index <= row_len
+    terminates by row_len - index {
+    transition index + 1u64 >= row_len {
         true -> true,
         false ->
-            match row[idx] >= row[idx + 1u64] {
+            match row[index] >= row[index + 1u64] {
                 true -> false,
-                false -> check_row_strictly_increasing(idx + 1u64, row_len, row)
+                false -> check_row_strictly_increasing(index + 1u64, row_len, row)
             }
     }
 }
 
 machine check_row_services_step(
-    idx: u64,
+    index: u64,
     row_len: u64,
     row: @[u64],
     decls: @[ServiceDeclRow],
@@ -851,28 +851,28 @@ machine check_row_services_step(
 ) -> u8
     requires row_len <= row.length
     requires decl_count <= decls.length
-    requires idx <= row_len
-    terminates by row_len - idx {
-    transition idx == row_len {
+    requires index <= row_len
+    terminates by row_len - index {
+    transition index == row_len {
         true -> 0u8,
         false -> {
-            let sid: u64 = row[idx];
-            let pos: u64 = find_service_decl(decls, decl_count, sid, 0u64);
-            match pos < decl_count {
+            let sid: u64 = row[index];
+            let position: u64 = find_service_decl(decls, decl_count, sid, 0u64);
+            match position < decl_count {
                 false -> 2u8,
                 true ->
                     match check_parents {
-                        false -> check_row_services_step(idx + 1u64, row_len, row, decls, decl_count, parent_ids, check_parents),
+                        false -> check_row_services_step(index + 1u64, row_len, row, decls, decl_count, parent_ids, check_parents),
                         true -> {
-                            let ps: u64 = decls[pos].parent_start as u64;
-                            let pe: u64 = decls[pos].parent_end as u64;
+                            let ps: u64 = decls[position].parent_start as u64;
+                            let pe: u64 = decls[position].parent_end as u64;
                             let ok: bool8 = match ps <= pe && pe <= parent_ids.length {
                                 true -> check_parents_present(ps, pe, parent_ids, row, row_len),
                                 false -> false
                             };
                             match ok {
                                 false -> 3u8,
-                                true -> check_row_services_step(idx + 1u64, row_len, row, decls, decl_count, parent_ids, check_parents)
+                                true -> check_row_services_step(index + 1u64, row_len, row, decls, decl_count, parent_ids, check_parents)
                             }
                         }
                     }

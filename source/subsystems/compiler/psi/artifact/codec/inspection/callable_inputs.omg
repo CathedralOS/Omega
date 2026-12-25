@@ -147,16 +147,16 @@ machine collect(
             collect(graph, ops, arguments, descriptors, caller, input, sites, index + 1),
         sites.count >= sites.rows.length -> false,
         _ -> {
-            let op: |scalar|::ScalarOperation = ops[index];
+            let operation: |scalar|::ScalarOperation = ops[index];
             mutable site: |reach|::CallSiteDesc = |reach|::CallSiteDesc { caller: caller, .. };
             let ok: bool8 = match {
-                op.kind != |scalar|::CALL_MACHINE -> named(graph, ops, arguments, descriptors, input, op, @mutable site),
-                input.value != 0 && op.left == input.value -> {
+                operation.kind != |scalar|::CALL_MACHINE -> named(graph, ops, arguments, descriptors, input, operation, @mutable site),
+                input.value != 0 && operation.left == input.value -> {
                     site.target_kind = |reach|::TARGET_DYNAMIC_FORMAL;
-                    input.contract == op.callee
+                    input.contract == operation.callee
                 },
                 _ -> {
-                    let target: u64 = |scope|::machine_index(graph, selected_target(ops, descriptors, op.left, op.callee, 0));
+                    let target: u64 = |scope|::machine_index(graph, selected_target(ops, descriptors, operation.left, operation.callee, 0));
                     site.target_kind = |reach|::TARGET_DYNAMIC_CONSTRUCTED;
                     site.constructed_mask = |reach|::bit_u64(target);
                     target < graph.count
@@ -180,20 +180,20 @@ machine named(
     arguments: @[u64],
     descriptors: @[|callables|::MachineDescriptorRow],
     input: Formal,
-    op: |scalar|::ScalarOperation,
+    operation: |scalar|::ScalarOperation,
     site: @mutable |reach|::CallSiteDesc
 ) -> bool8 {
-    let callee: u64 = |scope|::machine_index(graph, op.callee);
+    let callee: u64 = |scope|::machine_index(graph, operation.callee);
     site.target_kind = |reach|::TARGET_DIRECT;
     site.direct_callee = callee;
     transition {
         callee >= graph.count || callee >= graph.rows.length -> false,
         _ -> {
             let position: u64 = graph.rows[callee].decl.invoked_parameter;
-            let slot: u64 = op.argument_start +| (position -| 1);
+            let slot: u64 = operation.argument_start +| (position -| 1);
             transition {
                 position == 0 -> true,
-                position > op.argument_count || slot >= arguments.length -> false,
+                position > operation.argument_count || slot >= arguments.length -> false,
                 input.value != 0 && arguments[slot] == input.value -> {
                     site.actual_kind = |reach|::ACTUAL_FORMAL;
                     true

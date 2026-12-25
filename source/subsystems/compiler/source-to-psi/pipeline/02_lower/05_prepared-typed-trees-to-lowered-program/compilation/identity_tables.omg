@@ -160,17 +160,17 @@ public data TableBuildResult [copy] {
 }
 
 public machine carrier_eq(
-    a: ClauseCarrier,
-    b: ClauseCarrier
+    left: ClauseCarrier,
+    right: ClauseCarrier
 ) -> bool8 {
-    a.kind == b.kind && a.id == b.id
+    left.kind == right.kind && left.id == right.id
 }
 
 public machine decl_eq(
-    a: ClauseDeclaration,
-    b: ClauseDeclaration
+    left: ClauseDeclaration,
+    right: ClauseDeclaration
 ) -> bool8 {
-    a.kind == b.kind && a.decl_id == b.decl_id && a.has_supplier == b.has_supplier && a.supplier == b.supplier
+    left.kind == right.kind && left.decl_id == right.decl_id && left.has_supplier == right.has_supplier && left.supplier == right.supplier
 }
 
 public machine bit_mask(
@@ -193,47 +193,47 @@ public machine has_declaration_application(
 }
 
 machine zero_bool_prefix_step(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires count <= buffer.length
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
-            buf[idx] = false;
-            zero_bool_prefix_step(buf, count, idx + 1u64)
+            buffer[index] = false;
+            zero_bool_prefix_step(buffer, count, index + 1u64)
         }
     }
 }
 
 machine push_u64_slice_step(
-    src: @[u64],
+    source: @[u64],
     src_start: u64,
     count: u64,
     offset: u64,
-    dst: @mutable [u64],
+    destination: @mutable [u64],
     sp: u64
 ) -> u64
     requires offset <= count
-    requires dst.length <= 1073741824u64
-    requires sp <= dst.length
-    ensures result <= dst.length
+    requires destination.length <= 1073741824u64
+    requires sp <= destination.length
+    ensures result <= destination.length
     ensures result <= 1073741824u64
     terminates by count - offset {
     match offset == count {
         true -> sp,
         false -> {
-            let next_sp: u64 = match src_start <= src.length && offset < src.length - src_start && sp < dst.length {
+            let next_sp: u64 = match src_start <= source.length && offset < source.length - src_start && sp < destination.length {
                 true -> {
-                    dst[sp] = src[src_start + offset];
+                    destination[sp] = source[src_start + offset];
                     sp + 1u64
                 },
                 false -> sp
             };
-            push_u64_slice_step(src, src_start, count, offset + 1u64, dst, next_sp)
+            push_u64_slice_step(source, src_start, count, offset + 1u64, destination, next_sp)
         }
     }
 }
@@ -345,9 +345,9 @@ machine lower_fail(
 }
 
 machine copy_u64_range_step(
-    src: @[u64],
+    source: @[u64],
     src_base: u64,
-    dst: @mutable [u64],
+    destination: @mutable [u64],
     dst_base: u64,
     count: u64,
     offset: u64
@@ -357,13 +357,13 @@ machine copy_u64_range_step(
     match offset == count {
         true -> count,
         false -> {
-            match src_base <= src.length && offset < src.length - src_base && dst_base <= dst.length && offset < dst.length - dst_base {
+            match src_base <= source.length && offset < source.length - src_base && dst_base <= destination.length && offset < destination.length - dst_base {
                 true -> {
-                    dst[dst_base + offset] = src[src_base + offset];
+                    destination[dst_base + offset] = source[src_base + offset];
                 },
                 false -> {}
             };
-            copy_u64_range_step(src, src_base, dst, dst_base, count, offset + 1u64)
+            copy_u64_range_step(source, src_base, destination, dst_base, count, offset + 1u64)
         }
     }
 }
@@ -475,7 +475,7 @@ machine lower_scalar_postorder_loop(
                                                     match arg_cursor <= out_args.length && node.arg_count <= out_args.length - arg_cursor && val_cursor < out_values.length {
                                                         true -> {
                                                             _ = copy_u64_range_step(arg_buf, buf_base, out_args, arg_cursor, node.arg_count, 0u64);
-                                                            let pos: u64 = val_cursor - val_base;
+                                                            let cursor_position: u64 = val_cursor - val_base;
                                                             out_values[val_cursor] = ClauseValue {
                                                                 carrier: ClauseCarrier { kind: CARRIER_SCALAR, id: node.scalar_type },
                                                                 op_kind: OP_APPLICATION,
@@ -501,7 +501,7 @@ machine lower_scalar_postorder_loop(
                                                                 top,
                                                                 buf_base,
                                                                 true,
-                                                                pos,
+                                                                cursor_position,
                                                                 val_base,
                                                                 val_cursor + 1u64,
                                                                 arg_cursor + node.arg_count,
@@ -515,7 +515,7 @@ machine lower_scalar_postorder_loop(
                                         false ->
                                             match val_cursor < out_values.length {
                                                 true -> {
-                                                    let pos: u64 = val_cursor - val_base;
+                                                    let scan_position: u64 = val_cursor - val_base;
                                                     out_values[val_cursor] = ClauseValue {
                                                         carrier: ClauseCarrier { kind: CARRIER_SCALAR, id: node.scalar_type },
                                                         op_kind: OP_SCALAR,
@@ -547,7 +547,7 @@ machine lower_scalar_postorder_loop(
                                                         top,
                                                         restore_arg_sp,
                                                         true,
-                                                        pos,
+                                                        scan_position,
                                                         val_base,
                                                         val_cursor + 1u64,
                                                         arg_cursor,
@@ -639,8 +639,8 @@ machine identity_has_scalar_decl_app_step(
         false ->
             match val_start <= in_values.length && offset < in_values.length - val_start {
                 true -> {
-                    let v: ClauseValue = in_values[val_start + offset];
-                    match v.op_kind == OP_SCALAR && has_declaration_application(nodes, v.scalar_node) {
+                    let value: ClauseValue = in_values[val_start + offset];
+                    match value.op_kind == OP_SCALAR && has_declaration_application(nodes, value.scalar_node) {
                         true -> true,
                         false -> identity_has_scalar_decl_app_step(in_values, nodes, val_start, val_count, offset + 1u64)
                     }
@@ -693,17 +693,17 @@ machine slot_on_stack_loop(
     frame_slot: @[u64],
     sp: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires sp <= frame_slot.length
-    requires idx <= sp
-    terminates by sp - idx {
-    match idx < sp {
+    requires index <= sp
+    terminates by sp - index {
+    match index < sp {
         false -> false,
         true ->
-            match frame_slot[idx] == target {
+            match frame_slot[index] == target {
                 true -> true,
-                false -> slot_on_stack_loop(frame_slot, sp, target, idx + 1u64)
+                false -> slot_on_stack_loop(frame_slot, sp, target, index + 1u64)
             }
     }
 }
@@ -717,15 +717,15 @@ machine slot_arg_budget(
     match slot < span.value_count && span.value_start <= in_values.length && slot < in_values.length - span.value_start {
         false -> 0u64,
         true -> {
-            let v: ClauseValue = in_values[span.value_start + slot];
-            match v.op_kind == OP_APPLICATION || v.op_kind == OP_CONSTRUCTION {
+            let value: ClauseValue = in_values[span.value_start + slot];
+            match value.op_kind == OP_APPLICATION || value.op_kind == OP_CONSTRUCTION {
                 true ->
-                    match v.arg_count <= 1048576u64 {
-                        true -> v.arg_count,
+                    match value.arg_count <= 1048576u64 {
+                        true -> value.arg_count,
                         false -> 1048576u64
                     },
                 false ->
-                    match v.op_kind == OP_CASE_TEST {
+                    match value.op_kind == OP_CASE_TEST {
                         true -> 1u64,
                         false -> 0u64
                     }
@@ -969,7 +969,7 @@ machine copy_identity_postorder_loop(
                                                                         value.arg_count,
                                                                         0u64
                                                                     );
-                                                                    let pos: u64 = val_cursor - val_base;
+                                                                    let cursor_position: u64 = val_cursor - val_base;
                                                                     out_values[val_cursor] = ClauseValue {
                                                                         carrier: value.carrier,
                                                                         op_kind: value.op_kind,
@@ -984,7 +984,7 @@ machine copy_identity_postorder_loop(
                                                                         formal_pos: value.formal_pos
                                                                     };
                                                                     remap_present[slot] = true;
-                                                                    remap_pos[slot] = pos;
+                                                                    remap_pos[slot] = cursor_position;
                                                                     copy_identity_postorder_loop(
                                                                         in_values,
                                                                         in_args,
@@ -1071,7 +1071,7 @@ machine copy_identity_postorder_loop(
                                                                 false ->
                                                                     match subj < remap_pos.length && val_cursor < out_values.length {
                                                                         true -> {
-                                                                            let pos: u64 = val_cursor - val_base;
+                                                                            let scan_position: u64 = val_cursor - val_base;
                                                                             out_values[val_cursor] = ClauseValue {
                                                                                 carrier: value.carrier,
                                                                                 op_kind: OP_CASE_TEST,
@@ -1086,7 +1086,7 @@ machine copy_identity_postorder_loop(
                                                                                 formal_pos: 0u64
                                                                             };
                                                                             remap_present[slot] = true;
-                                                                            remap_pos[slot] = pos;
+                                                                            remap_pos[slot] = scan_position;
                                                                             copy_identity_postorder_loop(
                                                                                 in_values,
                                                                                 in_args,
@@ -1119,10 +1119,10 @@ machine copy_identity_postorder_loop(
                                                         false ->
                                                             match val_cursor < out_values.length {
                                                                 true -> {
-                                                                    let pos: u64 = val_cursor - val_base;
+                                                                    let byte_position: u64 = val_cursor - val_base;
                                                                     out_values[val_cursor] = value;
                                                                     remap_present[slot] = true;
-                                                                    remap_pos[slot] = pos;
+                                                                    remap_pos[slot] = byte_position;
                                                                     copy_identity_postorder_loop(
                                                                         in_values,
                                                                         in_args,
@@ -1422,16 +1422,16 @@ machine contains_u64_step(
     items: @[u64],
     count: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> false,
         false ->
-            match idx < items.length && items[idx] == target {
+            match index < items.length && items[index] == target {
                 true -> true,
-                false -> contains_u64_step(items, count, target, idx + 1u64)
+                false -> contains_u64_step(items, count, target, index + 1u64)
             }
     }
 }
@@ -1458,16 +1458,16 @@ machine contains_carrier_step(
     carriers: @[ClauseCarrier],
     count: u64,
     target: ClauseCarrier,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> false,
         false ->
-            match idx < carriers.length && carrier_eq(carriers[idx], target) {
+            match index < carriers.length && carrier_eq(carriers[index], target) {
                 true -> true,
-                false -> contains_carrier_step(carriers, count, target, idx + 1u64)
+                false -> contains_carrier_step(carriers, count, target, index + 1u64)
             }
     }
 }
@@ -1475,14 +1475,14 @@ machine contains_carrier_step(
 machine add_carrier(
     carriers: @mutable [ClauseCarrier],
     count: u64,
-    c: ClauseCarrier
+    third: ClauseCarrier
 ) -> u64 {
-    match contains_carrier_step(carriers, count, c, 0u64) {
+    match contains_carrier_step(carriers, count, third, 0u64) {
         true -> count,
         false ->
             match count < carriers.length {
                 true -> {
-                    carriers[count] = c;
+                    carriers[count] = third;
                     count + 1u64
                 },
                 false -> count
@@ -1520,16 +1520,16 @@ machine contains_operation_step(
     cand_domain_start: u64,
     cand_domain_count: u64,
     cand_result: ClauseCarrier,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= op_count
-    terminates by op_count - idx {
-    match idx == op_count {
+    requires index <= op_count
+    terminates by op_count - index {
+    match index == op_count {
         true -> false,
         false ->
-            match idx < ops.length {
+            match index < ops.length {
                 true -> {
-                    let existing: IdentityOperation = ops[idx];
+                    let existing: IdentityOperation = ops[index];
                     match decl_eq(existing.decl, cand_decl) && carrier_eq(existing.result, cand_result) && existing.domain_count == cand_domain_count
                             && domains_equal_step(op_domains, existing.domain_start, cand_domains, cand_domain_start, cand_domain_count, 0u64) {
                         true -> true,
@@ -1543,7 +1543,7 @@ machine contains_operation_step(
                                 cand_domain_start,
                                 cand_domain_count,
                                 cand_result,
-                                idx + 1u64
+                                index + 1u64
                             )
                     }
                 },
@@ -1716,17 +1716,30 @@ machine add_identity_values_step(
         false ->
             match val_start <= values.length && offset < values.length - val_start {
                 true -> {
-                    let v: ClauseValue = values[val_start + offset];
-                    let cc1: u64 = add_carrier(carriers, carrier_count, v.carrier);
-                    let step_out: AddOpOut = match v.op_kind == OP_APPLICATION {
+                    let value: ClauseValue = values[val_start + offset];
+                    let cc1: u64 = add_carrier(carriers, carrier_count, value.carrier);
+                    let step_out: AddOpOut = match value.op_kind == OP_APPLICATION {
                         true -> {
-                            let dcount: u64 = gather_app_domains_step(values, val_start, val_count, args, v.arg_start, v.arg_count, tmp_domains, 0u64, 0u64);
-                            add_operation(carriers, cc1, ops, op_count, op_domains, domain_count, v.decl, @tmp_domains[..], 0u64, dcount, v.carrier)
+                            let dcount: u64 = gather_app_domains_step(
+                                values,
+                                val_start,
+                                val_count,
+                                args,
+                                value.arg_start,
+                                value.arg_count,
+                                tmp_domains,
+                                0u64,
+                                0u64
+                            );
+                            add_operation(carriers, cc1, ops, op_count, op_domains, domain_count, value.decl, @tmp_domains[..], 0u64, dcount, value.carrier)
                         },
                         false ->
-                            match v.op_kind == OP_SCALAR && v.scalar_node < nodes.length {
+                            match value.op_kind == OP_SCALAR && value.scalar_node < nodes.length {
                                 true -> {
-                                    let sc: ClauseCarrier = ClauseCarrier { kind: CARRIER_SCALAR, id: nodes[v.scalar_node].scalar_type };
+                                    let sc: ClauseCarrier = ClauseCarrier {
+                                        kind: CARRIER_SCALAR,
+                                        id: nodes[value.scalar_node].scalar_type
+                                    };
                                     AddOpOut {
                                         carrier_count: add_carrier(carriers, cc1, sc),
                                         op_count: op_count,
@@ -1802,16 +1815,16 @@ machine collect_mentioned_scalars_step(
         false -> {
             match val_start <= values.length && offset < values.length - val_start {
                 true -> {
-                    let v: ClauseValue = values[val_start + offset];
-                    match v.op_kind == OP_SCALAR && v.scalar_node < nodes.length {
+                    let value: ClauseValue = values[val_start + offset];
+                    match value.op_kind == OP_SCALAR && value.scalar_node < nodes.length {
                         true -> {
-                            let node: ScalarTermNode = nodes[v.scalar_node];
+                            let node: ScalarTermNode = nodes[value.scalar_node];
                             match node.kind == SCALAR_VALUE {
                                 true -> {
-                                    let pos: u64 = find_u64_in_slice_step(scalar_params, sp_start, sp_count, node.value_id, 0u64);
-                                    match pos < sp_count && pos < mentioned_flags.length {
+                                    let position: u64 = find_u64_in_slice_step(scalar_params, sp_start, sp_count, node.value_id, 0u64);
+                                    match position < sp_count && position < mentioned_flags.length {
                                         true -> {
-                                            mentioned_flags[pos] = true;
+                                            mentioned_flags[position] = true;
                                         },
                                         false -> {}
                                     };
@@ -1887,33 +1900,33 @@ machine rewrite_law_values_step(
         false ->
             match val_start <= values.length && offset < values.length - val_start {
                 true -> {
-                    let v: ClauseValue = values[val_start + offset];
-                    match v.op_kind == OP_INPUT {
+                    let value: ClauseValue = values[val_start + offset];
+                    match value.op_kind == OP_INPUT {
                         true ->
-                            match v.input_has_path {
+                            match value.input_has_path {
                                 true -> false,
                                 false -> {
-                                    let pos: u64 = find_u64_in_slice_step(structural_params, struct_start, struct_count, v.input_root, 0u64);
-                                    match pos < struct_count && pos < formal_present.length && pos < formal_carriers.length {
+                                    let position: u64 = find_u64_in_slice_step(structural_params, struct_start, struct_count, value.input_root, 0u64);
+                                    match position < struct_count && position < formal_present.length && position < formal_carriers.length {
                                         true -> {
-                                            let clash: bool8 = formal_present[pos] && !carrier_eq(formal_carriers[pos], v.carrier);
+                                            let clash: bool8 = formal_present[position] && !carrier_eq(formal_carriers[position], value.carrier);
                                             match clash {
                                                 true -> false,
                                                 false -> {
-                                                    formal_present[pos] = true;
-                                                    formal_carriers[pos] = v.carrier;
+                                                    formal_present[position] = true;
+                                                    formal_carriers[position] = value.carrier;
                                                     values[val_start + offset] = ClauseValue {
-                                                        carrier: v.carrier,
+                                                        carrier: value.carrier,
                                                         op_kind: OP_FORMAL,
                                                         scalar_node: 0u64,
-                                                        decl: v.decl,
+                                                        decl: value.decl,
                                                         case_id: 0u64,
                                                         subject: 0u64,
                                                         arg_start: 0u64,
                                                         arg_count: 0u64,
                                                         input_root: 0u64,
                                                         input_has_path: false,
-                                                        formal_pos: pos
+                                                        formal_pos: position
                                                     };
                                                     rewrite_law_values_step(
                                                         values,
@@ -1940,36 +1953,39 @@ machine rewrite_law_values_step(
                                 }
                             },
                         false ->
-                            match v.op_kind == OP_SCALAR {
+                            match value.op_kind == OP_SCALAR {
                                 true ->
-                                    match v.scalar_node < nodes.length {
+                                    match value.scalar_node < nodes.length {
                                         true -> {
-                                            let node: ScalarTermNode = nodes[v.scalar_node];
+                                            let node: ScalarTermNode = nodes[value.scalar_node];
                                             match node.kind == SCALAR_VALUE {
                                                 true -> {
                                                     let rel: u64 = find_u64_in_slice_step(named_scalars, 0u64, named_scalar_count, node.value_id, 0u64);
                                                     match rel < named_scalar_count && struct_count <= formal_present.length && rel < formal_present.length - struct_count
                                                             && struct_count <= formal_carriers.length && rel < formal_carriers.length - struct_count {
                                                         true -> {
-                                                            let pos: u64 = struct_count + rel;
-                                                            let clash: bool8 = formal_present[pos] && !carrier_eq(formal_carriers[pos], v.carrier);
+                                                            let cursor_position: u64 = struct_count + rel;
+                                                            let clash: bool8 = formal_present[cursor_position] && !carrier_eq(
+                                                                formal_carriers[cursor_position],
+                                                                value.carrier
+                                                            );
                                                             match clash {
                                                                 true -> false,
                                                                 false -> {
-                                                                    formal_present[pos] = true;
-                                                                    formal_carriers[pos] = v.carrier;
+                                                                    formal_present[cursor_position] = true;
+                                                                    formal_carriers[cursor_position] = value.carrier;
                                                                     values[val_start + offset] = ClauseValue {
-                                                                        carrier: v.carrier,
+                                                                        carrier: value.carrier,
                                                                         op_kind: OP_FORMAL,
                                                                         scalar_node: 0u64,
-                                                                        decl: v.decl,
+                                                                        decl: value.decl,
                                                                         case_id: 0u64,
                                                                         subject: 0u64,
                                                                         arg_start: 0u64,
                                                                         arg_count: 0u64,
                                                                         input_root: 0u64,
                                                                         input_has_path: false,
-                                                                        formal_pos: pos
+                                                                        formal_pos: cursor_position
                                                                     };
                                                                     rewrite_law_values_step(
                                                                         values,
@@ -1995,7 +2011,7 @@ machine rewrite_law_values_step(
                                                     }
                                                 },
                                                 false ->
-                                                    match mentions_value_slice(nodes, node_args, v.scalar_node, mentions_stack, mentions_visited) {
+                                                    match mentions_value_slice(nodes, node_args, value.scalar_node, mentions_stack, mentions_visited) {
                                                         true -> false,
                                                         false ->
                                                             rewrite_law_values_step(
@@ -2021,7 +2037,7 @@ machine rewrite_law_values_step(
                                         false -> false
                                     },
                                 false ->
-                                    match v.op_kind == OP_FORMAL || v.op_kind == OP_PROJECTED_INPUT {
+                                    match value.op_kind == OP_FORMAL || value.op_kind == OP_PROJECTED_INPUT {
                                         true -> false,
                                         false ->
                                             rewrite_law_values_step(
@@ -2053,15 +2069,15 @@ machine rewrite_law_values_step(
 machine all_present_step(
     flags: @[bool8],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> true,
         false ->
-            match idx < flags.length && flags[idx] {
-                true -> all_present_step(flags, count, idx + 1u64),
+            match index < flags.length && flags[index] {
+                true -> all_present_step(flags, count, index + 1u64),
                 false -> false
             }
     }
@@ -2161,16 +2177,16 @@ machine contains_pair_step(
     count: u64,
     machine_id: u64,
     supplier: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count
+    terminates by count - index {
+    match index == count {
         true -> false,
         false ->
-            match idx < pairs.length && pairs[idx].machine == machine_id && pairs[idx].supplier == supplier {
+            match index < pairs.length && pairs[index].machine == machine_id && pairs[index].supplier == supplier {
                 true -> true,
-                false -> contains_pair_step(pairs, count, machine_id, supplier, idx + 1u64)
+                false -> contains_pair_step(pairs, count, machine_id, supplier, index + 1u64)
             }
     }
 }
@@ -2178,20 +2194,20 @@ machine contains_pair_step(
 machine insert_pair_sorted_step(
     pairs: @mutable [InstanceSupplierPair],
     count: u64,
-    pos: u64,
+    position: u64,
     machine_id: u64,
     supplier: u64
 ) -> u64
-    requires pos <= count
+    requires position <= count
     requires count < pairs.length
-    terminates by pos {
-    match pos == 0u64 {
+    terminates by position {
+    match position == 0u64 {
         true -> {
             pairs[0u64] = InstanceSupplierPair { machine: machine_id, supplier: supplier };
             count + 1u64
         },
         false -> {
-            let prev_idx: u64 = pos - 1u64;
+            let prev_idx: u64 = position - 1u64;
             let prev: InstanceSupplierPair = pairs[prev_idx];
             let less: bool8 = machine_id < prev.
 
@@ -2201,11 +2217,11 @@ machine insert_pair_sorted_step(
 
             match less {
                 true -> {
-                    pairs[pos] = prev;
+                    pairs[position] = prev;
                     insert_pair_sorted_step(pairs, count, prev_idx, machine_id, supplier)
                 },
                 false -> {
-                    pairs[pos] = InstanceSupplierPair { machine: machine_id, supplier: supplier };
+                    pairs[position] = InstanceSupplierPair { machine: machine_id, supplier: supplier };
                     count + 1u64
                 }
             }
@@ -2261,19 +2277,19 @@ machine process_binding_ops_step(
         false ->
             match start <= applied_ops.length && offset < applied_ops.length - start {
                 true -> {
-                    let op: IdentityOperation = applied_ops[start + offset];
-                    let res: AddOpOut = add_operation(
+                    let operation: IdentityOperation = applied_ops[start + offset];
+                    let outcome: AddOpOut = add_operation(
                         carriers,
                         carrier_count,
                         ops,
                         op_count,
                         op_domains,
                         domain_count,
-                        op.decl,
+                        operation.decl,
                         applied_domains,
-                        op.domain_start,
-                        op.domain_count,
-                        op.result
+                        operation.domain_start,
+                        operation.domain_count,
+                        operation.result
                     );
                     process_binding_ops_step(
                         applied_ops,
@@ -2282,11 +2298,11 @@ machine process_binding_ops_step(
                         count,
                         offset + 1u64,
                         carriers,
-                        res.carrier_count,
+                        outcome.carrier_count,
                         ops,
-                        res.op_count,
+                        outcome.op_count,
                         op_domains,
-                        res.domain_count
+                        outcome.domain_count
                     )
                 },
                 false -> AddOpOut {
@@ -2326,7 +2342,7 @@ machine process_bindings_step(
     applied_ops: @[IdentityOperation],
     applied_domains: @[ClauseCarrier],
     binding_instances: @[u64],
-    idx: u64,
+    index: u64,
     suppliers: @mutable [u64],
     supplier_count: u64,
     carriers: @mutable [ClauseCarrier],
@@ -2338,9 +2354,9 @@ machine process_bindings_step(
     pairs: @mutable [InstanceSupplierPair],
     pair_count: u64
 ) -> BindingsLoopOut
-    requires idx <= bindings.length
-    terminates by bindings.length - idx {
-    match idx == bindings.length {
+    requires index <= bindings.length
+    terminates by bindings.length - index {
+    match index == bindings.length {
         true ->
             BindingsLoopOut {
                 supplier_count: supplier_count,
@@ -2350,13 +2366,13 @@ machine process_bindings_step(
                 pair_count: pair_count
             },
         false -> {
-            let b: StaticBindingSpec = bindings[idx];
-            let next_sc: u64 = add_supplier(suppliers, supplier_count, b.parameter);
+            let right: StaticBindingSpec = bindings[index];
+            let next_sc: u64 = add_supplier(suppliers, supplier_count, right.parameter);
             let op_res: AddOpOut = process_binding_ops_step(
                 applied_ops,
                 applied_domains,
-                b.applied_start,
-                b.applied_count,
+                right.applied_start,
+                right.applied_count,
                 0u64,
                 carriers,
                 carrier_count,
@@ -2365,13 +2381,21 @@ machine process_bindings_step(
                 op_domains,
                 domain_count
             );
-            let next_pc: u64 = process_binding_instances_step(binding_instances, b.instance_start, b.instance_count, 0u64, b.parameter, pairs, pair_count);
+            let next_pc: u64 = process_binding_instances_step(
+                binding_instances,
+                right.instance_start,
+                right.instance_count,
+                0u64,
+                right.parameter,
+                pairs,
+                pair_count
+            );
             process_bindings_step(
                 bindings,
                 applied_ops,
                 applied_domains,
                 binding_instances,
-                idx + 1u64,
+                index + 1u64,
                 suppliers,
                 next_sc,
                 carriers,
@@ -2391,7 +2415,7 @@ machine apply_one_forward_step(
     from_sup: u64,
     to_sup: u64,
     base_op_count: u64,
-    idx: u64,
+    index: u64,
     carriers: @mutable [ClauseCarrier],
     carrier_count: u64,
     ops: @mutable [IdentityOperation],
@@ -2400,18 +2424,18 @@ machine apply_one_forward_step(
     domain_count: u64,
     tmp_domains: @mutable [ClauseCarrier]
 ) -> AddOpOut
-    requires idx <= base_op_count
-    terminates by base_op_count - idx {
-    match idx == base_op_count {
+    requires index <= base_op_count
+    terminates by base_op_count - index {
+    match index == base_op_count {
         true -> AddOpOut {
                 carrier_count: carrier_count,
                 op_count: op_count,
                 domain_count: domain_count
             },
         false ->
-            match idx < ops.length {
+            match index < ops.length {
                 true -> {
-                    let existing: IdentityOperation = ops[idx];
+                    let existing: IdentityOperation = ops[index];
                     let step_out: AddOpOut = match existing.decl.kind == DECL_SOURCE && existing.decl.has_supplier && existing.decl.supplier == from_sup
                             && existing.domain_count <= tmp_domains.length {
                         true -> {
@@ -2446,7 +2470,7 @@ machine apply_one_forward_step(
                         from_sup,
                         to_sup,
                         base_op_count,
-                        idx + 1u64,
+                        index + 1u64,
                         carriers,
                         step_out.carrier_count,
                         ops,
@@ -2467,7 +2491,7 @@ machine apply_one_forward_step(
 
 machine process_forwards_step(
     forwards: @[ForwardedBinderSpec],
-    idx: u64,
+    index: u64,
     carriers: @mutable [ClauseCarrier],
     carrier_count: u64,
     ops: @mutable [IdentityOperation],
@@ -2476,16 +2500,16 @@ machine process_forwards_step(
     domain_count: u64,
     tmp_domains: @mutable [ClauseCarrier]
 ) -> AddOpOut
-    requires idx <= forwards.length
-    terminates by forwards.length - idx {
-    match idx == forwards.length {
+    requires index <= forwards.length
+    terminates by forwards.length - index {
+    match index == forwards.length {
         true -> AddOpOut {
                 carrier_count: carrier_count,
                 op_count: op_count,
                 domain_count: domain_count
             },
         false -> {
-            let fwd: ForwardedBinderSpec = forwards[idx];
+            let fwd: ForwardedBinderSpec = forwards[index];
             let step_out: AddOpOut = apply_one_forward_step(
                 fwd.from_supplier,
                 fwd.to_supplier,
@@ -2501,7 +2525,7 @@ machine process_forwards_step(
             );
             process_forwards_step(
                 forwards,
-                idx + 1u64,
+                index + 1u64,
                 carriers,
                 step_out.carrier_count,
                 ops,
@@ -2517,16 +2541,16 @@ machine process_forwards_step(
 machine find_contract_step(
     contracts: @[LawContractSpec],
     instance: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= contracts.length
-    terminates by contracts.length - idx {
-    match idx == contracts.length {
+    requires index <= contracts.length
+    terminates by contracts.length - index {
+    match index == contracts.length {
         true -> contracts.length,
         false ->
-            match contracts[idx].instance == instance {
-                true -> idx,
-                false -> find_contract_step(contracts, instance, idx + 1u64)
+            match contracts[index].instance == instance {
+                true -> index,
+                false -> find_contract_step(contracts, instance, index + 1u64)
             }
     }
 }
@@ -2542,9 +2566,9 @@ data LawLoopOut [copy] {
 }
 
 machine copy_clause_values_step(
-    src: @[ClauseValue],
+    source: @[ClauseValue],
     src_start: u64,
-    dst: @mutable [ClauseValue],
+    destination: @mutable [ClauseValue],
     dst_start: u64,
     count: u64,
     offset: u64
@@ -2554,13 +2578,13 @@ machine copy_clause_values_step(
     match offset == count {
         true -> count,
         false -> {
-            match src_start <= src.length && offset < src.length - src_start && dst_start <= dst.length && offset < dst.length - dst_start {
+            match src_start <= source.length && offset < source.length - src_start && dst_start <= destination.length && offset < destination.length - dst_start {
                 true -> {
-                    dst[dst_start + offset] = src[src_start + offset];
+                    destination[dst_start + offset] = source[src_start + offset];
                 },
                 false -> {}
             };
-            copy_clause_values_step(src, src_start, dst, dst_start, count, offset + 1u64)
+            copy_clause_values_step(source, src_start, destination, dst_start, count, offset + 1u64)
         }
     }
 }
@@ -2793,7 +2817,7 @@ machine process_contract_ensures_step(
 machine process_instance_pairs_step(
     pairs: @[InstanceSupplierPair],
     pair_count: u64,
-    idx: u64,
+    index: u64,
     contracts: @[LawContractSpec],
     structural_params: @[u64],
     scalar_params: @[u64],
@@ -2833,8 +2857,8 @@ machine process_instance_pairs_step(
     tmp_domains: @mutable [ClauseCarrier],
     scratch_values: @mutable [ClauseValue]
 ) -> LawLoopOut
-    requires idx <= pair_count
-    terminates by pair_count - idx {
+    requires index <= pair_count
+    terminates by pair_count - index {
     let unchanged: LawLoopOut = LawLoopOut {
         carrier_count: carrier_count,
         op_count: op_count,
@@ -2844,12 +2868,12 @@ machine process_instance_pairs_step(
         law_value_count: law_value_count,
         law_arg_count: law_arg_count
     };
-    match idx == pair_count {
+    match index == pair_count {
         true -> unchanged,
         false ->
-            match idx < pairs.length {
+            match index < pairs.length {
                 true -> {
-                    let pair: InstanceSupplierPair = pairs[idx];
+                    let pair: InstanceSupplierPair = pairs[index];
                     let cidx: u64 = find_contract_step(contracts, pair.machine, 0u64);
                     let next_state: LawLoopOut = match cidx < contracts.length {
                         true -> {
@@ -2907,7 +2931,7 @@ machine process_instance_pairs_step(
                     process_instance_pairs_step(
                         pairs,
                         pair_count,
-                        idx + 1u64,
+                        index + 1u64,
                         contracts,
                         structural_params,
                         scalar_params,

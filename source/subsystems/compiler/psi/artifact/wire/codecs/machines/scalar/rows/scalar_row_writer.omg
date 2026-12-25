@@ -153,16 +153,16 @@ public machine write_operation(
     arguments: @[u64],
     out: @mutable [u8],
     offset: u64,
-    op: |scalar|::ScalarOperation
+    operation: |scalar|::ScalarOperation
 ) -> |codec_bytes|::WriteResult {
-    let unit: bool8 = op.kind == |scalar|::UNIT_CALL || (op.kind == |scalar|::CALL_MACHINE && op.result.id == 0);
+    let unit: bool8 = operation.kind == |scalar|::UNIT_CALL || (operation.kind == |scalar|::CALL_MACHINE && operation.result.id == 0);
     let prefix: |blocks|::WireCursor = |blocks|::encode_operation_prefix(
         out,
         offset,
         |blocks|::OperationPrefix {
-            operation_id: op.id,
-            has_static_reach_binding: op.has_binding,
-            static_reach_binding: op.binder,
+            operation_id: operation.id,
+            has_static_reach_binding: operation.has_binding,
+            static_reach_binding: operation.binder,
             has_required_contract: false,
             required_contract: 0,
             result_tag: match unit {
@@ -172,21 +172,21 @@ public machine write_operation(
         }
     );
     let w2: |codec_bytes|::WriteResult = match {
-        op.invoke_no_normal || prefix.code != |blocks|::OK || op.obligation != 0 || (op.kind != |scalar|::INTEGER_CONSTANT && op.constant_high != 0) ->
+        operation.invoke_no_normal || prefix.code != |blocks|::OK || operation.obligation != 0 || (operation.kind != |scalar|::INTEGER_CONSTANT && operation.constant_high != 0) ->
             |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         unit ->
             |codec_bytes|::WriteResult {
-                ok: op.result.id == 0 && |scalar|::same_type(op.result.scalar_type, |scalar|::unit_result_type()),
+                ok: operation.result.id == 0 && |scalar|::same_type(operation.result.scalar_type, |scalar|::unit_result_type()),
                 next_pos: prefix.offset
             },
-        _ -> write_value_decl(out, prefix.offset, op.result)
+        _ -> write_value_decl(out, prefix.offset, operation.result)
     };
     let w3: |codec_bytes|::WriteResult = match w2.ok {
-        true -> |codec_bytes|::write_byte(out, w2.next_pos, op.kind),
+        true -> |codec_bytes|::write_byte(out, w2.next_pos, operation.kind),
         false -> w2
     };
     let w4: |codec_bytes|::WriteResult = match w3.ok {
-        true -> write_op_operands(arguments, out, w3.next_pos, op),
+        true -> write_op_operands(arguments, out, w3.next_pos, operation),
         false -> w3
     };
     match w4.ok {
@@ -233,20 +233,20 @@ machine extension(
 public machine write_integer_constant(
     out: @mutable [u8],
     offset: u64,
-    op: |scalar|::ScalarOperation
+    operation: |scalar|::ScalarOperation
 ) -> |codec_bytes|::WriteResult {
-    let carrier: |scalar|::ScalarType = op.result.scalar_type;
+    let carrier: |scalar|::ScalarType = operation.result.scalar_type;
     let wire_type: |places|::ScalarTypeWire = scalar_type_to_wire(carrier);
     let value: |integers|::IntegerValue = |integers|::IntegerValue {
         sign_tag: wire_type.sub_tag,
-        low: op.constant,
+        low: operation.constant,
         high: match carrier.width > 64u16 {
-            true -> op.constant_high,
-            false -> extension(carrier, op.constant)
+            true -> operation.constant_high,
+            false -> extension(carrier, operation.constant)
         }
     };
     transition {
-        op.kind != |scalar|::INTEGER_CONSTANT || op.callee != 0 || op.obligation != 0 || carrier.tag != |places|::SCALAR_INTEGER || carrier.width > 128u16 || (carrier.width <= 64u16 && op.constant_high != 0u64) || !|integers|::admits(wire_type, value) ->
+        operation.kind != |scalar|::INTEGER_CONSTANT || operation.callee != 0 || operation.obligation != 0 || carrier.tag != |places|::SCALAR_INTEGER || carrier.width > 128u16 || (carrier.width <= 64u16 && operation.constant_high != 0u64) || !|integers|::admits(wire_type, value) ->
             |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             mutable writer: |wire|::WireWriter = |wire|::writer_new();
@@ -266,24 +266,27 @@ machine write_callable_operands(
     arguments: @[u64],
     out: @mutable [u8],
     offset: u64,
-    op: |scalar|::ScalarOperation
+    operation: |scalar|::ScalarOperation
 ) -> |codec_bytes|::WriteResult {
     let fail: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: offset };
-    let ty: |scalar|::ScalarType = op.result.scalar_type;
+    let ty: |scalar|::ScalarType = operation.result.scalar_type;
     transition {
-        op.callee == 0 || op.constant != 0 || op.right != 0 -> fail,
-        op.kind == |scalar|::SELECT_MACHINE -> {
-            match op.left == 0 && op.argument_count == 0 && op.result.id != 0 && |scalar|::same_type(ty, |scalar|::callable_type(ty.contract_id)) {
-                true -> |codec_bytes|::write_u64(out, offset, op.callee),
+        operation.callee == 0 || operation.constant != 0 || operation.right != 0 -> fail,
+        operation.kind == |scalar|::SELECT_MACHINE -> {
+            match operation.left == 0 && operation.argument_count == 0 && operation.result.id != 0 && |scalar|::same_type(
+                    ty,
+                    |scalar|::callable_type(ty.contract_id)
+                ) {
+                true -> |codec_bytes|::write_u64(out, offset, operation.callee),
                 false -> fail
             }
         },
-        op.kind != |scalar|::CALL_MACHINE || op.left == 0 -> fail,
-        op.result.id != 0 && !|scalar|::is_boolean(ty) && !|scalar|::fixed_integer(ty) && !|scalar|::same_type(ty, |scalar|::address_type()) -> fail,
+        operation.kind != |scalar|::CALL_MACHINE || operation.left == 0 -> fail,
+        operation.result.id != 0 && !|scalar|::is_boolean(ty) && !|scalar|::fixed_integer(ty) && !|scalar|::same_type(ty, |scalar|::address_type()) -> fail,
         _ -> {
-            let callee: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, op.left);
+            let callee: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, operation.left);
             let actuals: |codec_bytes|::WriteResult = match callee.ok {
-                true -> write_target(out, callee.next_pos, arguments, op.callee, op.argument_start, op.argument_count),
+                true -> write_target(out, callee.next_pos, arguments, operation.callee, operation.argument_start, operation.argument_count),
                 false -> callee
             };
             // Erased scalars, erased proofs, structural arguments, claim
@@ -301,24 +304,24 @@ machine write_op_operands(
     arguments: @[u64],
     out: @mutable [u8],
     offset: u64,
-    op: |scalar|::ScalarOperation
+    operation: |scalar|::ScalarOperation
 ) -> |codec_bytes|::WriteResult {
     transition {
-        op.kind == |scalar|::SELECT_MACHINE || op.kind == |scalar|::CALL_MACHINE -> write_callable_operands(arguments, out, offset, op),
-        op.kind == |scalar|::INTEGER_CONSTANT -> write_integer_constant(out, offset, op),
-        op.kind == |scalar|::BOOLEAN_CONSTANT && op.constant <= 1 && |scalar|::is_boolean(op.result.scalar_type) ->
-            |codec_bytes|::write_byte(out, offset, op.constant as u8),
-        |scalar|::leaf_arity(op.kind) == 1 && op.left != 0 -> |codec_bytes|::write_u64(out, offset, op.left),
-        |scalar|::leaf_arity(op.kind) == 2 && op.left != 0 && op.right != 0 -> {
-            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, op.left);
+        operation.kind == |scalar|::SELECT_MACHINE || operation.kind == |scalar|::CALL_MACHINE -> write_callable_operands(arguments, out, offset, operation),
+        operation.kind == |scalar|::INTEGER_CONSTANT -> write_integer_constant(out, offset, operation),
+        operation.kind == |scalar|::BOOLEAN_CONSTANT && operation.constant <= 1 && |scalar|::is_boolean(operation.result.scalar_type) ->
+            |codec_bytes|::write_byte(out, offset, operation.constant as u8),
+        |scalar|::leaf_arity(operation.kind) == 1 && operation.left != 0 -> |codec_bytes|::write_u64(out, offset, operation.left),
+        |scalar|::leaf_arity(operation.kind) == 2 && operation.left != 0 && operation.right != 0 -> {
+            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, operation.left);
             match w0.ok {
-                true -> |codec_bytes|::write_u64(out, w0.next_pos, op.right),
+                true -> |codec_bytes|::write_u64(out, w0.next_pos, operation.right),
                 false -> w0
             }
         },
-        |scalar|::direct_call(op.kind) && op.constant <= 3 -> {
-            let prefix: |codec_bytes|::WriteResult = write_target(out, offset, arguments, op.callee, op.argument_start, op.argument_count);
-            write_call_tail(out, prefix, op.kind == |scalar|::UNIT_CALL, op.requirements, op.constant as u8)
+        |scalar|::direct_call(operation.kind) && operation.constant <= 3 -> {
+            let prefix: |codec_bytes|::WriteResult = write_target(out, offset, arguments, operation.callee, operation.argument_start, operation.argument_count);
+            write_call_tail(out, prefix, operation.kind == |scalar|::UNIT_CALL, operation.requirements, operation.constant as u8)
         },
         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
     }

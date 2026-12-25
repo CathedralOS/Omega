@@ -78,19 +78,19 @@ public machine dom_err(
 }
 
 public machine point_lt(
-    a: LiveRangePoint,
-    b: LiveRangePoint
+    left: LiveRangePoint,
+    right: LiveRangePoint
 ) -> bool8 {
-    a.block < b.block || (a.block == b.block && a.step < b.step)
+    left.block < right.block || (left.block == right.block && left.step < right.step)
 }
 
 public machine point_min(
-    a: LiveRangePoint,
-    b: LiveRangePoint
+    left: LiveRangePoint,
+    right: LiveRangePoint
 ) -> LiveRangePoint {
-    match point_lt(a, b) {
-        true -> a,
-        _ -> b
+    match point_lt(left, right) {
+        true -> left,
+        _ -> right
     }
 }
 
@@ -104,39 +104,43 @@ data PosLookup [copy] {
 }
 
 machine regs_are_dense_identity_loop(
-    regs: @[VirtualRegLegalityDesc],
-    idx: u64
+    registers: @[VirtualRegLegalityDesc],
+    index: u64
 ) -> bool8
-    requires idx <= regs.length
-    terminates by regs.length - idx {
-    transition idx < regs.length {
+    requires index <=
+    registers.length
+    terminates by
+    registers.length - index {
+    transition index < registers.length {
         false -> true,
         true ->
-            match (regs[idx].virtual_register as u64) == idx {
-                true -> regs_are_dense_identity_loop(regs, idx + 1u64),
+            match (registers[index].virtual_register as u64) == index {
+                true -> regs_are_dense_identity_loop(registers, index + 1u64),
                 false -> false
             }
     }
 }
 
 machine find_vreg_pos_unique_loop(
-    regs: @[VirtualRegLegalityDesc],
+    registers: @[VirtualRegLegalityDesc],
     vreg: u32,
-    idx: u64,
+    index: u64,
     found: bool8,
     found_pos: u64
 ) -> PosLookup
-    requires idx <= regs.length
-    terminates by regs.length - idx {
-    transition idx < regs.length {
+    requires index <=
+    registers.length
+    terminates by
+    registers.length - index {
+    transition index < registers.length {
         true -> {
-            match regs[idx].virtual_register == vreg {
+            match registers[index].virtual_register == vreg {
                 true ->
                     match found {
                         true -> PosLookup { found: false, pos: 0u64 },
-                        false -> find_vreg_pos_unique_loop(regs, vreg, idx + 1u64, true, idx)
+                        false -> find_vreg_pos_unique_loop(registers, vreg, index + 1u64, true, index)
                     },
-                false -> find_vreg_pos_unique_loop(regs, vreg, idx + 1u64, found, found_pos)
+                false -> find_vreg_pos_unique_loop(registers, vreg, index + 1u64, found, found_pos)
             }
         },
         _ -> PosLookup { found: found, pos: found_pos }
@@ -144,42 +148,42 @@ machine find_vreg_pos_unique_loop(
 }
 
 machine find_vreg_pos(
-    regs: @[VirtualRegLegalityDesc],
+    registers: @[VirtualRegLegalityDesc],
     vreg: u32,
     dense_identity: bool8
 ) -> PosLookup {
     match dense_identity {
         true -> {
             let dense: u64 = vreg as u64;
-            match dense < regs.length && regs[dense].virtual_register == vreg {
+            match dense < registers.length && registers[dense].virtual_register == vreg {
                 true -> PosLookup { found: true, pos: dense },
                 _ -> PosLookup { found: false, pos: 0u64 }
             }
         },
-        false -> find_vreg_pos_unique_loop(regs, vreg, 0u64, false, 0u64)
+        false -> find_vreg_pos_unique_loop(registers, vreg, 0u64, false, 0u64)
     }
 }
 
 machine validate_ties_loop(
-    regs: @[VirtualRegLegalityDesc],
+    registers: @[VirtualRegLegalityDesc],
     ties: @[TiedPairDesc],
     dense_identity: bool8,
-    idx: u64
+    index: u64
 ) -> DomainStatus
-    requires idx <= ties.length
-    terminates by ties.length - idx {
-    transition idx < ties.length {
+    requires index <= ties.length
+    terminates by ties.length - index {
+    transition index < ties.length {
         true -> {
-            let t: TiedPairDesc = ties[idx];
-            let up: PosLookup = find_vreg_pos(regs, t.use_vreg, dense_identity);
-            let dp: PosLookup = find_vreg_pos(regs, t.def_vreg, dense_identity);
-            match up.found && dp.found && up.pos < regs.length && dp.pos < regs.length {
-                false -> dom_err(ERR_UNSUPPORTED_TIE, t.instruction, 0u32),
+            let target: TiedPairDesc = ties[index];
+            let up: PosLookup = find_vreg_pos(registers, target.use_vreg, dense_identity);
+            let dp: PosLookup = find_vreg_pos(registers, target.def_vreg, dense_identity);
+            match up.found && dp.found && up.pos < registers.length && dp.pos < registers.length {
+                false -> dom_err(ERR_UNSUPPORTED_TIE, target.instruction, 0u32),
                 _ -> {
-                    let ok: bool8 = up.pos != dp.pos && regs[up.pos].class_id == t.class_id && regs[dp.pos].class_id == t.class_id;
+                    let ok: bool8 = up.pos != dp.pos && registers[up.pos].class_id == target.class_id && registers[dp.pos].class_id == target.class_id;
                     match ok {
-                        true -> validate_ties_loop(regs, ties, dense_identity, idx + 1u64),
-                        _ -> dom_err(ERR_UNSUPPORTED_TIE, t.instruction, 0u32)
+                        true -> validate_ties_loop(registers, ties, dense_identity, index + 1u64),
+                        _ -> dom_err(ERR_UNSUPPORTED_TIE, target.instruction, 0u32)
                     }
                 }
             }
@@ -189,25 +193,25 @@ machine validate_ties_loop(
 }
 
 machine validate_edges_loop(
-    regs: @[VirtualRegLegalityDesc],
+    registers: @[VirtualRegLegalityDesc],
     edges: @[EdgeTransferDesc],
     dense_identity: bool8,
-    idx: u64
+    index: u64
 ) -> DomainStatus
-    requires idx <= edges.length
-    terminates by edges.length - idx {
-    transition idx < edges.length {
+    requires index <= edges.length
+    terminates by edges.length - index {
+    transition index < edges.length {
         true -> {
-            let e: EdgeTransferDesc = edges[idx];
-            let ap: PosLookup = find_vreg_pos(regs, e.argument, dense_identity);
-            let pp: PosLookup = find_vreg_pos(regs, e.parameter, dense_identity);
-            match ap.found && pp.found && ap.pos < regs.length && pp.pos < regs.length {
-                false -> dom_err(ERR_UNSUPPORTED_EDGE_TRANSFER, e.psi_edge, 0u32),
+            let edge: EdgeTransferDesc = edges[index];
+            let ap: PosLookup = find_vreg_pos(registers, edge.argument, dense_identity);
+            let pp: PosLookup = find_vreg_pos(registers, edge.parameter, dense_identity);
+            match ap.found && pp.found && ap.pos < registers.length && pp.pos < registers.length {
+                false -> dom_err(ERR_UNSUPPORTED_EDGE_TRANSFER, edge.psi_edge, 0u32),
                 _ -> {
-                    let ok: bool8 = regs[ap.pos].class_id == e.class_id && regs[pp.pos].class_id == e.class_id;
+                    let ok: bool8 = registers[ap.pos].class_id == edge.class_id && registers[pp.pos].class_id == edge.class_id;
                     match ok {
-                        true -> validate_edges_loop(regs, edges, dense_identity, idx + 1u64),
-                        _ -> dom_err(ERR_UNSUPPORTED_EDGE_TRANSFER, e.psi_edge, 0u32)
+                        true -> validate_edges_loop(registers, edges, dense_identity, index + 1u64),
+                        _ -> dom_err(ERR_UNSUPPORTED_EDGE_TRANSFER, edge.psi_edge, 0u32)
                     }
                 }
             }
@@ -217,15 +221,15 @@ machine validate_edges_loop(
 }
 
 public machine validate_ties_and_edges(
-    regs: @[VirtualRegLegalityDesc],
+    registers: @[VirtualRegLegalityDesc],
     ties: @[TiedPairDesc],
     edges: @[EdgeTransferDesc]
 ) -> DomainStatus {
-    let dense_identity: bool8 = regs_are_dense_identity_loop(regs, 0u64);
-    let ts: DomainStatus = validate_ties_loop(regs, ties, dense_identity, 0u64);
+    let dense_identity: bool8 = regs_are_dense_identity_loop(registers, 0u64);
+    let ts: DomainStatus = validate_ties_loop(registers, ties, dense_identity, 0u64);
     match ts.error_code != DOM_OK {
         true -> ts,
-        _ -> validate_edges_loop(regs, edges, dense_identity, 0u64)
+        _ -> validate_edges_loop(registers, edges, dense_identity, 0u64)
     }
 }
 
@@ -233,9 +237,9 @@ machine leader_of(
     leader_by_vreg: @[u32],
     vreg: u32
 ) -> u32 {
-    let idx: u64 = vreg as u64;
-    match idx < leader_by_vreg.length {
-        true -> leader_by_vreg[idx],
+    let index: u64 = vreg as u64;
+    match index < leader_by_vreg.length {
+        true -> leader_by_vreg[index],
         _ -> vreg
     }
 }
@@ -245,17 +249,17 @@ machine leader_of(
 machine same_component_interference_loop(
     edges: @[InterferenceEdgeDesc],
     leader_by_vreg: @[u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= edges.length
-    terminates by edges.length - idx {
-    transition idx < edges.length {
+    requires index <= edges.length
+    terminates by edges.length - index {
+    transition index < edges.length {
         true -> {
-            let e: InterferenceEdgeDesc = edges[idx];
-            let conflict: bool8 = e.lower != e.higher && leader_of(leader_by_vreg, e.lower) == leader_of(leader_by_vreg, e.higher);
+            let edge: InterferenceEdgeDesc = edges[index];
+            let conflict: bool8 = edge.lower != edge.higher && leader_of(leader_by_vreg, edge.lower) == leader_of(leader_by_vreg, edge.higher);
             match conflict {
                 true -> true,
-                _ -> same_component_interference_loop(edges, leader_by_vreg, idx + 1u64)
+                _ -> same_component_interference_loop(edges, leader_by_vreg, index + 1u64)
             }
         },
         _ -> false
@@ -280,16 +284,16 @@ data IntersectAcc [copy] {
 
 machine intersect_masks_loop(
     masks: @[u64],
-    idx: u64,
+    index: u64,
     acc_mask: u64,
     any_empty: bool8
 ) -> IntersectAcc
-    requires idx <= masks.length
-    terminates by masks.length - idx {
-    transition idx < masks.length {
+    requires index <= masks.length
+    terminates by masks.length - index {
+    transition index < masks.length {
         true -> {
-            let m: u64 = masks[idx];
-            intersect_masks_loop(masks, idx + 1u64, acc_mask & m, any_empty || m == 0u64)
+            let member: u64 = masks[index];
+            intersect_masks_loop(masks, index + 1u64, acc_mask & member, any_empty || member == 0u64)
         },
         _ -> IntersectAcc { mask: acc_mask, any_empty_input: any_empty }
     }
@@ -301,31 +305,31 @@ public data CommonCandidatesResult [copy] {
 }
 
 public machine common_candidates_for_register(
-    reg: VirtualRegLegalityDesc,
+    register: VirtualRegLegalityDesc,
     span_candidate_masks: @[u64],
     early_clobber_masks: @[u64]
 ) -> CommonCandidatesResult {
-    let ec_invalid: bool8 = reg.early_clobber_start > reg.early_clobber_end || reg.early_clobber_end > early_clobber_masks.length;
-    match reg.span_start >= reg.span_end || reg.span_end > span_candidate_masks.length || ec_invalid {
+    let ec_invalid: bool8 = register.early_clobber_start > register.early_clobber_end || register.early_clobber_end > early_clobber_masks.length;
+    match register.span_start >= register.span_end || register.span_end > span_candidate_masks.length || ec_invalid {
         true -> CommonCandidatesResult {
-                status: dom_err(ERR_NO_LIVE_POINTS, reg.virtual_register, 0u32),
+                status: dom_err(ERR_NO_LIVE_POINTS, register.virtual_register, 0u32),
                 candidates_mask: 0u64
             },
         _ -> {
-            let spans: @[u64] = @span_candidate_masks[reg.span_start..reg.span_end];
+            let spans: @[u64] = @span_candidate_masks[register.span_start..register.span_end];
             let s_acc: IntersectAcc = intersect_masks_loop(spans, 0u64, U64_ALL_ONES, false);
-            let ecs: @[u64] = @early_clobber_masks[reg.early_clobber_start..reg.early_clobber_end];
+            let ecs: @[u64] = @early_clobber_masks[register.early_clobber_start..register.early_clobber_end];
             let final_acc: IntersectAcc = intersect_masks_loop(ecs, 0u64, s_acc.mask, s_acc.any_empty_input);
             match final_acc.mask != 0u64 {
                 true -> CommonCandidatesResult { status: dom_ok(), candidates_mask: final_acc.mask },
                 _ ->
                     match !final_acc.any_empty_input {
                         true -> CommonCandidatesResult {
-                                status: dom_err(ERR_NO_COMPATIBLE_HOME, reg.virtual_register, 0u32),
+                                status: dom_err(ERR_NO_COMPATIBLE_HOME, register.virtual_register, 0u32),
                                 candidates_mask: 0u64
                             },
                         _ -> CommonCandidatesResult {
-                                status: dom_err(ERR_NO_COMMON_CANDIDATE, reg.virtual_register, 0u32),
+                                status: dom_err(ERR_NO_COMMON_CANDIDATE, register.virtual_register, 0u32),
                                 candidates_mask: 0u64
                             }
                     }
@@ -426,15 +430,15 @@ public machine normalize_component_members(
 machine member_matches_edge_param_loop(
     members: @[VirtualRegLegalityDesc],
     param: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= members.length
-    terminates by members.length - idx {
-    transition idx < members.length {
+    requires index <= members.length
+    terminates by members.length - index {
+    transition index < members.length {
         true -> {
-            match members[idx].virtual_register == param {
+            match members[index].virtual_register == param {
                 true -> true,
-                _ -> member_matches_edge_param_loop(members, param, idx + 1u64)
+                _ -> member_matches_edge_param_loop(members, param, index + 1u64)
             }
         },
         _ -> false
@@ -449,16 +453,16 @@ data OptEdgeId [copy] {
 machine find_edge_transfer_for_component_loop(
     members: @[VirtualRegLegalityDesc],
     edges: @[EdgeTransferDesc],
-    idx: u64
+    index: u64
 ) -> OptEdgeId
-    requires idx <= edges.length
-    terminates by edges.length - idx {
-    transition idx < edges.length {
+    requires index <= edges.length
+    terminates by edges.length - index {
+    transition index < edges.length {
         true -> {
-            let e: EdgeTransferDesc = edges[idx];
-            match member_matches_edge_param_loop(members, e.parameter, 0u64) {
-                true -> OptEdgeId { found: true, psi_edge: e.psi_edge },
-                _ -> find_edge_transfer_for_component_loop(members, edges, idx + 1u64)
+            let edge: EdgeTransferDesc = edges[index];
+            match member_matches_edge_param_loop(members, edge.parameter, 0u64) {
+                true -> OptEdgeId { found: true, psi_edge: edge.psi_edge },
+                _ -> find_edge_transfer_for_component_loop(members, edges, index + 1u64)
             }
         },
         _ -> OptEdgeId { found: false, psi_edge: 0u32 }
@@ -487,25 +491,25 @@ machine fold_component_members_loop(
     members: @[VirtualRegLegalityDesc],
     span_candidate_masks: @[u64],
     early_clobber_masks: @[u64],
-    idx: u64,
+    index: u64,
     has_first: bool8,
     first_point: LiveRangePoint,
     shared_mask: u64
 ) -> DomainFoldAcc
-    requires idx <= members.length
-    terminates by members.length - idx {
-    transition idx < members.length {
+    requires index <= members.length
+    terminates by members.length - index {
+    transition index < members.length {
         true -> {
-            let m: VirtualRegLegalityDesc = members[idx];
-            match m.entry_transition_count != 0u32 {
+            let mask: VirtualRegLegalityDesc = members[index];
+            match mask.entry_transition_count != 0u32 {
                 true ->
                     DomainFoldAcc {
-                        status: dom_err(ERR_UNRESOLVED_ENTRY_TRANSITIONS, m.virtual_register, m.entry_transition_count),
+                        status: dom_err(ERR_UNRESOLVED_ENTRY_TRANSITIONS, mask.virtual_register, mask.entry_transition_count),
                         first_point: first_point,
                         shared_mask: 0u64
                     },
                 _ -> {
-                    let cc: CommonCandidatesResult = common_candidates_for_register(m, span_candidate_masks, early_clobber_masks);
+                    let cc: CommonCandidatesResult = common_candidates_for_register(mask, span_candidate_masks, early_clobber_masks);
                     match cc.status.error_code != DOM_OK {
                         true -> DomainFoldAcc {
                                 status: cc.status,
@@ -514,14 +518,14 @@ machine fold_component_members_loop(
                             },
                         _ -> {
                             let next_fp: LiveRangePoint = match has_first {
-                                true -> point_min(first_point, m.first_point),
-                                _ -> m.first_point
+                                true -> point_min(first_point, mask.first_point),
+                                _ -> mask.first_point
                             };
                             fold_component_members_loop(
                                 members,
                                 span_candidate_masks,
                                 early_clobber_masks,
-                                idx + 1u64,
+                                index + 1u64,
                                 true,
                                 next_fp,
                                 shared_mask & cc.candidates_mask
@@ -541,15 +545,15 @@ machine fold_component_members_loop(
 
 machine members_strictly_increasing_loop(
     members: @[VirtualRegLegalityDesc],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= members.length
-    terminates by members.length - idx {
-    transition idx < members.length {
+    requires index >= 1u64 && index <= members.length
+    terminates by members.length - index {
+    transition index < members.length {
         false -> true,
         true ->
-            match members[idx - 1u64].virtual_register < members[idx].virtual_register {
-                true -> members_strictly_increasing_loop(members, idx + 1u64),
+            match members[index - 1u64].virtual_register < members[index].virtual_register {
+                true -> members_strictly_increasing_loop(members, index + 1u64),
                 false -> false
             }
     }

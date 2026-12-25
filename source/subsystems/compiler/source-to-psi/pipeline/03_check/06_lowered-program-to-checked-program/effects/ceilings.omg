@@ -132,11 +132,11 @@ machine check_parents_in_row_loop(
     match offset < count {
         false -> true,
         true -> {
-            let idx: u64 = start + offset;
-            match idx < parent_pool.length {
+            let index: u64 = start + offset;
+            match index < parent_pool.length {
                 false -> false,
                 true ->
-                    match binary_search_u64_loop(row, 0u64, row_count, parent_pool[idx]) {
+                    match binary_search_u64_loop(row, 0u64, row_count, parent_pool[index]) {
                         false -> false,
                         true -> check_parents_in_row_loop(parent_pool, start, count, offset + 1u64, row, row_count)
                     }

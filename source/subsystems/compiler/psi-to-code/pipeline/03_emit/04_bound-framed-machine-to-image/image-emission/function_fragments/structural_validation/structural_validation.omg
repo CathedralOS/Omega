@@ -460,16 +460,16 @@ public machine site_keys_sorted(
     machine scan_sorted(
         site_kinds: @[u8],
         site_ids: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires site_kinds.length == site_ids.length && idx >= 1u64 && idx <= site_kinds.length
-        terminates by site_kinds.length - idx {
-        transition idx < site_kinds.length {
+        requires site_kinds.length == site_ids.length && index >= 1u64 && index <= site_kinds.length
+        terminates by site_kinds.length - index {
+        transition index < site_kinds.length {
             false -> true,
             true ->
-                match site_key_le(site_kinds[idx - 1u64], site_ids[idx - 1u64], site_kinds[idx], site_ids[idx]) {
+                match site_key_le(site_kinds[index - 1u64], site_ids[index - 1u64], site_kinds[index], site_ids[index]) {
                     false -> false,
-                    true -> scan_sorted(site_kinds, site_ids, idx + 1u64)
+                    true -> scan_sorted(site_kinds, site_ids, index + 1u64)
                 }
         }
     }
@@ -489,20 +489,20 @@ public machine find_unique_site_row_soa(
     ensures result.index <= site_kinds.length {
     match is_sorted {
         true -> {
-            let idx: u64 = lower_bound(site_kinds, site_ids, 0u64, site_kinds.length, target_kind, target_id);
-            match idx < site_kinds.length {
+            let entry_index: u64 = lower_bound(site_kinds, site_ids, 0u64, site_kinds.length, target_kind, target_id);
+            match entry_index < site_kinds.length {
                 false -> SiteLookupResult { status: SITE_LOOKUP_MISSING, index: site_kinds.length },
                 true ->
-                    match site_kinds[idx] == target_kind && site_ids[idx] == target_id {
+                    match site_kinds[entry_index] == target_kind && site_ids[entry_index] == target_id {
                         false -> SiteLookupResult { status: SITE_LOOKUP_MISSING, index: site_kinds.length },
                         true ->
-                            match idx + 1u64 < site_kinds.length {
+                            match entry_index + 1u64 < site_kinds.length {
                                 true ->
-                                    match site_kinds[idx + 1u64] == target_kind && site_ids[idx + 1u64] == target_id {
+                                    match site_kinds[entry_index + 1u64] == target_kind && site_ids[entry_index + 1u64] == target_id {
                                         true -> SiteLookupResult { status: SITE_LOOKUP_DUPLICATE, index: site_kinds.length },
-                                        false -> SiteLookupResult { status: SITE_LOOKUP_UNIQUE, index: idx }
+                                        false -> SiteLookupResult { status: SITE_LOOKUP_UNIQUE, index: entry_index }
                                     },
-                                false -> SiteLookupResult { status: SITE_LOOKUP_UNIQUE, index: idx }
+                                false -> SiteLookupResult { status: SITE_LOOKUP_UNIQUE, index: entry_index }
                             }
                     }
             }
@@ -514,23 +514,23 @@ public machine find_unique_site_row_soa(
         site_kinds: @[u8],
         site_ids: @[u64],
         lo: u64,
-        len: u64,
+        byte_length: u64,
         target_kind: u8,
         target_id: u64
     ) -> u64
-        requires site_kinds.length == site_ids.length && lo <= site_kinds.length && len <= site_kinds.length - lo
+        requires site_kinds.length == site_ids.length && lo <= site_kinds.length && byte_length <= site_kinds.length - lo
         ensures result <= site_kinds.length
-        terminates by len {
-        transition len == 0u64 {
+        terminates by byte_length {
+        transition byte_length == 0u64 {
             true -> lo,
             false -> {
-                let half: u64 = len / 2u64;
-                match half < len && half < site_kinds.length - lo {
+                let half: u64 = byte_length / 2u64;
+                match half < byte_length && half < site_kinds.length - lo {
                     false -> lo,
                     true -> {
                         let mid: u64 = lo + half;
                         match site_key_lt(site_kinds[mid], site_ids[mid], target_kind, target_id) {
-                            true -> lower_bound(site_kinds, site_ids, mid + 1u64, len - half - 1u64, target_kind, target_id),
+                            true -> lower_bound(site_kinds, site_ids, mid + 1u64, byte_length - half - 1u64, target_kind, target_id),
                             false -> lower_bound(site_kinds, site_ids, lo, half, target_kind, target_id)
                         }
                     }
@@ -544,26 +544,26 @@ public machine find_unique_site_row_soa(
         site_ids: @[u64],
         target_kind: u8,
         target_id: u64,
-        idx: u64,
+        entry_index: u64,
         found: bool8,
         found_idx: u64
     ) -> SiteLookupResult
-        requires site_kinds.length == site_ids.length && idx <= site_kinds.length && found_idx <= site_kinds.length
+        requires site_kinds.length == site_ids.length && entry_index <= site_kinds.length && found_idx <= site_kinds.length
         ensures result.index <= site_kinds.length
-        terminates by site_kinds.length - idx {
-        transition idx < site_kinds.length {
+        terminates by site_kinds.length - entry_index {
+        transition entry_index < site_kinds.length {
             false ->
                 match found {
                     true -> SiteLookupResult { status: SITE_LOOKUP_UNIQUE, index: found_idx },
                     false -> SiteLookupResult { status: SITE_LOOKUP_MISSING, index: site_kinds.length }
                 },
             true ->
-                match site_kinds[idx] == target_kind && site_ids[idx] == target_id {
-                    false -> scan_linear(site_kinds, site_ids, target_kind, target_id, idx + 1u64, found, found_idx),
+                match site_kinds[entry_index] == target_kind && site_ids[entry_index] == target_id {
+                    false -> scan_linear(site_kinds, site_ids, target_kind, target_id, entry_index + 1u64, found, found_idx),
                     true ->
                         match found {
                             true -> SiteLookupResult { status: SITE_LOOKUP_DUPLICATE, index: site_kinds.length },
-                            false -> scan_linear(site_kinds, site_ids, target_kind, target_id, idx + 1u64, true, idx)
+                            false -> scan_linear(site_kinds, site_ids, target_kind, target_id, entry_index + 1u64, true, entry_index)
                         }
                 }
         }

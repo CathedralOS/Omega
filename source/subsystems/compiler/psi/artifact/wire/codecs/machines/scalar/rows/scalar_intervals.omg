@@ -45,15 +45,15 @@ public machine common_factor(
     gcd(factor(left), factor(right), 128)
 
     machine gcd(
-        a: u64,
-        b: u64,
+        left: u64,
+        right: u64,
         remaining: u64
     ) -> u64
         terminates by remaining {
         transition {
-            b == 0 -> a,
+            right == 0 -> left,
             remaining == 0 -> 1,
-            _ -> gcd(b, a % b, remaining - 1)
+            _ -> gcd(right, left % right, remaining - 1)
         }
     }
 }
@@ -62,12 +62,12 @@ machine product_factor(
     left: ScalarInterval,
     right: ScalarInterval
 ) -> u64 {
-    let a: u64 = factor(left);
-    let b: u64 = factor(right);
+    let first: u64 = factor(left);
+    let second: u64 = factor(right);
     transition {
-        a == 0 || b == 0 -> 0,
-        a > 18446744073709551615u64 / b -> a,
-        _ -> a *% b
+        first == 0 || second == 0 -> 0,
+        first > 18446744073709551615u64 / second -> first,
+        _ -> first *% second
     }
 }
 
@@ -200,27 +200,27 @@ public machine satisfy(
 }
 
 public machine leaf(
-    op: |scalar|::ScalarOperation,
+    operation: |scalar|::ScalarOperation,
     left_iv: ScalarInterval,
     right_iv: ScalarInterval
 ) -> ScalarInterval {
-    let res_ty: |scalar|::ScalarType = op.result.scalar_type;
+    let res_ty: |scalar|::ScalarType = operation.result.scalar_type;
     let full: ScalarInterval = full_range(res_ty);
     transition {
         !full.valid -> full,
-        |scalar|::is_boolean(res_ty) -> boolean_result(op, left_iv, right_iv, full),
-        op.kind == |scalar|::INTEGER_CONSTANT -> decode_int_constant_interval(op),
-        op.kind == |scalar|::WRAPPING_INTEGER_ADD -> eval_additive(left_iv, right_iv, res_ty, false, false),
-        op.kind == |scalar|::SATURATING_INTEGER_ADD -> eval_additive(left_iv, right_iv, res_ty, false, true),
-        op.kind == |scalar|::WRAPPING_INTEGER_SUBTRACT -> eval_additive(left_iv, right_iv, res_ty, true, false),
-        op.kind == |scalar|::SATURATING_INTEGER_SUBTRACT -> eval_additive(left_iv, right_iv, res_ty, true, true),
-        op.kind == |scalar|::WRAPPING_INTEGER_MULTIPLY -> eval_mul_interval(left_iv, right_iv, res_ty, false),
-        op.kind == |scalar|::SATURATING_INTEGER_MULTIPLY -> eval_mul_interval(left_iv, right_iv, res_ty, true),
-        op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_LEFT -> shift(left_iv, right_iv, res_ty, true),
-        op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_RIGHT -> shift(left_iv, right_iv, res_ty, false),
-        op.kind == |scalar|::INTEGER_BITWISE_NOT || (op.kind >= |scalar|::INTEGER_BITWISE_AND && op.kind <= |scalar|::INTEGER_BITWISE_XOR) ->
-            bitwise(op.kind, left_iv, right_iv, full),
-        op.kind == |scalar|::INTEGER_WIDEN && left_iv.valid && left_iv.lo >= full.lo && left_iv.hi <= full.hi ->
+        |scalar|::is_boolean(res_ty) -> boolean_result(operation, left_iv, right_iv, full),
+        operation.kind == |scalar|::INTEGER_CONSTANT -> decode_int_constant_interval(operation),
+        operation.kind == |scalar|::WRAPPING_INTEGER_ADD -> eval_additive(left_iv, right_iv, res_ty, false, false),
+        operation.kind == |scalar|::SATURATING_INTEGER_ADD -> eval_additive(left_iv, right_iv, res_ty, false, true),
+        operation.kind == |scalar|::WRAPPING_INTEGER_SUBTRACT -> eval_additive(left_iv, right_iv, res_ty, true, false),
+        operation.kind == |scalar|::SATURATING_INTEGER_SUBTRACT -> eval_additive(left_iv, right_iv, res_ty, true, true),
+        operation.kind == |scalar|::WRAPPING_INTEGER_MULTIPLY -> eval_mul_interval(left_iv, right_iv, res_ty, false),
+        operation.kind == |scalar|::SATURATING_INTEGER_MULTIPLY -> eval_mul_interval(left_iv, right_iv, res_ty, true),
+        operation.kind == |scalar|::WRAPPING_INTEGER_SHIFT_LEFT -> shift(left_iv, right_iv, res_ty, true),
+        operation.kind == |scalar|::WRAPPING_INTEGER_SHIFT_RIGHT -> shift(left_iv, right_iv, res_ty, false),
+        operation.kind == |scalar|::INTEGER_BITWISE_NOT || (operation.kind >= |scalar|::INTEGER_BITWISE_AND && operation.kind <= |scalar|::INTEGER_BITWISE_XOR) ->
+            bitwise(operation.kind, left_iv, right_iv, full),
+        operation.kind == |scalar|::INTEGER_WIDEN && left_iv.valid && left_iv.lo >= full.lo && left_iv.hi <= full.hi ->
             ScalarInterval {
                 valid: true,
                 lo: left_iv.lo,
@@ -235,15 +235,15 @@ public machine leaf(
 // Boolean intervals describe truth values only. Keep their carrier
 // distinct from integers even when the same endpoints would fit.
 machine boolean_result(
-    op: |scalar|::ScalarOperation,
+    operation: |scalar|::ScalarOperation,
     left: ScalarInterval,
     right: ScalarInterval,
     full: ScalarInterval
 ) -> ScalarInterval {
     transition {
-        op.kind == |scalar|::BOOLEAN_CONSTANT && op.constant <= 1 -> constrain(full, |proposition|::EQUAL, true, op.constant as i128),
+        operation.kind == |scalar|::BOOLEAN_CONSTANT && operation.constant <= 1 -> constrain(full, |proposition|::EQUAL, true, operation.constant as i128),
         !left.valid || !|scalar|::is_boolean(left.ty) || left.lo != left.hi -> full,
-        op.kind == |scalar|::BOOLEAN_NOT ->
+        operation.kind == |scalar|::BOOLEAN_NOT ->
             constrain(
                 full,
                 |proposition|::EQUAL,
@@ -253,7 +253,7 @@ machine boolean_result(
                     false -> 0i128
                 }
             ),
-        op.kind == |scalar|::BOOLEAN_EQUAL && right.valid && |scalar|::is_boolean(right.ty) && right.lo == right.hi ->
+        operation.kind == |scalar|::BOOLEAN_EQUAL && right.valid && |scalar|::is_boolean(right.ty) && right.lo == right.hi ->
             constrain(
                 full,
                 |proposition|::EQUAL,
@@ -330,14 +330,21 @@ machine bitwise(
         _ -> {
             let mask: u64 = word(full.hi -% full.lo);
             let sign: u64 = mask ^ word(full.hi);
-            let a: KnownBits = known_bits(left, full.lo, mask, sign);
-            let b: KnownBits = known_bits(right, full.lo, mask, sign);
+            let first: KnownBits = known_bits(left, full.lo, mask, sign);
+            let second: KnownBits = known_bits(right, full.lo, mask, sign);
             let bits: KnownBits = match kind {
-                |scalar|::INTEGER_BITWISE_AND -> KnownBits { zeros: a.zeros | b.zeros, ones: a.ones & b.ones },
-                |scalar|::INTEGER_BITWISE_OR -> KnownBits { zeros: a.zeros & b.zeros, ones: a.ones | b.ones },
-                |scalar|::INTEGER_BITWISE_XOR -> KnownBits {
-                        zeros: (a.ones & b.ones) | (a.zeros & b.zeros),
-                        ones: (a.ones & b.zeros) | (a.zeros & b.ones)
+                |scalar|::INTEGER_BITWISE_AND -> KnownBits {
+                        zeros: first.zeros | second.zeros,
+                        ones: first.ones & second.ones
+                    },
+                |scalar|::INTEGER_BITWISE_OR -> KnownBits {
+                        zeros: first.zeros & second.zeros,
+                        ones: first.ones | second.ones
+                    },
+                |scalar|::INTEGER_BITWISE_XOR ->
+                    KnownBits {
+                        zeros: (first.ones & second.ones) | (first.zeros & second.zeros),
+                        ones: (first.ones & second.zeros) | (first.zeros & second.ones)
                     },
                 _ -> KnownBits { .. }
             };
@@ -433,31 +440,31 @@ public machine structural(
 }
 
 machine decode_int_constant_interval(
-    op: |scalar|::ScalarOperation
+    operation: |scalar|::ScalarOperation
 ) -> ScalarInterval {
-    let ty: |scalar|::ScalarType = op.result.scalar_type;
+    let ty: |scalar|::ScalarType = operation.result.scalar_type;
     let range: ScalarInterval = full_range(ty);
     let invalid: ScalarInterval = ScalarInterval { .. };
     transition {
-        !range.valid || op.obligation != 0u64 -> invalid,
+        !range.valid || operation.obligation != 0u64 -> invalid,
         !ty.signed -> {
-            transition op.constant_high == 0u64 && (ty.width == 64u16 || (op.constant >>((ty.width as u64) & 63u64)) == 0u64) {
+            transition operation.constant_high == 0u64 && (ty.width == 64u16 || (operation.constant >>((ty.width as u64) & 63u64)) == 0u64) {
                 true -> {
-                    let val: i128 = op.constant as i128;
-                    ScalarInterval { valid: true, lo: val, hi: val, ty: ty, .. }
+                    let value: i128 = operation.constant as i128;
+                    ScalarInterval { valid: true, lo: value, hi: value, ty: ty, .. }
                 },
                 false -> invalid
             }
         },
         _ -> {
-            let pos_ok: bool8 = op.constant_high == 0u64 && (op.constant as i128) <= range.hi;
-            let neg_val: i128 = (op.constant as i128) - 18446744073709551616i128;
-            let neg_ok: bool8 = op.constant_high == 18446744073709551615u64 && neg_val >= range.lo && neg_val < 0i128;
+            let pos_ok: bool8 = operation.constant_high == 0u64 && (operation.constant as i128) <= range.hi;
+            let neg_val: i128 = (operation.constant as i128) - 18446744073709551616i128;
+            let neg_ok: bool8 = operation.constant_high == 18446744073709551615u64 && neg_val >= range.lo && neg_val < 0i128;
             transition {
                 pos_ok -> ScalarInterval {
                         valid: true,
-                        lo: op.constant as i128,
-                        hi: op.constant as i128,
+                        lo: operation.constant as i128,
+                        hi: operation.constant as i128,
                         ty: ty,
                         ..
                     },
@@ -570,12 +577,12 @@ machine eval_mul_interval(
         left.lo < -SAFE_MUL_BOUND || left.lo > SAFE_MUL_BOUND || left.hi < -SAFE_MUL_BOUND || left.hi > SAFE_MUL_BOUND || right.lo < -SAFE_MUL_BOUND || right.lo > SAFE_MUL_BOUND || right.hi < -SAFE_MUL_BOUND || right.hi > SAFE_MUL_BOUND ->
             range,
         _ -> {
-            let p0: i128 = left.lo * right.lo;
-            let p1: i128 = left.lo * right.hi;
+            let first_param: i128 = left.lo * right.lo;
+            let second_param: i128 = left.lo * right.hi;
             let p2: i128 = left.hi * right.lo;
             let p3: i128 = left.hi * right.hi;
-            let lo: i128 = interval_min(interval_min(p0, p1), interval_min(p2, p3));
-            let hi: i128 = interval_max(interval_max(p0, p1), interval_max(p2, p3));
+            let lo: i128 = interval_min(interval_min(first_param, second_param), interval_min(p2, p3));
+            let hi: i128 = interval_max(interval_max(first_param, second_param), interval_max(p2, p3));
             transition {
                 saturating ->
                     ScalarInterval {

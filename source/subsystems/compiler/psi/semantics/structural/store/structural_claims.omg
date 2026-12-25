@@ -26,31 +26,31 @@ public data ReturnEdgeRange [copy] {
 }
 
 machine seg_eq(
-    a: ClaimPathSeg,
-    b: ClaimPathSeg
+    left: ClaimPathSeg,
+    right: ClaimPathSeg
 ) -> bool8 {
-    a.kind == b.kind && a.id == b.id
+    left.kind == right.kind && left.id == right.id
 }
 
 machine path_prefix_step(
     segs: @[ClaimPathSeg],
     a_start: u64,
     b_start: u64,
-    idx: u64,
+    index: u64,
     prefix_len: u64
 ) -> bool8
-    requires idx <= prefix_len
+    requires index <= prefix_len
     requires a_start <= segs.length
     requires prefix_len <= segs.length - a_start
     requires b_start <= segs.length
     requires prefix_len <= segs.length - b_start
-    terminates by prefix_len - idx {
-    transition idx == prefix_len {
+    terminates by prefix_len - index {
+    transition index == prefix_len {
         true -> true,
         false -> {
-            transition seg_eq(segs[a_start + idx], segs[b_start + idx]) {
+            transition seg_eq(segs[a_start + index], segs[b_start + index]) {
                 false -> false,
-                true -> path_prefix_step(segs, a_start, b_start, idx + 1u64, prefix_len)
+                true -> path_prefix_step(segs, a_start, b_start, index + 1u64, prefix_len)
             }
         }
     }
@@ -58,18 +58,18 @@ machine path_prefix_step(
 
 machine segs_kinds_valid_step(
     segs: @[ClaimPathSeg],
-    idx: u64,
+    index: u64,
     end: u64
 ) -> bool8
-    requires idx <= end
+    requires index <= end
     requires end <= segs.length
-    terminates by end - idx {
-    transition idx == end {
+    terminates by end - index {
+    transition index == end {
         true -> true,
         false -> {
-            transition segs[idx].kind <= SEG_INDEX {
+            transition segs[index].kind <= SEG_INDEX {
                 false -> false,
-                true -> segs_kinds_valid_step(segs, idx + 1u64, end)
+                true -> segs_kinds_valid_step(segs, index + 1u64, end)
             }
         }
     }
@@ -77,14 +77,14 @@ machine segs_kinds_valid_step(
 
 machine claim_path_valid(
     segs: @[ClaimPathSeg],
-    p: ClaimPathRange
+    path: ClaimPathRange
 ) -> bool8 {
-    transition p.start <= segs.length {
+    transition path.start <= segs.length {
         false -> false,
         true -> {
-            transition p.len <= segs.length - p.start {
+            transition path.len <= segs.length - path.start {
                 false -> false,
-                true -> segs_kinds_valid_step(segs, p.start, p.start + p.len)
+                true -> segs_kinds_valid_step(segs, path.start, path.start + path.len)
             }
         }
     }
@@ -92,15 +92,15 @@ machine claim_path_valid(
 
 public machine claim_paths_equal(
     segs: @[ClaimPathSeg],
-    a: ClaimPathRange,
-    b: ClaimPathRange
+    left: ClaimPathRange,
+    right: ClaimPathRange
 ) -> bool8 {
-    transition a.len != b.len || !claim_path_valid(segs, a) || !claim_path_valid(segs, b) {
+    transition left.len != right.len || !claim_path_valid(segs, left) || !claim_path_valid(segs, right) {
         true -> false,
         false -> {
-            transition a.start <= segs.length && b.start <= segs.length && a.len <= segs.length - a.start && a.len <= segs.length - b.start {
+            transition left.start <= segs.length && right.start <= segs.length && left.len <= segs.length - left.start && left.len <= segs.length - right.start {
                 false -> false,
-                true -> path_prefix_step(segs, a.start, b.start, 0u64, a.len)
+                true -> path_prefix_step(segs, left.start, right.start, 0u64, left.len)
             }
         }
     }
@@ -130,21 +130,21 @@ public machine claim_paths_may_overlap(
 
 machine pair_overlap_inner_step(
     paths: @[ClaimPathRange],
-    i: u64,
-    j: u64,
-    len: u64,
+    index: u64,
+    inner_index: u64,
+    byte_length: u64,
     segs: @[ClaimPathSeg]
 ) -> bool8
-    requires i < len
-    requires j <= len
-    requires len <= paths.length
-    terminates by len - j {
-    transition j == len {
+    requires index < byte_length
+    requires inner_index <= byte_length
+    requires byte_length <= paths.length
+    terminates by byte_length - inner_index {
+    transition inner_index == byte_length {
         true -> false,
         false -> {
-            transition claim_paths_may_overlap(segs, paths[i], paths[j]) {
+            transition claim_paths_may_overlap(segs, paths[index], paths[inner_index]) {
                 true -> true,
-                false -> pair_overlap_inner_step(paths, i, j + 1u64, len, segs)
+                false -> pair_overlap_inner_step(paths, index, inner_index + 1u64, byte_length, segs)
             }
         }
     }
@@ -152,19 +152,19 @@ machine pair_overlap_inner_step(
 
 machine pair_overlap_outer_step(
     paths: @[ClaimPathRange],
-    i: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     segs: @[ClaimPathSeg]
 ) -> bool8
-    requires i <= len
-    requires len <= paths.length
-    terminates by len - i {
-    transition i == len {
+    requires index <= byte_length
+    requires byte_length <= paths.length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> false,
         false -> {
-            transition pair_overlap_inner_step(paths, i, i + 1u64, len, segs) {
+            transition pair_overlap_inner_step(paths, index, index + 1u64, byte_length, segs) {
                 true -> true,
-                false -> pair_overlap_outer_step(paths, i + 1u64, len, segs)
+                false -> pair_overlap_outer_step(paths, index + 1u64, byte_length, segs)
             }
         }
     }
@@ -172,27 +172,27 @@ machine pair_overlap_outer_step(
 
 public machine catalogue_has_overlapping_paths(
     paths: @[ClaimPathRange],
-    len: u64,
+    byte_length: u64,
     segs: @[ClaimPathSeg]
 ) -> bool8
-    requires len <= paths.length {
-    pair_overlap_outer_step(paths, 0u64, len, segs)
+    requires byte_length <= paths.length {
+    pair_overlap_outer_step(paths, 0u64, byte_length, segs)
 }
 
 machine path_has_case_step(
     segs: @[ClaimPathSeg],
-    idx: u64,
+    index: u64,
     end: u64
 ) -> bool8
-    requires idx <= end
+    requires index <= end
     requires end <= segs.length
-    terminates by end - idx {
-    transition idx == end {
+    terminates by end - index {
+    transition index == end {
         true -> false,
         false -> {
-            transition segs[idx].kind == SEG_CASE {
+            transition segs[index].kind == SEG_CASE {
                 true -> true,
-                false -> path_has_case_step(segs, idx + 1u64, end)
+                false -> path_has_case_step(segs, index + 1u64, end)
             }
         }
     }
@@ -200,15 +200,15 @@ machine path_has_case_step(
 
 machine path_is_unconditional(
     segs: @[ClaimPathSeg],
-    p: ClaimPathRange
+    path: ClaimPathRange
 ) -> bool8 {
-    transition p.start <= segs.length {
+    transition path.start <= segs.length {
         false -> false,
         true -> {
-            transition p.len <= segs.length - p.start {
+            transition path.len <= segs.length - path.start {
                 false -> false,
                 true -> {
-                    !path_has_case_step(segs, p.start, p.start + p.len)
+                    !path_has_case_step(segs, path.start, path.start + path.len)
                 }
             }
         }
@@ -217,20 +217,20 @@ machine path_is_unconditional(
 
 machine catalogue_contains_path_step(
     cat: @[ClaimPathRange],
-    idx: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     segs: @[ClaimPathSeg],
     target: ClaimPathRange
 ) -> bool8
-    requires idx <= len
-    requires len <= cat.length
-    terminates by len - idx {
-    transition idx == len {
+    requires index <= byte_length
+    requires byte_length <= cat.length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> false,
         false -> {
-            transition claim_paths_equal(segs, cat[idx], target) {
+            transition claim_paths_equal(segs, cat[index], target) {
                 true -> true,
-                false -> catalogue_contains_path_step(cat, idx + 1u64, len, segs, target)
+                false -> catalogue_contains_path_step(cat, index + 1u64, byte_length, segs, target)
             }
         }
     }
@@ -238,19 +238,19 @@ machine catalogue_contains_path_step(
 
 machine catalogue_has_dups_step(
     cat: @[ClaimPathRange],
-    i: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     segs: @[ClaimPathSeg]
 ) -> bool8
-    requires i <= len
-    requires len <= cat.length
-    terminates by len - i {
-    transition i == len {
+    requires index <= byte_length
+    requires byte_length <= cat.length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> false,
         false -> {
-            transition catalogue_contains_path_step(cat, i + 1u64, len, segs, cat[i]) {
+            transition catalogue_contains_path_step(cat, index + 1u64, byte_length, segs, cat[index]) {
                 true -> true,
-                false -> catalogue_has_dups_step(cat, i + 1u64, len, segs)
+                false -> catalogue_has_dups_step(cat, index + 1u64, byte_length, segs)
             }
         }
     }
@@ -258,23 +258,23 @@ machine catalogue_has_dups_step(
 
 machine count_unconditional_step(
     cat: @[ClaimPathRange],
-    idx: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     segs: @[ClaimPathSeg],
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires idx <= len
-    requires len <= cat.length
-    terminates by len - idx {
-    transition idx == len {
-        true -> acc,
+    requires index <= byte_length
+    requires byte_length <= cat.length
+    terminates by byte_length - index {
+    transition index == byte_length {
+        true -> accumulator,
         false -> {
-            transition path_is_unconditional(segs, cat[idx]) {
-                false -> count_unconditional_step(cat, idx + 1u64, len, segs, acc),
+            transition path_is_unconditional(segs, cat[index]) {
+                false -> count_unconditional_step(cat, index + 1u64, byte_length, segs, accumulator),
                 true -> {
-                    transition acc < len {
-                        true -> count_unconditional_step(cat, idx + 1u64, len, segs, acc + 1u64),
-                        false -> acc
+                    transition accumulator < byte_length {
+                        true -> count_unconditional_step(cat, index + 1u64, byte_length, segs, accumulator + 1u64),
+                        false -> accumulator
                     }
                 }
             }
@@ -284,22 +284,22 @@ machine count_unconditional_step(
 
 machine return_has_dup_path_before_step(
     bindings: @[ReturnClaimBindingRow],
-    idx: u64,
+    index: u64,
     end: u64,
     segs: @[ClaimPathSeg],
     target: ClaimPathRange
 ) -> bool8
-    requires idx <= end
+    requires index <= end
     requires end <= bindings.length
-    terminates by end - idx {
-    transition idx == end {
+    terminates by end - index {
+    transition index == end {
         true -> false,
         false -> {
-            let b: ReturnClaimBindingRow = bindings[idx];
-            let bp: ClaimPathRange = ClaimPathRange { start: b.path_start, len: b.path_len };
+            let right: ReturnClaimBindingRow = bindings[index];
+            let bp: ClaimPathRange = ClaimPathRange { start: right.path_start, len: right.path_len };
             transition claim_paths_equal(segs, bp, target) {
                 true -> true,
-                false -> return_has_dup_path_before_step(bindings, idx + 1u64, end, segs, target)
+                false -> return_has_dup_path_before_step(bindings, index + 1u64, end, segs, target)
             }
         }
     }
@@ -310,7 +310,7 @@ machine check_one_return_step(
     cat_len: u64,
     bindings: @[ReturnClaimBindingRow],
     start: u64,
-    idx: u64,
+    index: u64,
     end: u64,
     segs: @[ClaimPathSeg],
     has_prev: bool8,
@@ -319,22 +319,22 @@ machine check_one_return_step(
     uncond_seen: u64
 ) -> bool8
     requires cat_len <= cat.length
-    requires start <= idx
-    requires idx <= end
+    requires start <= index
+    requires index <= end
     requires end <= bindings.length
-    terminates by end - idx {
-    transition idx == end {
+    terminates by end - index {
+    transition index == end {
         true -> {
             uncond_seen == uncond_expected
         },
         false -> {
-            let b: ReturnClaimBindingRow = bindings[idx];
-            let claim_ok: bool8 = !has_prev || prev_claim < b.claim_id;
-            let bp: ClaimPathRange = ClaimPathRange { start: b.path_start, len: b.path_len };
+            let right: ReturnClaimBindingRow = bindings[index];
+            let claim_ok: bool8 = !has_prev || prev_claim < right.claim_id;
+            let bp: ClaimPathRange = ClaimPathRange { start: right.path_start, len: right.path_len };
             transition !claim_ok {
                 true -> false,
                 false -> {
-                    transition return_has_dup_path_before_step(bindings, start, idx, segs, bp) {
+                    transition return_has_dup_path_before_step(bindings, start, index, segs, bp) {
                         true -> false,
                         false -> {
                             transition !catalogue_contains_path_step(cat, 0u64, cat_len, segs, bp) {
@@ -347,11 +347,11 @@ machine check_one_return_step(
                                                 cat_len,
                                                 bindings,
                                                 start,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 end,
                                                 segs,
                                                 true,
-                                                b.claim_id,
+                                                right.claim_id,
                                                 uncond_expected,
                                                 uncond_seen
                                             ),
@@ -363,11 +363,11 @@ machine check_one_return_step(
                                                         cat_len,
                                                         bindings,
                                                         start,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         end,
                                                         segs,
                                                         true,
-                                                        b.claim_id,
+                                                        right.claim_id,
                                                         uncond_expected,
                                                         uncond_seen + 1u64
                                                     ),
@@ -389,33 +389,33 @@ machine check_returns_step(
     cat: @[ClaimPathRange],
     cat_len: u64,
     ret_ranges: @[ReturnEdgeRange],
-    idx: u64,
+    index: u64,
     ret_ranges_len: u64,
     bindings: @[ReturnClaimBindingRow],
     segs: @[ClaimPathSeg],
     uncond_expected: u64
 ) -> bool8
     requires cat_len <= cat.length
-    requires idx <= ret_ranges_len
+    requires index <= ret_ranges_len
     requires ret_ranges_len <= ret_ranges.length
-    terminates by ret_ranges_len - idx {
-    transition idx == ret_ranges_len {
+    terminates by ret_ranges_len - index {
+    transition index == ret_ranges_len {
         true -> true,
         false -> {
-            let r: ReturnEdgeRange = ret_ranges[idx];
-            transition r.start <= bindings.length {
+            let range_value: ReturnEdgeRange = ret_ranges[index];
+            transition range_value.start <= bindings.length {
                 false -> false,
                 true -> {
-                    transition r.len <= bindings.length - r.start {
+                    transition range_value.len <= bindings.length - range_value.start {
                         false -> false,
                         true -> {
                             let ok: bool8 = check_one_return_step(
                                 cat,
                                 cat_len,
                                 bindings,
-                                r.start,
-                                r.start,
-                                r.start + r.len,
+                                range_value.start,
+                                range_value.start,
+                                range_value.start + range_value.len,
                                 segs,
                                 false,
                                 0u32,
@@ -424,7 +424,7 @@ machine check_returns_step(
                             );
                             transition !ok {
                                 true -> false,
-                                false -> check_returns_step(cat, cat_len, ret_ranges, idx + 1u64, ret_ranges_len, bindings, segs, uncond_expected)
+                                false -> check_returns_step(cat, cat_len, ret_ranges, index + 1u64, ret_ranges_len, bindings, segs, uncond_expected)
                             }
                         }
                     }
@@ -436,19 +436,19 @@ machine check_returns_step(
 
 machine catalogue_all_paths_valid_step(
     cat: @[ClaimPathRange],
-    idx: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     segs: @[ClaimPathSeg]
 ) -> bool8
-    requires idx <= len
-    requires len <= cat.length
-    terminates by len - idx {
-    transition idx == len {
+    requires index <= byte_length
+    requires byte_length <= cat.length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> true,
         false -> {
-            transition claim_path_valid(segs, cat[idx]) {
+            transition claim_path_valid(segs, cat[index]) {
                 false -> false,
-                true -> catalogue_all_paths_valid_step(cat, idx + 1u64, len, segs)
+                true -> catalogue_all_paths_valid_step(cat, index + 1u64, byte_length, segs)
             }
         }
     }

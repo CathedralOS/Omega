@@ -58,17 +58,17 @@ machine u64_lower_bound(
 
 machine u64_slice_sorted_loop(
     xs: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= xs.length
+    requires index >= 1u64 && index <= xs.length
     reaches none
-    terminates by xs.length - idx {
-    transition idx >= xs.length {
+    terminates by xs.length - index {
+    transition index >= xs.length {
         true -> true,
         false ->
-            match xs[idx - 1u64] <= xs[idx] {
+            match xs[index - 1u64] <= xs[index] {
                 false -> false,
-                true -> u64_slice_sorted_loop(xs, idx + 1u64)
+                true -> u64_slice_sorted_loop(xs, index + 1u64)
             }
     }
 }
@@ -88,9 +88,9 @@ machine sorted_u64_contains_validated(
     target: u64
 ) -> bool8
     reaches none {
-    let pos: u64 = u64_lower_bound(xs, 0u64, xs.length, target);
-    match pos < xs.length {
-        true -> xs[pos] == target,
+    let position: u64 = u64_lower_bound(xs, 0u64, xs.length, target);
+    match position < xs.length {
+        true -> xs[position] == target,
         false -> false
     }
 }
@@ -118,16 +118,16 @@ public data VisitEnterSliceResult [copy] {
 
 machine exposed_slice_shift_right(
     positions: @mutable [u64],
-    pos: u64,
-    cur: u64
+    position: u64,
+    current: u64
 )
-    requires pos <= cur && cur < positions.length
+    requires position <= current && current < positions.length
     reaches none
-    terminates by cur - pos {
-    transition cur > pos {
+    terminates by current - position {
+    transition current > position {
         true -> {
-            positions[cur] = positions[cur - 1u64];
-            exposed_slice_shift_right(positions, pos, cur - 1u64)
+            positions[current] = positions[current - 1u64];
+            exposed_slice_shift_right(positions, position, current - 1u64)
         },
         false -> {}
     }
@@ -136,12 +136,12 @@ machine exposed_slice_shift_right(
 /// Unbounded slice-backed membership check over sorted `positions[0..len]`.
 public machine exposed_contains_slice(
     positions: @[u64],
-    len: u64,
+    byte_length: u64,
     pos_id: u64
 ) -> bool8
     reaches none {
-    transition len > 0u64 && len <= positions.length {
-        true -> sorted_u64_contains(@positions[0u64..len], pos_id),
+    transition byte_length > 0u64 && byte_length <= positions.length {
+        true -> sorted_u64_contains(@positions[0u64..byte_length], pos_id),
         false -> false
     }
 }
@@ -151,29 +151,29 @@ public machine exposed_contains_slice(
 /// duplicate entry, or capacity exhaustion.
 public machine exposed_insert_slice(
     positions: @mutable [u64],
-    len: u64,
+    byte_length: u64,
     pos_id: u64
 ) -> ExposedInsertSliceResult
     reaches none {
-    let unchanged: ExposedInsertSliceResult = ExposedInsertSliceResult { inserted: false, next_len: len };
-    transition len <= positions.length {
+    let unchanged: ExposedInsertSliceResult = ExposedInsertSliceResult { inserted: false, next_len: byte_length };
+    transition byte_length <= positions.length {
         true -> {
-            transition u64_slice_sorted(@positions[0u64..len]) {
+            transition u64_slice_sorted(@positions[0u64..byte_length]) {
                 false -> unchanged,
                 true -> {
-                    let pos: u64 = u64_lower_bound(@positions[0u64..len], 0u64, len, pos_id);
-                    let hit: bool8 = match pos < len {
-                        true -> positions[pos] == pos_id,
+                    let position: u64 = u64_lower_bound(@positions[0u64..byte_length], 0u64, byte_length, pos_id);
+                    let hit: bool8 = match position < byte_length {
+                        true -> positions[position] == pos_id,
                         false -> false
                     };
                     transition hit {
                         true -> unchanged,
                         false -> {
-                            transition len < positions.length && pos <= len {
+                            transition byte_length < positions.length && position <= byte_length {
                                 true -> {
-                                    exposed_slice_shift_right(positions, pos, len);
-                                    positions[pos] = pos_id;
-                                    ExposedInsertSliceResult { inserted: true, next_len: len + 1u64 }
+                                    exposed_slice_shift_right(positions, position, byte_length);
+                                    positions[position] = pos_id;
+                                    ExposedInsertSliceResult { inserted: true, next_len: byte_length + 1u64 }
                                 },
                                 false -> unchanged
                             }
@@ -365,17 +365,17 @@ machine visit_lower_bound(
 
 machine visit_rows_strictly_sorted_loop(
     rows: @[SubjectVisitRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= rows.length
+    requires index >= 1u64 && index <= rows.length
     reaches none
-    terminates by rows.length - idx {
-    match idx >= rows.length {
+    terminates by rows.length - index {
+    match index >= rows.length {
         true -> true,
         false ->
-            match rows[idx - 1u64].subject_id < rows[idx].subject_id {
+            match rows[index - 1u64].subject_id < rows[index].subject_id {
                 false -> false,
-                true -> visit_rows_strictly_sorted_loop(rows, idx + 1u64)
+                true -> visit_rows_strictly_sorted_loop(rows, index + 1u64)
             }
     }
 }
@@ -392,16 +392,16 @@ machine visit_rows_strictly_sorted(
 
 machine visit_slice_shift_right(
     rows: @mutable [SubjectVisitRow],
-    pos: u64,
-    cur: u64
+    position: u64,
+    current: u64
 )
-    requires pos <= cur && cur < rows.length
+    requires position <= current && current < rows.length
     reaches none
-    terminates by cur - pos {
-    transition cur > pos {
+    terminates by current - position {
+    transition current > position {
         true -> {
-            rows[cur] = rows[cur - 1u64];
-            visit_slice_shift_right(rows, pos, cur - 1u64)
+            rows[current] = rows[current - 1u64];
+            visit_slice_shift_right(rows, position, current - 1u64)
         },
         false -> {}
     }
@@ -413,35 +413,35 @@ machine visit_slice_shift_right(
 /// closed (`VISIT_FULL`) on unsorted input or capacity exhaustion.
 public machine visit_enter_slice(
     rows: @mutable [SubjectVisitRow],
-    len: u64,
+    byte_length: u64,
     subject_id: u64,
     completed_immediately: bool8
 ) -> VisitEnterSliceResult
     reaches none {
-    let full: VisitEnterSliceResult = VisitEnterSliceResult { status: VISIT_FULL, next_len: len };
-    transition len <= rows.length {
+    let full: VisitEnterSliceResult = VisitEnterSliceResult { status: VISIT_FULL, next_len: byte_length };
+    transition byte_length <= rows.length {
         true -> {
-            transition visit_rows_strictly_sorted(@rows[0u64..len]) {
+            transition visit_rows_strictly_sorted(@rows[0u64..byte_length]) {
                 false -> full,
                 true -> {
-                    let pos: u64 = visit_lower_bound(@rows[0u64..len], 0u64, len, subject_id);
-                    transition pos < len {
+                    let position: u64 = visit_lower_bound(@rows[0u64..byte_length], 0u64, byte_length, subject_id);
+                    transition position < byte_length {
                         true -> {
-                            let row: SubjectVisitRow = rows[pos];
+                            let row: SubjectVisitRow = rows[position];
                             transition row.subject_id == subject_id {
                                 true -> {
                                     let st: u8 = match row.completed {
                                         true -> VISIT_DONE,
                                         false -> VISIT_CYCLE
                                     };
-                                    VisitEnterSliceResult { status: st, next_len: len }
+                                    VisitEnterSliceResult { status: st, next_len: byte_length }
                                 },
                                 false -> {
-                                    transition len < rows.length {
+                                    transition byte_length < rows.length {
                                         true -> {
-                                            visit_slice_shift_right(rows, pos, len);
-                                            rows[pos] = SubjectVisitRow { subject_id: subject_id, completed: completed_immediately };
-                                            VisitEnterSliceResult { status: VISIT_NEW, next_len: len + 1u64 }
+                                            visit_slice_shift_right(rows, position, byte_length);
+                                            rows[position] = SubjectVisitRow { subject_id: subject_id, completed: completed_immediately };
+                                            VisitEnterSliceResult { status: VISIT_NEW, next_len: byte_length + 1u64 }
                                         },
                                         false -> full
                                     }
@@ -449,11 +449,11 @@ public machine visit_enter_slice(
                             }
                         },
                         false -> {
-                            transition len < rows.length && pos <= len {
+                            transition byte_length < rows.length && position <= byte_length {
                                 true -> {
-                                    visit_slice_shift_right(rows, pos, len);
-                                    rows[pos] = SubjectVisitRow { subject_id: subject_id, completed: completed_immediately };
-                                    VisitEnterSliceResult { status: VISIT_NEW, next_len: len + 1u64 }
+                                    visit_slice_shift_right(rows, position, byte_length);
+                                    rows[position] = SubjectVisitRow { subject_id: subject_id, completed: completed_immediately };
+                                    VisitEnterSliceResult { status: VISIT_NEW, next_len: byte_length + 1u64 }
                                 },
                                 false -> full
                             }
@@ -469,21 +469,21 @@ public machine visit_enter_slice(
 /// Unbounded slice-backed variant of `visit_complete`.
 public machine visit_complete_slice(
     rows: @mutable [SubjectVisitRow],
-    len: u64,
+    byte_length: u64,
     subject_id: u64
 ) -> bool8
     reaches none {
-    transition len <= rows.length {
+    transition byte_length <= rows.length {
         true -> {
-            transition visit_rows_strictly_sorted(@rows[0u64..len]) {
+            transition visit_rows_strictly_sorted(@rows[0u64..byte_length]) {
                 false -> false,
                 true -> {
-                    let pos: u64 = visit_lower_bound(@rows[0u64..len], 0u64, len, subject_id);
-                    transition pos < len {
+                    let position: u64 = visit_lower_bound(@rows[0u64..byte_length], 0u64, byte_length, subject_id);
+                    transition position < byte_length {
                         true -> {
-                            transition rows[pos].subject_id == subject_id {
+                            transition rows[position].subject_id == subject_id {
                                 true -> {
-                                    rows[pos].completed = true;
+                                    rows[position].completed = true;
                                     true
                                 },
                                 false -> false
@@ -503,21 +503,21 @@ machine filter_helpers_loop(
     separately_callable: @[u64],
     read_idx: u64,
     write_idx: u64,
-    len: u64
+    byte_length: u64
 ) -> u64
-    requires len <= helpers.length && read_idx <= len && write_idx <= len
-    ensures result <= len
+    requires byte_length <= helpers.length && read_idx <= byte_length && write_idx <= byte_length
+    ensures result <= byte_length
     reaches none
-    terminates by len - read_idx {
-    match read_idx >= len || write_idx >= len {
+    terminates by byte_length - read_idx {
+    match read_idx >= byte_length || write_idx >= byte_length {
         true -> write_idx,
         false -> {
             let id: u64 = helpers[read_idx];
             match sorted_u64_contains_validated(separately_callable, id) {
-                true -> filter_helpers_loop(helpers, separately_callable, read_idx + 1u64, write_idx, len),
+                true -> filter_helpers_loop(helpers, separately_callable, read_idx + 1u64, write_idx, byte_length),
                 false -> {
                     helpers[write_idx] = id;
-                    filter_helpers_loop(helpers, separately_callable, read_idx + 1u64, write_idx + 1u64, len)
+                    filter_helpers_loop(helpers, separately_callable, read_idx + 1u64, write_idx + 1u64, byte_length)
                 }
             }
         }

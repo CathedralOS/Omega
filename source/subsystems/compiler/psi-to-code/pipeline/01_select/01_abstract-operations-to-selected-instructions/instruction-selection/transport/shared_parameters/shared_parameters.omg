@@ -322,19 +322,19 @@ public machine compute_dominators_euler(
     }
 
     machine reverse_u32_prefix(
-        buf: @mutable [u32],
+        buffer: @mutable [u32],
         left: u64,
         right: u64
     )
-        requires left <= buf.length && right < buf.length
+        requires left <= buffer.length && right < buffer.length
         terminates by right {
         transition left < right {
             false -> {},
             true -> {
-                let tmp: u32 = buf[left];
-                buf[left] = buf[right];
-                buf[right] = tmp;
-                reverse_u32_prefix(buf, left + 1u64, right - 1u64)
+                let temporary: u32 = buffer[left];
+                buffer[left] = buffer[right];
+                buffer[right] = temporary;
+                reverse_u32_prefix(buffer, left + 1u64, right - 1u64)
             }
         }
     }
@@ -364,21 +364,21 @@ public machine compute_dominators_euler(
     }
 
     machine intersect_dom(
-        a: u32,
-        b: u32,
+        left: u32,
+        right: u32,
         rpo_num: @[u32],
         idom: @[u32],
         remaining_steps: u64
     ) -> u32
         requires idom.length == rpo_num.length
         terminates by remaining_steps {
-        transition remaining_steps > 0u64 && a != b {
-            false -> a,
+        transition remaining_steps > 0u64 && left != right {
+            false -> left,
             true -> {
-                let a_pos: u64 = a as u64;
-                let b_pos: u64 = b as u64;
+                let a_pos: u64 = left as u64;
+                let b_pos: u64 = right as u64;
                 transition a_pos < rpo_num.length && b_pos < rpo_num.length {
-                    false -> a,
+                    false -> left,
                     true -> {
                         let rank_a: u32 = rpo_num[a_pos];
                         let rank_b: u32 = rpo_num[b_pos];
@@ -386,8 +386,8 @@ public machine compute_dominators_euler(
                             true -> {
                                 let next_a: u32 = idom[a_pos];
                                 match next_a == DOM_NONE_U32 {
-                                    true -> b,
-                                    false -> intersect_dom(next_a, b, rpo_num, idom, remaining_steps - 1u64)
+                                    true -> right,
+                                    false -> intersect_dom(next_a, right, rpo_num, idom, remaining_steps - 1u64)
                                 }
                             },
                             false -> {
@@ -395,11 +395,11 @@ public machine compute_dominators_euler(
                                     true -> {
                                         let next_b: u32 = idom[b_pos];
                                         match next_b == DOM_NONE_U32 {
-                                            true -> a,
-                                            false -> intersect_dom(a, next_b, rpo_num, idom, remaining_steps - 1u64)
+                                            true -> left,
+                                            false -> intersect_dom(left, next_b, rpo_num, idom, remaining_steps - 1u64)
                                         }
                                     },
-                                    false -> a
+                                    false -> left
                                 }
                             }
                         }
@@ -515,16 +515,16 @@ public machine compute_dominators_euler(
     }
 
     machine zero_u32_slice(
-        buf: @mutable [u32],
+        buffer: @mutable [u32],
         index: u64
     )
-        requires index <= buf.length
-        terminates by buf.length - index {
-        transition index < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                buf[index] = 0u32;
-                zero_u32_slice(buf, index + 1u64)
+                buffer[index] = 0u32;
+                zero_u32_slice(buffer, index + 1u64)
             }
         }
     }
@@ -545,10 +545,10 @@ public machine compute_dominators_euler(
                 let dom_pos: u64 = dom_u32 as u64;
                 match block_index != entry_block_index && dom_u32 != DOM_NONE_U32 && dom_pos < child_counts.length {
                     true -> {
-                        let cur: u32 = child_counts[dom_pos];
-                        match cur < DOM_NONE_U32 {
+                        let current: u32 = child_counts[dom_pos];
+                        match current < DOM_NONE_U32 {
                             true -> {
-                                child_counts[dom_pos] = cur + 1u32;
+                                child_counts[dom_pos] = current + 1u32;
                             },
                             false -> {}
                         }
@@ -1542,15 +1542,15 @@ public machine solve_two_tier_roots_worklist(
         owner_slot: u64,
         edge_index: u64,
         edge_end: u64,
-        acc: RootLatticeValue
+        accumulator: RootLatticeValue
     ) -> RootLatticeValue
         requires edge_index <= edge_end && edge_end <= edge_pool.length
         terminates by edge_end - edge_index {
         transition edge_index < edge_end {
-            false -> acc,
+            false -> accumulator,
             true ->
-                match acc.tag == LATTICE_BOTTOM {
-                    true -> acc,
+                match accumulator.tag == LATTICE_BOTTOM {
+                    true -> accumulator,
                     false -> {
                         let edge: SlotEdge = edge_pool[edge_index];
                         let contrib: RootLatticeValue = match edge.kind == EDGE_INVARIANT {
@@ -1571,7 +1571,7 @@ public machine solve_two_tier_roots_worklist(
                                     }
                                 }
                         };
-                        eval_p1_edges(edge_pool, pass1_state, owner_slot, edge_index + 1u64, edge_end, lattice_meet(acc, contrib))
+                        eval_p1_edges(edge_pool, pass1_state, owner_slot, edge_index + 1u64, edge_end, lattice_meet(accumulator, contrib))
                     }
                 }
         }
@@ -1783,15 +1783,15 @@ public machine solve_two_tier_roots_worklist(
         owner_slot: u64,
         edge_index: u64,
         edge_end: u64,
-        acc: RootLatticeValue
+        accumulator: RootLatticeValue
     ) -> RootLatticeValue
         requires edge_index <= edge_end && edge_end <= edge_pool.length
         terminates by edge_end - edge_index {
         transition edge_index < edge_end {
-            false -> acc,
+            false -> accumulator,
             true ->
-                match acc.tag == LATTICE_BOTTOM {
-                    true -> acc,
+                match accumulator.tag == LATTICE_BOTTOM {
+                    true -> accumulator,
                     false -> {
                         let edge: SlotEdge = edge_pool[edge_index];
                         let contrib: RootLatticeValue = match edge.kind == EDGE_BLOCK_SLOT {
@@ -1808,7 +1808,7 @@ public machine solve_two_tier_roots_worklist(
                                 }
                             }
                         };
-                        eval_p2_edges(edge_pool, pass2_state, owner_slot, edge_index + 1u64, edge_end, lattice_meet(acc, contrib))
+                        eval_p2_edges(edge_pool, pass2_state, owner_slot, edge_index + 1u64, edge_end, lattice_meet(accumulator, contrib))
                     }
                 }
         }

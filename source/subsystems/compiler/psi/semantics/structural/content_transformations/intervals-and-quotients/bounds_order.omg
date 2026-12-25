@@ -47,26 +47,26 @@ machine bounds_order_scan_inline(
 
 machine clear_u32_slots_loop(
     slots: @mutable [u32],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx == slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index == slots.length {
         true -> {},
         false -> {
-            slots[idx] = 0u32;
-            clear_u32_slots_loop(slots, idx + 1u64)
+            slots[index] = 0u32;
+            clear_u32_slots_loop(slots, index + 1u64)
         }
     }
 }
 
 machine next_slot_wrap(
     slot_position: u64,
-    cap: u64
+    capacity: u64
 ) -> u64
-    requires cap > 0u64 && slot_position < cap
-    ensures result < cap {
-    match slot_position + 1u64 == cap {
+    requires capacity > 0u64 && slot_position < capacity
+    ensures result < capacity {
+    match slot_position + 1u64 == capacity {
         true -> 0u64,
         false -> slot_position + 1u64
     }

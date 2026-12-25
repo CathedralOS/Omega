@@ -331,12 +331,12 @@ public machine prefixes_complete(
 
 public machine fast_next_pos(
     stream: @|tokens|::CompactTokenStream,
-    pos: u64,
+    position: u64,
     limit: u64
 ) -> u64
-    requires pos <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS
+    requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS
     ensures result <= limit {
-    let step_one: u64 = pos + 1u64;
+    let step_one: u64 = position + 1u64;
     match step_one < limit {
         false -> limit,
         true -> {
@@ -748,10 +748,10 @@ public machine member(
         |postfix|::MemberResult::Full -> ExpressionResult::Incomplete,
         |postfix|::MemberResult::ExpectedIdentifier { site } -> ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: site },
         |postfix|::MemberResult::Parsed { value, after } -> {
-            let h: |rel|::PageHandle = |values|::insert_member(table, handle.generation, value.member.source_span, value);
-            match h.arena_index == 0u32 {
+            let header: |rel|::PageHandle = |values|::insert_member(table, handle.generation, value.member.source_span, value);
+            match header.arena_index == 0u32 {
                 true -> ExpressionResult::Incomplete,
-                false -> ExpressionResult::Parsed { handle: h, rest: after }
+                false -> ExpressionResult::Parsed { handle: header, rest: after }
             }
         }
     }

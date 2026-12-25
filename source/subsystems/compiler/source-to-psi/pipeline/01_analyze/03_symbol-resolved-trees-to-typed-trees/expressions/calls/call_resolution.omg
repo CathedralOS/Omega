@@ -213,19 +213,19 @@ machine select_direct_call(
         public_only: bool8,
         out: @mutable [|call_select|::OverloadCandidateRow],
         index: u64,
-        n: u64,
+        count: u64,
         limit: u64
     ) -> u64
-        requires n <= index && index <= limit && limit <= |rside|::MAX_SYMBOLS && n <= out.length && out.length <= 256u64
+        requires count <= index && index <= limit && limit <= |rside|::MAX_SYMBOLS && count <= out.length && out.length <= 256u64
         ensures result <= 257u64 {
         let group_u64: u64 = group as u64;
         transition index == 0 && group_u64 > 0 && group_u64 <= |rside|::MAX_SYMBOLS && |rside|::child_list_ready(resolved) && resolved.symbol_name[group_u64 - 1] != 0u32 {
             true -> {
                 let parent: u32 = resolved.symbol_parent[group_u64 - 1];
                 let name: u32 = resolved.symbol_name[group_u64 - 1];
-                collect_chain(resolved, typed, group, public_only, out, |rside|::first_parent_name_symbol(resolved, parent, name), n, limit, limit)
+                collect_chain(resolved, typed, group, public_only, out, |rside|::first_parent_name_symbol(resolved, parent, name), count, limit, limit)
             },
-            false -> collect_scan(resolved, typed, group, public_only, out, index, n, limit)
+            false -> collect_scan(resolved, typed, group, public_only, out, index, count, limit)
         }
     }
 
@@ -236,25 +236,25 @@ machine select_direct_call(
         public_only: bool8,
         out: @mutable [|call_select|::OverloadCandidateRow],
         symbol: u32,
-        n: u64,
+        count: u64,
         remaining: u64,
         limit: u64
     ) -> u64
-        requires n <= out.length && out.length <= 256u64 && limit <= |rside|::MAX_SYMBOLS
+        requires count <= out.length && out.length <= 256u64 && limit <= |rside|::MAX_SYMBOLS
         ensures result <= 257u64
         terminates by remaining {
         transition symbol == |rside|::SYMBOL_NONE || remaining == 0 {
-            true -> n,
+            true -> count,
             false -> {
                 let index: u64 = (symbol - 1u32) as u64;
                 let next_sym: u32 = |rside|::next_parent_name_symbol(resolved, symbol);
                 transition {
                     index >= limit || !|rside|::resolved_overload_member(resolved, index, group) || (public_only && !resolved.symbol_is_public[index]) ->
-                        collect_chain(resolved, typed, group, public_only, out, next_sym, n, remaining - 1, limit),
-                    n >= out.length -> 257u64,
+                        collect_chain(resolved, typed, group, public_only, out, next_sym, count, remaining - 1, limit),
+                    count >= out.length -> 257u64,
                     _ -> {
-                        out[n] = candidate(typed, symbol);
-                        collect_chain(resolved, typed, group, public_only, out, next_sym, n + 1, remaining - 1, limit)
+                        out[count] = candidate(typed, symbol);
+                        collect_chain(resolved, typed, group, public_only, out, next_sym, count + 1, remaining - 1, limit)
                     }
                 }
             }
@@ -268,21 +268,21 @@ machine select_direct_call(
         public_only: bool8,
         out: @mutable [|call_select|::OverloadCandidateRow],
         index: u64,
-        n: u64,
+        count: u64,
         limit: u64
     ) -> u64
-        requires n <= index && index <= limit && limit <= |rside|::MAX_SYMBOLS && n <= out.length && out.length <= 256u64
+        requires count <= index && index <= limit && limit <= |rside|::MAX_SYMBOLS && count <= out.length && out.length <= 256u64
         ensures result <= 257u64
         terminates by limit - index {
         transition {
-            index >= limit -> n,
+            index >= limit -> count,
             !|rside|::resolved_overload_member(resolved, index, group) || (public_only && !resolved.symbol_is_public[index]) ->
-                collect_scan(resolved, typed, group, public_only, out, index + 1, n, limit),
-            n >= out.length -> 257u64,
+                collect_scan(resolved, typed, group, public_only, out, index + 1, count, limit),
+            count >= out.length -> 257u64,
             _ -> {
                 let symbol: u32 = (index + 1) as u32;
-                out[n] = candidate(typed, symbol);
-                collect_scan(resolved, typed, group, public_only, out, index + 1, n + 1, limit)
+                out[count] = candidate(typed, symbol);
+                collect_scan(resolved, typed, group, public_only, out, index + 1, count + 1, limit)
             }
         }
     }
@@ -293,26 +293,26 @@ machine select_direct_call(
         typed: @|tside|::TypedSyntaxSideTable,
         base: u64,
         out: @mutable [|call_select|::CallArgumentRow],
-        i: u64,
+        index: u64,
         count: u64
     )
-        requires i <= count
+        requires index <= count
             && count <= out.length
             && base <= tables.expressions.expression_handles.length
             && count <= tables.expressions.expression_handles.length - base
-        terminates by count - i {
-        transition i < count {
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                let handle: |rel|::PageHandle = tables.expressions.expression_handles[base + i];
+                let handle: |rel|::PageHandle = tables.expressions.expression_handles[base + index];
                 let ty: u32 = |queries|::get_expr_type(typed, handle);
-                out[i] = |call_select|::CallArgumentRow {
+                out[index] = |call_select|::CallArgumentRow {
                     inferred_type_identity: ty,
                     fixed_nominal_head: |call_select|::CALL_SEL_ABSENT,
                     has_anonymous_numeric_results: ty == |tside|::TYPE_UNTYPED_INT || ty == |tside|::TYPE_UNTYPED_FLOAT,
                     is_contextual_truth: ty == |tside|::TYPE_BOOL && |queries|::fresh_truth(tables, resolved, handle, typed)
                 };
-                arguments(tables, resolved, typed, base, out, i + 1, count)
+                arguments(tables, resolved, typed, base, out, index + 1, count)
             }
         }
     }

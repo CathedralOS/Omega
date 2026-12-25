@@ -44,11 +44,11 @@ public machine callback_field_bytes(
         terminates by placements.length - placement_index {
         transition placement_index < placements.length {
             true -> {
-                let res: |sf|::PrivateAddressResult = |sf|::private_address_fragment(placements[placement_index], 2147483647u64);
-                transition !res.ok {
+                let outcome: |sf|::PrivateAddressResult = |sf|::private_address_fragment(placements[placement_index], 2147483647u64);
+                transition !outcome.ok {
                     true -> OptU16 { some: false, value: 0u16 },
                     _ -> {
-                        let frag: |sf|::ScalarFragment = res.fragment;
+                        let frag: |sf|::ScalarFragment = outcome.fragment;
                         let count: u32 = (frag.container_width_bits / 8u16) as u32;
                         let mem32: u32 = memory as u32;
                         transition count == 0u32 || count > 8u32 {
@@ -98,8 +98,8 @@ public machine callback_field_bytes(
                                     }
                                 };
                                 let step: u32 = 3u32 + src_sh + trunc_b + dst_sh + ins_b + store_b;
-                                let rem: u32 = 65535u32 - (total as u32);
-                                transition step > rem {
+                                let remaining: u32 = 65535u32 - (total as u32);
+                                transition step > remaining {
                                     true -> OptU16 { some: false, value: 0u16 },
                                     _ -> walk(placements, memory, placement_index + 1u64, total + (step as u16))
                                 }

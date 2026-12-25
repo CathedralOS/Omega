@@ -204,21 +204,21 @@ machine find_unique_place_step(
     place_id: u64,
     operation: u64,
     structural_type: u64,
-    idx: u64,
+    index: u64,
     id_count: u64,
     matched: bool8
 ) -> UniqueMatchHit
-    requires idx <= places.length && id_count <= idx
-    terminates by places.length - idx {
-    transition idx < places.length {
+    requires index <= places.length && id_count <= index
+    terminates by places.length - index {
+    transition index < places.length {
         true -> {
-            let p: StructuralPlaceRow = places[idx];
-            match p.place_id == place_id {
+            let place: StructuralPlaceRow = places[index];
+            match place.place_id == place_id {
                 true -> {
-                    let row_ok: bool8 = p.is_op_result && p.producer_op == operation && p.structural_type == structural_type;
-                    find_unique_place_step(places, place_id, operation, structural_type, idx + 1u64, id_count + 1u64, row_ok)
+                    let row_ok: bool8 = place.is_op_result && place.producer_op == operation && place.structural_type == structural_type;
+                    find_unique_place_step(places, place_id, operation, structural_type, index + 1u64, id_count + 1u64, row_ok)
                 },
-                false -> find_unique_place_step(places, place_id, operation, structural_type, idx + 1u64, id_count, matched)
+                false -> find_unique_place_step(places, place_id, operation, structural_type, index + 1u64, id_count, matched)
             }
         },
         false -> UniqueMatchHit { id_count: id_count, matches: id_count == 1u64 && matched }
@@ -229,21 +229,21 @@ machine find_unique_type_step(
     types: @[StructuralTypeRow],
     type_id: u64,
     scalar_tag: u64,
-    idx: u64,
+    index: u64,
     id_count: u64,
     matched: bool8
 ) -> UniqueMatchHit
-    requires idx <= types.length && id_count <= idx
-    terminates by types.length - idx {
-    transition idx < types.length {
+    requires index <= types.length && id_count <= index
+    terminates by types.length - index {
+    transition index < types.length {
         true -> {
-            let t: StructuralTypeRow = types[idx];
-            match t.type_id == type_id {
+            let type_entry: StructuralTypeRow = types[index];
+            match type_entry.type_id == type_id {
                 true -> {
-                    let row_ok: bool8 = t.is_primitive_scalar && t.scalar_tag == scalar_tag;
-                    find_unique_type_step(types, type_id, scalar_tag, idx + 1u64, id_count + 1u64, row_ok)
+                    let row_ok: bool8 = type_entry.is_primitive_scalar && type_entry.scalar_tag == scalar_tag;
+                    find_unique_type_step(types, type_id, scalar_tag, index + 1u64, id_count + 1u64, row_ok)
                 },
-                false -> find_unique_type_step(types, type_id, scalar_tag, idx + 1u64, id_count, matched)
+                false -> find_unique_type_step(types, type_id, scalar_tag, index + 1u64, id_count, matched)
             }
         },
         false -> UniqueMatchHit { id_count: id_count, matches: id_count == 1u64 && matched }
@@ -254,17 +254,17 @@ machine find_unique_local_slot(
     slots: @[LocalSlotRow],
     operation: u64,
     place_id: u64,
-    idx: u64,
+    index: u64,
     hit: UniqueSlotHit
 ) -> UniqueSlotHit
-    requires idx <= slots.length && hit.count <= idx
-    terminates by slots.length - idx {
-    transition idx < slots.length {
+    requires index <= slots.length && hit.count <= index
+    terminates by slots.length - index {
+    transition index < slots.length {
         true -> {
-            let s: LocalSlotRow = slots[idx];
-            match s.is_structural && s.operation == operation && s.place_id == place_id {
-                true -> find_unique_local_slot(slots, operation, place_id, idx + 1u64, UniqueSlotHit { count: hit.count + 1u64, idx: idx }),
-                false -> find_unique_local_slot(slots, operation, place_id, idx + 1u64, hit)
+            let slot: LocalSlotRow = slots[index];
+            match slot.is_structural && slot.operation == operation && slot.place_id == place_id {
+                true -> find_unique_local_slot(slots, operation, place_id, index + 1u64, UniqueSlotHit { count: hit.count + 1u64, idx: index }),
+                false -> find_unique_local_slot(slots, operation, place_id, index + 1u64, hit)
             }
         },
         false -> hit
@@ -274,26 +274,26 @@ machine find_unique_local_slot(
 machine find_exact_two_accesses(
     accesses: @[MemoryAccessRow],
     operation: u64,
-    idx: u64,
+    index: u64,
     hit: AccessPairHit
 ) -> AccessPairHit
-    requires idx <= accesses.length && hit.count <= idx
-    terminates by accesses.length - idx {
-    transition idx < accesses.length {
+    requires index <= accesses.length && hit.count <= index
+    terminates by accesses.length - index {
+    transition index < accesses.length {
         true -> {
-            let a: MemoryAccessRow = accesses[idx];
-            match a.is_op_origin && a.operation == operation {
+            let left: MemoryAccessRow = accesses[index];
+            match left.is_op_origin && left.operation == operation {
                 true ->
                     match hit.count == 0u64 {
-                        true -> find_exact_two_accesses(accesses, operation, idx + 1u64, AccessPairHit { count: 1u64, first_idx: idx, second_idx: 0u64 }),
+                        true -> find_exact_two_accesses(accesses, operation, index + 1u64, AccessPairHit { count: 1u64, first_idx: index, second_idx: 0u64 }),
                         false ->
                             match hit.count == 1u64 {
                                 true ->
                                     find_exact_two_accesses(
                                         accesses,
                                         operation,
-                                        idx + 1u64,
-                                        AccessPairHit { count: 2u64, first_idx: hit.first_idx, second_idx: idx }
+                                        index + 1u64,
+                                        AccessPairHit { count: 2u64, first_idx: hit.first_idx, second_idx: index }
                                     ),
                                 false -> AccessPairHit {
                                         count: 3u64,
@@ -302,7 +302,7 @@ machine find_exact_two_accesses(
                                     }
                             }
                     },
-                false -> find_exact_two_accesses(accesses, operation, idx + 1u64, hit)
+                false -> find_exact_two_accesses(accesses, operation, index + 1u64, hit)
             }
         },
         false -> hit
@@ -312,16 +312,16 @@ machine find_exact_two_accesses(
 machine find_unique_inst_position_step(
     block_insts: @[BlockInstRow],
     inst_id: u32,
-    idx: u64,
+    index: u64,
     hit: UniqueSlotHit
 ) -> UniqueSlotHit
-    requires idx <= block_insts.length && hit.count <= idx
-    terminates by block_insts.length - idx {
-    transition idx < block_insts.length {
+    requires index <= block_insts.length && hit.count <= index
+    terminates by block_insts.length - index {
+    transition index < block_insts.length {
         true ->
-            match block_insts[idx].instruction_id == inst_id {
-                true -> find_unique_inst_position_step(block_insts, inst_id, idx + 1u64, UniqueSlotHit { count: hit.count + 1u64, idx: idx }),
-                false -> find_unique_inst_position_step(block_insts, inst_id, idx + 1u64, hit)
+            match block_insts[index].instruction_id == inst_id {
+                true -> find_unique_inst_position_step(block_insts, inst_id, index + 1u64, UniqueSlotHit { count: hit.count + 1u64, idx: index }),
+                false -> find_unique_inst_position_step(block_insts, inst_id, index + 1u64, hit)
             },
         false -> hit
     }
@@ -341,16 +341,16 @@ machine find_unique_inst_position(
 machine find_unique_vreg_index_step(
     vregs: @[VregRow],
     vreg_id: u32,
-    idx: u64,
+    index: u64,
     hit: UniqueSlotHit
 ) -> UniqueSlotHit
-    requires idx <= vregs.length && hit.count <= idx
-    terminates by vregs.length - idx {
-    transition idx < vregs.length {
+    requires index <= vregs.length && hit.count <= index
+    terminates by vregs.length - index {
+    transition index < vregs.length {
         true ->
-            match vregs[idx].vreg_id == vreg_id {
-                true -> find_unique_vreg_index_step(vregs, vreg_id, idx + 1u64, UniqueSlotHit { count: hit.count + 1u64, idx: idx }),
-                false -> find_unique_vreg_index_step(vregs, vreg_id, idx + 1u64, hit)
+            match vregs[index].vreg_id == vreg_id {
+                true -> find_unique_vreg_index_step(vregs, vreg_id, index + 1u64, UniqueSlotHit { count: hit.count + 1u64, idx: index }),
+                false -> find_unique_vreg_index_step(vregs, vreg_id, index + 1u64, hit)
             },
         false -> hit
     }
@@ -534,17 +534,17 @@ machine find_unique_frame_slot(
     homes: @[FrameSlotRow],
     operation: u64,
     place_id: u64,
-    idx: u64,
+    index: u64,
     hit: UniqueSlotHit
 ) -> UniqueSlotHit
-    requires idx <= homes.length && hit.count <= idx
-    terminates by homes.length - idx {
-    transition idx < homes.length {
+    requires index <= homes.length && hit.count <= index
+    terminates by homes.length - index {
+    transition index < homes.length {
         true -> {
-            let h: FrameSlotRow = homes[idx];
-            match h.is_structural && h.operation == operation && h.place_id == place_id {
-                true -> find_unique_frame_slot(homes, operation, place_id, idx + 1u64, UniqueSlotHit { count: hit.count + 1u64, idx: idx }),
-                false -> find_unique_frame_slot(homes, operation, place_id, idx + 1u64, hit)
+            let handle: FrameSlotRow = homes[index];
+            match handle.is_structural && handle.operation == operation && handle.place_id == place_id {
+                true -> find_unique_frame_slot(homes, operation, place_id, index + 1u64, UniqueSlotHit { count: hit.count + 1u64, idx: index }),
+                false -> find_unique_frame_slot(homes, operation, place_id, index + 1u64, hit)
             }
         },
         false -> hit
@@ -594,19 +594,20 @@ public machine validate_primitive_local_frame_location(
 machine lookup_unique_primitive_scalar(
     types: @[StructuralTypeRow],
     target_id: u64,
-    idx: u64,
+    index: u64,
     found_count: u64,
     is_prim: bool8,
     tag: u64
 ) -> UniqueScalarHit
-    requires idx <= types.length && found_count <= idx
-    terminates by types.length - idx {
-    transition idx < types.length {
+    requires index <= types.length && found_count <= index
+    terminates by types.length - index {
+    transition index < types.length {
         true -> {
-            let t: StructuralTypeRow = types[idx];
-            match t.type_id == target_id {
-                true -> lookup_unique_primitive_scalar(types, target_id, idx + 1u64, found_count + 1u64, t.is_primitive_scalar, t.scalar_tag),
-                false -> lookup_unique_primitive_scalar(types, target_id, idx + 1u64, found_count, is_prim, tag)
+            let type_entry: StructuralTypeRow = types[index];
+            match type_entry.type_id == target_id {
+                true ->
+                    lookup_unique_primitive_scalar(types, target_id, index + 1u64, found_count + 1u64, type_entry.is_primitive_scalar, type_entry.scalar_tag),
+                false -> lookup_unique_primitive_scalar(types, target_id, index + 1u64, found_count, is_prim, tag)
             }
         },
         false -> UniqueScalarHit {

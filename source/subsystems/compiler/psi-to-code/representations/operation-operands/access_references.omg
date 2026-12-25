@@ -77,37 +77,37 @@ public machine backing_borrowed_extent(
 }
 
 public machine backing_source_type(
-    b: AccessReferenceBacking
+    right: AccessReferenceBacking
 ) -> u64 {
-    match b.kind == BACKING_ORDINARY_RAM {
-        true -> b.schema,
-        _ -> b.owner
+    match right.kind == BACKING_ORDINARY_RAM {
+        true -> right.schema,
+        _ -> right.owner
     }
 }
 
 public machine backing_schema(
-    b: AccessReferenceBacking
+    right: AccessReferenceBacking
 ) -> u64 {
-    b.schema
+    right.schema
 }
 
 public machine backing_carrier(
-    b: AccessReferenceBacking
+    right: AccessReferenceBacking
 ) -> u64 {
-    b.carrier
+    right.carrier
 }
 
 public machine backing_resident_base_field(
-    b: AccessReferenceBacking
+    right: AccessReferenceBacking
 ) -> |cb|::OptU64 {
-    match b.kind == BACKING_RESIDENT {
-        true -> |cb|::OptU64 { some: true, value: b.base_field },
+    match right.kind == BACKING_RESIDENT {
+        true -> |cb|::OptU64 { some: true, value: right.base_field },
         _ -> |cb|::OptU64 { some: false, value: 0u64 }
     }
 }
 
 public machine backing_derives_address_from_source(
-    b: AccessReferenceBacking
+    right: AccessReferenceBacking
 ) -> bool8 {
-    b.kind == BACKING_ORDINARY_RAM || b.kind == BACKING_RESIDENT
+    right.kind == BACKING_ORDINARY_RAM || right.kind == BACKING_RESIDENT
 }

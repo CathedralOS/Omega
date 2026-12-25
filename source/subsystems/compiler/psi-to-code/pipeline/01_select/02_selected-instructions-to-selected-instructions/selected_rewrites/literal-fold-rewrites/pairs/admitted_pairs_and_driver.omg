@@ -115,16 +115,16 @@ public machine immediate_constraint_key(
 machine find_constraint_row_loop(
     rows: @[TargetConstraintRow],
     key: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition idx < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         false -> rows.length,
         true -> {
-            transition rows[idx].key == key {
-                true -> idx,
-                false -> find_constraint_row_loop(rows, key, idx + 1u64)
+            transition rows[index].key == key {
+                true -> index,
+                false -> find_constraint_row_loop(rows, key, index + 1u64)
             }
         }
     }
@@ -133,23 +133,23 @@ machine find_constraint_row_loop(
 machine select_admitted_loop(
     rules: @[|prc|::SelectedInstructionPairRule],
     rule_count: u64,
-    idx: u64,
+    index: u64,
     keys: ImmediateConstraintKeys,
     rows: @[TargetConstraintRow],
     row_ops: @[|pp|::RowOperand],
     out_pairs: @mutable [AdmittedPair],
     out_count: u64
 ) -> SelectAdmittedPairsResult
-    requires idx <= rule_count && rule_count <= rules.length && out_count <= out_pairs.length
-    terminates by rule_count - idx {
-    transition idx < rule_count {
+    requires index <= rule_count && rule_count <= rules.length && out_count <= out_pairs.length
+    terminates by rule_count - index {
+    transition index < rule_count {
         false -> SelectAdmittedPairsResult {
                 status: LF_OK,
                 failed_optimization_row: 0u8,
                 count: out_count
             },
         true -> {
-            let rule: |prc|::SelectedInstructionPairRule = rules[idx];
+            let rule: |prc|::SelectedInstructionPairRule = rules[index];
             let key: u32 = immediate_constraint_key(rule.rewritten, keys);
             transition key == KEY_NONE {
                 true -> SelectAdmittedPairsResult {
@@ -216,7 +216,7 @@ machine select_admitted_loop(
                                                             select_admitted_loop(
                                                                 rules,
                                                                 rule_count,
-                                                                idx + 1u64,
+                                                                index + 1u64,
                                                                 keys,
                                                                 rows,
                                                                 row_ops,
@@ -274,26 +274,25 @@ machine for_consumer_loop(
     consumer_carrier: u8,
     victim_operand: u16,
     literal: u64,
-    idx: u64,
+    entry_index: u64,
     found_any: bool8,
     found_idx: u64
 ) -> AdmittedPairLookup
-    requires idx <= pair_count && pair_count <= pairs.length
-    terminates by pair_count - idx {
-    transition idx < pair_count {
+    requires entry_index <= pair_count && pair_count <= pairs.length
+    terminates by pair_count - entry_index {
+    transition entry_index < pair_count {
         false -> AdmittedPairLookup { found: found_any, index: found_idx },
         true -> {
-            let r: |prc|::SelectedInstructionPairRule = pairs[idx].rule;
-            let matched: bool8 = consumer_matches_rule(r, consumer_sem, consumer_carrier) && |prc|::pair_victim_operand(r) == victim_operand && |prc|::pair_admits_immediate(
-                r,
-                literal
-            );
+            let range_value: |prc|::SelectedInstructionPairRule = pairs[entry_index].rule;
+            let matched: bool8 = consumer_matches_rule(range_value, consumer_sem, consumer_carrier) && |prc|::pair_victim_operand(range_value) == victim_operand
+                && |prc|::pair_admits_immediate(range_value, literal);
             transition matched {
-                false -> for_consumer_loop(pairs, pair_count, consumer_sem, consumer_carrier, victim_operand, literal, idx + 1u64, found_any, found_idx),
+                false -> for_consumer_loop(pairs, pair_count, consumer_sem, consumer_carrier, victim_operand, literal, entry_index + 1u64, found_any, found_idx),
                 true -> {
                     transition found_any {
                         true -> AdmittedPairLookup { found: false, index: 0u64 },
-                        false -> for_consumer_loop(pairs, pair_count, consumer_sem, consumer_carrier, victim_operand, literal, idx + 1u64, true, idx)
+                        false ->
+                            for_consumer_loop(pairs, pair_count, consumer_sem, consumer_carrier, victim_operand, literal, entry_index + 1u64, true, entry_index)
                     }
                 }
             }
@@ -322,17 +321,17 @@ machine for_position_loop(
     consumer_sem: u8,
     consumer_carrier: u8,
     victim_operand: u16,
-    idx: u64
+    entry_index: u64
 ) -> AdmittedPairLookup
-    requires idx <= pair_count && pair_count <= pairs.length
-    terminates by pair_count - idx {
-    transition idx < pair_count {
+    requires entry_index <= pair_count && pair_count <= pairs.length
+    terminates by pair_count - entry_index {
+    transition entry_index < pair_count {
         false -> AdmittedPairLookup { found: false, index: 0u64 },
         true -> {
-            let r: |prc|::SelectedInstructionPairRule = pairs[idx].rule;
-            transition consumer_matches_rule(r, consumer_sem, consumer_carrier) && |prc|::pair_victim_operand(r) == victim_operand {
-                true -> AdmittedPairLookup { found: true, index: idx },
-                false -> for_position_loop(pairs, pair_count, consumer_sem, consumer_carrier, victim_operand, idx + 1u64)
+            let range_value: |prc|::SelectedInstructionPairRule = pairs[entry_index].rule;
+            transition consumer_matches_rule(range_value, consumer_sem, consumer_carrier) && |prc|::pair_victim_operand(range_value) == victim_operand {
+                true -> AdmittedPairLookup { found: true, index: entry_index },
+                false -> for_position_loop(pairs, pair_count, consumer_sem, consumer_carrier, victim_operand, entry_index + 1u64)
             }
         }
     }
@@ -358,17 +357,17 @@ machine for_consumer_row_loop(
     consumer_sem: u8,
     consumer_carrier: u8,
     row_key: u32,
-    idx: u64
+    entry_index: u64
 ) -> AdmittedPairLookup
-    requires idx <= pair_count && pair_count <= pairs.length
-    terminates by pair_count - idx {
-    transition idx < pair_count {
+    requires entry_index <= pair_count && pair_count <= pairs.length
+    terminates by pair_count - entry_index {
+    transition entry_index < pair_count {
         false -> AdmittedPairLookup { found: false, index: 0u64 },
         true -> {
-            let p: AdmittedPair = pairs[idx];
-            transition consumer_matches_rule(p.rule, consumer_sem, consumer_carrier) && p.row_key == row_key {
-                true -> AdmittedPairLookup { found: true, index: idx },
-                false -> for_consumer_row_loop(pairs, pair_count, consumer_sem, consumer_carrier, row_key, idx + 1u64)
+            let position: AdmittedPair = pairs[entry_index];
+            transition consumer_matches_rule(position.rule, consumer_sem, consumer_carrier) && position.row_key == row_key {
+                true -> AdmittedPairLookup { found: true, index: entry_index },
+                false -> for_consumer_row_loop(pairs, pair_count, consumer_sem, consumer_carrier, row_key, entry_index + 1u64)
             }
         }
     }
@@ -434,16 +433,16 @@ machine fixed_point_loop(
     budget: WorkBudget,
     iteration_bound: u64,
     initial_vregs: u64,
-    idx: u64,
+    index: u64,
     completed_steps: u64,
     total_actions: u64,
     prev_measure: u64,
     total_usage: WorkUsage
 ) -> SelectedLoweringCustodySummary
-    requires idx <= attempt_count && attempt_count <= attempts.length
-    terminates by attempt_count - idx {
+    requires index <= attempt_count && attempt_count <= attempts.length
+    terminates by attempt_count - index {
     let zero_usage: WorkUsage = WorkUsage { steps: 0u64, candidates: 0u64, commits: 0u64 };
-    transition idx >= attempt_count {
+    transition index >= attempt_count {
         true ->
             SelectedLoweringCustodySummary {
                 status: LF_ERR_ITERATION_BOUND_EXCEEDED,
@@ -455,7 +454,7 @@ machine fixed_point_loop(
                 total_usage: total_usage
             },
         false -> {
-            let att: FoldAttemptTrace = attempts[idx];
+            let att: FoldAttemptTrace = attempts[index];
             let next_u: WorkUsageAddResult = work_usage_add(total_usage, att.usage);
             transition !next_u.ok {
                 true ->
@@ -561,7 +560,7 @@ machine fixed_point_loop(
                                                                         budget,
                                                                         iteration_bound,
                                                                         initial_vregs,
-                                                                        idx + 1u64,
+                                                                        index + 1u64,
                                                                         completed_steps + 1u64,
                                                                         total_actions + att.applied_count,
                                                                         att.post_vreg_count,

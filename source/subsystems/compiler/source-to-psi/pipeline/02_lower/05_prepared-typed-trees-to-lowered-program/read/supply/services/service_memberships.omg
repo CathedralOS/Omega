@@ -79,17 +79,17 @@ public machine membership_eq(
 
 machine memberships_strictly_sorted(
     rows: @[ServiceDomainMembershipRow],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires count <= rows.length && idx >= 1u64 && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= rows.length && index >= 1u64 && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match membership_lt(rows[idx - 1u64], rows[idx]) {
+            match membership_lt(rows[index - 1u64], rows[index]) {
                 false -> false,
-                true -> memberships_strictly_sorted(rows, idx + 1u64, count)
+                true -> memberships_strictly_sorted(rows, index + 1u64, count)
             }
     }
 }
@@ -119,9 +119,9 @@ machine memberships_sift_down(
             };
             match membership_lt(rows[root], rows[best]) && best > root && heap_len - best < heap_len - root {
                 true -> {
-                    let tmp: ServiceDomainMembershipRow = rows[root];
+                    let temporary: ServiceDomainMembershipRow = rows[root];
                     rows[root] = rows[best];
-                    rows[best] = tmp;
+                    rows[best] = temporary;
                     memberships_sift_down(rows, best, heap_len)
                 },
                 false -> {}
@@ -157,9 +157,9 @@ machine memberships_drain_heap(
         false -> {},
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: ServiceDomainMembershipRow = rows[0u64];
+            let temporary: ServiceDomainMembershipRow = rows[0u64];
             rows[0u64] = rows[last];
-            rows[last] = tmp;
+            rows[last] = temporary;
             memberships_sift_down(rows, 0u64, last);
             memberships_drain_heap(rows, last)
         }
@@ -178,11 +178,11 @@ machine memberships_dedup_sorted(
     transition read_idx < count {
         false -> write_idx,
         true -> {
-            let cur: ServiceDomainMembershipRow = rows[read_idx];
-            match membership_eq(cur, rows[write_idx - 1u64]) {
+            let current: ServiceDomainMembershipRow = rows[read_idx];
+            match membership_eq(current, rows[write_idx - 1u64]) {
                 true -> memberships_dedup_sorted(rows, read_idx + 1u64, write_idx, count),
                 false -> {
-                    rows[write_idx] = cur;
+                    rows[write_idx] = current;
                     memberships_dedup_sorted(rows, read_idx + 1u64, write_idx + 1u64, count)
                 }
             }

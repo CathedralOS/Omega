@@ -131,27 +131,27 @@ public machine comp_err(
 machine find_service_decl_loop(
     services: @[ServiceDeclSpec],
     start: u64,
-    len: u64,
+    byte_length: u64,
     service_id: u64,
-    i: u64,
+    index: u64,
     found_count: u64,
     found_index: u64
 ) -> u64
-    requires start <= services.length && len <= services.length - start && i <= len
-    terminates by len - i {
+    requires start <= services.length && byte_length <= services.length - start && index <= byte_length
+    terminates by byte_length - index {
     transition service_id == 0u64 {
         true -> services.length,
         false -> {
-            transition i < len {
+            transition index < byte_length {
                 true -> {
-                    transition services[start + i].service_id == service_id {
+                    transition services[start + index].service_id == service_id {
                         true -> {
                             transition found_count == 0u64 {
-                                true -> find_service_decl_loop(services, start, len, service_id, i + 1u64, 1u64, start + i),
+                                true -> find_service_decl_loop(services, start, byte_length, service_id, index + 1u64, 1u64, start + index),
                                 false -> services.length
                             }
                         },
-                        false -> find_service_decl_loop(services, start, len, service_id, i + 1u64, found_count, found_index)
+                        false -> find_service_decl_loop(services, start, byte_length, service_id, index + 1u64, found_count, found_index)
                     }
                 },
                 false -> {
@@ -168,19 +168,19 @@ machine find_service_decl_loop(
 machine find_schema_receiver_loop(
     receivers: @[|si|::ReceiverApplicationSpec],
     start: u64,
-    len: u64,
+    byte_length: u64,
     application_id: u64,
-    i: u64
+    index: u64
 ) -> u64
-    requires start <= receivers.length && len <= receivers.length - start && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires start <= receivers.length && byte_length <= receivers.length - start && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            transition receivers[start + i].application_id == application_id {
+            transition receivers[start + index].application_id == application_id {
                 true -> {
-                    start + i
+                    start + index
                 },
-                false -> find_schema_receiver_loop(receivers, start, len, application_id, i + 1u64)
+                false -> find_schema_receiver_loop(receivers, start, byte_length, application_id, index + 1u64)
             }
         },
         false -> receivers.length
@@ -206,16 +206,16 @@ machine empty_service_entry(
 machine match_service_schema_loop(
     schemas: @[ServiceSchemaEntry],
     start: u64,
-    len: u64,
+    byte_length: u64,
     receivers: @[|si|::ReceiverApplicationSpec],
     application_id: u64,
-    i: u64
+    index: u64
 ) -> ServiceEntryResult
-    requires start <= schemas.length && len <= schemas.length - start && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires start <= schemas.length && byte_length <= schemas.length - start && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            let sc: ServiceSchemaEntry = schemas[start + i];
+            let sc: ServiceSchemaEntry = schemas[start + index];
             let rec_start: u64 = sc.receivers_start;
             let rec_len: u64 = sc.receivers_len;
             transition rec_start > receivers.length || rec_len > receivers.length - rec_start {
@@ -224,19 +224,20 @@ machine match_service_schema_loop(
                     let rec_idx: u64 = find_schema_receiver_loop(receivers, rec_start, rec_len, application_id, 0u64);
                     transition rec_idx < receivers.length {
                         true -> {
-                            let rec: |si|::ReceiverApplicationSpec = receivers[rec_idx];
-                            let has_decl: bool8 = rec.arg_count == 0u64 && rec.lifetime_arg_count == 0u64 && rec.trait_name_id != 0u64 && rec.trait_name_id != application_id;
+                            let record: |si|::ReceiverApplicationSpec = receivers[rec_idx];
+                            let has_decl: bool8 = record.arg_count == 0u64 && record.lifetime_arg_count == 0u64 && record.trait_name_id != 0u64
+                                && record.trait_name_id != application_id;
                             ServiceEntryResult {
                                 status: COMP_OK,
                                 entry: |si|::SynchronousEntryIdentity {
                                     application_id: application_id,
                                     has_declaration: has_decl,
                                     declaration_id: match has_decl {
-                                        true -> rec.trait_name_id,
+                                        true -> record.trait_name_id,
                                         false -> 0u64
                                     },
-                                    has_package: rec.has_trait_package,
-                                    package_key: rec.trait_package_key
+                                    has_package: record.has_trait_package,
+                                    package_key: record.trait_package_key
                                 }
                             }
                         },
@@ -265,7 +266,7 @@ machine match_service_schema_loop(
                                         }
                                     }
                                 },
-                                false -> match_service_schema_loop(schemas, start, len, receivers, application_id, i + 1u64)
+                                false -> match_service_schema_loop(schemas, start, byte_length, receivers, application_id, index + 1u64)
                             }
                         }
                     }
@@ -300,11 +301,11 @@ public machine resolve_service_entry_identity(
     transition svc_start > services.length || svc_len > services.length - svc_start {
         true -> ServiceEntryResult { status: COMP_ERR_INVALID_SPAN, entry: empty_entry },
         false -> {
-            let idx: u64 = find_service_decl_loop(services, svc_start, svc_len, service_id, 0u64, 0u64, 0u64);
-            transition idx >= services.length {
+            let index: u64 = find_service_decl_loop(services, svc_start, svc_len, service_id, 0u64, 0u64, 0u64);
+            transition index >= services.length {
                 true -> ServiceEntryResult { status: COMP_ERR_UNKNOWN_SERVICE, entry: empty_entry },
                 false -> {
-                    let app_id: u64 = services[idx].identity_id;
+                    let app_id: u64 = services[index].identity_id;
                     transition app_id == 0u64 {
                         true -> ServiceEntryResult { status: COMP_ERR_EMPTY_SERVICE_IDENTITY, entry: empty_entry },
                         false -> {
@@ -321,17 +322,17 @@ public machine resolve_service_entry_identity(
 }
 
 machine u64_nondecreasing_loop(
-    arr: @[u64],
-    len: u64,
-    i: u64
+    array: @[u64],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= arr.length && i <= len && i >= 1u64
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= array.length && index <= byte_length && index >= 1u64
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            transition arr[i] < arr[i - 1u64] {
+            transition array[index] < array[index - 1u64] {
                 true -> false,
-                false -> u64_nondecreasing_loop(arr, len, i + 1u64)
+                false -> u64_nondecreasing_loop(array, byte_length, index + 1u64)
             }
         },
         false -> true
@@ -339,17 +340,17 @@ machine u64_nondecreasing_loop(
 }
 
 machine u64_strictly_sorted_loop(
-    arr: @[u64],
-    len: u64,
-    i: u64
+    array: @[u64],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= arr.length && i <= len && i >= 1u64
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= array.length && index <= byte_length && index >= 1u64
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            transition arr[i] <= arr[i - 1u64] {
+            transition array[index] <= array[index - 1u64] {
                 true -> false,
-                false -> u64_strictly_sorted_loop(arr, len, i + 1u64)
+                false -> u64_strictly_sorted_loop(array, byte_length, index + 1u64)
             }
         },
         false -> true
@@ -357,11 +358,11 @@ machine u64_strictly_sorted_loop(
 }
 
 machine sift_down_u64(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     root_index: u64,
     heap_size: u64
 )
-    requires heap_size <= arr.length && root_index < heap_size
+    requires heap_size <= array.length && root_index < heap_size
     terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -371,19 +372,19 @@ machine sift_down_u64(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match arr[left_child] < arr[right_child] {
+                    match array[left_child] < array[right_child] {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && arr[root_index] < arr[largest_child] {
+            transition heap_size - largest_child < heap_size - root_index && array[root_index] < array[largest_child] {
                 true -> {
-                    let saved_root: u64 = arr[root_index];
-                    arr[root_index] = arr[largest_child];
-                    arr[largest_child] = saved_root;
-                    sift_down_u64(arr, largest_child, heap_size)
+                    let saved_root: u64 = array[root_index];
+                    array[root_index] = array[largest_child];
+                    array[largest_child] = saved_root;
+                    sift_down_u64(array, largest_child, heap_size)
                 },
                 false -> {}
             }
@@ -393,52 +394,52 @@ machine sift_down_u64(
 }
 
 machine build_heap_u64(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     heap_size: u64,
     remaining_roots: u64
 )
-    requires heap_size <= arr.length && remaining_roots <= heap_size
+    requires heap_size <= array.length && remaining_roots <= heap_size
     terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         true -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_u64(arr, root_index, heap_size);
-            build_heap_u64(arr, heap_size, root_index)
+            sift_down_u64(array, root_index, heap_size);
+            build_heap_u64(array, heap_size, root_index)
         },
         false -> {}
     }
 }
 
 machine drain_heap_u64(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     heap_size: u64
 )
-    requires heap_size <= arr.length
+    requires heap_size <= array.length
     terminates by heap_size {
     transition heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
-            let saved_root: u64 = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = saved_root;
-            sift_down_u64(arr, 0u64, last_index);
-            drain_heap_u64(arr, last_index)
+            let saved_root: u64 = array[0u64];
+            array[0u64] = array[last_index];
+            array[last_index] = saved_root;
+            sift_down_u64(array, 0u64, last_index);
+            drain_heap_u64(array, last_index)
         },
         false -> {}
     }
 }
 
 machine heapsort_u64(
-    arr: @mutable [u64],
-    len: u64
+    array: @mutable [u64],
+    byte_length: u64
 )
-    requires len <= arr.length {
-    transition len > 1u64 {
+    requires byte_length <= array.length {
+    transition byte_length > 1u64 {
         true -> {
-            transition !u64_nondecreasing_loop(@arr[..], len, 1u64) {
+            transition !u64_nondecreasing_loop(@array[..], byte_length, 1u64) {
                 true -> {
-                    build_heap_u64(arr, len, len / 2u64);
-                    drain_heap_u64(arr, len);
+                    build_heap_u64(array, byte_length, byte_length / 2u64);
+                    drain_heap_u64(array, byte_length);
                 },
                 false -> {}
             }
@@ -448,21 +449,21 @@ machine heapsort_u64(
 }
 
 machine dedup_sorted_u64_loop(
-    arr: @mutable [u64],
-    len: u64,
+    array: @mutable [u64],
+    byte_length: u64,
     read: u64,
     write: u64
 ) -> u64
-    requires len <= arr.length && read <= len && write <= read && write >= 1u64
-    terminates by len - read {
-    transition read < len {
+    requires byte_length <= array.length && read <= byte_length && write <= read && write >= 1u64
+    terminates by byte_length - read {
+    transition read < byte_length {
         true -> {
-            let cur: u64 = arr[read];
-            transition cur == arr[write - 1u64] {
-                true -> dedup_sorted_u64_loop(arr, len, read + 1u64, write),
+            let current: u64 = array[read];
+            transition current == array[write - 1u64] {
+                true -> dedup_sorted_u64_loop(array, byte_length, read + 1u64, write),
                 false -> {
-                    arr[write] = cur;
-                    dedup_sorted_u64_loop(arr, len, read + 1u64, write + 1u64)
+                    array[write] = current;
+                    dedup_sorted_u64_loop(array, byte_length, read + 1u64, write + 1u64)
                 }
             }
         },
@@ -471,16 +472,16 @@ machine dedup_sorted_u64_loop(
 }
 
 machine sort_and_dedup_u64(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     count: @mutable u64
 ) {
-    let n: u64 = $count;
-    transition n > 1u64 && n <= arr.length {
+    let total_count: u64 = $count;
+    transition total_count > 1u64 && total_count <= array.length {
         true -> {
-            transition !u64_strictly_sorted_loop(@arr[..], n, 1u64) {
+            transition !u64_strictly_sorted_loop(@array[..], total_count, 1u64) {
                 true -> {
-                    heapsort_u64(arr, n);
-                    $count = dedup_sorted_u64_loop(arr, n, 1u64, 1u64);
+                    heapsort_u64(array, total_count);
+                    $count = dedup_sorted_u64_loop(array, total_count, 1u64, 1u64);
                 },
                 false -> {}
             }
@@ -490,28 +491,28 @@ machine sort_and_dedup_u64(
 }
 
 machine binary_search_u64_loop(
-    arr: @[u64],
+    array: @[u64],
     low_index: u64,
     high_index: u64,
     target: u64
 ) -> bool8
-    requires low_index <= high_index && high_index <= arr.length
+    requires low_index <= high_index && high_index <= array.length
     terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
             transition mid_index >= low_index && mid_index < high_index {
                 true -> {
-                    let current_value: u64 = arr[mid_index];
+                    let current_value: u64 = array[mid_index];
                     transition current_value == target {
                         true -> true,
                         false -> {
                             transition target < current_value {
-                                true -> binary_search_u64_loop(arr, low_index, mid_index, target),
+                                true -> binary_search_u64_loop(array, low_index, mid_index, target),
                                 false -> {
                                     let next_low: u64 = mid_index + 1u64;
                                     transition next_low <= high_index && high_index - next_low < high_index - low_index {
-                                        true -> binary_search_u64_loop(arr, next_low, high_index, target),
+                                        true -> binary_search_u64_loop(array, next_low, high_index, target),
                                         false -> false
                                     }
                                 }
@@ -527,38 +528,38 @@ machine binary_search_u64_loop(
 }
 
 machine append_unique_u64_buffered(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     count: @mutable u64,
-    val: u64
+    value: u64
 ) -> u8 {
-    let n: u64 = $count;
-    transition n > arr.length {
+    let total_count: u64 = $count;
+    transition total_count > array.length {
         true -> COMP_ERR_CAPACITY,
         false -> {
-            transition n < arr.length {
+            transition total_count < array.length {
                 true -> {
-                    transition n > 0u64 && arr[n - 1u64] == val {
+                    transition total_count > 0u64 && array[total_count - 1u64] == value {
                         true -> COMP_OK,
                         false -> {
-                            arr[n] = val;
-                            $count = n + 1u64;
+                            array[total_count] = value;
+                            $count = total_count + 1u64;
                             COMP_OK
                         }
                     }
                 },
                 false -> {
-                    sort_and_dedup_u64(arr, count);
+                    sort_and_dedup_u64(array, count);
                     let new_n: u64 = $count;
-                    transition new_n > arr.length {
+                    transition new_n > array.length {
                         true -> COMP_ERR_CAPACITY,
                         false -> {
-                            transition binary_search_u64_loop(@arr[..], 0u64, new_n, val) {
+                            transition binary_search_u64_loop(@array[..], 0u64, new_n, value) {
                                 true -> COMP_OK,
                                 false -> {
-                                    transition new_n >= arr.length {
+                                    transition new_n >= array.length {
                                         true -> COMP_ERR_CAPACITY,
                                         false -> {
-                                            arr[new_n] = val;
+                                            array[new_n] = value;
                                             $count = new_n + 1u64;
                                             COMP_OK
                                         }
@@ -574,17 +575,17 @@ machine append_unique_u64_buffered(
 }
 
 machine entries_nondecreasing_loop(
-    arr: @[|si|::SynchronousEntryIdentity],
-    len: u64,
-    i: u64
+    array: @[|si|::SynchronousEntryIdentity],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= arr.length && i <= len && i >= 1u64
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= array.length && index <= byte_length && index >= 1u64
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            transition |si|::entry_lt(arr[i], arr[i - 1u64]) {
+            transition |si|::entry_lt(array[index], array[index - 1u64]) {
                 true -> false,
-                false -> entries_nondecreasing_loop(arr, len, i + 1u64)
+                false -> entries_nondecreasing_loop(array, byte_length, index + 1u64)
             }
         },
         false -> true
@@ -592,17 +593,17 @@ machine entries_nondecreasing_loop(
 }
 
 machine entries_strictly_sorted_loop(
-    arr: @[|si|::SynchronousEntryIdentity],
-    len: u64,
-    i: u64
+    array: @[|si|::SynchronousEntryIdentity],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= arr.length && i <= len && i >= 1u64
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= array.length && index <= byte_length && index >= 1u64
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            transition !|si|::entry_lt(arr[i - 1u64], arr[i]) {
+            transition !|si|::entry_lt(array[index - 1u64], array[index]) {
                 true -> false,
-                false -> entries_strictly_sorted_loop(arr, len, i + 1u64)
+                false -> entries_strictly_sorted_loop(array, byte_length, index + 1u64)
             }
         },
         false -> true
@@ -610,11 +611,11 @@ machine entries_strictly_sorted_loop(
 }
 
 machine sift_down_entries(
-    arr: @mutable [|si|::SynchronousEntryIdentity],
+    array: @mutable [|si|::SynchronousEntryIdentity],
     root_index: u64,
     heap_size: u64
 )
-    requires heap_size <= arr.length && root_index < heap_size
+    requires heap_size <= array.length && root_index < heap_size
     terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -624,19 +625,19 @@ machine sift_down_entries(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match |si|::entry_lt(arr[left_child], arr[right_child]) {
+                    match |si|::entry_lt(array[left_child], array[right_child]) {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && |si|::entry_lt(arr[root_index], arr[largest_child]) {
+            transition heap_size - largest_child < heap_size - root_index && |si|::entry_lt(array[root_index], array[largest_child]) {
                 true -> {
-                    let saved_root: |si|::SynchronousEntryIdentity = arr[root_index];
-                    arr[root_index] = arr[largest_child];
-                    arr[largest_child] = saved_root;
-                    sift_down_entries(arr, largest_child, heap_size)
+                    let saved_root: |si|::SynchronousEntryIdentity = array[root_index];
+                    array[root_index] = array[largest_child];
+                    array[largest_child] = saved_root;
+                    sift_down_entries(array, largest_child, heap_size)
                 },
                 false -> {}
             }
@@ -646,52 +647,52 @@ machine sift_down_entries(
 }
 
 machine build_heap_entries(
-    arr: @mutable [|si|::SynchronousEntryIdentity],
+    array: @mutable [|si|::SynchronousEntryIdentity],
     heap_size: u64,
     remaining_roots: u64
 )
-    requires heap_size <= arr.length && remaining_roots <= heap_size
+    requires heap_size <= array.length && remaining_roots <= heap_size
     terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         true -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_entries(arr, root_index, heap_size);
-            build_heap_entries(arr, heap_size, root_index)
+            sift_down_entries(array, root_index, heap_size);
+            build_heap_entries(array, heap_size, root_index)
         },
         false -> {}
     }
 }
 
 machine drain_heap_entries(
-    arr: @mutable [|si|::SynchronousEntryIdentity],
+    array: @mutable [|si|::SynchronousEntryIdentity],
     heap_size: u64
 )
-    requires heap_size <= arr.length
+    requires heap_size <= array.length
     terminates by heap_size {
     transition heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
-            let saved_root: |si|::SynchronousEntryIdentity = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = saved_root;
-            sift_down_entries(arr, 0u64, last_index);
-            drain_heap_entries(arr, last_index)
+            let saved_root: |si|::SynchronousEntryIdentity = array[0u64];
+            array[0u64] = array[last_index];
+            array[last_index] = saved_root;
+            sift_down_entries(array, 0u64, last_index);
+            drain_heap_entries(array, last_index)
         },
         false -> {}
     }
 }
 
 machine heapsort_entries(
-    arr: @mutable [|si|::SynchronousEntryIdentity],
-    len: u64
+    array: @mutable [|si|::SynchronousEntryIdentity],
+    byte_length: u64
 )
-    requires len <= arr.length {
-    transition len > 1u64 {
+    requires byte_length <= array.length {
+    transition byte_length > 1u64 {
         true -> {
-            transition !entries_nondecreasing_loop(@arr[..], len, 1u64) {
+            transition !entries_nondecreasing_loop(@array[..], byte_length, 1u64) {
                 true -> {
-                    build_heap_entries(arr, len, len / 2u64);
-                    drain_heap_entries(arr, len);
+                    build_heap_entries(array, byte_length, byte_length / 2u64);
+                    drain_heap_entries(array, byte_length);
                 },
                 false -> {}
             }
@@ -701,21 +702,21 @@ machine heapsort_entries(
 }
 
 machine dedup_sorted_entries_loop(
-    arr: @mutable [|si|::SynchronousEntryIdentity],
-    len: u64,
+    array: @mutable [|si|::SynchronousEntryIdentity],
+    byte_length: u64,
     read: u64,
     write: u64
 ) -> u64
-    requires len <= arr.length && read <= len && write <= read && write >= 1u64
-    terminates by len - read {
-    transition read < len {
+    requires byte_length <= array.length && read <= byte_length && write <= read && write >= 1u64
+    terminates by byte_length - read {
+    transition read < byte_length {
         true -> {
-            let cur: |si|::SynchronousEntryIdentity = arr[read];
-            transition |si|::entry_eq(cur, arr[write - 1u64]) {
-                true -> dedup_sorted_entries_loop(arr, len, read + 1u64, write),
+            let current: |si|::SynchronousEntryIdentity = array[read];
+            transition |si|::entry_eq(current, array[write - 1u64]) {
+                true -> dedup_sorted_entries_loop(array, byte_length, read + 1u64, write),
                 false -> {
-                    arr[write] = cur;
-                    dedup_sorted_entries_loop(arr, len, read + 1u64, write + 1u64)
+                    array[write] = current;
+                    dedup_sorted_entries_loop(array, byte_length, read + 1u64, write + 1u64)
                 }
             }
         },
@@ -724,16 +725,16 @@ machine dedup_sorted_entries_loop(
 }
 
 machine sort_and_dedup_entries(
-    arr: @mutable [|si|::SynchronousEntryIdentity],
+    array: @mutable [|si|::SynchronousEntryIdentity],
     count: @mutable u64
 ) {
-    let n: u64 = $count;
-    transition n > 1u64 && n <= arr.length {
+    let total_count: u64 = $count;
+    transition total_count > 1u64 && total_count <= array.length {
         true -> {
-            transition !entries_strictly_sorted_loop(@arr[..], n, 1u64) {
+            transition !entries_strictly_sorted_loop(@array[..], total_count, 1u64) {
                 true -> {
-                    heapsort_entries(arr, n);
-                    $count = dedup_sorted_entries_loop(arr, n, 1u64, 1u64);
+                    heapsort_entries(array, total_count);
+                    $count = dedup_sorted_entries_loop(array, total_count, 1u64, 1u64);
                 },
                 false -> {}
             }
@@ -743,28 +744,28 @@ machine sort_and_dedup_entries(
 }
 
 machine binary_search_entry_loop(
-    arr: @[|si|::SynchronousEntryIdentity],
+    array: @[|si|::SynchronousEntryIdentity],
     low_index: u64,
     high_index: u64,
     target: |si|::SynchronousEntryIdentity
 ) -> bool8
-    requires low_index <= high_index && high_index <= arr.length
+    requires low_index <= high_index && high_index <= array.length
     terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
             transition mid_index >= low_index && mid_index < high_index {
                 true -> {
-                    let current_entry: |si|::SynchronousEntryIdentity = arr[mid_index];
+                    let current_entry: |si|::SynchronousEntryIdentity = array[mid_index];
                     transition |si|::entry_eq(current_entry, target) {
                         true -> true,
                         false -> {
                             transition |si|::entry_lt(target, current_entry) {
-                                true -> binary_search_entry_loop(arr, low_index, mid_index, target),
+                                true -> binary_search_entry_loop(array, low_index, mid_index, target),
                                 false -> {
                                     let next_low: u64 = mid_index + 1u64;
                                     transition next_low <= high_index && high_index - next_low < high_index - low_index {
-                                        true -> binary_search_entry_loop(arr, next_low, high_index, target),
+                                        true -> binary_search_entry_loop(array, next_low, high_index, target),
                                         false -> false
                                     }
                                 }
@@ -780,38 +781,38 @@ machine binary_search_entry_loop(
 }
 
 machine append_unique_entry_buffered(
-    arr: @mutable [|si|::SynchronousEntryIdentity],
+    array: @mutable [|si|::SynchronousEntryIdentity],
     count: @mutable u64,
     item: |si|::SynchronousEntryIdentity
 ) -> u8 {
-    let n: u64 = $count;
-    transition n > arr.length {
+    let total_count: u64 = $count;
+    transition total_count > array.length {
         true -> COMP_ERR_CAPACITY,
         false -> {
-            transition n < arr.length {
+            transition total_count < array.length {
                 true -> {
-                    transition n > 0u64 && |si|::entry_eq(arr[n - 1u64], item) {
+                    transition total_count > 0u64 && |si|::entry_eq(array[total_count - 1u64], item) {
                         true -> COMP_OK,
                         false -> {
-                            arr[n] = item;
-                            $count = n + 1u64;
+                            array[total_count] = item;
+                            $count = total_count + 1u64;
                             COMP_OK
                         }
                     }
                 },
                 false -> {
-                    sort_and_dedup_entries(arr, count);
+                    sort_and_dedup_entries(array, count);
                     let new_n: u64 = $count;
-                    transition new_n > arr.length {
+                    transition new_n > array.length {
                         true -> COMP_ERR_CAPACITY,
                         false -> {
-                            transition binary_search_entry_loop(@arr[..], 0u64, new_n, item) {
+                            transition binary_search_entry_loop(@array[..], 0u64, new_n, item) {
                                 true -> COMP_OK,
                                 false -> {
-                                    transition new_n >= arr.length {
+                                    transition new_n >= array.length {
                                         true -> COMP_ERR_CAPACITY,
                                         false -> {
-                                            arr[new_n] = item;
+                                            array[new_n] = item;
                                             $count = new_n + 1u64;
                                             COMP_OK
                                         }
@@ -829,47 +830,47 @@ machine append_unique_entry_buffered(
 machine find_machine_node_loop(
     machines: @[MachineCallNode],
     start: u64,
-    len: u64,
+    byte_length: u64,
     machine_id: u64,
-    i: u64
+    index: u64
 ) -> u64
-    requires start <= machines.length && len <= machines.length - start && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires start <= machines.length && byte_length <= machines.length - start && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            transition machines[start + i].machine_id == machine_id {
-                true -> i,
-                false -> find_machine_node_loop(machines, start, len, machine_id, i + 1u64)
+            transition machines[start + index].machine_id == machine_id {
+                true -> index,
+                false -> find_machine_node_loop(machines, start, byte_length, machine_id, index + 1u64)
             }
         },
-        false -> len
+        false -> byte_length
     }
 }
 
 machine find_boundary_decl_loop(
     boundaries: @[BoundaryDeclSpec],
     start: u64,
-    len: u64,
+    byte_length: u64,
     boundary_id: u64,
-    i: u64,
+    index: u64,
     found_count: u64,
     found_index: u64
 ) -> u64
-    requires start <= boundaries.length && len <= boundaries.length - start && i <= len
-    terminates by len - i {
+    requires start <= boundaries.length && byte_length <= boundaries.length - start && index <= byte_length
+    terminates by byte_length - index {
     transition boundary_id == 0u64 {
         true -> boundaries.length,
         false -> {
-            transition i < len {
+            transition index < byte_length {
                 true -> {
-                    transition boundaries[start + i].boundary_id == boundary_id {
+                    transition boundaries[start + index].boundary_id == boundary_id {
                         true -> {
                             transition found_count == 0u64 {
-                                true -> find_boundary_decl_loop(boundaries, start, len, boundary_id, i + 1u64, 1u64, start + i),
+                                true -> find_boundary_decl_loop(boundaries, start, byte_length, boundary_id, index + 1u64, 1u64, start + index),
                                 false -> boundaries.length
                             }
                         },
-                        false -> find_boundary_decl_loop(boundaries, start, len, boundary_id, i + 1u64, found_count, found_index)
+                        false -> find_boundary_decl_loop(boundaries, start, byte_length, boundary_id, index + 1u64, found_count, found_index)
                     }
                 },
                 false -> {
@@ -886,8 +887,8 @@ machine find_boundary_decl_loop(
 machine collect_service_entries_loop(
     svc_ids: @[u64],
     start: u64,
-    len: u64,
-    i: u64,
+    byte_length: u64,
+    index: u64,
     services: @[ServiceDeclSpec],
     svc_start: u64,
     svc_len: u64,
@@ -898,24 +899,24 @@ machine collect_service_entries_loop(
     out_entries: @mutable [|si|::SynchronousEntryIdentity],
     out_entry_count: @mutable u64
 ) -> u8
-    requires start <= svc_ids.length && len <= svc_ids.length - start && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires start <= svc_ids.length && byte_length <= svc_ids.length - start && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            let sid: u64 = svc_ids[start + i];
-            let res: ServiceEntryResult = resolve_service_entry_identity(services, svc_start, svc_len, schemas, sch_start, sch_len, receivers, sid);
-            transition res.status != COMP_OK {
-                true -> res.status,
+            let sid: u64 = svc_ids[start + index];
+            let outcome: ServiceEntryResult = resolve_service_entry_identity(services, svc_start, svc_len, schemas, sch_start, sch_len, receivers, sid);
+            transition outcome.status != COMP_OK {
+                true -> outcome.status,
                 false -> {
-                    let st: u8 = append_unique_entry_buffered(out_entries, out_entry_count, res.entry);
+                    let st: u8 = append_unique_entry_buffered(out_entries, out_entry_count, outcome.entry);
                     transition st != COMP_OK {
                         true -> st,
                         false ->
                             collect_service_entries_loop(
                                 svc_ids,
                                 start,
-                                len,
-                                i + 1u64,
+                                byte_length,
+                                index + 1u64,
                                 services,
                                 svc_start,
                                 svc_len,
@@ -961,11 +962,11 @@ machine collect_machine_boundaries_loop(
     transition bi < b_len {
         true -> {
             let bid: u64 = boundary_ids[b_start + bi];
-            let idx: u64 = find_boundary_decl_loop(boundaries, bdecl_start, bdecl_len, bid, 0u64, 0u64, 0u64);
-            transition idx >= boundaries.length {
+            let index: u64 = find_boundary_decl_loop(boundaries, bdecl_start, bdecl_len, bid, 0u64, 0u64, 0u64);
+            transition index >= boundaries.length {
                 true -> COMP_ERR_UNKNOWN_BOUNDARY,
                 false -> {
-                    let decl: BoundaryDeclSpec = boundaries[idx];
+                    let decl: BoundaryDeclSpec = boundaries[index];
                     transition decl.identity_id == 0u64 {
                         true -> COMP_ERR_EMPTY_BOUNDARY_IDENTITY,
                         false -> {
@@ -1074,16 +1075,16 @@ machine push_callees_loop(
 }
 
 machine init_zero_u8_loop(
-    arr: @mutable [u8],
-    n: u64,
-    i: u64
+    array: @mutable [u8],
+    count: u64,
+    index: u64
 )
-    requires n <= arr.length && i <= n
-    terminates by n - i {
-    transition i < n {
+    requires count <= array.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            arr[i] = 0u8;
-            init_zero_u8_loop(arr, n, i + 1u64)
+            array[index] = 0u8;
+            init_zero_u8_loop(array, count, index + 1u64)
         },
         false -> {}
     }
@@ -1163,15 +1164,15 @@ machine derive_inventory_dfs_loop(
                             ),
                         false -> {
                             visited[local_idx] = 1u8;
-                            let m: MachineCallNode = machines[m_start + local_idx];
-                            let m_se_s: u64 = m.sync_entries_start;
-                            let m_se_l: u64 = m.sync_entries_len;
-                            let m_cb_s: u64 = m.callback_entries_start;
-                            let m_cb_l: u64 = m.callback_entries_len;
-                            let m_bd_s: u64 = m.boundaries_start;
-                            let m_bd_l: u64 = m.boundaries_len;
-                            let m_cl_s: u64 = m.callees_start;
-                            let m_cl_l: u64 = m.callees_len;
+                            let machine_entry: MachineCallNode = machines[m_start + local_idx];
+                            let m_se_s: u64 = machine_entry.sync_entries_start;
+                            let m_se_l: u64 = machine_entry.sync_entries_len;
+                            let m_cb_s: u64 = machine_entry.callback_entries_start;
+                            let m_cb_l: u64 = machine_entry.callback_entries_len;
+                            let m_bd_s: u64 = machine_entry.boundaries_start;
+                            let m_bd_l: u64 = machine_entry.boundaries_len;
+                            let m_cl_s: u64 = machine_entry.callees_start;
+                            let m_cl_l: u64 = machine_entry.callees_len;
                             transition m_se_s > sync_service_ids.length || m_cb_s > sync_service_ids.length || m_bd_s > boundary_call_ids.length
                                     || m_cl_s > callee_ids.length {
                                 true -> COMP_ERR_CAPACITY,
@@ -1408,15 +1409,15 @@ public data RequirementSlot [copy] {
 machine find_independent_by_digest_loop(
     independent: @[IndependentProviderModuleSpec],
     digest: |si|::Digest32,
-    i: u64
+    index: u64
 ) -> u64
-    requires i <= independent.length
-    terminates by independent.length - i {
-    transition i < independent.length {
+    requires index <= independent.length
+    terminates by independent.length - index {
+    transition index < independent.length {
         true -> {
-            transition |si|::digest_eq(independent[i].plan_digest, digest) {
-                true -> i,
-                false -> find_independent_by_digest_loop(independent, digest, i + 1u64)
+            transition |si|::digest_eq(independent[index].plan_digest, digest) {
+                true -> index,
+                false -> find_independent_by_digest_loop(independent, digest, index + 1u64)
             }
         },
         false -> independent.length
@@ -1424,19 +1425,19 @@ machine find_independent_by_digest_loop(
 }
 
 machine u64_in_slice_loop(
-    arr: @[u64],
+    array: @[u64],
     start: u64,
-    len: u64,
-    val: u64,
-    i: u64
+    byte_length: u64,
+    value: u64,
+    index: u64
 ) -> bool8
-    requires start <= arr.length && len <= arr.length - start && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires start <= array.length && byte_length <= array.length - start && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            transition arr[start + i] == val {
+            transition array[start + index] == value {
                 true -> true,
-                false -> u64_in_slice_loop(arr, start, len, val, i + 1u64)
+                false -> u64_in_slice_loop(array, start, byte_length, value, index + 1u64)
             }
         },
         false -> false
@@ -1449,12 +1450,12 @@ machine add_req_slot(
     req_id: u64,
     plan_index: u64
 ) -> u8 {
-    let n: u64 = $slot_count;
-    transition n >= slots.length {
+    let count: u64 = $slot_count;
+    transition count >= slots.length {
         true -> COMP_ERR_CAPACITY,
         false -> {
-            slots[n] = RequirementSlot { requirement_id: req_id, plan_index: plan_index };
-            $slot_count = n + 1u64;
+            slots[count] = RequirementSlot { requirement_id: req_id, plan_index: plan_index };
+            $slot_count = count + 1u64;
             COMP_OK
         }
     }
@@ -1475,25 +1476,25 @@ machine resolve_slot_index_loop(
     slot_count: u64,
     plan_count: u64,
     req_id: u64,
-    i: u64,
+    index: u64,
     has_match: bool8,
     matched_plan: u64
 ) -> SlotResolution
-    requires slot_count <= req_slots.length && i <= slot_count
-    terminates by slot_count - i {
-    transition i < slot_count {
+    requires slot_count <= req_slots.length && index <= slot_count
+    terminates by slot_count - index {
+    transition index < slot_count {
         true -> {
-            let s: RequirementSlot = req_slots[i];
-            transition s.requirement_id == req_id {
+            let slot: RequirementSlot = req_slots[index];
+            transition slot.requirement_id == req_id {
                 true -> {
-                    transition s.plan_index >= plan_count {
+                    transition slot.plan_index >= plan_count {
                         true -> SlotResolution { status: SLOT_RES_INVALID, plan_index: 0u64 },
                         false -> {
                             transition !has_match {
-                                true -> resolve_slot_index_loop(req_slots, slot_count, plan_count, req_id, i + 1u64, true, s.plan_index),
+                                true -> resolve_slot_index_loop(req_slots, slot_count, plan_count, req_id, index + 1u64, true, slot.plan_index),
                                 false -> {
-                                    transition matched_plan == s.plan_index {
-                                        true -> resolve_slot_index_loop(req_slots, slot_count, plan_count, req_id, i + 1u64, true, matched_plan),
+                                    transition matched_plan == slot.plan_index {
+                                        true -> resolve_slot_index_loop(req_slots, slot_count, plan_count, req_id, index + 1u64, true, matched_plan),
                                         false -> SlotResolution { status: SLOT_RES_CONFLICT, plan_index: 0u64 }
                                     }
                                 }
@@ -1501,7 +1502,7 @@ machine resolve_slot_index_loop(
                         }
                     }
                 },
-                false -> resolve_slot_index_loop(req_slots, slot_count, plan_count, req_id, i + 1u64, has_match, matched_plan)
+                false -> resolve_slot_index_loop(req_slots, slot_count, plan_count, req_id, index + 1u64, has_match, matched_plan)
             }
         },
         false ->
@@ -1515,18 +1516,18 @@ machine resolve_slot_index_loop(
 machine plan_rows_match_req_loop(
     rows: @[|si|::PlanRowSpec],
     start: u64,
-    len: u64,
+    byte_length: u64,
     req_id: u64,
     ri: u64
 ) -> bool8
-    requires start <= rows.length && len <= rows.length - start && ri <= len
-    terminates by len - ri {
-    transition ri < len {
+    requires start <= rows.length && byte_length <= rows.length - start && ri <= byte_length
+    terminates by byte_length - ri {
+    transition ri < byte_length {
         true -> {
-            let r: |si|::PlanRowSpec = rows[start + ri];
-            transition r.requirement_identity == req_id || r.declared_requirement_identity == req_id {
+            let row: |si|::PlanRowSpec = rows[start + ri];
+            transition row.requirement_identity == req_id || row.declared_requirement_identity == req_id {
                 true -> true,
-                false -> plan_rows_match_req_loop(rows, start, len, req_id, ri + 1u64)
+                false -> plan_rows_match_req_loop(rows, start, byte_length, req_id, ri + 1u64)
             }
         },
         false -> false
@@ -1545,11 +1546,11 @@ machine resolve_selected_row_plan_loop(
     terminates by plans.length - pi {
     transition pi < plans.length {
         true -> {
-            let p: |si|::ProviderPlanSpec = plans[pi];
-            transition p.rows_start > rows.length || p.rows_len > rows.length - p.rows_start {
+            let position: |si|::ProviderPlanSpec = plans[pi];
+            transition position.rows_start > rows.length || position.rows_len > rows.length - position.rows_start {
                 true -> SlotResolution { status: SLOT_RES_INVALID, plan_index: 0u64 },
                 false -> {
-                    transition plan_rows_match_req_loop(rows, p.rows_start, p.rows_len, req_id, 0u64) {
+                    transition plan_rows_match_req_loop(rows, position.rows_start, position.rows_len, req_id, 0u64) {
                         true ->
                             match has_match {
                                 true -> SlotResolution { status: SLOT_RES_CONFLICT, plan_index: 0u64 },
@@ -1620,7 +1621,7 @@ machine check_slot_in_outgoing(
 machine append_inventory_slots_as_targets_loop(
     inv_slots: @[u64],
     inv_slot_count: u64,
-    i: u64,
+    index: u64,
     check_outgoing: bool8,
     outgoing: @[u64],
     out_start: u64,
@@ -1632,12 +1633,12 @@ machine append_inventory_slots_as_targets_loop(
     out_targets: @mutable [|si|::SynchronousBoundaryTarget],
     out_target_count: @mutable u64
 ) -> CompositionResult
-    requires inv_slot_count <= inv_slots.length && i <= inv_slot_count
+    requires inv_slot_count <= inv_slots.length && index <= inv_slot_count
     requires req_slot_count <= req_slots.length
-    terminates by inv_slot_count - i {
-    transition i < inv_slot_count {
+    terminates by inv_slot_count - index {
+    transition index < inv_slot_count {
         true -> {
-            let slot_req: u64 = inv_slots[i];
+            let slot_req: u64 = inv_slots[index];
             let outgoing_ok: bool8 = check_slot_in_outgoing(check_outgoing, outgoing, out_start, out_len, slot_req);
             transition !outgoing_ok {
                 true -> comp_err(COMP_ERR_ABSENT_OUTGOING_REQ, |si|::SYNC_OK, slot_req),
@@ -1672,7 +1673,7 @@ machine append_inventory_slots_as_targets_loop(
                                                     append_inventory_slots_as_targets_loop(
                                                         inv_slots,
                                                         inv_slot_count,
-                                                        i + 1u64,
+                                                        index + 1u64,
                                                         check_outgoing,
                                                         outgoing,
                                                         out_start,
@@ -1691,7 +1692,7 @@ machine append_inventory_slots_as_targets_loop(
                                             append_inventory_slots_as_targets_loop(
                                                 inv_slots,
                                                 inv_slot_count,
-                                                i + 1u64,
+                                                index + 1u64,
                                                 check_outgoing,
                                                 outgoing,
                                                 out_start,
@@ -1718,27 +1719,27 @@ machine append_inventory_slots_as_targets_loop(
 machine append_inventory_entries_loop(
     inv_entries: @[|si|::SynchronousEntryIdentity],
     inv_entry_count: u64,
-    i: u64,
+    index: u64,
     out_targets: @mutable [|si|::SynchronousBoundaryTarget],
     out_target_count: @mutable u64,
     out_entries: @mutable [|si|::SynchronousEntryIdentity],
     out_entry_count: @mutable u64
 ) -> u8
-    requires inv_entry_count <= inv_entries.length && i <= inv_entry_count
-    terminates by inv_entry_count - i {
-    transition i < inv_entry_count {
+    requires inv_entry_count <= inv_entries.length && index <= inv_entry_count
+    terminates by inv_entry_count - index {
+    transition index < inv_entry_count {
         true -> {
-            let e: |si|::SynchronousEntryIdentity = inv_entries[i];
+            let entry: |si|::SynchronousEntryIdentity = inv_entries[index];
             let tc: u64 = $out_target_count;
             let ec: u64 = $out_entry_count;
             transition tc >= out_targets.length || ec >= out_entries.length {
                 true -> COMP_ERR_CAPACITY,
                 false -> {
-                    out_targets[tc] = |si|::entry_as_boundary_target(e);
+                    out_targets[tc] = |si|::entry_as_boundary_target(entry);
                     $out_target_count = tc + 1u64;
-                    out_entries[ec] = e;
+                    out_entries[ec] = entry;
                     $out_entry_count = ec + 1u64;
-                    append_inventory_entries_loop(inv_entries, inv_entry_count, i + 1u64, out_targets, out_target_count, out_entries, out_entry_count)
+                    append_inventory_entries_loop(inv_entries, inv_entry_count, index + 1u64, out_targets, out_target_count, out_entries, out_entry_count)
                 }
             }
         },
@@ -1752,17 +1753,17 @@ machine index_fused_positions_loop(
     proj_positions: @[u64],
     pos_start: u64,
     pos_len: u64,
-    i: u64,
+    index: u64,
     fused_positions: @mutable [u64],
     fused_pos_count: @mutable u64,
     req_slots: @mutable [RequirementSlot],
     req_slot_count: @mutable u64
 ) -> u8
-    requires pos_start <= proj_positions.length && pos_len <= proj_positions.length - pos_start && i <= pos_len
-    terminates by pos_len - i {
-    transition i < pos_len {
+    requires pos_start <= proj_positions.length && pos_len <= proj_positions.length - pos_start && index <= pos_len
+    terminates by pos_len - index {
+    transition index < pos_len {
         true -> {
-            let c_idx: u64 = proj_positions[pos_start + i];
+            let c_idx: u64 = proj_positions[pos_start + index];
             let fp: u64 = $fused_pos_count;
             transition c_idx >= candidates.length || fp >= fused_positions.length {
                 true -> COMP_ERR_CAPACITY,
@@ -1783,7 +1784,7 @@ machine index_fused_positions_loop(
                                 proj_positions,
                                 pos_start,
                                 pos_len,
-                                i + 1u64,
+                                index + 1u64,
                                 fused_positions,
                                 fused_pos_count,
                                 req_slots,
@@ -1874,19 +1875,19 @@ machine index_independent_candidates_loop(
     plan_index: u64,
     ind_cands: @[IndependentCandidatePair],
     start: u64,
-    len: u64,
-    i: u64,
+    byte_length: u64,
+    index: u64,
     req_slots: @mutable [RequirementSlot],
     req_slot_count: @mutable u64
 ) -> u8
-    requires start <= ind_cands.length && len <= ind_cands.length - start && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires start <= ind_cands.length && byte_length <= ind_cands.length - start && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            let st: u8 = add_req_slot(req_slots, req_slot_count, ind_cands[start + i].requirement_id, plan_index);
+            let st: u8 = add_req_slot(req_slots, req_slot_count, ind_cands[start + index].requirement_id, plan_index);
             transition st != COMP_OK {
                 true -> st,
-                false -> index_independent_candidates_loop(plan_index, ind_cands, start, len, i + 1u64, req_slots, req_slot_count)
+                false -> index_independent_candidates_loop(plan_index, ind_cands, start, byte_length, index + 1u64, req_slots, req_slot_count)
             }
         },
         false -> COMP_OK
@@ -2075,16 +2076,16 @@ machine index_all_plans_slots_loop(
 machine row_slice_has_checked_loop(
     rows: @[|si|::PlanRowSpec],
     start: u64,
-    len: u64,
-    i: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires start <= rows.length && len <= rows.length - start && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires start <= rows.length && byte_length <= rows.length - start && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            transition rows[start + i].binding_kind == |si|::BINDING_CHECKED_ADAPTER {
+            transition rows[start + index].binding_kind == |si|::BINDING_CHECKED_ADAPTER {
                 true -> true,
-                false -> row_slice_has_checked_loop(rows, start, len, i + 1u64)
+                false -> row_slice_has_checked_loop(rows, start, byte_length, index + 1u64)
             }
         },
         false -> false
@@ -2670,7 +2671,7 @@ machine build_checked_facts_plan_rows_loop(
                         false -> {
                             let t_start: u64 = $out_target_count;
                             let e_start: u64 = $out_entry_count;
-                            let res: CompositionResult = build_single_checked_row_facts(
+                            let outcome: CompositionResult = build_single_checked_row_facts(
                                 plan,
                                 global_row,
                                 row,
@@ -2711,8 +2712,8 @@ machine build_checked_facts_plan_rows_loop(
                                 out_entries,
                                 out_entry_count
                             );
-                            transition res.status != COMP_OK {
-                                true -> res,
+                            transition outcome.status != COMP_OK {
+                                true -> outcome,
                                 false -> {
                                     let t_end: u64 = $out_target_count;
                                     let e_end: u64 = $out_entry_count;
@@ -2829,7 +2830,7 @@ machine build_checked_facts_all_plans_loop(
             transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
                 true -> comp_err(COMP_ERR_CAPACITY, |si|::SYNC_OK, pi),
                 false -> {
-                    let res: CompositionResult = build_checked_facts_plan_rows_loop(
+                    let outcome: CompositionResult = build_checked_facts_plan_rows_loop(
                         plan,
                         plans,
                         rows,
@@ -2872,8 +2873,8 @@ machine build_checked_facts_all_plans_loop(
                         out_entries,
                         out_entry_count
                     );
-                    transition res.status != COMP_OK {
-                        true -> res,
+                    transition outcome.status != COMP_OK {
+                        true -> outcome,
                         false ->
                             build_checked_facts_all_plans_loop(
                                 plans,
@@ -2932,8 +2933,8 @@ machine validate_plan_row_spans_loop(
     terminates by plans.length - pi {
     transition pi < plans.length {
         true -> {
-            let p: |si|::ProviderPlanSpec = plans[pi];
-            transition p.rows_start > rows.length || p.rows_len > rows.length - p.rows_start {
+            let position: |si|::ProviderPlanSpec = plans[pi];
+            transition position.rows_start > rows.length || position.rows_len > rows.length - position.rows_start {
                 true -> false,
                 false -> validate_plan_row_spans_loop(plans, rows, pi + 1u64)
             }
@@ -3122,17 +3123,17 @@ public machine validate_provider_composition_slices(
 
 // Folded-constant dependency matching.
 machine digests_nondecreasing_loop(
-    arr: @[|si|::Digest32],
-    len: u64,
-    i: u64
+    array: @[|si|::Digest32],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= arr.length && i <= len && i >= 1u64
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= array.length && index <= byte_length && index >= 1u64
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            transition |si|::digest_lt(arr[i], arr[i - 1u64]) {
+            transition |si|::digest_lt(array[index], array[index - 1u64]) {
                 true -> false,
-                false -> digests_nondecreasing_loop(arr, len, i + 1u64)
+                false -> digests_nondecreasing_loop(array, byte_length, index + 1u64)
             }
         },
         false -> true
@@ -3140,17 +3141,17 @@ machine digests_nondecreasing_loop(
 }
 
 machine digests_strictly_sorted_loop(
-    arr: @[|si|::Digest32],
-    len: u64,
-    i: u64
+    array: @[|si|::Digest32],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= arr.length && i <= len && i >= 1u64
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= array.length && index <= byte_length && index >= 1u64
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            transition !|si|::digest_lt(arr[i - 1u64], arr[i]) {
+            transition !|si|::digest_lt(array[index - 1u64], array[index]) {
                 true -> false,
-                false -> digests_strictly_sorted_loop(arr, len, i + 1u64)
+                false -> digests_strictly_sorted_loop(array, byte_length, index + 1u64)
             }
         },
         false -> true
@@ -3158,11 +3159,11 @@ machine digests_strictly_sorted_loop(
 }
 
 machine sift_down_digests(
-    arr: @mutable [|si|::Digest32],
+    array: @mutable [|si|::Digest32],
     root_index: u64,
     heap_size: u64
 )
-    requires heap_size <= arr.length && root_index < heap_size
+    requires heap_size <= array.length && root_index < heap_size
     terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -3172,19 +3173,19 @@ machine sift_down_digests(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match |si|::digest_lt(arr[left_child], arr[right_child]) {
+                    match |si|::digest_lt(array[left_child], array[right_child]) {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && |si|::digest_lt(arr[root_index], arr[largest_child]) {
+            transition heap_size - largest_child < heap_size - root_index && |si|::digest_lt(array[root_index], array[largest_child]) {
                 true -> {
-                    let saved_root: |si|::Digest32 = arr[root_index];
-                    arr[root_index] = arr[largest_child];
-                    arr[largest_child] = saved_root;
-                    sift_down_digests(arr, largest_child, heap_size)
+                    let saved_root: |si|::Digest32 = array[root_index];
+                    array[root_index] = array[largest_child];
+                    array[largest_child] = saved_root;
+                    sift_down_digests(array, largest_child, heap_size)
                 },
                 false -> {}
             }
@@ -3194,52 +3195,52 @@ machine sift_down_digests(
 }
 
 machine build_heap_digests(
-    arr: @mutable [|si|::Digest32],
+    array: @mutable [|si|::Digest32],
     heap_size: u64,
     remaining_roots: u64
 )
-    requires heap_size <= arr.length && remaining_roots <= heap_size
+    requires heap_size <= array.length && remaining_roots <= heap_size
     terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         true -> {
             let root_index: u64 = remaining_roots - 1u64;
-            sift_down_digests(arr, root_index, heap_size);
-            build_heap_digests(arr, heap_size, root_index)
+            sift_down_digests(array, root_index, heap_size);
+            build_heap_digests(array, heap_size, root_index)
         },
         false -> {}
     }
 }
 
 machine drain_heap_digests(
-    arr: @mutable [|si|::Digest32],
+    array: @mutable [|si|::Digest32],
     heap_size: u64
 )
-    requires heap_size <= arr.length
+    requires heap_size <= array.length
     terminates by heap_size {
     transition heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
-            let saved_root: |si|::Digest32 = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = saved_root;
-            sift_down_digests(arr, 0u64, last_index);
-            drain_heap_digests(arr, last_index)
+            let saved_root: |si|::Digest32 = array[0u64];
+            array[0u64] = array[last_index];
+            array[last_index] = saved_root;
+            sift_down_digests(array, 0u64, last_index);
+            drain_heap_digests(array, last_index)
         },
         false -> {}
     }
 }
 
 machine heapsort_digests(
-    arr: @mutable [|si|::Digest32],
-    len: u64
+    array: @mutable [|si|::Digest32],
+    byte_length: u64
 )
-    requires len <= arr.length {
-    transition len > 1u64 {
+    requires byte_length <= array.length {
+    transition byte_length > 1u64 {
         true -> {
-            transition !digests_nondecreasing_loop(@arr[..], len, 1u64) {
+            transition !digests_nondecreasing_loop(@array[..], byte_length, 1u64) {
                 true -> {
-                    build_heap_digests(arr, len, len / 2u64);
-                    drain_heap_digests(arr, len);
+                    build_heap_digests(array, byte_length, byte_length / 2u64);
+                    drain_heap_digests(array, byte_length);
                 },
                 false -> {}
             }
@@ -3249,21 +3250,21 @@ machine heapsort_digests(
 }
 
 machine dedup_sorted_digests_loop(
-    arr: @mutable [|si|::Digest32],
-    len: u64,
+    array: @mutable [|si|::Digest32],
+    byte_length: u64,
     read: u64,
     write: u64
 ) -> u64
-    requires len <= arr.length && read <= len && write <= read && write >= 1u64
-    terminates by len - read {
-    transition read < len {
+    requires byte_length <= array.length && read <= byte_length && write <= read && write >= 1u64
+    terminates by byte_length - read {
+    transition read < byte_length {
         true -> {
-            let cur: |si|::Digest32 = arr[read];
-            transition |si|::digest_eq(cur, arr[write - 1u64]) {
-                true -> dedup_sorted_digests_loop(arr, len, read + 1u64, write),
+            let current: |si|::Digest32 = array[read];
+            transition |si|::digest_eq(current, array[write - 1u64]) {
+                true -> dedup_sorted_digests_loop(array, byte_length, read + 1u64, write),
                 false -> {
-                    arr[write] = cur;
-                    dedup_sorted_digests_loop(arr, len, read + 1u64, write + 1u64)
+                    array[write] = current;
+                    dedup_sorted_digests_loop(array, byte_length, read + 1u64, write + 1u64)
                 }
             }
         },
@@ -3272,16 +3273,16 @@ machine dedup_sorted_digests_loop(
 }
 
 machine sort_and_dedup_digests(
-    arr: @mutable [|si|::Digest32],
+    array: @mutable [|si|::Digest32],
     count: @mutable u64
 ) {
-    let n: u64 = $count;
-    transition n > 1u64 && n <= arr.length {
+    let total_count: u64 = $count;
+    transition total_count > 1u64 && total_count <= array.length {
         true -> {
-            transition !digests_strictly_sorted_loop(@arr[..], n, 1u64) {
+            transition !digests_strictly_sorted_loop(@array[..], total_count, 1u64) {
                 true -> {
-                    heapsort_digests(arr, n);
-                    $count = dedup_sorted_digests_loop(arr, n, 1u64, 1u64);
+                    heapsort_digests(array, total_count);
+                    $count = dedup_sorted_digests_loop(array, total_count, 1u64, 1u64);
                 },
                 false -> {}
             }
@@ -3291,28 +3292,28 @@ machine sort_and_dedup_digests(
 }
 
 machine binary_search_digest_loop(
-    arr: @[|si|::Digest32],
+    array: @[|si|::Digest32],
     low_index: u64,
     high_index: u64,
     target: |si|::Digest32
 ) -> bool8
-    requires low_index <= high_index && high_index <= arr.length
+    requires low_index <= high_index && high_index <= array.length
     terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
             transition mid_index >= low_index && mid_index < high_index {
                 true -> {
-                    let current_digest: |si|::Digest32 = arr[mid_index];
+                    let current_digest: |si|::Digest32 = array[mid_index];
                     transition |si|::digest_eq(current_digest, target) {
                         true -> true,
                         false -> {
                             transition |si|::digest_lt(target, current_digest) {
-                                true -> binary_search_digest_loop(arr, low_index, mid_index, target),
+                                true -> binary_search_digest_loop(array, low_index, mid_index, target),
                                 false -> {
                                     let next_low: u64 = mid_index + 1u64;
                                     transition next_low <= high_index && high_index - next_low < high_index - low_index {
-                                        true -> binary_search_digest_loop(arr, next_low, high_index, target),
+                                        true -> binary_search_digest_loop(array, next_low, high_index, target),
                                         false -> false
                                     }
                                 }
@@ -3328,38 +3329,38 @@ machine binary_search_digest_loop(
 }
 
 machine append_unique_digest_buffered(
-    arr: @mutable [|si|::Digest32],
+    array: @mutable [|si|::Digest32],
     count: @mutable u64,
     item: |si|::Digest32
 ) -> u8 {
-    let n: u64 = $count;
-    transition n > arr.length {
+    let total_count: u64 = $count;
+    transition total_count > array.length {
         true -> COMP_ERR_CAPACITY,
         false -> {
-            transition n < arr.length {
+            transition total_count < array.length {
                 true -> {
-                    transition n > 0u64 && |si|::digest_eq(arr[n - 1u64], item) {
+                    transition total_count > 0u64 && |si|::digest_eq(array[total_count - 1u64], item) {
                         true -> COMP_OK,
                         false -> {
-                            arr[n] = item;
-                            $count = n + 1u64;
+                            array[total_count] = item;
+                            $count = total_count + 1u64;
                             COMP_OK
                         }
                     }
                 },
                 false -> {
-                    sort_and_dedup_digests(arr, count);
+                    sort_and_dedup_digests(array, count);
                     let new_n: u64 = $count;
-                    transition new_n > arr.length {
+                    transition new_n > array.length {
                         true -> COMP_ERR_CAPACITY,
                         false -> {
-                            transition binary_search_digest_loop(@arr[..], 0u64, new_n, item) {
+                            transition binary_search_digest_loop(@array[..], 0u64, new_n, item) {
                                 true -> COMP_OK,
                                 false -> {
-                                    transition new_n >= arr.length {
+                                    transition new_n >= array.length {
                                         true -> COMP_ERR_CAPACITY,
                                         false -> {
-                                            arr[new_n] = item;
+                                            array[new_n] = item;
                                             $count = new_n + 1u64;
                                             COMP_OK
                                         }
@@ -3385,10 +3386,10 @@ machine folded_candidate_corresponds_loop(
     terminates by candidates.length - ci {
     transition ci < candidates.length {
         true -> {
-            let c: |sel|::ProviderCandidateConformance = candidates[ci];
-            let ok: bool8 = c.boundary_id == dep.boundary_id && c.candidate_machine_id == dep.machine_id && c.provider_declaration_id == dep.provider_declaration_id
-                && c.source_requirement_identity == dep.requirement_id && c.provider_identity == plan.provider_type_id && c.source_candidate_identity == row.machine_identity
-                && |sel|::opt_pkg_eq(c.has_source_candidate_package, c.source_candidate_package_key, row.has_machine_package, row.machine_package_key);
+            let count: |sel|::ProviderCandidateConformance = candidates[ci];
+            let ok: bool8 = count.boundary_id == dep.boundary_id && count.candidate_machine_id == dep.machine_id && count.provider_declaration_id == dep.provider_declaration_id
+                && count.source_requirement_identity == dep.requirement_id && count.provider_identity == plan.provider_type_id && count.source_candidate_identity == row.machine_identity
+                && |sel|::opt_pkg_eq(count.has_source_candidate_package, count.source_candidate_package_key, row.has_machine_package, row.machine_package_key);
             transition ok {
                 true -> true,
                 false -> folded_candidate_corresponds_loop(dep, plan, row, candidates, ci + 1u64)
@@ -3430,7 +3431,7 @@ machine count_folded_row_matches_loop(
     r_len: u64,
     ri: u64,
     candidates: @[|sel|::ProviderCandidateConformance],
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires r_start <= rows.length && r_len <= rows.length - r_start && ri <= r_len
     terminates by r_len - ri {
@@ -3440,15 +3441,15 @@ machine count_folded_row_matches_loop(
             let matched: bool8 = folded_row_matches(dep, plan, row, candidates);
             let next_acc: u64 = match matched {
                 true ->
-                    match acc < 2u64 {
-                        true -> acc + 1u64,
+                    match accumulator < 2u64 {
+                        true -> accumulator + 1u64,
                         false -> 2u64
                     },
-                false -> acc
+                false -> accumulator
             };
             count_folded_row_matches_loop(dep, plan, rows, r_start, r_len, ri + 1u64, candidates, next_acc)
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -3629,16 +3630,16 @@ machine find_schema_by_coords_loop(
     schemas: @[ServiceSchemaEntry],
     decl_id: u64,
     app_id: u64,
-    i: u64
+    index: u64
 ) -> u64
-    requires i <= schemas.length
-    terminates by schemas.length - i {
-    transition i < schemas.length {
+    requires index <= schemas.length
+    terminates by schemas.length - index {
+    transition index < schemas.length {
         true -> {
-            let s: ServiceSchemaEntry = schemas[i];
-            transition s.schema_declaration_id == decl_id && s.schema_application_id == app_id {
-                true -> i,
-                false -> find_schema_by_coords_loop(schemas, decl_id, app_id, i + 1u64)
+            let state: ServiceSchemaEntry = schemas[index];
+            transition state.schema_declaration_id == decl_id && state.schema_application_id == app_id {
+                true -> index,
+                false -> find_schema_by_coords_loop(schemas, decl_id, app_id, index + 1u64)
             }
         },
         false -> schemas.length

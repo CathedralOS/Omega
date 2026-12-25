@@ -711,15 +711,15 @@ public machine select_hoisted_float_constants_with_order(
     machine init_order(
         order: @mutable [u64],
         count: u64,
-        idx: u64
+        index: u64
     )
-        requires count <= order.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= order.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                order[idx] = idx;
-                init_order(order, count, idx + 1u64)
+                order[index] = index;
+                init_order(order, count, index + 1u64)
             }
         }
     }
@@ -820,17 +820,17 @@ public machine select_hoisted_float_constants_with_order(
         actions_out: @mutable [FloatHoistAction],
         max_actions: u64,
         action_count: u64,
-        pos: u64
+        position: u64
     ) -> u64
         requires count == candidates.length && count <= order.length
         requires capped_budget <= 4u64 && hoisted_keys.length == 4u64 && hoisted_count <= 4u64
         requires max_actions == actions_out.length && action_count <= max_actions
-        requires pos <= count
-        terminates by count - pos {
-        transition pos < count {
+        requires position <= count
+        terminates by count - position {
+        transition position < count {
             false -> action_count,
             true -> {
-                let cand_idx: u64 = order[pos];
+                let cand_idx: u64 = order[position];
                 transition cand_idx < candidates.length {
                     false ->
                         emit_from_order(
@@ -843,7 +843,7 @@ public machine select_hoisted_float_constants_with_order(
                             actions_out,
                             max_actions,
                             action_count,
-                            pos + 1u64
+                            position + 1u64
                         ),
                     true -> {
                         let candidate: FloatConstCandidate = candidates[cand_idx];
@@ -871,7 +871,7 @@ public machine select_hoisted_float_constants_with_order(
                                     actions_out,
                                     max_actions,
                                     next_actions,
-                                    pos + 1u64
+                                    position + 1u64
                                 )
                             },
                             false ->
@@ -904,7 +904,7 @@ public machine select_hoisted_float_constants_with_order(
                                             actions_out,
                                             max_actions,
                                             next_actions,
-                                            pos + 1u64
+                                            position + 1u64
                                         )
                                     },
                                     false ->
@@ -918,7 +918,7 @@ public machine select_hoisted_float_constants_with_order(
                                             actions_out,
                                             max_actions,
                                             action_count,
-                                            pos + 1u64
+                                            position + 1u64
                                         )
                                 }
                         }

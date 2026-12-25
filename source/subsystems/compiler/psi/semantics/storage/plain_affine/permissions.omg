@@ -121,19 +121,19 @@ public machine validate_type_permissions(
         num_types: u64,
         children: @[u64],
         parent: TypePermDesc,
-        i: u64
+        index: u64
     ) -> u32
         requires num_types <= types.length
         requires parent.child_start <= children.length
         requires parent.child_len <= children.length - parent.child_start
-        requires i <= parent.child_len
-        terminates by parent.child_len - i {
-        transition i < parent.child_len {
+        requires index <= parent.child_len
+        terminates by parent.child_len - index {
+        transition index < parent.child_len {
             true -> {
-                let res: u32 = check_child_id(types, num_types, parent, children[parent.child_start + i]);
-                match res != PERM_OK {
-                    true -> res,
-                    false -> check_children(types, num_types, children, parent, i + 1u64)
+                let outcome: u32 = check_child_id(types, num_types, parent, children[parent.child_start + index]);
+                match outcome != PERM_OK {
+                    true -> outcome,
+                    false -> check_children(types, num_types, children, parent, index + 1u64)
                 }
             },
             false -> PERM_OK
@@ -150,23 +150,23 @@ public machine validate_type_permissions(
         terminates by num_types - slot {
         transition slot < num_types {
             true -> {
-                let d: TypePermDesc = types[slot];
-                match d.id >= 1u64 && d.id - 1u64 == slot {
+                let depth: TypePermDesc = types[slot];
+                match depth.id >= 1u64 && depth.id - 1u64 == slot {
                     false -> PERM_ERR_ID_ORDER,
                     true ->
-                        match valid_type_tags(d) {
+                        match valid_type_tags(depth) {
                             false -> PERM_ERR_INVALID_TAG,
                             true ->
-                                match d.child_start <= children.length && d.child_len <= children.length - d.child_start {
+                                match depth.child_start <= children.length && depth.child_len <= children.length - depth.child_start {
                                     false -> PERM_ERR_OUT_OF_CATALOG,
                                     true -> {
-                                        let c_res: u32 = check_children(types, num_types, children, d, 0u64);
+                                        let c_res: u32 = check_children(types, num_types, children, depth, 0u64);
                                         match c_res != PERM_OK {
                                             true -> c_res,
                                             false ->
-                                                match d.shape == SHAPE_FIXED_ARRAY {
+                                                match depth.shape == SHAPE_FIXED_ARRAY {
                                                     true -> {
-                                                        let a_res: u32 = check_child_id(types, num_types, d, d.array_element);
+                                                        let a_res: u32 = check_child_id(types, num_types, depth, depth.array_element);
                                                         match a_res != PERM_OK {
                                                             true -> a_res,
                                                             false -> check_types(types, num_types, children, slot + 1u64)
@@ -215,15 +215,15 @@ public machine prepare_disposition(
     machine clear_rows(
         rows: @mutable [u32],
         num_types: u64,
-        idx: u64
+        index: u64
     )
-        requires num_types <= rows.length && idx <= num_types
-        terminates by num_types - idx {
-        transition idx < num_types {
+        requires num_types <= rows.length && index <= num_types
+        terminates by num_types - index {
+        transition index < num_types {
             false -> {},
             true -> {
-                rows[idx] = 0u32;
-                clear_rows(rows, num_types, idx + 1u64)
+                rows[index] = 0u32;
+                clear_rows(rows, num_types, index + 1u64)
             }
         }
     }
@@ -232,9 +232,9 @@ public machine prepare_disposition(
         types: @[TypePermDesc],
         num_types: u64,
         children: @[u64],
-        d: TypePermDesc,
+        depth: TypePermDesc,
         rows: @[u32],
-        i: u64,
+        index: u64,
         all_ok: bool8,
         any_nontrivial: bool8,
         any_nominal: bool8,
@@ -242,13 +242,13 @@ public machine prepare_disposition(
     ) -> u32
         requires num_types <= types.length
         requires num_types <= rows.length
-        requires d.child_start <= children.length
-        requires d.child_len <= children.length - d.child_start
-        requires i <= d.child_len
-        terminates by d.child_len - i {
-        transition i < d.child_len {
+        requires depth.child_start <= children.length
+        requires depth.child_len <= children.length - depth.child_start
+        requires index <= depth.child_len
+        terminates by depth.child_len - index {
+        transition index < depth.child_len {
             true -> {
-                let cid: u64 = children[d.child_start + i];
+                let cid: u64 = children[depth.child_start + index];
                 match cid >= 1u64 {
                     false -> 3u32,
                     true -> {
@@ -266,9 +266,9 @@ public machine prepare_disposition(
                                             types,
                                             num_types,
                                             children,
-                                            d,
+                                            depth,
                                             rows,
-                                            i + 1u64,
+                                            index + 1u64,
                                             all_ok && (cst == DISP_TRUE || cst == DISP_NOMINAL),
                                             any_nontrivial || nt || cst == DISP_NOMINAL,
                                             any_nominal || cst == DISP_NOMINAL,
@@ -304,49 +304,49 @@ public machine prepare_disposition(
         raw: u64
     ) -> u32
         requires num_types <= types.length && num_types <= rows.length && raw < num_types {
-        let d: TypePermDesc = types[raw];
-        match valid_type_tags(d) && d.id >= 1u64 && d.id - 1u64 == raw {
+        let depth: TypePermDesc = types[raw];
+        match valid_type_tags(depth) && depth.id >= 1u64 && depth.id - 1u64 == raw {
             false -> 3u32,
             true ->
-                match d.is_copyable && d.has_nominal_cleanup {
+                match depth.is_copyable && depth.has_nominal_cleanup {
                     true -> DISP_FALSE,
                     false ->
-                        match d.has_nominal_cleanup {
+                        match depth.has_nominal_cleanup {
                             true ->
-                                match d.nominal_cleanup_valid {
+                                match depth.nominal_cleanup_valid {
                                     true -> DISP_NOMINAL,
                                     false -> 3u32
                                 },
                             false ->
-                                match !d.owns_linear_claim && d.shape == SHAPE_FIXED_ARRAY && d.has_literal_array_len {
+                                match !depth.owns_linear_claim && depth.shape == SHAPE_FIXED_ARRAY && depth.has_literal_array_len {
                                     true ->
-                                        match d.array_element >= 1u64 && d.array_element - 1u64 < num_types {
+                                        match depth.array_element >= 1u64 && depth.array_element - 1u64 < num_types {
                                             false -> 3u32,
-                                            true -> rows[d.array_element - 1u64]
+                                            true -> rows[depth.array_element - 1u64]
                                         },
                                     false ->
-                                        match d.multiplicity == MULT_LINEAR || d.owns_linear_claim {
+                                        match depth.multiplicity == MULT_LINEAR || depth.owns_linear_claim {
                                             true -> DISP_FALSE,
                                             false ->
-                                                match d.shape == SHAPE_TYPE_PARAM {
+                                                match depth.shape == SHAPE_TYPE_PARAM {
                                                     true -> DISP_TRUE,
                                                     false ->
-                                                        match d.no_code_affine_cleanup && d.descriptor_cleanup {
+                                                        match depth.no_code_affine_cleanup && depth.descriptor_cleanup {
                                                             true -> DISP_TRUE,
                                                             false ->
-                                                                match d.shape == SHAPE_RECORD_SUM_MIXED {
+                                                                match depth.shape == SHAPE_RECORD_SUM_MIXED {
                                                                     true ->
-                                                                        match d.has_erased_field {
+                                                                        match depth.has_erased_field {
                                                                             true -> DISP_FALSE,
                                                                             false ->
-                                                                                match d.child_start <= children.length && d.child_len <= children.length - d.child_start {
+                                                                                match depth.child_start <= children.length && depth.child_len <= children.length - depth.child_start {
                                                                                     false -> 3u32,
                                                                                     true ->
                                                                                         scan_children(
                                                                                             types,
                                                                                             num_types,
                                                                                             children,
-                                                                                            d,
+                                                                                            depth,
                                                                                             rows,
                                                                                             0u64,
                                                                                             true,
@@ -379,8 +379,8 @@ public machine prepare_disposition(
         terminates by num_types - raw {
         transition raw < num_types {
             true -> {
-                let cur: u32 = rows[raw];
-                let step_changed: bool8 = match cur == 0u32 {
+                let current: u32 = rows[raw];
+                let step_changed: bool8 = match current == 0u32 {
                     true -> {
                         let next_st: u32 = eval_node(types, num_types, children, @rows[..], raw);
                         match next_st != 0u32 {

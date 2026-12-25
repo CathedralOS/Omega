@@ -81,10 +81,10 @@ machine reset_used(
     transition remaining > 0 {
         false -> {},
         true -> {
-            let reg: u64 = u_pend[remaining - 1] as u64;
-            match reg < REGISTERS {
+            let register: u64 = u_pend[remaining - 1] as u64;
+            match register < REGISTERS {
                 true -> {
-                    u_used[reg] = false;
+                    u_used[register] = false;
                 },
                 false -> {}
             };
@@ -103,10 +103,10 @@ machine reset_heads(
     transition remaining > 0 {
         false -> {},
         true -> {
-            let reg: u64 = u_defs[remaining - 1].register as u64;
-            match reg < REGISTERS {
+            let register_id: u64 = u_defs[remaining - 1].register as u64;
+            match register_id < REGISTERS {
                 true -> {
-                    u_head[reg] = 0u16;
+                    u_head[register_id] = 0u16;
                 },
                 false -> {}
             };
@@ -119,20 +119,20 @@ machine mark(
     trace: @mutable Uses,
     u_used: @mutable [bool8],
     u_pend: @mutable [u16],
-    reg: u64
+    register: u64
 )
     requires u_used.length == REGISTERS && u_pend.length == REGISTERS {
-    transition reg < REGISTERS {
+    transition register < REGISTERS {
         false -> {
             trace.invalid = true;
         },
         true -> {
             let end: u64 = trace.end;
             transition {
-                u_used[reg] -> {},
+                u_used[register] -> {},
                 end < REGISTERS -> {
-                    u_used[reg] = true;
-                    u_pend[end] = reg as u16;
+                    u_used[register] = true;
+                    u_pend[end] = register as u16;
                     trace.end = end + 1;
                 },
                 _ -> {
@@ -165,14 +165,14 @@ machine mark_call_arguments(
     u_used: @mutable [bool8],
     u_pend: @mutable [u16],
     arguments: @[u64],
-    i: u64
+    index: u64
 )
-    requires u_used.length == REGISTERS && u_pend.length == REGISTERS && i <= arguments.length
-    terminates by arguments.length - i {
-    transition i < arguments.length {
+    requires u_used.length == REGISTERS && u_pend.length == REGISTERS && index <= arguments.length
+    terminates by arguments.length - index {
+    transition index < arguments.length {
         true -> {
-            mark(trace, u_used, u_pend, arguments[i]);
-            mark_call_arguments(trace, u_used, u_pend, arguments, i + 1)
+            mark(trace, u_used, u_pend, arguments[index]);
+            mark_call_arguments(trace, u_used, u_pend, arguments, index + 1)
         },
         false -> {}
     }
@@ -213,7 +213,7 @@ machine index_instructions(
         false -> {},
         true -> {
             let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
-            let dst: u64 = (inst.destination_vreg as u64);
+            let destination: u64 = (inst.destination_vreg as u64);
             let row: u64 = trace.count;
             match {
                 !removable_row(inst) -> {
@@ -234,11 +234,11 @@ machine index_instructions(
                         }
                     }
                 },
-                dst < REGISTERS && row < INSTRUCTIONS -> {
-                    let previous: u16 = u_head[dst];
-                    let op: u8 = inst.opcode;
-                    let reads_l: bool8 = opcode_reads_left_operand(op);
-                    let reads_r: bool8 = opcode_reads_right_operand(op);
+                destination < REGISTERS && row < INSTRUCTIONS -> {
+                    let previous: u16 = u_head[destination];
+                    let operation: u8 = inst.opcode;
+                    let reads_l: bool8 = opcode_reads_left_operand(operation);
+                    let reads_r: bool8 = opcode_reads_right_operand(operation);
                     let left_op: u16 = match {
                         !reads_l -> REGISTERS as u16,
                         (inst.source_left_vreg as u64) < REGISTERS -> inst.source_left_vreg as u16,
@@ -253,9 +253,9 @@ machine index_instructions(
                         left: left_op,
                         right: right_op,
                         previous: previous,
-                        register: dst as u16
+                        register: destination as u16
                     };
-                    u_head[dst] = (row + 1) as u16;
+                    u_head[destination] = (row + 1) as u16;
                     trace.count = row + 1;
                 },
                 _ -> {
@@ -427,22 +427,22 @@ machine visit(
     u_head: @[u16],
     u_defs: @[Definition],
     u_pend: @mutable [u16],
-    i: u64
+    index: u64
 )
-    requires u_used.length == REGISTERS && u_head.length == REGISTERS && u_defs.length == INSTRUCTIONS && u_pend.length == REGISTERS && i <= REGISTERS
-    terminates by REGISTERS - i {
-    transition i < REGISTERS && i < trace.end && !trace.invalid {
+    requires u_used.length == REGISTERS && u_head.length == REGISTERS && u_defs.length == INSTRUCTIONS && u_pend.length == REGISTERS && index <= REGISTERS
+    terminates by REGISTERS - index {
+    transition index < REGISTERS && index < trace.end && !trace.invalid {
         false -> {},
         true -> {
-            let reg: u64 = u_pend[i] as u64;
-            transition reg < REGISTERS {
+            let register: u64 = u_pend[index] as u64;
+            transition register < REGISTERS {
                 false -> {
                     trace.invalid = true;
                 },
                 true -> {
-                    let link: u64 = u_head[reg] as u64;
+                    let link: u64 = u_head[register] as u64;
                     follow_definitions(trace, u_used, u_defs, u_pend, link);
-                    visit(trace, u_used, u_head, u_defs, u_pend, i + 1)
+                    visit(trace, u_used, u_head, u_defs, u_pend, index + 1)
                 }
             }
         }

@@ -50,13 +50,13 @@ public data Tape {
 // Clears tracked straight-line constant registers at control-flow merge points
 // and calls, preserving the entry-stub invariant `R2 == 8` when active.
 public machine reset_const_cache(
-    t: @mutable Tape
+    table: @mutable Tape
 ) {
-    clear_valid(@mutable t.known_const_valid[..], 0u64);
-    match t.r2_is_eight {
+    clear_valid(@mutable table.known_const_valid[..], 0u64);
+    match table.r2_is_eight {
         true -> {
-            t.known_const_valid[2u64] = true;
-            t.known_const_value[2u64] = 8u64;
+            table.known_const_valid[2u64] = true;
+            table.known_const_value[2u64] = 8u64;
         },
         false -> {}
     };
@@ -93,14 +93,14 @@ machine find_known_const(
 }
 
 public machine byte(
-    t: @mutable Tape,
+    table: @mutable Tape,
     out: @mutable [u8],
     value: u8
 ) {
-    let at: u64 = t.length;
-    match t.writing && at >= t.base_address {
+    let at: u64 = table.length;
+    match table.writing && at >= table.base_address {
         true -> {
-            let offset: u64 = at - t.base_address;
+            let offset: u64 = at - table.base_address;
             match offset < out.length {
                 true -> {
                     out[offset] = value;
@@ -110,21 +110,21 @@ public machine byte(
         },
         false -> {}
     };
-    t.length = at +% 1;
+    table.length = at +% 1;
 }
 
 // The entry stub calls the exported function, so no jump is needed over
 // this data. Package symbols and branch targets are assigned after it.
 public machine place_literals(
-    t: @mutable Tape,
+    table: @mutable Tape,
     out: @mutable [u8],
     bytes: @[u8]
 ) {
-    t.literal_base = t.length;
-    match t.writing {
-        true -> write_bytes(t, out, bytes, 0),
+    table.literal_base = table.length;
+    match table.writing {
+        true -> write_bytes(table, out, bytes, 0),
         false -> {
-            t.length = t.length +| bytes.length;
+            table.length = table.length +| bytes.length;
         }
     }
 
@@ -147,54 +147,54 @@ public machine place_literals(
 }
 
 public machine word(
-    t: @mutable Tape,
+    table: @mutable Tape,
     out: @mutable [u8],
     bits: u64
 ) {
-    byte(t, out, (bits & 255u64) as u8);
-    byte(t, out, ((bits >> 8u64) & 255u64) as u8);
-    byte(t, out, ((bits >> 16u64) & 255u64) as u8);
-    byte(t, out, ((bits >> 24u64) & 255u64) as u8);
-    byte(t, out, ((bits >> 32u64) & 255u64) as u8);
-    byte(t, out, ((bits >> 40u64) & 255u64) as u8);
-    byte(t, out, ((bits >> 48u64) & 255u64) as u8);
-    byte(t, out, ((bits >> 56u64) & 255u64) as u8);
+    byte(table, out, (bits & 255u64) as u8);
+    byte(table, out, ((bits >> 8u64) & 255u64) as u8);
+    byte(table, out, ((bits >> 16u64) & 255u64) as u8);
+    byte(table, out, ((bits >> 24u64) & 255u64) as u8);
+    byte(table, out, ((bits >> 32u64) & 255u64) as u8);
+    byte(table, out, ((bits >> 40u64) & 255u64) as u8);
+    byte(table, out, ((bits >> 48u64) & 255u64) as u8);
+    byte(table, out, ((bits >> 56u64) & 255u64) as u8);
 }
 
 public machine immediate(
-    t: @mutable Tape,
+    table: @mutable Tape,
     out: @mutable [u8],
-    dst: u8,
+    destination: u8,
     bits: u64
 ) {
-    transition !t.const_tracking {
+    transition !table.const_tracking {
         true -> {
-            byte(t, out, IMM);
-            byte(t, out, dst);
-            word(t, out, bits);
+            byte(table, out, IMM);
+            byte(table, out, destination);
+            word(table, out, bits);
         },
         false -> {
-            let already_present: bool8 = dst < 32u8 && t.known_const_valid[dst as u64] && t.known_const_value[dst as u64] == bits;
+            let already_present: bool8 = destination < 32u8 && table.known_const_valid[destination as u64] && table.known_const_value[destination as u64] == bits;
             transition already_present {
                 true -> {},
                 false -> {
-                    let cached_reg: u8 = find_known_const(@t.known_const_valid[..], @t.known_const_value[..], bits, 0u64);
+                    let cached_reg: u8 = find_known_const(@table.known_const_valid[..], @table.known_const_value[..], bits, 0u64);
                     match cached_reg < 32u8 {
                         true -> {
-                            byte(t, out, MOV);
-                            byte(t, out, dst);
-                            byte(t, out, cached_reg);
+                            byte(table, out, MOV);
+                            byte(table, out, destination);
+                            byte(table, out, cached_reg);
                         },
                         false -> {
-                            byte(t, out, IMM);
-                            byte(t, out, dst);
-                            word(t, out, bits);
+                            byte(table, out, IMM);
+                            byte(table, out, destination);
+                            word(table, out, bits);
                         }
                     };
-                    match dst < 32u8 {
+                    match destination < 32u8 {
                         true -> {
-                            t.known_const_valid[dst as u64] = true;
-                            t.known_const_value[dst as u64] = bits;
+                            table.known_const_valid[destination as u64] = true;
+                            table.known_const_value[destination as u64] = bits;
                         },
                         false -> {}
                     };
@@ -205,35 +205,35 @@ public machine immediate(
 }
 
 public machine pair(
-    t: @mutable Tape,
+    table: @mutable Tape,
     out: @mutable [u8],
     opcode: u8,
-    a: u8,
-    b: u8
+    first_byte: u8,
+    right_byte: u8
 ) {
-    transition opcode == MOV && a == b {
+    transition opcode == MOV && first_byte == right_byte {
         true -> {},
         false -> {
-            byte(t, out, opcode);
-            byte(t, out, a);
-            byte(t, out, b);
-            match t.const_tracking && a < 32u8 {
+            byte(table, out, opcode);
+            byte(table, out, first_byte);
+            byte(table, out, right_byte);
+            match table.const_tracking && first_byte < 32u8 {
                 true ->
                     match opcode == MOV {
                         true ->
-                            match b < 32u8 && t.known_const_valid[b as u64] {
+                            match right_byte < 32u8 && table.known_const_valid[right_byte as u64] {
                                 true -> {
-                                    t.known_const_valid[a as u64] = true;
-                                    t.known_const_value[a as u64] = t.known_const_value[b as u64];
+                                    table.known_const_valid[first_byte as u64] = true;
+                                    table.known_const_value[first_byte as u64] = table.known_const_value[right_byte as u64];
                                 },
                                 false -> {
-                                    t.known_const_valid[a as u64] = false;
+                                    table.known_const_valid[first_byte as u64] = false;
                                 }
                             },
                         false ->
                             match opcode == ADD || opcode == SUB || opcode == MUL || opcode == DIV || opcode == MOD || opcode == LOAD || opcode == LOADB {
                                 true -> {
-                                    t.known_const_valid[a as u64] = false;
+                                    table.known_const_valid[first_byte as u64] = false;
                                 },
                                 false -> {}
                             }
@@ -247,30 +247,30 @@ public machine pair(
 // Local branches within an instruction expansion use absolute tape offsets.
 // Reserve a word in both passes. Backpatch it only when writing the tape.
 public machine forward(
-    t: @mutable Tape,
+    table: @mutable Tape,
     out: @mutable [u8]
 ) -> u64 {
-    let at: u64 = t.length;
-    word(t, out, 0);
+    let at: u64 = table.length;
+    word(table, out, 0);
     at
 }
 
 public machine resolve(
-    t: @mutable Tape,
+    table: @mutable Tape,
     out: @mutable [u8],
     at: u64
 ) {
-    match t.writing {
+    match table.writing {
         true -> {
-            let next: u64 = t.length;
-            t.length = at;
-            word(t, out, next);
-            t.length = next;
+            let next: u64 = table.length;
+            table.length = at;
+            word(table, out, next);
+            table.length = next;
         },
         false -> {}
     };
-    match t.const_tracking {
-        true -> reset_const_cache(t),
+    match table.const_tracking {
+        true -> reset_const_cache(table),
         false -> {}
     };
 }
@@ -278,15 +278,15 @@ public machine resolve(
 // Frame and heap growth start at nonnegative offsets and have bounded
 // increments. The computed end and limit + 1 fit signed JLT. R3 is scratch.
 public machine guard_cursor(
-    t: @mutable Tape,
+    table: @mutable Tape,
     out: @mutable [u8],
     cursor: u8,
     limit: u64
 )
     requires limit <= MEMORY_BYTES && cursor != 3u8 {
-    immediate(t, out, 3u8, limit + 1u64);
-    pair(t, out, JLT, cursor, 3u8);
-    let valid: u64 = forward(t, out);
-    byte(t, out, TRAP);
-    resolve(t, out, valid);
+    immediate(table, out, 3u8, limit + 1u64);
+    pair(table, out, JLT, cursor, 3u8);
+    let valid: u64 = forward(table, out);
+    byte(table, out, TRAP);
+    resolve(table, out, valid);
 }

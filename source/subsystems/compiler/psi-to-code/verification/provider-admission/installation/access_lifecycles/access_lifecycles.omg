@@ -213,12 +213,12 @@ machine find_call(
     caller: u64,
     producer: u64,
     boundary: u64,
-    i: u64,
+    index: u64,
     found: u64
 ) -> SelectedCallLookupResult
-    requires i <= calls.length
-    terminates by calls.length - i {
-    transition i < calls.length {
+    requires index <= calls.length
+    terminates by calls.length - index {
+    transition index < calls.length {
         false ->
             SelectedCallLookupResult {
                 status: match found < calls.length {
@@ -228,16 +228,16 @@ machine find_call(
                 call_index: found
             },
         true -> {
-            let call: InstalledProviderCallRow = calls[i];
+            let call: InstalledProviderCallRow = calls[index];
             transition {
                 call.caller_machine_id != caller || call.invocation_site_kind != INVOCATION_SITE_OPERATION || call.invocation_site_id != producer ->
-                    find_call(calls, caller, producer, boundary, i + 1, found),
+                    find_call(calls, caller, producer, boundary, index + 1, found),
                 found < calls.length || call.boundary_id != boundary ->
                     SelectedCallLookupResult {
                         status: STATUS_ERR_PROFILE_CALL_MISMATCH,
                         call_index: calls.length
                     },
-                _ -> find_call(calls, caller, producer, boundary, i + 1, i)
+                _ -> find_call(calls, caller, producer, boundary, index + 1, index)
             }
         }
     }
@@ -268,16 +268,16 @@ machine unique_operation(
     caller: u64,
     place: u64,
     initializer: bool8,
-    i: u64,
+    index: u64,
     found: u64
 ) -> u64
-    requires i <= operations.length
-    terminates by operations.length - i {
-    transition i < operations.length {
+    requires index <= operations.length
+    terminates by operations.length - index {
+    transition index < operations.length {
         false -> found,
         true -> {
-            let op: PayloadOperation = operations[i];
-            let candidate: bool8 = op.machine_id == caller && op.place_id == place && match op.action {
+            let operation: PayloadOperation = operations[index];
+            let candidate: bool8 = operation.machine_id == caller && operation.place_id == place && match operation.action {
                 PayloadAction::Store { vacant, has_field, path_len, value } ->
                     initializer && vacant && !has_field && path_len == 0 && value.access_kind == |vc|::ACCESS_OWNED && value.path_len == 0,
                 _ -> !initializer
@@ -290,9 +290,9 @@ machine unique_operation(
                         caller,
                         place,
                         initializer,
-                        i + 1,
+                        index + 1,
                         match candidate {
-                            true -> i,
+                            true -> index,
                             false -> found
                         }
                     )
@@ -361,19 +361,32 @@ machine profile_origin(
 ) -> ProfileOrigin
     requires depth <= operations.length
     terminates by operations.length - depth {
-    let i: u64 = unique_operation(operations, site.machine_id, place, false, 0, operations.length);
+    let index: u64 = unique_operation(operations, site.machine_id, place, false, 0, operations.length);
     transition {
-        depth >= operations.length || i >= operations.length -> refused_origin(STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED),
+        depth >= operations.length || index >= operations.length -> refused_origin(STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED),
         _ -> {
-            let op: PayloadOperation = operations[i];
-            transition op.action {
+            let operation: PayloadOperation = operations[index];
+            transition operation.action {
                 PayloadAction::Supply { operation_id, structural_type_id } ->
-                    match unchanged(site.entry_position, op.position, observed, place, @paths[..0], offsets, targets, mask, writes, paths, nodes, replaced) {
+                    match unchanged(
+                            site.entry_position,
+                            operation.position,
+                            observed,
+                            place,
+                            @paths[..0],
+                            offsets,
+                            targets,
+                            mask,
+                            writes,
+                            paths,
+                            nodes,
+                            replaced
+                        ) {
                         true ->
                             ProfileOrigin {
                                 status: STATUS_OK,
                                 operation_id: operation_id,
-                                position: op.position,
+                                position: operation.position,
                                 root: place,
                                 structural_type_id: structural_type_id
                             },
@@ -456,16 +469,16 @@ machine trace_storage(
                     },
                 depth >= operations.length -> STATUS_ERR_EXTENT_MISMATCH,
                 _ -> {
-                    let i: u64 = unique_operation(operations, site.machine_id, root, false, 0, operations.length);
-                    transition i < operations.length {
+                    let index: u64 = unique_operation(operations, site.machine_id, root, false, 0, operations.length);
+                    transition index < operations.length {
                         false -> STATUS_ERR_EXTENT_MISMATCH,
                         true -> {
-                            let op: PayloadOperation = operations[i];
-                            transition op.action {
+                            let operation: PayloadOperation = operations[index];
+                            transition operation.action {
                                 PayloadAction::Move { source } ->
                                     match {
                                         source.access_kind != |vc|::ACCESS_OWNED -> STATUS_ERR_EXTENT_MISMATCH,
-                                        !unchanged(site.entry_position, op.position, observed, root, @supplied[next..], offsets, targets, mask, writes, paths, nodes, replaced) ->
+                                        !unchanged(site.entry_position, operation.position, observed, root, @supplied[next..], offsets, targets, mask, writes, paths, nodes, replaced) ->
                                             STATUS_ERR_STORAGE_CHANGED,
                                         _ ->
                                             trace_storage(
@@ -475,7 +488,7 @@ machine trace_storage(
                                                 supplied_root,
                                                 supplied,
                                                 source,
-                                                op.position,
+                                                operation.position,
                                                 next,
                                                 depth + 1,
                                                 offsets,
@@ -813,21 +826,21 @@ machine record_settlement(
 // --- Shared 16-byte stable AlKeyIndex heapsort, dedup, and binary search ---
 
 machine al_key_gt(
-    a: AlKeyIndex,
-    b: AlKeyIndex
+    left: AlKeyIndex,
+    right: AlKeyIndex
 ) -> bool8 {
-    transition a.key > b.key {
+    transition left.key > right.key {
         true -> true,
-        false -> (a.key == b.key && a.row_idx > b.row_idx)
+        false -> (left.key == right.key && left.row_idx > right.row_idx)
     }
 }
 
 machine al_sift_down_key(
-    arr: @mutable [AlKeyIndex],
+    array: @mutable [AlKeyIndex],
     root_index: u64,
     heap_size: u64
 )
-    requires root_index <= heap_size && heap_size <= arr.length
+    requires root_index <= heap_size && heap_size <= array.length
     terminates by heap_size - root_index {
     transition root_index < heap_size {
         true -> {
@@ -839,19 +852,19 @@ machine al_sift_down_key(
                     let largest_child: u64 = match tail_count > 1u64 {
                         true -> {
                             let right_child: u64 = heap_size - (tail_count - 1u64);
-                            match al_key_gt(arr[right_child], arr[left_child]) {
+                            match al_key_gt(array[right_child], array[left_child]) {
                                 true -> right_child,
                                 false -> left_child
                             }
                         },
                         false -> left_child
                     };
-                    transition heap_size - largest_child < heap_size - root_index && al_key_gt(arr[largest_child], arr[root_index]) {
+                    transition heap_size - largest_child < heap_size - root_index && al_key_gt(array[largest_child], array[root_index]) {
                         true -> {
-                            let saved_root: AlKeyIndex = arr[root_index];
-                            arr[root_index] = arr[largest_child];
-                            arr[largest_child] = saved_root;
-                            al_sift_down_key(arr, largest_child, heap_size)
+                            let saved_root: AlKeyIndex = array[root_index];
+                            array[root_index] = array[largest_child];
+                            array[largest_child] = saved_root;
+                            al_sift_down_key(array, largest_child, heap_size)
                         },
                         false -> {}
                     }
@@ -864,74 +877,74 @@ machine al_sift_down_key(
 }
 
 machine al_heapify_key_loop(
-    arr: @mutable [AlKeyIndex],
-    rem: u64,
-    n: u64
+    array: @mutable [AlKeyIndex],
+    remaining: u64,
+    count: u64
 )
-    requires rem <= n && n <= arr.length
-    terminates by rem {
-    transition rem > 0 {
+    requires remaining <= count && count <= array.length
+    terminates by remaining {
+    transition remaining > 0 {
         true -> {
-            let idx: u64 = rem - 1;
-            al_sift_down_key(arr, idx, n);
-            al_heapify_key_loop(arr, idx, n)
+            let index: u64 = remaining - 1;
+            al_sift_down_key(array, index, count);
+            al_heapify_key_loop(array, index, count)
         },
         false -> {}
     }
 }
 
 machine al_drain_key_loop(
-    arr: @mutable [AlKeyIndex],
+    array: @mutable [AlKeyIndex],
     end: u64
 )
-    requires end <= arr.length
+    requires end <= array.length
     terminates by end {
     transition end > 1 {
         true -> {
             let last: u64 = end - 1;
-            let tmp: AlKeyIndex = arr[0];
-            arr[0] = arr[last];
-            arr[last] = tmp;
-            al_sift_down_key(arr, 0, last);
-            al_drain_key_loop(arr, last)
+            let temporary: AlKeyIndex = array[0];
+            array[0] = array[last];
+            array[last] = temporary;
+            al_sift_down_key(array, 0, last);
+            al_drain_key_loop(array, last)
         },
         false -> {}
     }
 }
 
 machine al_heapsort_key(
-    arr: @mutable [AlKeyIndex],
-    n: u64
+    array: @mutable [AlKeyIndex],
+    count: u64
 )
-    requires n <= arr.length {
-    transition n > 1 {
+    requires count <= array.length {
+    transition count > 1 {
         true -> {
-            al_heapify_key_loop(arr, n / 2, n);
-            al_drain_key_loop(arr, n)
+            al_heapify_key_loop(array, count / 2, count);
+            al_drain_key_loop(array, count)
         },
         false -> {}
     }
 }
 
 machine al_dedup_key_last_wins(
-    arr: @mutable [AlKeyIndex],
+    array: @mutable [AlKeyIndex],
     read: u64,
     write: u64,
-    n: u64
+    count: u64
 ) -> u64
-    requires read <= n && write <= read && n <= arr.length
-    ensures result <= n
-    terminates by n - read {
-    transition read < n {
+    requires read <= count && write <= read && count <= array.length
+    ensures result <= count
+    terminates by count - read {
+    transition read < count {
         true ->
-            match write > 0 && arr[read].key == arr[write - 1].key {
+            match write > 0 && array[read].key == array[write - 1].key {
                 true -> {
-                    arr[write - 1] = arr[read];
-                    al_dedup_key_last_wins(arr, read + 1, write, n)
+                    array[write - 1] = array[read];
+                    al_dedup_key_last_wins(array, read + 1, write, count)
                 },
                 false -> {
-                    arr[write] = arr[read];
-                    al_dedup_key_last_wins(arr, read + 1, write + 1, n)
+                    array[write] = array[read];
+                    al_dedup_key_last_wins(array, read + 1, write + 1, count)
                 }
             },
         false -> write
@@ -939,60 +952,60 @@ machine al_dedup_key_last_wins(
 }
 
 machine al_key_find_dup_adj(
-    arr: @[AlKeyIndex],
-    i: u64,
-    n: u64
+    array: @[AlKeyIndex],
+    index: u64,
+    count: u64
 ) -> u64
-    requires i <= n && n <= arr.length
-    ensures result <= n
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    ensures result <= count
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && arr[i].key == arr[i - 1].key {
-                true -> i,
-                false -> al_key_find_dup_adj(arr, i + 1, n)
+            match index > 0 && array[index].key == array[index - 1].key {
+                true -> index,
+                false -> al_key_find_dup_adj(array, index + 1, count)
             },
-        false -> n
+        false -> count
     }
 }
 
 machine al_bsearch_key(
-    arr: @[AlKeyIndex],
+    array: @[AlKeyIndex],
     lo: u64,
     hi: u64,
     target: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result <= arr.length
+    requires lo <= hi && hi <= array.length
+    ensures result <= array.length
     terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
             match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
                 true ->
-                    match arr[mid].key == target {
+                    match array[mid].key == target {
                         true -> mid,
                         false ->
-                            match arr[mid].key < target {
-                                true -> al_bsearch_key(arr, mid + 1, hi, target),
-                                false -> al_bsearch_key(arr, lo, mid, target)
+                            match array[mid].key < target {
+                                true -> al_bsearch_key(array, mid + 1, hi, target),
+                                false -> al_bsearch_key(array, lo, mid, target)
                             }
                     },
-                false -> arr.length
+                false -> array.length
             }
         },
-        false -> arr.length
+        false -> array.length
     }
 }
 
 // --- O(n log n) heapsort + dedup + bsearch for u64 slices ---
 
 machine al_sift_down_u64(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     root_index: u64,
     heap_size: u64
 )
-    requires root_index <= heap_size && heap_size <= arr.length
+    requires root_index <= heap_size && heap_size <= array.length
     terminates by heap_size - root_index {
     transition root_index < heap_size {
         true -> {
@@ -1004,19 +1017,19 @@ machine al_sift_down_u64(
                     let largest_child: u64 = match tail_count > 1u64 {
                         true -> {
                             let right_child: u64 = heap_size - (tail_count - 1u64);
-                            match arr[right_child] > arr[left_child] {
+                            match array[right_child] > array[left_child] {
                                 true -> right_child,
                                 false -> left_child
                             }
                         },
                         false -> left_child
                     };
-                    transition heap_size - largest_child < heap_size - root_index && arr[largest_child] > arr[root_index] {
+                    transition heap_size - largest_child < heap_size - root_index && array[largest_child] > array[root_index] {
                         true -> {
-                            let saved_root: u64 = arr[root_index];
-                            arr[root_index] = arr[largest_child];
-                            arr[largest_child] = saved_root;
-                            al_sift_down_u64(arr, largest_child, heap_size)
+                            let saved_root: u64 = array[root_index];
+                            array[root_index] = array[largest_child];
+                            array[largest_child] = saved_root;
+                            al_sift_down_u64(array, largest_child, heap_size)
                         },
                         false -> {}
                     }
@@ -1029,112 +1042,112 @@ machine al_sift_down_u64(
 }
 
 machine al_heapify_u64_loop(
-    arr: @mutable [u64],
-    rem: u64,
-    n: u64
+    array: @mutable [u64],
+    remaining: u64,
+    count: u64
 )
-    requires rem <= n && n <= arr.length
-    terminates by rem {
-    transition rem > 0 {
+    requires remaining <= count && count <= array.length
+    terminates by remaining {
+    transition remaining > 0 {
         true -> {
-            let idx: u64 = rem - 1;
-            al_sift_down_u64(arr, idx, n);
-            al_heapify_u64_loop(arr, idx, n)
+            let index: u64 = remaining - 1;
+            al_sift_down_u64(array, index, count);
+            al_heapify_u64_loop(array, index, count)
         },
         false -> {}
     }
 }
 
 machine al_drain_u64_loop(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     end: u64
 )
-    requires end <= arr.length
+    requires end <= array.length
     terminates by end {
     transition end > 1 {
         true -> {
             let last: u64 = end - 1;
-            let tmp: u64 = arr[0];
-            arr[0] = arr[last];
-            arr[last] = tmp;
-            al_sift_down_u64(arr, 0, last);
-            al_drain_u64_loop(arr, last)
+            let temporary: u64 = array[0];
+            array[0] = array[last];
+            array[last] = temporary;
+            al_sift_down_u64(array, 0, last);
+            al_drain_u64_loop(array, last)
         },
         false -> {}
     }
 }
 
 machine al_heapsort_u64(
-    arr: @mutable [u64],
-    n: u64
+    array: @mutable [u64],
+    count: u64
 )
-    requires n <= arr.length {
-    transition n > 1 {
+    requires count <= array.length {
+    transition count > 1 {
         true -> {
-            al_heapify_u64_loop(arr, n / 2, n);
-            al_drain_u64_loop(arr, n)
+            al_heapify_u64_loop(array, count / 2, count);
+            al_drain_u64_loop(array, count)
         },
         false -> {}
     }
 }
 
 machine al_u64_strictly_increasing(
-    arr: @[u64],
-    i: u64,
-    n: u64
+    array: @[u64],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && arr[i] <= arr[i - 1] {
+            match index > 0 && array[index] <= array[index - 1] {
                 true -> false,
-                false -> al_u64_strictly_increasing(arr, i + 1, n)
+                false -> al_u64_strictly_increasing(array, index + 1, count)
             },
         false -> true
     }
 }
 
 machine al_bsearch_u64(
-    arr: @[u64],
+    array: @[u64],
     lo: u64,
     hi: u64,
     target: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result <= arr.length
+    requires lo <= hi && hi <= array.length
+    ensures result <= array.length
     terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
             match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
                 true ->
-                    match arr[mid] == target {
+                    match array[mid] == target {
                         true -> mid,
                         false ->
-                            match arr[mid] < target {
-                                true -> al_bsearch_u64(arr, mid + 1, hi, target),
-                                false -> al_bsearch_u64(arr, lo, mid, target)
+                            match array[mid] < target {
+                                true -> al_bsearch_u64(array, mid + 1, hi, target),
+                                false -> al_bsearch_u64(array, lo, mid, target)
                             }
                     },
-                false -> arr.length
+                false -> array.length
             }
         },
-        false -> arr.length
+        false -> array.length
     }
 }
 
 machine al_zero_u8_loop(
-    arr: @mutable [u8],
-    i: u64,
-    n: u64
+    array: @mutable [u8],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            arr[i] = 0u8;
-            al_zero_u8_loop(arr, i + 1, n)
+            array[index] = 0u8;
+            al_zero_u8_loop(array, index + 1, count)
         },
         false -> {}
     }
@@ -1142,22 +1155,22 @@ machine al_zero_u8_loop(
 
 machine al_collect_primitive_plan_indices(
     raw_plans: @[AccessLifecyclePlanRow],
-    i: u64,
-    n: u64,
+    index: u64,
+    count: u64,
     out_idx: @mutable [AlKeyIndex],
     out_n: u64
 ) -> u64
-    requires i <= n && n <= raw_plans.length && n <= out_idx.length && out_n <= i
-    ensures result <= n
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= raw_plans.length && count <= out_idx.length && out_n <= index
+    ensures result <= count
+    terminates by count - index {
+    transition index < count {
         true ->
-            match raw_plans[i].execution_kind == LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE {
+            match raw_plans[index].execution_kind == LIFECYCLE_EXECUTION_COMPILER_PRIMITIVE {
                 true -> {
-                    out_idx[out_n] = AlKeyIndex { key: raw_plans[i].boundary_id, row_idx: i };
-                    al_collect_primitive_plan_indices(raw_plans, i + 1, n, out_idx, out_n + 1)
+                    out_idx[out_n] = AlKeyIndex { key: raw_plans[index].boundary_id, row_idx: index };
+                    al_collect_primitive_plan_indices(raw_plans, index + 1, count, out_idx, out_n + 1)
                 },
-                false -> al_collect_primitive_plan_indices(raw_plans, i + 1, n, out_idx, out_n)
+                false -> al_collect_primitive_plan_indices(raw_plans, index + 1, count, out_idx, out_n)
             },
         false -> out_n
     }
@@ -1229,15 +1242,15 @@ machine settle_lifecycle_sites(
     stack: @mutable [|vc|::VcFrame],
     out_settlements: @mutable [BoundarySettlementRow],
     index: @[AlKeyIndex],
-    i: u64,
+    entry_index: u64,
     summary: @mutable SettlementSummary
 )
     requires index.length <= plan_flags.length
-    requires i <= call_sites.length
-    terminates by call_sites.length - i {
-    transition i < call_sites.length {
+    requires entry_index <= call_sites.length
+    terminates by call_sites.length - entry_index {
+    transition entry_index < call_sites.length {
         true -> {
-            let site: LifecycleCallSiteRow = call_sites[i];
+            let site: LifecycleCallSiteRow = call_sites[entry_index];
             let slot: u64 = al_bsearch_key(index, 0, index.length, site.boundary_id);
             match !site.reached || slot >= index.length {
                 true -> {},
@@ -1300,7 +1313,7 @@ machine settle_lifecycle_sites(
                         stack,
                         out_settlements,
                         index,
-                        i + 1,
+                        entry_index + 1,
                         summary
                     ),
                 false -> {
@@ -1337,20 +1350,20 @@ public machine settle_native_lifecycles(
     plan_index: @mutable [AlKeyIndex]
 ) -> SettlementSummary {
     mutable summary: SettlementSummary;
-    let n: u64 = raw_plans.length;
-    let invalid: u64 = find_invalid_plan_execution_loop(raw_plans, n, 0);
+    let total_count: u64 = raw_plans.length;
+    let invalid: u64 = find_invalid_plan_execution_loop(raw_plans, total_count, 0);
     transition {
-        invalid < n -> {
+        invalid < total_count -> {
             summary.status = STATUS_ERR_CONTRACT_REFUSED;
             summary.error_boundary_id = raw_plans[invalid].boundary_id;
             summary
         },
-        plan_index.length < n -> {
+        plan_index.length < total_count -> {
             summary.status = STATUS_ERR_CAPACITY;
             summary
         },
         _ -> {
-            let primitives: u64 = al_collect_primitive_plan_indices(raw_plans, 0, n, plan_index, 0);
+            let primitives: u64 = al_collect_primitive_plan_indices(raw_plans, 0, total_count, plan_index, 0);
             al_heapsort_key(plan_index, primitives);
             let count: u64 = al_dedup_key_last_wins(plan_index, 0, 0, primitives);
             transition {
@@ -1396,83 +1409,83 @@ public machine settle_native_lifecycles(
 // Settle reached core and platform boundaries.
 
 machine al_er_boundaries_strictly_sorted(
-    arr: @[EmptyReleaseBoundaryRow],
-    i: u64,
-    n: u64
+    array: @[EmptyReleaseBoundaryRow],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && arr[i].boundary_id <= arr[i - 1].boundary_id {
+            match index > 0 && array[index].boundary_id <= array[index - 1].boundary_id {
                 true -> false,
-                false -> al_er_boundaries_strictly_sorted(arr, i + 1, n)
+                false -> al_er_boundaries_strictly_sorted(array, index + 1, count)
             },
         false -> true
     }
 }
 
 machine al_fill_er_boundary_index(
-    src: @[EmptyReleaseBoundaryRow],
-    dst: @mutable [AlKeyIndex],
-    i: u64,
-    n: u64
+    source: @[EmptyReleaseBoundaryRow],
+    destination: @mutable [AlKeyIndex],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= source.length && count <= destination.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = AlKeyIndex { key: src[i].boundary_id, row_idx: i };
-            al_fill_er_boundary_index(src, dst, i + 1, n)
+            destination[index] = AlKeyIndex { key: source[index].boundary_id, row_idx: index };
+            al_fill_er_boundary_index(source, destination, index + 1, count)
         },
         false -> {}
     }
 }
 
 machine al_bsearch_er_boundaries(
-    arr: @[EmptyReleaseBoundaryRow],
+    array: @[EmptyReleaseBoundaryRow],
     lo: u64,
     hi: u64,
     bid: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result <= arr.length
+    requires lo <= hi && hi <= array.length
+    ensures result <= array.length
     terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
             match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
                 true ->
-                    match arr[mid].boundary_id == bid {
+                    match array[mid].boundary_id == bid {
                         true -> mid,
                         false ->
-                            match arr[mid].boundary_id < bid {
-                                true -> al_bsearch_er_boundaries(arr, mid + 1, hi, bid),
-                                false -> al_bsearch_er_boundaries(arr, lo, mid, bid)
+                            match array[mid].boundary_id < bid {
+                                true -> al_bsearch_er_boundaries(array, mid + 1, hi, bid),
+                                false -> al_bsearch_er_boundaries(array, lo, mid, bid)
                             }
                     },
-                false -> arr.length
+                false -> array.length
             }
         },
-        false -> arr.length
+        false -> array.length
     }
 }
 
 machine al_lookup_er_boundary(
     boundaries: @[EmptyReleaseBoundaryRow],
     direct: bool8,
-    idx: @[AlKeyIndex],
+    index: @[AlKeyIndex],
     idx_n: u64,
     bid: u64
 ) -> u64
-    requires idx_n <= idx.length
+    requires idx_n <= index.length
     ensures result <= boundaries.length {
     transition direct {
         true -> al_bsearch_er_boundaries(boundaries, 0, boundaries.length, bid),
         false -> {
-            let pos: u64 = al_bsearch_key(idx, 0, idx_n, bid);
-            match pos < idx_n && idx[pos].row_idx < boundaries.length {
-                true -> idx[pos].row_idx,
+            let position: u64 = al_bsearch_key(index, 0, idx_n, bid);
+            match position < idx_n && index[position].row_idx < boundaries.length {
+                true -> index[position].row_idx,
                 false -> boundaries.length
             }
         }
@@ -1481,7 +1494,7 @@ machine al_lookup_er_boundary(
 
 machine al_settle_empty_releases_loop(
     unique_reached: @[u64],
-    i: u64,
+    index: u64,
     unique_n: u64,
     boundaries: @[EmptyReleaseBoundaryRow],
     b_direct: bool8,
@@ -1490,12 +1503,12 @@ machine al_settle_empty_releases_loop(
     out_settlements: @mutable [BoundarySettlementRow],
     summary: @mutable SettlementSummary
 )
-    requires i <= unique_n && unique_n <= unique_reached.length && b_idx_n <= b_idx.length
-    terminates by unique_n - i {
-    transition i < unique_n {
+    requires index <= unique_n && unique_n <= unique_reached.length && b_idx_n <= b_idx.length
+    terminates by unique_n - index {
+    transition index < unique_n {
         false -> {},
         true -> {
-            let bid: u64 = unique_reached[i];
+            let bid: u64 = unique_reached[index];
             let slot: u64 = al_lookup_er_boundary(boundaries, b_direct, b_idx, b_idx_n, bid);
             let status: u64 = match {
                 slot >= boundaries.length -> STATUS_ERR_BOUNDARY_ABSENT,
@@ -1510,7 +1523,7 @@ machine al_settle_empty_releases_loop(
                 }
             };
             transition status == STATUS_OK {
-                true -> al_settle_empty_releases_loop(unique_reached, i + 1, unique_n, boundaries, b_direct, b_idx, b_idx_n, out_settlements, summary),
+                true -> al_settle_empty_releases_loop(unique_reached, index + 1, unique_n, boundaries, b_direct, b_idx, b_idx_n, out_settlements, summary),
                 false -> {
                     summary.status = status;
                     summary.error_boundary_id = bid;
@@ -1626,16 +1639,16 @@ public machine settle_empty_releases(
 
 machine al_fill_accessor_index(
     rows: @[GeneratedAccessorRow],
-    dst: @mutable [AlKeyIndex],
-    i: u64,
-    n: u64
+    destination: @mutable [AlKeyIndex],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= rows.length && n <= dst.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= rows.length && count <= destination.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = AlKeyIndex { key: rows[i].boundary_id, row_idx: i };
-            al_fill_accessor_index(rows, dst, i + 1, n)
+            destination[index] = AlKeyIndex { key: rows[index].boundary_id, row_idx: index };
+            al_fill_accessor_index(rows, destination, index + 1, count)
         },
         false -> {}
     }
@@ -1643,26 +1656,26 @@ machine al_fill_accessor_index(
 
 machine al_filter_unsettled_accessor_indices(
     sorted_acc: @[AlKeyIndex],
-    i: u64,
+    index: u64,
     acc_n: u64,
     sorted_settled: @[u64],
     settled_n: u64,
     out_unsettled: @mutable [AlKeyIndex],
     out_n: u64
 ) -> u64
-    requires i <= acc_n && acc_n <= sorted_acc.length && acc_n <= out_unsettled.length
-    requires settled_n <= sorted_settled.length && out_n <= i
+    requires index <= acc_n && acc_n <= sorted_acc.length && acc_n <= out_unsettled.length
+    requires settled_n <= sorted_settled.length && out_n <= index
     ensures result <= acc_n
-    terminates by acc_n - i {
-    transition i < acc_n {
+    terminates by acc_n - index {
+    transition index < acc_n {
         true -> {
-            let entry: AlKeyIndex = sorted_acc[i];
+            let entry: AlKeyIndex = sorted_acc[index];
             let found: u64 = al_bsearch_u64(sorted_settled, 0, settled_n, entry.key);
             match found < settled_n {
-                true -> al_filter_unsettled_accessor_indices(sorted_acc, i + 1, acc_n, sorted_settled, settled_n, out_unsettled, out_n),
+                true -> al_filter_unsettled_accessor_indices(sorted_acc, index + 1, acc_n, sorted_settled, settled_n, out_unsettled, out_n),
                 false -> {
                     out_unsettled[out_n] = entry;
-                    al_filter_unsettled_accessor_indices(sorted_acc, i + 1, acc_n, sorted_settled, settled_n, out_unsettled, out_n + 1)
+                    al_filter_unsettled_accessor_indices(sorted_acc, index + 1, acc_n, sorted_settled, settled_n, out_unsettled, out_n + 1)
                 }
             }
         },
@@ -1672,28 +1685,28 @@ machine al_filter_unsettled_accessor_indices(
 
 machine al_scan_reached_accessors_early_exit(
     reached: @[u64],
-    i: u64,
+    index: u64,
     reached_n: u64,
     unsettled: @[AlKeyIndex],
     unsettled_n: u64,
     seen_flags: @mutable [u8],
     seen_count: u64
 ) -> u64
-    requires i <= reached_n && reached_n <= reached.length
+    requires index <= reached_n && reached_n <= reached.length
     requires unsettled_n <= unsettled.length && unsettled_n <= seen_flags.length
     requires seen_count <= unsettled_n
     ensures result <= unsettled_n
-    terminates by reached_n - i {
-    transition i < reached_n && seen_count < unsettled_n {
+    terminates by reached_n - index {
+    transition index < reached_n && seen_count < unsettled_n {
         true -> {
-            let bid: u64 = reached[i];
+            let bid: u64 = reached[index];
             let slot: u64 = al_bsearch_key(unsettled, 0, unsettled_n, bid);
             match slot < unsettled_n && seen_flags[slot] == 0u8 {
                 true -> {
                     seen_flags[slot] = 1u8;
-                    al_scan_reached_accessors_early_exit(reached, i + 1, reached_n, unsettled, unsettled_n, seen_flags, seen_count + 1)
+                    al_scan_reached_accessors_early_exit(reached, index + 1, reached_n, unsettled, unsettled_n, seen_flags, seen_count + 1)
                 },
-                false -> al_scan_reached_accessors_early_exit(reached, i + 1, reached_n, unsettled, unsettled_n, seen_flags, seen_count)
+                false -> al_scan_reached_accessors_early_exit(reached, index + 1, reached_n, unsettled, unsettled_n, seen_flags, seen_count)
             }
         },
         false -> seen_count
@@ -1704,19 +1717,19 @@ machine al_emit_seen_accessors_loop(
     accessor_rows: @[GeneratedAccessorRow],
     unsettled: @[AlKeyIndex],
     seen_flags: @[u8],
-    i: u64,
+    index: u64,
     unsettled_n: u64,
     out_settlements: @mutable [BoundarySettlementRow],
     summary: @mutable SettlementSummary
 )
-    requires i <= unsettled_n && unsettled_n <= unsettled.length && unsettled_n <= seen_flags.length
-    terminates by unsettled_n - i {
-    transition i < unsettled_n {
+    requires index <= unsettled_n && unsettled_n <= unsettled.length && unsettled_n <= seen_flags.length
+    terminates by unsettled_n - index {
+    transition index < unsettled_n {
         false -> {},
         true -> {
-            let entry: AlKeyIndex = unsettled[i];
+            let entry: AlKeyIndex = unsettled[index];
             let status: u64 = match {
-                seen_flags[i] == 0u8 -> STATUS_OK,
+                seen_flags[index] == 0u8 -> STATUS_OK,
                 entry.row_idx >= accessor_rows.length -> STATUS_ERR_CONTRACT_REFUSED,
                 _ -> {
                     let row: GeneratedAccessorRow = accessor_rows[entry.row_idx];
@@ -1731,7 +1744,7 @@ machine al_emit_seen_accessors_loop(
                 }
             };
             transition status == STATUS_OK {
-                true -> al_emit_seen_accessors_loop(accessor_rows, unsettled, seen_flags, i + 1, unsettled_n, out_settlements, summary),
+                true -> al_emit_seen_accessors_loop(accessor_rows, unsettled, seen_flags, index + 1, unsettled_n, out_settlements, summary),
                 false -> {
                     summary.status = status;
                     summary.error_boundary_id = entry.key;

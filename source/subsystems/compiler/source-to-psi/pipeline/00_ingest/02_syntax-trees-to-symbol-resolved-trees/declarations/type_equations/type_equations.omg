@@ -19,13 +19,13 @@ public machine type_equations_classify_application_name_need(
 }
 
 public machine type_equations_classify_equality_fact(
-    op: u32,
+    operation: u32,
     left_side: u32,
     left_binder_or_type: u32,
     right_side: u32,
     right_binder_or_type: u32
 ) -> |sc|::ClassifiedFact {
-    |sc|::classify_equality_fact(op, left_side, left_binder_or_type, right_side, right_binder_or_type)
+    |sc|::classify_equality_fact(operation, left_side, left_binder_or_type, right_side, right_binder_or_type)
 }
 
 public machine type_equations_distinct_constructors(

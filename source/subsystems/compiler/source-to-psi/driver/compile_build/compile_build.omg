@@ -583,18 +583,18 @@ public data EvaluatedConstantsCollectionResult [copy] {
 machine find_source_file_origin_status(
     files: @[|custody|::SourceFile],
     target_source_id: u64,
-    idx: u64
+    entry_index: u64
 ) -> u8
     reaches none
-    requires idx <= files.length
-    terminates by files.length - idx {
+    requires entry_index <= files.length
+    terminates by files.length - entry_index {
     // Returns: 0 = missing, 1 = user (collect), 2 = toolchain (skip).
-    transition idx < files.length {
+    transition entry_index < files.length {
         false -> 0u8,
         true -> {
-            let file: |custody|::SourceFile = files[idx];
+            let file: |custody|::SourceFile = files[entry_index];
             match file.source_id.index == target_source_id {
-                false -> find_source_file_origin_status(files, target_source_id, idx + 1u64),
+                false -> find_source_file_origin_status(files, target_source_id, entry_index + 1u64),
                 true ->
                     match |custody|::source_origin_is_toolchain(file.origin) {
                         true -> 2u8,
@@ -663,27 +663,27 @@ public machine collect_evaluated_constant_reads(
 
     machine file_probe_insert(
         src_files: @[|custody|::SourceFile],
-        idx: u64,
+        entry_index: u64,
         slots: @mutable [u16],
         mask: u64
     )
-        requires idx < src_files.length && idx < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
+        requires entry_index < src_files.length && entry_index < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
         reaches none {
-        let sid: u64 = src_files[idx].source_id.index;
+        let sid: u64 = src_files[entry_index].source_id.index;
         let start: u64 = hash_source_id_slot(sid, mask);
-        step(src_files, idx, sid, slots, mask, start, 0u64);
+        step(src_files, entry_index, sid, slots, mask, start, 0u64);
 
         machine step(
             src_files: @[|custody|::SourceFile],
-            idx: u64,
+            entry_index: u64,
             sid: u64,
             slots: @mutable [u16],
             mask: u64,
             slot: u64,
             probes: u64
         )
-            requires idx < src_files.length
-                && idx < 2048u64
+            requires entry_index < src_files.length
+                && entry_index < 2048u64
                 && slots.length > 0u64
                 && mask == slots.length - 1u64
                 && slot < slots.length
@@ -695,13 +695,13 @@ public machine collect_evaluated_constant_reads(
                     let enc: u16 = slots[slot];
                     match enc > 0u16 {
                         false -> {
-                            slots[slot] = (idx as u16) + 1u16;
+                            slots[slot] = (entry_index as u16) + 1u16;
                         },
                         true -> {
                             let stored: u64 = (enc - 1u16) as u64;
-                            match stored < idx && src_files[stored].source_id.index == sid {
+                            match stored < entry_index && src_files[stored].source_id.index == sid {
                                 true -> {},
-                                false -> step(src_files, idx, sid, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                                false -> step(src_files, entry_index, sid, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                             }
                         }
                     }
@@ -713,17 +713,17 @@ public machine collect_evaluated_constant_reads(
 
     machine file_probe_build(
         src_files: @[|custody|::SourceFile],
-        idx: u64,
+        index: u64,
         slots: @mutable [u16],
         mask: u64
     )
-        requires idx <= src_files.length && src_files.length <= 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
+        requires index <= src_files.length && src_files.length <= 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
         reaches none
-        terminates by src_files.length - idx {
-        transition idx < src_files.length {
+        terminates by src_files.length - index {
+        transition index < src_files.length {
             true -> {
-                file_probe_insert(src_files, idx, slots, mask);
-                file_probe_build(src_files, idx + 1u64, slots, mask)
+                file_probe_insert(src_files, index, slots, mask);
+                file_probe_build(src_files, index + 1u64, slots, mask)
             },
             false -> {}
         }
@@ -777,44 +777,44 @@ public machine collect_evaluated_constant_reads(
     machine scan_with_slots(
         src_files: @[|custody|::SourceFile],
         const_items: @[RootConstItemFact],
-        dst: @mutable [EvaluatedBuildConstantRead],
+        destination: @mutable [EvaluatedBuildConstantRead],
         slots: @mutable [u16],
         mask: u64
     ) -> EvaluatedConstantsCollectionResult
         requires src_files.length <= 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
         reaches none {
         file_probe_build(src_files, 0u64, slots, mask);
-        step(src_files, @slots[..], mask, const_items, 0u64, dst, 0u64, true)
+        step(src_files, @slots[..], mask, const_items, 0u64, destination, 0u64, true)
 
         machine step(
             src_files: @[|custody|::SourceFile],
             slots: @[u16],
             mask: u64,
             const_items: @[RootConstItemFact],
-            idx: u64,
-            dst: @mutable [EvaluatedBuildConstantRead],
+            index: u64,
+            destination: @mutable [EvaluatedBuildConstantRead],
             written: u64,
             all_eval: bool8
         ) -> EvaluatedConstantsCollectionResult
-            requires slots.length > 0u64 && mask == slots.length - 1u64 && idx <= const_items.length && written <= dst.length
+            requires slots.length > 0u64 && mask == slots.length - 1u64 && index <= const_items.length && written <= destination.length
             reaches none
-            terminates by const_items.length - idx {
-            transition idx < const_items.length {
+            terminates by const_items.length - index {
+            transition index < const_items.length {
                 false -> EvaluatedConstantsCollectionResult {
                         status: BUILD_INVOCATION_OK,
                         count: written,
                         all_evaluated: all_eval
                     },
                 true -> {
-                    let item: RootConstItemFact = const_items[idx];
+                    let item: RootConstItemFact = const_items[index];
                     transition !item.is_const_item {
-                        true -> step(src_files, slots, mask, const_items, idx + 1u64, dst, written, all_eval),
+                        true -> step(src_files, slots, mask, const_items, index + 1u64, destination, written, all_eval),
                         false -> {
                             let origin_status: u8 = file_origin_status_indexed(src_files, slots, mask, item.source_id);
                             transition origin_status != 1u8 {
-                                true -> step(src_files, slots, mask, const_items, idx + 1u64, dst, written, all_eval),
+                                true -> step(src_files, slots, mask, const_items, index + 1u64, destination, written, all_eval),
                                 false ->
-                                    match written < dst.length {
+                                    match written < destination.length {
                                         false -> EvaluatedConstantsCollectionResult {
                                                 status: BUILD_INVOCATION_CAPACITY,
                                                 count: written,
@@ -830,7 +830,7 @@ public machine collect_evaluated_constant_reads(
                                                 true -> item.value_bits,
                                                 false -> 0u64
                                             };
-                                            dst[written] = EvaluatedBuildConstantRead {
+                                            destination[written] = EvaluatedBuildConstantRead {
                                                 source_id: item.source_id,
                                                 span_start: item.span_start,
                                                 span_end: item.span_end,
@@ -839,7 +839,7 @@ public machine collect_evaluated_constant_reads(
                                                 value_kind: kind_out,
                                                 value_bits: bits_out
                                             };
-                                            step(src_files, slots, mask, const_items, idx + 1u64, dst, written + 1u64, all_eval && has_val)
+                                            step(src_files, slots, mask, const_items, index + 1u64, destination, written + 1u64, all_eval && has_val)
                                         }
                                     }
                             }
@@ -853,42 +853,42 @@ public machine collect_evaluated_constant_reads(
     machine scan_wide(
         src_files: @[|custody|::SourceFile],
         const_items: @[RootConstItemFact],
-        dst: @mutable [EvaluatedBuildConstantRead]
+        destination: @mutable [EvaluatedBuildConstantRead]
     ) -> EvaluatedConstantsCollectionResult
         requires src_files.length <= 2048u64
         reaches none {
         mutable file_slots: [u16; 4096];
-        scan_with_slots(src_files, const_items, dst, @mutable file_slots[..], 4095u64)
+        scan_with_slots(src_files, const_items, destination, @mutable file_slots[..], 4095u64)
     }
 
     machine scan(
         src_files: @[|custody|::SourceFile],
         const_items: @[RootConstItemFact],
-        idx: u64,
-        dst: @mutable [EvaluatedBuildConstantRead],
+        index: u64,
+        destination: @mutable [EvaluatedBuildConstantRead],
         written: u64,
         all_eval: bool8
     ) -> EvaluatedConstantsCollectionResult
         reaches none
-        requires idx <= const_items.length
-        requires written <= dst.length
-        terminates by const_items.length - idx {
-        transition idx < const_items.length {
+        requires index <= const_items.length
+        requires written <= destination.length
+        terminates by const_items.length - index {
+        transition index < const_items.length {
             false -> EvaluatedConstantsCollectionResult {
                     status: BUILD_INVOCATION_OK,
                     count: written,
                     all_evaluated: all_eval
                 },
             true -> {
-                let item: RootConstItemFact = const_items[idx];
+                let item: RootConstItemFact = const_items[index];
                 transition !item.is_const_item {
-                    true -> scan(src_files, const_items, idx + 1u64, dst, written, all_eval),
+                    true -> scan(src_files, const_items, index + 1u64, destination, written, all_eval),
                     false -> {
                         let origin_status: u8 = find_source_file_origin_status(src_files, item.source_id, 0u64);
                         transition origin_status != 1u8 {
-                            true -> scan(src_files, const_items, idx + 1u64, dst, written, all_eval),
+                            true -> scan(src_files, const_items, index + 1u64, destination, written, all_eval),
                             false -> {
-                                transition written < dst.length {
+                                transition written < destination.length {
                                     false -> EvaluatedConstantsCollectionResult {
                                             status: BUILD_INVOCATION_CAPACITY,
                                             count: written,
@@ -904,7 +904,7 @@ public machine collect_evaluated_constant_reads(
                                             true -> item.value_bits,
                                             false -> 0u64
                                         };
-                                        dst[written] = EvaluatedBuildConstantRead {
+                                        destination[written] = EvaluatedBuildConstantRead {
                                             source_id: item.source_id,
                                             span_start: item.span_start,
                                             span_end: item.span_end,
@@ -913,7 +913,7 @@ public machine collect_evaluated_constant_reads(
                                             value_kind: kind_out,
                                             value_bits: bits_out
                                         };
-                                        scan(src_files, const_items, idx + 1u64, dst, written + 1u64, all_eval && has_val)
+                                        scan(src_files, const_items, index + 1u64, destination, written + 1u64, all_eval && has_val)
                                     }
                                 }
                             }

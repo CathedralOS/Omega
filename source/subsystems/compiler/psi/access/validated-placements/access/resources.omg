@@ -91,13 +91,13 @@ public data NormalizeProfileResult [copy] {
 }
 
 public machine stable_permits(
-    cap: u8,
+    capacity: u8,
     read: bool8,
     write: bool8
 ) -> bool8
     reaches none {
-    let has_read: bool8 = cap == STABLE_READ || cap == STABLE_READ_WRITE;
-    let has_write: bool8 = cap == STABLE_WRITE || cap == STABLE_READ_WRITE;
+    let has_read: bool8 = capacity == STABLE_READ || capacity == STABLE_READ_WRITE;
+    let has_write: bool8 = capacity == STABLE_WRITE || capacity == STABLE_READ_WRITE;
     (!read || has_read) && (!write || has_write)
 }
 
@@ -108,13 +108,13 @@ public machine base_congruence_unconstrained(
 }
 
 public machine base_congruence_admits(
-    c: BaseCongruence,
+    count: BaseCongruence,
     base: u64
 ) -> bool8
     reaches none {
-    transition c.modulus == 0u64 {
+    transition count.modulus == 0u64 {
         true -> false,
-        _ -> ((base % c.modulus) == c.residue)
+        _ -> ((base % count.modulus) == count.residue)
     }
 }
 
@@ -127,10 +127,10 @@ public machine require_base_congruence(
     transition alignment > 0u64 && |af|::is_power_of_two_u64(alignment) && accumulated.modulus > 0u64 {
         false -> CongruenceResult { status: RES_INVALID_ALIGNMENT, congruence: accumulated },
         true -> {
-            let rem: u64 = offset % alignment;
-            let residue: u64 = match rem == 0u64 || rem >= alignment {
+            let remaining: u64 = offset % alignment;
+            let residue: u64 = match remaining == 0u64 || remaining >= alignment {
                 true -> 0u64,
-                false -> alignment - rem
+                false -> alignment - remaining
             };
             let shared_modulus: u64 = match accumulated.modulus <= alignment {
                 true -> accumulated.modulus,
@@ -249,14 +249,14 @@ public machine select_effective_supply(
 }
 
 machine regions_coalesceable(
-    a: ResourceRegionSpec,
-    b: ResourceRegionSpec
+    left: ResourceRegionSpec,
+    right: ResourceRegionSpec
 ) -> bool8
     reaches none {
-    a.peer == b.peer && a.stable == b.stable && a.has_external == b.has_external && a.external_read == b.external_read && a.external_write == b.external_write
-        && a.ext_rule_width_bits == b.ext_rule_width_bits && a.ext_rule_align_bytes == b.ext_rule_align_bytes && a.has_atomic == b.has_atomic
-        && a.atom_rule_width_bits == b.atom_rule_width_bits && a.atom_rule_align_bytes == b.atom_rule_align_bytes && a.atom_rule_mask == b.atom_rule_mask
-        && a.reach_mask == b.reach_mask
+    left.peer == right.peer && left.stable == right.stable && left.has_external == right.has_external && left.external_read == right.external_read
+        && left.external_write == right.external_write && left.ext_rule_width_bits == right.ext_rule_width_bits && left.ext_rule_align_bytes == right.ext_rule_align_bytes
+        && left.has_atomic == right.has_atomic && left.atom_rule_width_bits == right.atom_rule_width_bits && left.atom_rule_align_bytes == right.atom_rule_align_bytes
+        && left.atom_rule_mask == right.atom_rule_mask && left.reach_mask == right.reach_mask
 }
 
 // Validates sorted input regions against `profile_length` and coalesces adjacent identical regions.
@@ -272,35 +272,35 @@ public machine validate_sorted_resource_profile(
     }
 
     machine step(
-        src: @[ResourceRegionSpec],
+        source: @[ResourceRegionSpec],
         limit: u64,
         out: @mutable [ResourceRegionSpec],
-        idx: u64,
+        index: u64,
         out_count: u64
     ) -> NormalizeProfileResult
-        requires idx <= src.length, out_count <= idx, out.length >= src.length
+        requires index <= source.length, out_count <= index, out.length >= source.length
         reaches none
-        terminates by src.length - idx {
-        transition idx < src.length {
+        terminates by source.length - index {
+        transition index < source.length {
             false -> NormalizeProfileResult { status: RES_OK, count: out_count },
             true -> {
-                let r: ResourceRegionSpec = src[idx];
-                transition r.length == 0u64 {
+                let register: ResourceRegionSpec = source[index];
+                transition register.length == 0u64 {
                     true -> NormalizeProfileResult { status: RES_EMPTY_REGION, count: 0u64 },
                     _ -> {
-                        transition r.length <= |af|::U64_MAX - r.offset {
+                        transition register.length <= |af|::U64_MAX - register.offset {
                             false -> NormalizeProfileResult { status: RES_RANGE_OVERFLOW, count: 0u64 },
                             true -> {
-                                let end: u64 = r.offset + r.length;
+                                let end: u64 = register.offset + register.length;
                                 transition end > limit {
                                     true -> NormalizeProfileResult { status: RES_EXCEEDS_PROFILE, count: 0u64 },
                                     _ -> {
-                                        transition r.peer == PEER_HOSTILE_SHARED && r.stable != STABLE_NONE {
+                                        transition register.peer == PEER_HOSTILE_SHARED && register.stable != STABLE_NONE {
                                             true -> NormalizeProfileResult { status: RES_HOSTILE_STABLE, count: 0u64 },
                                             _ -> {
-                                                transition r.stable == STABLE_NONE && !r.has_external && !r.has_atomic {
+                                                transition register.stable == STABLE_NONE && !register.has_external && !register.has_atomic {
                                                     true -> NormalizeProfileResult { status: RES_NO_OPERATION, count: 0u64 },
-                                                    _ -> append_or_merge(src, limit, out, idx, out_count, r)
+                                                    _ -> append_or_merge(source, limit, out, index, out_count, register)
                                                 }
                                             }
                                         }
@@ -315,20 +315,20 @@ public machine validate_sorted_resource_profile(
     }
 
     machine append_or_merge(
-        src: @[ResourceRegionSpec],
+        source: @[ResourceRegionSpec],
         limit: u64,
         out: @mutable [ResourceRegionSpec],
-        idx: u64,
+        index: u64,
         out_count: u64,
-        r: ResourceRegionSpec
+        register: ResourceRegionSpec
     ) -> NormalizeProfileResult
-        requires idx < src.length, out_count <= idx, out.length >= src.length
+        requires index < source.length, out_count <= index, out.length >= source.length
         reaches none
-        terminates by src.length - idx {
+        terminates by source.length - index {
         transition out_count == 0u64 {
             true -> {
-                out[0] = r;
-                step(src, limit, out, idx + 1u64, 1u64)
+                out[0] = register;
+                step(source, limit, out, index + 1u64, 1u64)
             },
             _ -> {
                 let prev_idx: u64 = out_count - 1u64;
@@ -337,17 +337,17 @@ public machine validate_sorted_resource_profile(
                     false -> NormalizeProfileResult { status: RES_RANGE_OVERFLOW, count: 0u64 },
                     true -> {
                         let prev_end: u64 = prev.offset + prev.length;
-                        transition r.offset < prev_end {
+                        transition register.offset < prev_end {
                             true -> NormalizeProfileResult { status: RES_OVERLAPPING_REGIONS, count: 0u64 },
                             _ -> {
-                                transition r.offset == prev_end && regions_coalesceable(prev, r) {
+                                transition register.offset == prev_end && regions_coalesceable(prev, register) {
                                     true -> {
-                                        transition r.length <= |af|::U64_MAX - prev.length {
+                                        transition register.length <= |af|::U64_MAX - prev.length {
                                             false -> NormalizeProfileResult { status: RES_RANGE_OVERFLOW, count: 0u64 },
                                             true -> {
                                                 out[prev_idx] = ResourceRegionSpec {
                                                     offset: prev.offset,
-                                                    length: prev.length + r.length,
+                                                    length: prev.length + register.length,
                                                     peer: prev.peer,
                                                     stable: prev.stable,
                                                     has_external: prev.has_external,
@@ -361,13 +361,13 @@ public machine validate_sorted_resource_profile(
                                                     atom_rule_mask: prev.atom_rule_mask,
                                                     reach_mask: prev.reach_mask
                                                 };
-                                                step(src, limit, out, idx + 1u64, out_count)
+                                                step(source, limit, out, index + 1u64, out_count)
                                             }
                                         }
                                     },
                                     _ -> {
-                                        out[out_count] = r;
-                                        step(src, limit, out, idx + 1u64, out_count + 1u64)
+                                        out[out_count] = register;
+                                        step(source, limit, out, index + 1u64, out_count + 1u64)
                                     }
                                 }
                             }
@@ -433,9 +433,9 @@ public machine partition_point_regions(
                 transition half <= span_m1 && half < regions.length - lo {
                     true -> {
                         let mid: u64 = lo + half;
-                        let r: ResourceRegionSpec = regions[mid];
-                        let ends_at_or_before: bool8 = match r.length <= |af|::U64_MAX - r.offset {
-                            true -> (r.offset + r.length) <= target,
+                        let register: ResourceRegionSpec = regions[mid];
+                        let ends_at_or_before: bool8 = match register.length <= |af|::U64_MAX - register.offset {
+                            true -> (register.offset + register.length) <= target,
                             false -> false
                         };
                         transition ends_at_or_before {
@@ -479,44 +479,44 @@ public machine require_stable_region_supply(
 
     machine scan(
         regions: @[ResourceRegionSpec],
-        idx: u64,
+        index: u64,
         covered: u64,
         end: u64,
         read: bool8,
         write: bool8,
         req_reach: u64
     ) -> u8
-        requires idx <= regions.length
+        requires index <= regions.length
         reaches none
-        terminates by regions.length - idx {
+        terminates by regions.length - index {
         transition covered == end {
             true -> RES_OK,
             _ -> {
-                transition idx < regions.length {
+                transition index < regions.length {
                     false -> RES_NO_SUPPLY_AT_BYTE,
                     true -> {
-                        let r: ResourceRegionSpec = regions[idx];
-                        transition r.length <= |af|::U64_MAX - r.offset {
+                        let register: ResourceRegionSpec = regions[index];
+                        transition register.length <= |af|::U64_MAX - register.offset {
                             false -> RES_RANGE_OVERFLOW,
                             true -> {
-                                let region_end: u64 = r.offset + r.length;
+                                let region_end: u64 = register.offset + register.length;
                                 transition region_end <= covered {
-                                    true -> scan(regions, idx + 1u64, covered, end, read, write, req_reach),
+                                    true -> scan(regions, index + 1u64, covered, end, read, write, req_reach),
                                     _ -> {
-                                        transition r.offset > covered {
+                                        transition register.offset > covered {
                                             true -> RES_NO_SUPPLY_AT_BYTE,
                                             _ -> {
-                                                transition stable_permits(r.stable, read, write) {
+                                                transition stable_permits(register.stable, read, write) {
                                                     false -> RES_LACKS_STABLE_PERM,
                                                     true -> {
-                                                        transition (r.reach_mask & req_reach) == req_reach {
+                                                        transition (register.reach_mask & req_reach) == req_reach {
                                                             false -> RES_LACKS_BOUNDARY_REACH,
                                                             true -> {
                                                                 let next_covered: u64 = match region_end < end {
                                                                     true -> region_end,
                                                                     false -> end
                                                                 };
-                                                                scan(regions, idx + 1u64, next_covered, end, read, write, req_reach)
+                                                                scan(regions, index + 1u64, next_covered, end, read, write, req_reach)
                                                             }
                                                         }
                                                     }
@@ -563,29 +563,29 @@ public machine restrict_resource_profile(
 
     machine clip_loop(
         regions: @[ResourceRegionSpec],
-        idx: u64,
+        index: u64,
         offset: u64,
         end: u64,
         reach_mask: u64,
         out: @mutable [ResourceRegionSpec],
         written: u64
     ) -> NormalizeProfileResult
-        requires idx <= regions.length, written <= out.length
+        requires index <= regions.length, written <= out.length
         reaches none
-        terminates by regions.length - idx {
-        transition idx < regions.length {
+        terminates by regions.length - index {
+        transition index < regions.length {
             false -> NormalizeProfileResult { status: RES_OK, count: written },
             true -> {
-                let r: ResourceRegionSpec = regions[idx];
-                transition r.offset >= end {
+                let register: ResourceRegionSpec = regions[index];
+                transition register.offset >= end {
                     true -> NormalizeProfileResult { status: RES_OK, count: written },
                     _ -> {
-                        transition r.length <= |af|::U64_MAX - r.offset {
+                        transition register.length <= |af|::U64_MAX - register.offset {
                             false -> NormalizeProfileResult { status: RES_RANGE_OVERFLOW, count: 0u64 },
                             true -> {
-                                let region_end: u64 = r.offset + r.length;
-                                let start: u64 = match r.offset > offset {
-                                    true -> r.offset,
+                                let region_end: u64 = register.offset + register.length;
+                                let start: u64 = match register.offset > offset {
+                                    true -> register.offset,
                                     false -> offset
                                 };
                                 let retained_end: u64 = match region_end < end {
@@ -593,7 +593,7 @@ public machine restrict_resource_profile(
                                     false -> end
                                 };
                                 transition start < retained_end {
-                                    false -> clip_loop(regions, idx + 1u64, offset, end, reach_mask, out, written),
+                                    false -> clip_loop(regions, index + 1u64, offset, end, reach_mask, out, written),
                                     true -> {
                                         transition written < out.length {
                                             false -> NormalizeProfileResult { status: RES_OUTPUT_TOO_SMALL, count: 0u64 },
@@ -601,20 +601,20 @@ public machine restrict_resource_profile(
                                                 out[written] = ResourceRegionSpec {
                                                     offset: start - offset,
                                                     length: retained_end - start,
-                                                    peer: r.peer,
-                                                    stable: r.stable,
-                                                    has_external: r.has_external,
-                                                    external_read: r.external_read,
-                                                    external_write: r.external_write,
-                                                    ext_rule_width_bits: r.ext_rule_width_bits,
-                                                    ext_rule_align_bytes: r.ext_rule_align_bytes,
-                                                    has_atomic: r.has_atomic,
-                                                    atom_rule_width_bits: r.atom_rule_width_bits,
-                                                    atom_rule_align_bytes: r.atom_rule_align_bytes,
-                                                    atom_rule_mask: r.atom_rule_mask,
-                                                    reach_mask: r.reach_mask & reach_mask
+                                                    peer: register.peer,
+                                                    stable: register.stable,
+                                                    has_external: register.has_external,
+                                                    external_read: register.external_read,
+                                                    external_write: register.external_write,
+                                                    ext_rule_width_bits: register.ext_rule_width_bits,
+                                                    ext_rule_align_bytes: register.ext_rule_align_bytes,
+                                                    has_atomic: register.has_atomic,
+                                                    atom_rule_width_bits: register.atom_rule_width_bits,
+                                                    atom_rule_align_bytes: register.atom_rule_align_bytes,
+                                                    atom_rule_mask: register.atom_rule_mask,
+                                                    reach_mask: register.reach_mask & reach_mask
                                                 };
-                                                clip_loop(regions, idx + 1u64, offset, end, reach_mask, out, written + 1u64)
+                                                clip_loop(regions, index + 1u64, offset, end, reach_mask, out, written + 1u64)
                                             }
                                         }
                                     }

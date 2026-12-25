@@ -77,8 +77,8 @@ machine hash_subject_slot(
 ) -> u64
     reaches none
     ensures result <= mask {
-    let p0: u64 = subj.primary & 65535u64;
-    let p1: u64 = (subj.primary >> 16u64) & 65535u64;
+    let first_param: u64 = subj.primary & 65535u64;
+    let second_param: u64 = (subj.primary >> 16u64) & 65535u64;
     let p2: u64 = (subj.primary >> 32u64) & 65535u64;
     let p3: u64 = (subj.primary >> 48u64) & 65535u64;
     let s0: u64 = subj.secondary & 65535u64;
@@ -87,19 +87,19 @@ machine hash_subject_slot(
     let c0: u64 = (subj.count as u64) & 65535u64;
     let k0: u64 = subj.kind as u64;
     let key_fold: u64 = match k0 == 0u64 {
-        true -> p0 + (p1 * 37u64) + (p2 * 131u64) + (p3 * 257u64),
+        true -> first_param + (second_param * 37u64) + (p2 * 131u64) + (p3 * 257u64),
         false ->
             match k0 == 1u64 {
-                true -> p0 + (p1 * 37u64) + (s0 * 521u64) + (s1 * 1031u64) + 17u64,
+                true -> first_param + (second_param * 37u64) + (s0 * 521u64) + (s1 * 1031u64) + 17u64,
                 false ->
                     match k0 == 2u64 {
-                        true -> p0 + (p1 * 37u64) + (s0 * 521u64) + (s1 * 1031u64) + 29u64,
+                        true -> first_param + (second_param * 37u64) + (s0 * 521u64) + (s1 * 1031u64) + 29u64,
                         false ->
                             match k0 == 3u64 {
-                                true -> p0 + (p1 * 37u64) + (p2 * 131u64) + (p3 * 257u64) + 41u64,
+                                true -> first_param + (second_param * 37u64) + (p2 * 131u64) + (p3 * 257u64) + 41u64,
                                 false ->
                                     match k0 == 4u64 {
-                                        true -> p0 + (p1 * 37u64) + (p2 * 131u64) + (p3 * 257u64) + 53u64,
+                                        true -> first_param + (second_param * 37u64) + (p2 * 131u64) + (p3 * 257u64) + 53u64,
                                         false ->
                                             match k0 == 5u64 {
                                                 true -> o0 + (c0 * 257u64) + 67u64,
@@ -119,33 +119,33 @@ machine subject_probe_insert(
     members: @[|ft|::FactSubjectIdentity],
     cand_start: u64,
     cand_end: u64,
-    idx: u64,
+    index: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires cand_start <= idx
-        && idx < cand_end
+    requires cand_start <= index
+        && index < cand_end
         && cand_end <= members.length
         && cand_end - cand_start <= 2048u64
         && slots.length > 0u64
         && mask == slots.length - 1u64 {
-    let subj: |ft|::FactSubjectIdentity = members[idx];
+    let subj: |ft|::FactSubjectIdentity = members[index];
     let start: u64 = hash_subject_slot(subj, mask);
-    step(members, cand_start, cand_end, idx, subj, slots, mask, start, 0u64);
+    step(members, cand_start, cand_end, index, subj, slots, mask, start, 0u64);
 
     machine step(
         members: @[|ft|::FactSubjectIdentity],
         cand_start: u64,
         cand_end: u64,
-        idx: u64,
+        index: u64,
         subj: |ft|::FactSubjectIdentity,
         slots: @mutable [u16],
         mask: u64,
         slot: u64,
         probes: u64
     )
-        requires cand_start <= idx
-            && idx < cand_end
+        requires cand_start <= index
+            && index < cand_end
             && cand_end <= members.length
             && cand_end - cand_start <= 2048u64
             && slots.length > 0u64
@@ -158,7 +158,7 @@ machine subject_probe_insert(
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
                     false -> {
-                        let rel: u64 = idx - cand_start;
+                        let rel: u64 = index - cand_start;
                         match rel < 2048u64 {
                             true -> {
                                 slots[slot] = (rel as u16) + 1u16;
@@ -168,16 +168,16 @@ machine subject_probe_insert(
                     },
                     true -> {
                         let stored_rel: u64 = (enc - 1u16) as u64;
-                        let max_rel: u64 = idx - cand_start;
+                        let max_rel: u64 = index - cand_start;
                         match stored_rel < max_rel {
                             true -> {
-                                let stored_idx: u64 = idx - (max_rel - stored_rel);
+                                let stored_idx: u64 = index - (max_rel - stored_rel);
                                 match stored_idx < members.length && |ft|::subject_eq(members[stored_idx], subj) {
                                     true -> {},
-                                    false -> step(members, cand_start, cand_end, idx, subj, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                                    false -> step(members, cand_start, cand_end, index, subj, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                                 }
                             },
-                            false -> step(members, cand_start, cand_end, idx, subj, slots, mask, (slot + 1u64) & mask, probes + 1u64)
+                            false -> step(members, cand_start, cand_end, index, subj, slots, mask, (slot + 1u64) & mask, probes + 1u64)
                         }
                     }
                 }
@@ -191,21 +191,21 @@ machine subject_probe_build(
     members: @[|ft|::FactSubjectIdentity],
     cand_start: u64,
     cand_end: u64,
-    idx: u64,
+    index: u64,
     slots: @mutable [u16],
     mask: u64
 )
-    requires cand_start <= idx
-        && idx <= cand_end
+    requires cand_start <= index
+        && index <= cand_end
         && cand_end <= members.length
         && cand_end - cand_start <= 2048u64
         && slots.length > 0u64
         && mask == slots.length - 1u64
-    terminates by cand_end - idx {
-    transition idx < cand_end {
+    terminates by cand_end - index {
+    transition index < cand_end {
         true -> {
-            subject_probe_insert(members, cand_start, cand_end, idx, slots, mask);
-            subject_probe_build(members, cand_start, cand_end, idx + 1u64, slots, mask)
+            subject_probe_insert(members, cand_start, cand_end, index, slots, mask);
+            subject_probe_build(members, cand_start, cand_end, index + 1u64, slots, mask)
         },
         false -> {}
     }

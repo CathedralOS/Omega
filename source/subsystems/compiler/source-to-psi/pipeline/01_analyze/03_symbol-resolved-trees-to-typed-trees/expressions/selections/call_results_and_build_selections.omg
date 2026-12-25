@@ -50,21 +50,21 @@ public data CallReturnLookup [copy] {
 machine scan_state_span(
     rows: @[StateReturnRow],
     start: u64,
-    len: u64,
+    byte_length: u64,
     target: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires start <= 4294967295u64 && len <= 4294967295u64 && idx <= len
+    requires start <= 4294967295u64 && byte_length <= 4294967295u64 && index <= byte_length
     ensures result <= rows.length
-    terminates by len - idx {
-    transition idx < len {
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            let pos: u64 = start + idx;
-            match pos < rows.length {
+            let position: u64 = start + index;
+            match position < rows.length {
                 true ->
-                    match rows[pos].symbol == target {
-                        true -> pos,
-                        _ -> scan_state_span(rows, start, len, target, idx + 1u64)
+                    match rows[position].symbol == target {
+                        true -> position,
+                        _ -> scan_state_span(rows, start, byte_length, target, index + 1u64)
                     },
                 _ -> rows.length
             }
@@ -138,26 +138,26 @@ public machine peel_type_reference(
 
     machine walk(
         types: @[PeelTypeNode],
-        cur: u32,
+        current: u32,
         steps: u64
     ) -> u32
         requires steps <= types.length
         terminates by types.length - steps {
         transition steps < types.length {
             true -> {
-                let idx: u64 = cur as u64;
-                match idx >= types.length {
-                    true -> cur,
+                let index: u64 = current as u64;
+                match index >= types.length {
+                    true -> current,
                     _ -> {
-                        let node: PeelTypeNode = types[idx];
+                        let node: PeelTypeNode = types[index];
                         match node.tag == TY_REFERENCE || node.tag == TY_CONSTRAINED || node.tag == TY_ALIAS_USE {
                             true -> walk(types, node.inner_ref, steps + 1u64),
-                            _ -> cur
+                            _ -> current
                         }
                     }
                 }
             },
-            _ -> cur
+            _ -> current
         }
     }
 }
@@ -184,7 +184,7 @@ public machine probe_computed_receiver_chain(
 
     machine walk(
         exprs: @[ReceiverExprNode],
-        cur: u32,
+        current: u32,
         depth: u64,
         steps: u64
     ) -> ReceiverProbeResult
@@ -192,15 +192,15 @@ public machine probe_computed_receiver_chain(
         terminates by exprs.length - steps {
         transition steps < exprs.length {
             true -> {
-                let idx: u64 = cur as u64;
-                match idx >= exprs.length {
+                let index: u64 = current as u64;
+                match index >= exprs.length {
                     true -> ReceiverProbeResult {
                             rooted_at_call: false,
                             call_target: 0u32,
                             projection_depth: 0u64
                         },
                     _ -> {
-                        let node: ReceiverExprNode = exprs[idx];
+                        let node: ReceiverExprNode = exprs[index];
                         match node.kind == EXPR_CALL {
                             true -> ReceiverProbeResult {
                                     rooted_at_call: true,
@@ -271,7 +271,7 @@ public machine plan_build_selection_protocol(
     request: BuildSelectionRequest,
     arg_count: u64
 ) -> BuildSelectionPlan {
-    let op: u8 = match request {
+    let op_entry: u8 = match request {
         BuildSelectionRequest::Entry { description } ->
             match {
                 description && arg_count == 2 -> |ops|::SEL_PROTO_BIND_DESCRIPTION,
@@ -296,17 +296,17 @@ public machine plan_build_selection_protocol(
             }
         }
     };
-    let tests: bool8 = op == |ops|::SEL_PROTO_REGISTER_TEST_GROUP;
-    let describes: bool8 = op == |ops|::SEL_PROTO_DESCRIBE_PARAMETER || op == |ops|::SEL_PROTO_DESCRIBE_FIELD || op == |ops|::SEL_PROTO_DESCRIBE_CASE;
-    let receiver: bool8 = op != PROTO_INVALID && !tests && !describes;
+    let tests: bool8 = op_entry == |ops|::SEL_PROTO_REGISTER_TEST_GROUP;
+    let describes: bool8 = op_entry == |ops|::SEL_PROTO_DESCRIBE_PARAMETER || op_entry == |ops|::SEL_PROTO_DESCRIBE_FIELD || op_entry == |ops|::SEL_PROTO_DESCRIBE_CASE;
+    let receiver: bool8 = op_entry != PROTO_INVALID && !tests && !describes;
     let second: u8 = match {
-        op == |ops|::SEL_PROTO_EXCLUDE -> HELPER_EXCLUSION,
-        |ops|::selection_protocol_uses_target(op) -> HELPER_TARGET,
+        op_entry == |ops|::SEL_PROTO_EXCLUDE -> HELPER_EXCLUSION,
+        |ops|::selection_protocol_uses_target(op_entry) -> HELPER_TARGET,
         _ -> HELPER_NONE
     };
     BuildSelectionPlan {
-        protocol_op: op,
-        needs_preparation: op != PROTO_INVALID && !describes,
+        protocol_op: op_entry,
+        needs_preparation: op_entry != PROTO_INVALID && !describes,
         uses_tests_facet: tests,
         helper_count: match {
             second != HELPER_NONE -> 2,

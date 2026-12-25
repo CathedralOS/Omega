@@ -54,10 +54,10 @@ public machine plan_machine_scope(
 
 public machine validate_scope_symbols(
     scope: @[|msig|::ScopeBinding],
-    len: u64
+    byte_length: u64
 ) -> u64
-    requires len <= scope.length {
-    |msig|::validate_scope_symbols(scope, len)
+    requires byte_length <= scope.length {
+    |msig|::validate_scope_symbols(scope, byte_length)
 }
 
 public machine build_applied_scope(

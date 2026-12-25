@@ -40,13 +40,13 @@ public machine effect_adjust_stack(
 }
 
 public machine effect_register(
-    reg: |na|::MachineRegister,
+    register: |na|::MachineRegister,
     frame_offset_bytes: u32
 ) -> FrameProtocolEffect {
     FrameProtocolEffect {
         kind: FRAME_EFF_REGISTER,
         bytes_or_offset: frame_offset_bytes,
-        first: reg,
+        first: register,
         second: |na|::reg_x86_gpr(0u8)
     }
 }
@@ -65,12 +65,12 @@ public machine effect_register_pair(
 }
 
 public machine effect_push_pop_register(
-    reg: |na|::MachineRegister
+    register: |na|::MachineRegister
 ) -> FrameProtocolEffect {
     FrameProtocolEffect {
         kind: FRAME_EFF_PUSH_POP_REGISTER,
         bytes_or_offset: 0u32,
-        first: reg,
+        first: register,
         second: |na|::reg_x86_gpr(0u8)
     }
 }

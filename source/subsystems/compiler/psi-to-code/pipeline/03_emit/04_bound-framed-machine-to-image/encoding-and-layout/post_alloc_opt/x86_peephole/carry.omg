@@ -37,18 +37,18 @@ public machine match_mov_r64_r64(
         true -> RegPairMatch { matched: false, src: 0u8, dst: 0u8 },
         false -> {
             let rex: u8 = bytes[0u64];
-            let op: u8 = bytes[1u64];
+            let operation: u8 = bytes[1u64];
             let modrm: u8 = bytes[2u64];
             match (rex & 0xfau8) != 0x48u8 || (modrm >> 6u8) != 3u8 {
                 true -> RegPairMatch { matched: false, src: 0u8, dst: 0u8 },
                 false -> {
-                    let reg: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) * 8u8);
+                    let register: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) * 8u8);
                     let rm: u8 = (modrm & 7u8) | ((rex & 1u8) * 8u8);
-                    match op == 0x89u8 {
-                        true -> RegPairMatch { matched: true, src: reg, dst: rm },
+                    match operation == 0x89u8 {
+                        true -> RegPairMatch { matched: true, src: register, dst: rm },
                         false ->
-                            match op == 0x8bu8 {
-                                true -> RegPairMatch { matched: true, src: rm, dst: reg },
+                            match operation == 0x8bu8 {
+                                true -> RegPairMatch { matched: true, src: rm, dst: register },
                                 false -> RegPairMatch { matched: false, src: 0u8, dst: 0u8 }
                             }
                     }
@@ -66,16 +66,16 @@ public machine match_sub_r64_r64(
     match bytes.length != 3u64 {
         true -> RegPairMatch { matched: false, src: 0u8, dst: 0u8 },
         false -> {
-            let op: u8 = bytes[1u64];
-            match op == 0x29u8 || op == 0x2bu8 {
+            let operation: u8 = bytes[1u64];
+            match operation == 0x29u8 || operation == 0x2bu8 {
                 false -> RegPairMatch { matched: false, src: 0u8, dst: 0u8 },
                 true -> {
-                    let mov_op: u8 = match op == 0x29u8 {
+                    let mov_op: u8 = match operation == 0x29u8 {
                         true -> 0x89u8,
                         false -> 0x8bu8
                     };
-                    let tmp: [u8; 3] = [bytes[0u64], mov_op, bytes[2u64]];
-                    match_mov_r64_r64(@tmp[..])
+                    let temporary: [u8; 3] = [bytes[0u64], mov_op, bytes[2u64]];
+                    match_mov_r64_r64(@temporary[..])
                 }
             }
         }
@@ -123,34 +123,34 @@ public machine match_sum_lea(
 }
 
 public machine encode_alu_r64_r64(
-    op: u8,
-    src: u8,
-    dst: u8
+    operation: u8,
+    source: u8,
+    destination: u8
 ) -> |codec|::EncodedInsn16 {
     mutable out: [u8; 16];
-    let rex: u8 = 0x48u8 | (((src >> 3u8) & 1u8) * 4u8) | ((dst >> 3u8) & 1u8);
-    let modrm: u8 = 0xc0u8 | ((src & 7u8) * 8u8) | (dst & 7u8);
+    let rex: u8 = 0x48u8 | (((source >> 3u8) & 1u8) * 4u8) | ((destination >> 3u8) & 1u8);
+    let modrm: u8 = 0xc0u8 | ((source & 7u8) * 8u8) | (destination & 7u8);
     out[0u64] = rex;
-    out[1u64] = op;
+    out[1u64] = operation;
     out[2u64] = modrm;
     |codec|::EncodedInsn16 { len: 3u8, bytes: out }
 }
 
 public machine encode_mov_r64_r64(
-    src: u8,
-    dst: u8
+    source: u8,
+    destination: u8
 ) -> |codec|::EncodedInsn16 {
-    encode_alu_r64_r64(0x89u8, src, dst)
+    encode_alu_r64_r64(0x89u8, source, destination)
 }
 
 public machine encode_carry_imm0(
     opcode: u8,
-    dst: u8
+    destination: u8
 ) -> |codec|::EncodedInsn16 {
     mutable out: [u8; 16];
-    out[0u64] = 0x48u8 | ((dst >> 3u8) & 1u8);
+    out[0u64] = 0x48u8 | ((destination >> 3u8) & 1u8);
     out[1u64] = 0x83u8;
-    out[2u64] = opcode | (dst & 7u8);
+    out[2u64] = opcode | (destination & 7u8);
     out[3u64] = 0u8;
     |codec|::EncodedInsn16 { len: 4u8, bytes: out }
 }
@@ -178,27 +178,27 @@ machine carry_row_len(
 }
 
 machine carry_gpr_bit(
-    reg: u8
+    register: u8
 ) -> u16 {
-    match reg < 16u8 {
-        true -> 1u16 << (reg as u16),
+    match register < 16u8 {
+        true -> 1u16 << (register as u16),
         false -> 0u16
     }
 }
 
 machine carry_next_non_empty(
     rows: @[|codec|::PeepholeSpanRow],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= rows.length
-    ensures result >= idx && result <= rows.length
-    terminates by rows.length - idx {
-    match idx >= rows.length {
+    requires index <= rows.length
+    ensures result >= index && result <= rows.length
+    terminates by rows.length - index {
+    match index >= rows.length {
         true -> rows.length,
         false ->
-            match rows[idx].len != 0u8 {
-                true -> idx,
-                false -> carry_next_non_empty(rows, idx + 1u64)
+            match rows[index].len != 0u8 {
+                true -> index,
+                false -> carry_next_non_empty(rows, index + 1u64)
             }
     }
 }
@@ -206,25 +206,25 @@ machine carry_next_non_empty(
 machine carry_is_gpr_dead_from(
     rows: @[|codec|::PeepholeSpanRow],
     liveness: @[CarryRowLiveness],
-    idx: u64,
+    index: u64,
     reg_bit: u16,
     live_at_end: u16
 ) -> bool8
-    requires idx <= rows.length && liveness.length >= rows.length
-    terminates by rows.length - idx {
-    match idx >= rows.length {
+    requires index <= rows.length && liveness.length >= rows.length
+    terminates by rows.length - index {
+    match index >= rows.length {
         true -> (live_at_end & reg_bit) == 0u16,
         false ->
-            match rows[idx].len == 0u8 {
-                true -> carry_is_gpr_dead_from(rows, liveness, idx + 1u64, reg_bit, live_at_end),
+            match rows[index].len == 0u8 {
+                true -> carry_is_gpr_dead_from(rows, liveness, index + 1u64, reg_bit, live_at_end),
                 false -> {
-                    let d: CarryRowLiveness = liveness[idx];
-                    match d.is_barrier || (d.reads_gpr & reg_bit) != 0u16 {
+                    let depth: CarryRowLiveness = liveness[index];
+                    match depth.is_barrier || (depth.reads_gpr & reg_bit) != 0u16 {
                         true -> false,
                         false ->
-                            match (d.writes_gpr & reg_bit) != 0u16 {
+                            match (depth.writes_gpr & reg_bit) != 0u16 {
                                 true -> true,
-                                false -> carry_is_gpr_dead_from(rows, liveness, idx + 1u64, reg_bit, live_at_end)
+                                false -> carry_is_gpr_dead_from(rows, liveness, index + 1u64, reg_bit, live_at_end)
                             }
                     }
                 }
@@ -235,24 +235,24 @@ machine carry_is_gpr_dead_from(
 machine carry_is_flags_dead_from(
     rows: @[|codec|::PeepholeSpanRow],
     liveness: @[CarryRowLiveness],
-    idx: u64,
+    index: u64,
     flags_dead_at_end: bool8
 ) -> bool8
-    requires idx <= rows.length && liveness.length >= rows.length
-    terminates by rows.length - idx {
-    match idx >= rows.length {
+    requires index <= rows.length && liveness.length >= rows.length
+    terminates by rows.length - index {
+    match index >= rows.length {
         true -> flags_dead_at_end,
         false ->
-            match rows[idx].len == 0u8 {
-                true -> carry_is_flags_dead_from(rows, liveness, idx + 1u64, flags_dead_at_end),
+            match rows[index].len == 0u8 {
+                true -> carry_is_flags_dead_from(rows, liveness, index + 1u64, flags_dead_at_end),
                 false -> {
-                    let d: CarryRowLiveness = liveness[idx];
-                    match d.is_barrier || d.reads_flags {
+                    let depth: CarryRowLiveness = liveness[index];
+                    match depth.is_barrier || depth.reads_flags {
                         true -> false,
                         false ->
-                            match d.writes_flags {
+                            match depth.writes_flags {
                                 true -> true,
-                                false -> carry_is_flags_dead_from(rows, liveness, idx + 1u64, flags_dead_at_end)
+                                false -> carry_is_flags_dead_from(rows, liveness, index + 1u64, flags_dead_at_end)
                             }
                     }
                 }
@@ -266,30 +266,30 @@ machine carry_is_flags_dead_from(
 machine carry_find_consumer(
     rows: @[|codec|::PeepholeSpanRow],
     liveness: @[CarryRowLiveness],
-    idx: u64,
+    index: u64,
     tmp_bit: u16,
     rem_steps: u64
 ) -> u64
-    requires idx <= rows.length && liveness.length >= rows.length
-    ensures result >= idx && result <= rows.length
+    requires index <= rows.length && liveness.length >= rows.length
+    ensures result >= index && result <= rows.length
     terminates by rem_steps {
-    match rem_steps == 0u64 || idx >= rows.length {
+    match rem_steps == 0u64 || index >= rows.length {
         true -> rows.length,
         false -> {
-            let row: |codec|::PeepholeSpanRow = rows[idx];
+            let row: |codec|::PeepholeSpanRow = rows[index];
             match row.len == 0u8 {
-                true -> carry_find_consumer(rows, liveness, idx + 1u64, tmp_bit, rem_steps - 1u64),
+                true -> carry_find_consumer(rows, liveness, index + 1u64, tmp_bit, rem_steps - 1u64),
                 false -> {
                     let rlen: u64 = carry_row_len(row);
                     let is_candidate: bool8 = match_sum_lea(@row.bytes[0u64..rlen]).matched || match_sub_r64_r64(@row.bytes[0u64..rlen]).matched;
                     match is_candidate {
-                        true -> idx,
+                        true -> index,
                         false -> {
-                            let d: CarryRowLiveness = liveness[idx];
-                            let blocked: bool8 = d.is_barrier || d.reads_flags || d.writes_flags || ((d.reads_gpr | d.writes_gpr) & tmp_bit) != 0u16;
+                            let depth: CarryRowLiveness = liveness[index];
+                            let blocked: bool8 = depth.is_barrier || depth.reads_flags || depth.writes_flags || ((depth.reads_gpr | depth.writes_gpr) & tmp_bit) != 0u16;
                             match blocked {
                                 true -> rows.length,
-                                false -> carry_find_consumer(rows, liveness, idx + 1u64, tmp_bit, rem_steps - 1u64)
+                                false -> carry_find_consumer(rows, liveness, index + 1u64, tmp_bit, rem_steps - 1u64)
                             }
                         }
                     }
@@ -302,22 +302,22 @@ machine carry_find_consumer(
 machine carry_range_touches_reg(
     rows: @[|codec|::PeepholeSpanRow],
     liveness: @[CarryRowLiveness],
-    idx: u64,
+    index: u64,
     end_idx: u64,
     reg_bit: u16
 ) -> bool8
-    requires idx <= end_idx && end_idx <= rows.length && liveness.length >= rows.length
-    terminates by end_idx - idx {
-    match idx >= end_idx {
+    requires index <= end_idx && end_idx <= rows.length && liveness.length >= rows.length
+    terminates by end_idx - index {
+    match index >= end_idx {
         true -> false,
         false ->
-            match rows[idx].len == 0u8 {
-                true -> carry_range_touches_reg(rows, liveness, idx + 1u64, end_idx, reg_bit),
+            match rows[index].len == 0u8 {
+                true -> carry_range_touches_reg(rows, liveness, index + 1u64, end_idx, reg_bit),
                 false -> {
-                    let d: CarryRowLiveness = liveness[idx];
-                    match d.is_barrier || ((d.reads_gpr | d.writes_gpr) & reg_bit) != 0u16 {
+                    let depth: CarryRowLiveness = liveness[index];
+                    match depth.is_barrier || ((depth.reads_gpr | depth.writes_gpr) & reg_bit) != 0u16 {
                         true -> true,
-                        false -> carry_range_touches_reg(rows, liveness, idx + 1u64, end_idx, reg_bit)
+                        false -> carry_range_touches_reg(rows, liveness, index + 1u64, end_idx, reg_bit)
                     }
                 }
             }
@@ -334,21 +334,21 @@ data CarryPairMatch [copy] {
 
 machine find_carry_z_row(
     rows: @[|codec|::PeepholeSpanRow],
-    i: u64,
-    n: u64,
+    index: u64,
+    count: u64,
     rlen_i: u64,
-    tmp: u8
+    temporary: u8
 ) -> u64
-    requires i < rows.length
-    requires n <= rlen_i && rlen_i <= 16u64 {
-    match rlen_i == n {
+    requires index < rows.length
+    requires count <= rlen_i && rlen_i <= 16u64 {
+    match rlen_i == count {
         true -> {
-            let nz: u64 = carry_next_non_empty(rows, i + 1u64);
+            let nz: u64 = carry_next_non_empty(rows, index + 1u64);
             match nz < rows.length {
                 true -> {
                     let rz: |codec|::PeepholeSpanRow = rows[nz];
                     let zlen: u64 = carry_row_len(rz);
-                    match |xp|::match_movzbl_same_reg(@rz.bytes[0u64..zlen], tmp) {
+                    match |xp|::match_movzbl_same_reg(@rz.bytes[0u64..zlen], temporary) {
                         true -> nz,
                         false -> rows.length
                     }
@@ -357,9 +357,9 @@ machine find_carry_z_row(
             }
         },
         false -> {
-            let row_i: |codec|::PeepholeSpanRow = rows[i];
-            match |xp|::match_movzbl_same_reg(@row_i.bytes[n..rlen_i], tmp) {
-                true -> i,
+            let row_i: |codec|::PeepholeSpanRow = rows[index];
+            match |xp|::match_movzbl_same_reg(@row_i.bytes[count..rlen_i], temporary) {
+                true -> index,
                 false -> rows.length
             }
         }
@@ -369,20 +369,20 @@ machine find_carry_z_row(
 machine try_fuse_single_carry(
     rows: @mutable [|codec|::PeepholeSpanRow],
     liveness: @[CarryRowLiveness],
-    i: u64,
-    z: u64,
+    entry_index: u64,
+    third_value: u64,
     first: u64,
-    j: u64,
-    tmp: u8,
+    inner_index: u64,
+    temporary: u8,
     tmp_bit: u16,
     sum_j: SumLeaMatch,
     sub_j: RegPairMatch,
     flags_dead: bool8,
     live_gpr_at_end: u16
 ) -> bool8
-    requires i < rows.length && z < rows.length && j < rows.length && liveness.length >= rows.length {
-    let is_single_add: bool8 = sum_j.matched && (sum_j.base == tmp || sum_j.index == tmp);
-    let is_single_sub: bool8 = !is_single_add && sub_j.matched && sub_j.src == tmp;
+    requires entry_index < rows.length && third_value < rows.length && inner_index < rows.length && liveness.length >= rows.length {
+    let is_single_add: bool8 = sum_j.matched && (sum_j.base == temporary || sum_j.index == temporary);
+    let is_single_sub: bool8 = !is_single_add && sub_j.matched && sub_j.src == temporary;
     match is_single_add || is_single_sub {
         false -> false,
         true -> {
@@ -392,7 +392,7 @@ machine try_fuse_single_carry(
             };
             let s_src: u8 = match is_single_add {
                 true ->
-                    match sum_j.base == tmp {
+                    match sum_j.base == temporary {
                         true -> sum_j.index,
                         false -> sum_j.base
                     },
@@ -402,22 +402,22 @@ machine try_fuse_single_carry(
                 true -> 0xd0u8,
                 false -> 0xd8u8
             };
-            let can_single: bool8 = (s_src == s_dst || first == j) && s_src != tmp && s_src != 4u8 && s_dst != 4u8 && tmp != 4u8 && (s_dst == tmp
-                || carry_is_gpr_dead_from(@rows[..], liveness, j + 1u64, tmp_bit, live_gpr_at_end)) && carry_is_flags_dead_from(
+            let can_single: bool8 = (s_src == s_dst || first == inner_index) && s_src != temporary && s_src != 4u8 && s_dst != 4u8 && temporary != 4u8
+                && (s_dst == temporary || carry_is_gpr_dead_from(@rows[..], liveness, inner_index + 1u64, tmp_bit, live_gpr_at_end)) && carry_is_flags_dead_from(
                 @rows[..],
                 liveness,
-                j + 1u64,
+                inner_index + 1u64,
                 flags_dead
             );
             match can_single {
                 false -> false,
                 true -> {
-                    rows[i] = carry_empty_row();
-                    rows[z] = match s_src == s_dst {
+                    rows[entry_index] = carry_empty_row();
+                    rows[third_value] = match s_src == s_dst {
                         true -> carry_empty_row(),
                         false -> carry_row_from_encoded(encode_mov_r64_r64(s_src, s_dst))
                     };
-                    rows[j] = carry_row_from_encoded(encode_carry_imm0(s_opcode, s_dst));
+                    rows[inner_index] = carry_row_from_encoded(encode_carry_imm0(s_opcode, s_dst));
                     true
                 }
             }
@@ -428,34 +428,34 @@ machine try_fuse_single_carry(
 machine try_fuse_three_addr_carry(
     rows: @mutable [|codec|::PeepholeSpanRow],
     liveness: @[CarryRowLiveness],
-    i: u64,
-    z: u64,
-    j: u64,
-    k: u64,
-    tmp: u8,
+    entry_index: u64,
+    third_value: u64,
+    inner_index: u64,
+    key: u64,
+    temporary: u8,
     tmp_bit: u16,
     sum_j: SumLeaMatch,
     sum_k: SumLeaMatch,
     flags_dead: bool8,
     live_gpr_at_end: u16
 ) -> bool8
-    requires i < rows.length && z < rows.length && j < rows.length && k < rows.length && liveness.length >= rows.length {
+    requires entry_index < rows.length && third_value < rows.length && inner_index < rows.length && key < rows.length && liveness.length >= rows.length {
     let h3: u8 = sum_j.dst;
     let l3: u8 = sum_j.base;
     let r3: u8 = sum_j.index;
     let dst3: u8 = sum_k.dst;
     let h3_bit: u16 = carry_gpr_bit(h3);
-    let can_three_addr: bool8 = h3 != l3 && h3 != r3 && tmp != 4u8 && h3 != 4u8 && l3 != 4u8 && r3 != 4u8 && dst3 != 4u8 && h3 != tmp && l3 != tmp
-        && r3 != tmp && carry_next_non_empty(@rows[..], j + 1u64) == k && (dst3 == tmp || carry_is_gpr_dead_from(
+    let can_three_addr: bool8 = h3 != l3 && h3 != r3 && temporary != 4u8 && h3 != 4u8 && l3 != 4u8 && r3 != 4u8 && dst3 != 4u8 && h3 != temporary
+        && l3 != temporary && r3 != temporary && carry_next_non_empty(@rows[..], inner_index + 1u64) == key && (dst3 == temporary || carry_is_gpr_dead_from(
         @rows[..],
         liveness,
-        k + 1u64,
+        key + 1u64,
         tmp_bit,
         live_gpr_at_end
-    )) && (dst3 == h3 || carry_is_gpr_dead_from(@rows[..], liveness, k + 1u64, h3_bit, live_gpr_at_end)) && carry_is_flags_dead_from(
+    )) && (dst3 == h3 || carry_is_gpr_dead_from(@rows[..], liveness, key + 1u64, h3_bit, live_gpr_at_end)) && carry_is_flags_dead_from(
         @rows[..],
         liveness,
-        k + 1u64,
+        key + 1u64,
         flags_dead
     );
     match can_three_addr {
@@ -469,13 +469,13 @@ machine try_fuse_three_addr_carry(
                 true -> l3,
                 false -> r3
             };
-            rows[i] = carry_empty_row();
-            rows[z] = carry_empty_row();
-            rows[j] = match base3 == dst3 {
+            rows[entry_index] = carry_empty_row();
+            rows[third_value] = carry_empty_row();
+            rows[inner_index] = match base3 == dst3 {
                 true -> carry_empty_row(),
                 false -> carry_row_from_encoded(encode_mov_r64_r64(base3, dst3))
             };
-            rows[k] = carry_row_from_encoded(encode_alu_r64_r64(0x11u8, addend3, dst3));
+            rows[key] = carry_row_from_encoded(encode_alu_r64_r64(0x11u8, addend3, dst3));
             true
         }
     }
@@ -487,7 +487,7 @@ machine select_two_step_carry_pair(
     sum_k: SumLeaMatch,
     sub_j: RegPairMatch,
     sub_k: RegPairMatch,
-    tmp: u8
+    temporary: u8
 ) -> CarryPairMatch {
     let none: CarryPairMatch = CarryPairMatch { matched: false, op: 0u8, h: 0u8, x: 0u8, dst: 0u8 };
     match sum_pair_match {
@@ -513,7 +513,7 @@ machine select_two_step_carry_pair(
                     }
             },
         false ->
-            match sub_j.matched && sub_k.matched && sub_k.dst == sub_j.dst && sub_k.src == tmp {
+            match sub_j.matched && sub_k.matched && sub_k.dst == sub_j.dst && sub_k.src == temporary {
                 true -> CarryPairMatch {
                         matched: true,
                         op: 0x19u8,
@@ -529,55 +529,74 @@ machine select_two_step_carry_pair(
 machine try_fuse_pair_carry(
     rows: @mutable [|codec|::PeepholeSpanRow],
     liveness: @[CarryRowLiveness],
-    i: u64,
-    z: u64,
-    j: u64,
-    tmp: u8,
+    entry_index: u64,
+    third_value: u64,
+    inner_index: u64,
+    temporary: u8,
     tmp_bit: u16,
     sum_j: SumLeaMatch,
     sub_j: RegPairMatch,
     flags_dead: bool8,
     live_gpr_at_end: u16
 ) -> bool8
-    requires i < rows.length && z < rows.length && j < rows.length && liveness.length >= rows.length {
-    let k: u64 = carry_find_consumer(@rows[..], liveness, j + 1u64, tmp_bit, 12u64);
-    match k >= rows.length {
+    requires entry_index < rows.length && third_value < rows.length && inner_index < rows.length && liveness.length >= rows.length {
+    let key: u64 = carry_find_consumer(@rows[..], liveness, inner_index + 1u64, tmp_bit, 12u64);
+    match key >= rows.length {
         true -> false,
         false -> {
-            let row_k: |codec|::PeepholeSpanRow = rows[k];
+            let row_k: |codec|::PeepholeSpanRow = rows[key];
             let rlen_k: u64 = carry_row_len(row_k);
             let sum_k: SumLeaMatch = match_sum_lea(@row_k.bytes[0u64..rlen_k]);
             let sub_k: RegPairMatch = match_sub_r64_r64(@row_k.bytes[0u64..rlen_k]);
-            let sum_pair_match: bool8 = sum_j.matched && sum_k.matched && ((sum_k.base == sum_j.dst && sum_k.index == tmp) || (sum_k.base == tmp
+            let sum_pair_match: bool8 = sum_j.matched && sum_k.matched && ((sum_k.base == sum_j.dst && sum_k.index == temporary) || (sum_k.base == temporary
                 && sum_k.index == sum_j.dst));
             let three_addr_done: bool8 = match sum_pair_match {
-                true -> try_fuse_three_addr_carry(rows, liveness, i, z, j, k, tmp, tmp_bit, sum_j, sum_k, flags_dead, live_gpr_at_end),
+                true ->
+                    try_fuse_three_addr_carry(
+                        rows,
+                        liveness,
+                        entry_index,
+                        third_value,
+                        inner_index,
+                        key,
+                        temporary,
+                        tmp_bit,
+                        sum_j,
+                        sum_k,
+                        flags_dead,
+                        live_gpr_at_end
+                    ),
                 false -> false
             };
             match three_addr_done {
                 true -> true,
                 false -> {
-                    let pair: CarryPairMatch = select_two_step_carry_pair(sum_pair_match, sum_j, sum_k, sub_j, sub_k, tmp);
+                    let pair: CarryPairMatch = select_two_step_carry_pair(sum_pair_match, sum_j, sum_k, sub_j, sub_k, temporary);
                     match !pair.matched {
                         true -> false,
                         false -> {
                             let h_bit: u16 = carry_gpr_bit(pair.h);
-                            let touched_mid: bool8 = carry_range_touches_reg(@rows[..], liveness, j + 1u64, k, h_bit);
-                            let can_two_step: bool8 = !touched_mid && tmp != 4u8 && pair.h != 4u8 && pair.x != 4u8 && pair.dst != 4u8 && tmp != pair.h
-                                && tmp != pair.x && (pair.dst == tmp || carry_is_gpr_dead_from(@rows[..], liveness, k + 1u64, tmp_bit, live_gpr_at_end))
-                                && (pair.dst == pair.h || carry_is_gpr_dead_from(@rows[..], liveness, k + 1u64, h_bit, live_gpr_at_end)) && carry_is_flags_dead_from(
+                            let touched_mid: bool8 = carry_range_touches_reg(@rows[..], liveness, inner_index + 1u64, key, h_bit);
+                            let can_two_step: bool8 = !touched_mid && temporary != 4u8 && pair.h != 4u8 && pair.x != 4u8 && pair.dst != 4u8 && temporary != pair.h
+                                && temporary != pair.x && (pair.dst == temporary || carry_is_gpr_dead_from(
                                 @rows[..],
                                 liveness,
-                                k + 1u64,
+                                key + 1u64,
+                                tmp_bit,
+                                live_gpr_at_end
+                            )) && (pair.dst == pair.h || carry_is_gpr_dead_from(@rows[..], liveness, key + 1u64, h_bit, live_gpr_at_end)) && carry_is_flags_dead_from(
+                                @rows[..],
+                                liveness,
+                                key + 1u64,
                                 flags_dead
                             );
                             match can_two_step {
                                 false -> false,
                                 true -> {
-                                    rows[i] = carry_empty_row();
-                                    rows[z] = carry_empty_row();
-                                    rows[j] = carry_row_from_encoded(encode_alu_r64_r64(pair.op, pair.x, pair.h));
-                                    rows[k] = match pair.dst == pair.h {
+                                    rows[entry_index] = carry_empty_row();
+                                    rows[third_value] = carry_empty_row();
+                                    rows[inner_index] = carry_row_from_encoded(encode_alu_r64_r64(pair.op, pair.x, pair.h));
+                                    rows[key] = match pair.dst == pair.h {
                                         true -> carry_empty_row(),
                                         false -> carry_row_from_encoded(encode_mov_r64_r64(pair.h, pair.dst))
                                     };
@@ -595,29 +614,43 @@ machine try_fuse_pair_carry(
 machine try_fuse_carry_with_z(
     rows: @mutable [|codec|::PeepholeSpanRow],
     liveness: @[CarryRowLiveness],
-    i: u64,
-    z: u64,
-    tmp: u8,
+    index: u64,
+    third_value: u64,
+    temporary: u8,
     flags_dead: bool8,
     live_gpr_at_end: u16
 ) -> bool8
-    requires i < rows.length && z < rows.length && liveness.length >= rows.length {
-    let first: u64 = carry_next_non_empty(@rows[..], z + 1u64);
+    requires index < rows.length && third_value < rows.length && liveness.length >= rows.length {
+    let first: u64 = carry_next_non_empty(@rows[..], third_value + 1u64);
     match first >= rows.length {
         true -> false,
         false -> {
-            let tmp_bit: u16 = carry_gpr_bit(tmp);
-            let j: u64 = carry_find_consumer(@rows[..], liveness, first, tmp_bit, 12u64);
-            match j >= rows.length {
+            let tmp_bit: u16 = carry_gpr_bit(temporary);
+            let inner_index: u64 = carry_find_consumer(@rows[..], liveness, first, tmp_bit, 12u64);
+            match inner_index >= rows.length {
                 true -> false,
                 false -> {
-                    let row_j: |codec|::PeepholeSpanRow = rows[j];
+                    let row_j: |codec|::PeepholeSpanRow = rows[inner_index];
                     let rlen_j: u64 = carry_row_len(row_j);
                     let sum_j: SumLeaMatch = match_sum_lea(@row_j.bytes[0u64..rlen_j]);
                     let sub_j: RegPairMatch = match_sub_r64_r64(@row_j.bytes[0u64..rlen_j]);
-                    match try_fuse_single_carry(rows, liveness, i, z, first, j, tmp, tmp_bit, sum_j, sub_j, flags_dead, live_gpr_at_end) {
+                    match try_fuse_single_carry(
+                            rows,
+                            liveness,
+                            index,
+                            third_value,
+                            first,
+                            inner_index,
+                            temporary,
+                            tmp_bit,
+                            sum_j,
+                            sub_j,
+                            flags_dead,
+                            live_gpr_at_end
+                        ) {
                         true -> true,
-                        false -> try_fuse_pair_carry(rows, liveness, i, z, j, tmp, tmp_bit, sum_j, sub_j, flags_dead, live_gpr_at_end)
+                        false ->
+                            try_fuse_pair_carry(rows, liveness, index, third_value, inner_index, temporary, tmp_bit, sum_j, sub_j, flags_dead, live_gpr_at_end)
                     }
                 }
             }
@@ -628,31 +661,31 @@ machine try_fuse_carry_with_z(
 machine try_fuse_carry_at(
     rows: @mutable [|codec|::PeepholeSpanRow],
     liveness: @[CarryRowLiveness],
-    i: u64,
+    index: u64,
     flags_dead: bool8,
     live_gpr_at_end: u16
 ) -> bool8
-    requires i < rows.length && liveness.length >= rows.length {
-    let row_i: |codec|::PeepholeSpanRow = rows[i];
+    requires index < rows.length && liveness.length >= rows.length {
+    let row_i: |codec|::PeepholeSpanRow = rows[index];
     let rlen_i: u64 = carry_row_len(row_i);
     match rlen_i < 3u64 {
         true -> false,
         false -> {
-            let n: u64 = match row_i.bytes[0u64] == 0x0fu8 {
+            let count: u64 = match row_i.bytes[0u64] == 0x0fu8 {
                 true -> 3u64,
                 false -> 4u64
             };
-            match rlen_i < n {
+            match rlen_i < count {
                 true -> false,
                 false -> {
-                    let setc: |xp|::RegMatch = |xp|::match_setcc_r8(@row_i.bytes[0u64..n], 0x92u8);
+                    let setc: |xp|::RegMatch = |xp|::match_setcc_r8(@row_i.bytes[0u64..count], 0x92u8);
                     match !setc.matched {
                         true -> false,
                         false -> {
-                            let z: u64 = find_carry_z_row(@rows[..], i, n, rlen_i, setc.reg);
-                            match z >= rows.length {
+                            let third_value: u64 = find_carry_z_row(@rows[..], index, count, rlen_i, setc.reg);
+                            match third_value >= rows.length {
                                 true -> false,
-                                false -> try_fuse_carry_with_z(rows, liveness, i, z, setc.reg, flags_dead, live_gpr_at_end)
+                                false -> try_fuse_carry_with_z(rows, liveness, index, third_value, setc.reg, flags_dead, live_gpr_at_end)
                             }
                         }
                     }
@@ -665,18 +698,18 @@ machine try_fuse_carry_at(
 machine fuse_carry_window_loop(
     rows: @mutable [|codec|::PeepholeSpanRow],
     liveness: @[CarryRowLiveness],
-    idx: u64,
+    index: u64,
     flags_dead: bool8,
     live_gpr_at_end: u16,
     any_changed: bool8
 ) -> bool8
-    requires idx <= rows.length && liveness.length >= rows.length
-    terminates by rows.length - idx {
-    match idx >= rows.length {
+    requires index <= rows.length && liveness.length >= rows.length
+    terminates by rows.length - index {
+    match index >= rows.length {
         true -> any_changed,
         false -> {
-            let step: bool8 = try_fuse_carry_at(rows, liveness, idx, flags_dead, live_gpr_at_end);
-            fuse_carry_window_loop(rows, liveness, idx + 1u64, flags_dead, live_gpr_at_end, any_changed || step)
+            let step: bool8 = try_fuse_carry_at(rows, liveness, index, flags_dead, live_gpr_at_end);
+            fuse_carry_window_loop(rows, liveness, index + 1u64, flags_dead, live_gpr_at_end, any_changed || step)
         }
     }
 }

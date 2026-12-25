@@ -274,16 +274,16 @@ public data ProjectedDescriptorOrigin [copy] {
 machine contains_u64_id(
     ids: @[u64],
     needle: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= ids.length
-    terminates by ids.length - idx {
-    transition idx < ids.length {
+    requires index <= ids.length
+    terminates by ids.length - index {
+    transition index < ids.length {
         false -> false,
         true ->
-            match ids[idx] == needle {
+            match ids[index] == needle {
                 true -> true,
-                false -> contains_u64_id(ids, needle, idx + 1u64)
+                false -> contains_u64_id(ids, needle, index + 1u64)
             }
     }
 }
@@ -291,14 +291,14 @@ machine contains_u64_id(
 machine unknown_contents_admitted_by_owners(
     unknown_contents: @[UnknownContentsRow],
     execution_owner_type_ids: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= unknown_contents.length
-    terminates by unknown_contents.length - idx {
-    transition idx < unknown_contents.length {
+    requires index <= unknown_contents.length
+    terminates by unknown_contents.length - index {
+    transition index < unknown_contents.length {
         false -> true,
         true -> {
-            let row: UnknownContentsRow = unknown_contents[idx];
+            let row: UnknownContentsRow = unknown_contents[index];
             let admitted: bool8 = row.ends_with_unknown_contents_segment && row.resolved_location_type_ok && row.is_unknown_value_kind && contains_u64_id(
                 execution_owner_type_ids,
                 row.location_type_id,
@@ -306,7 +306,7 @@ machine unknown_contents_admitted_by_owners(
             );
             match admitted {
                 false -> false,
-                true -> unknown_contents_admitted_by_owners(unknown_contents, execution_owner_type_ids, idx + 1u64)
+                true -> unknown_contents_admitted_by_owners(unknown_contents, execution_owner_type_ids, index + 1u64)
             }
         }
     }

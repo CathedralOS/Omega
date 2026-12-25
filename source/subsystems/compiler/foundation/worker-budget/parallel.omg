@@ -52,8 +52,8 @@ public machine par_chunk_bounds(
                     let lo: u64 = chunk_idx * chunk_size;
                     match lo < slice_len {
                         true -> {
-                            let rem: u64 = slice_len - lo;
-                            let hi: u64 = match chunk_size < rem {
+                            let remaining: u64 = slice_len - lo;
+                            let hi: u64 = match chunk_size < remaining {
                                 true -> lo + chunk_size,
                                 false -> slice_len
                             };
@@ -69,72 +69,72 @@ public machine par_chunk_bounds(
 }
 
 public machine with_min_len_plan(
-    len: u64,
+    length: u64,
     min_len: u64
 ) -> WithChunkPlan {
     let step: u64 = match min_len == 0u64 {
         true -> 1u64,
         false -> min_len
     };
-    WithChunkPlan { len: len, step: step }
+    WithChunkPlan { len: length, step: step }
 }
 
 public machine with_max_len_plan(
-    len: u64
+    length: u64
 ) -> WithChunkPlan {
-    WithChunkPlan { len: len, step: 1u64 }
+    WithChunkPlan { len: length, step: 1u64 }
 }
 
 public machine earliest_init(
-    t: @mutable EarliestMatchTracker
+    table: @mutable EarliestMatchTracker
 ) {
-    t.earliest_idx = NO_MATCH_INDEX;
-    t.found = false;
-    t.value = 0u64;
+    table.earliest_idx = NO_MATCH_INDEX;
+    table.found = false;
+    table.value = 0u64;
 }
 
 public machine earliest_should_skip(
-    t: @EarliestMatchTracker,
-    idx: u64
+    target: @EarliestMatchTracker,
+    index: u64
 ) -> bool8 {
-    idx >= t.earliest_idx
+    index >= target.earliest_idx
 }
 
 public machine earliest_record(
-    t: @mutable EarliestMatchTracker,
-    idx: u64,
+    table: @mutable EarliestMatchTracker,
+    index: u64,
     value: u64
 ) {
-    match idx < t.earliest_idx {
+    match index < table.earliest_idx {
         true -> {
-            t.earliest_idx = idx;
-            t.found = true;
-            t.value = value;
+            table.earliest_idx = index;
+            table.found = true;
+            table.value = value;
         },
         false -> {}
     }
 }
 
 public machine try_collect_init(
-    t: @mutable TryCollectTracker
+    table: @mutable TryCollectTracker
 ) {
-    t.cancelled = false;
-    t.has_error = false;
-    t.first_err_idx = NO_MATCH_INDEX;
-    t.first_err_code = 0u32;
+    table.cancelled = false;
+    table.has_error = false;
+    table.first_err_idx = NO_MATCH_INDEX;
+    table.first_err_code = 0u32;
 }
 
 public machine try_collect_record_error(
-    t: @mutable TryCollectTracker,
-    idx: u64,
+    table: @mutable TryCollectTracker,
+    index: u64,
     code: u32
 ) {
-    t.cancelled = true;
-    match idx < t.first_err_idx {
+    table.cancelled = true;
+    match index < table.first_err_idx {
         true -> {
-            t.has_error = true;
-            t.first_err_idx = idx;
-            t.first_err_code = code;
+            table.has_error = true;
+            table.first_err_idx = index;
+            table.first_err_code = code;
         },
         false -> {}
     }

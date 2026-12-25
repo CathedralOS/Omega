@@ -47,21 +47,21 @@ public machine opposite_approximation(
 
 machine count_distinct_u64_step(
     rows: @[u64],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= rows.length
-    requires acc <= idx
-    terminates by rows.length - idx {
-    transition idx == rows.length {
-        true -> acc,
+    requires index <= rows.length
+    requires accumulator <= index
+    terminates by rows.length - index {
+    transition index == rows.length {
+        true -> accumulator,
         false -> {
-            transition idx == 0u64 {
+            transition index == 0u64 {
                 true -> count_distinct_u64_step(rows, 1u64, 1u64),
                 false -> {
-                    transition rows[idx] == rows[idx - 1u64] {
-                        true -> count_distinct_u64_step(rows, idx + 1u64, acc),
-                        false -> count_distinct_u64_step(rows, idx + 1u64, acc + 1u64)
+                    transition rows[index] == rows[index - 1u64] {
+                        true -> count_distinct_u64_step(rows, index + 1u64, accumulator),
+                        false -> count_distinct_u64_step(rows, index + 1u64, accumulator + 1u64)
                     }
                 }
             }
@@ -71,18 +71,18 @@ machine count_distinct_u64_step(
 
 machine u64_non_decreasing_step(
     rows: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
+    requires index <= rows.length
+    terminates by rows.length - index {
     transition rows.length <= 1u64 {
         true -> true,
         false -> {
-            transition idx >= rows.length - 1u64 {
+            transition index >= rows.length - 1u64 {
                 true -> true,
                 false -> {
-                    transition rows[idx] <= rows[idx + 1u64] {
-                        true -> u64_non_decreasing_step(rows, idx + 1u64),
+                    transition rows[index] <= rows[index + 1u64] {
+                        true -> u64_non_decreasing_step(rows, index + 1u64),
                         false -> false
                     }
                 }
@@ -93,27 +93,27 @@ machine u64_non_decreasing_step(
 
 machine scan_sorted_alts_step(
     values: @[AltValueRow],
-    idx: u64,
+    index: u64,
     distinct: u64
 ) -> u64
-    requires idx <= values.length
-    requires distinct <= idx
-    terminates by values.length - idx {
-    transition idx == values.length {
+    requires index <= values.length
+    requires distinct <= index
+    terminates by values.length - index {
+    transition index == values.length {
         true -> distinct,
         false -> {
-            transition !values[idx].type_ok {
+            transition !values[index].type_ok {
                 true -> 0u64,
                 false -> {
-                    transition idx == 0u64 {
+                    transition index == 0u64 {
                         true -> scan_sorted_alts_step(values, 1u64, 1u64),
                         false -> {
-                            transition values[idx].value_id < values[idx - 1u64].value_id {
+                            transition values[index].value_id < values[index - 1u64].value_id {
                                 true -> 0u64,
                                 false -> {
-                                    transition values[idx].value_id == values[idx - 1u64].value_id {
-                                        true -> scan_sorted_alts_step(values, idx + 1u64, distinct),
-                                        false -> scan_sorted_alts_step(values, idx + 1u64, distinct + 1u64)
+                                    transition values[index].value_id == values[index - 1u64].value_id {
+                                        true -> scan_sorted_alts_step(values, index + 1u64, distinct),
+                                        false -> scan_sorted_alts_step(values, index + 1u64, distinct + 1u64)
                                     }
                                 }
                             }
@@ -232,13 +232,13 @@ public machine combine_observed_goals(
 
 machine combine_conjunction_step(
     parts: @[u8],
-    idx: u64,
+    index: u64,
     atoms: u64
 ) -> CombinedGoalResult
-    requires idx <= parts.length
-    requires atoms <= idx
-    terminates by parts.length - idx {
-    transition idx == parts.length {
+    requires index <= parts.length
+    requires atoms <= index
+    terminates by parts.length - index {
+    transition index == parts.length {
         true -> {
             transition atoms == 0u64 {
                 true -> CombinedGoalResult { kind: GOAL_TRUTH, distinct_count: 0u64 },
@@ -251,10 +251,10 @@ machine combine_conjunction_step(
             }
         },
         false -> {
-            let p: u8 = parts[idx];
-            transition p {
-                0u8 -> combine_conjunction_step(parts, idx + 1u64, atoms),
-                2u8 -> combine_conjunction_step(parts, idx + 1u64, atoms + 1u64),
+            let position: u8 = parts[index];
+            transition position {
+                0u8 -> combine_conjunction_step(parts, index + 1u64, atoms),
+                2u8 -> combine_conjunction_step(parts, index + 1u64, atoms + 1u64),
                 _ -> CombinedGoalResult { kind: GOAL_FALSEHOOD, distinct_count: 0u64 }
             }
         }

@@ -78,9 +78,9 @@ public machine encode(
                     let application: |wire|::WireCursor = |wire|::write_u32_le(output, offset, row.application);
                     let trait_name: |wire|::WireCursor = |wire|::write_u32_le(output, application.offset, row.trait_name);
                     let package: |wire|::WireCursor = |wire|::encode_boundary_package(output, trait_name.offset, row.has_trait_package, @row.trait_package);
-                    let a: |wire|::WireCursor = |wire|::write_identity_list(output, package.offset, arguments);
-                    let b: |wire|::WireCursor = |wire|::write_identity_list(output, a.offset, lifetimes);
-                    |wire|::write_identity_list(output, b.offset, requirements)
+                    let left: |wire|::WireCursor = |wire|::write_identity_list(output, package.offset, arguments);
+                    let right: |wire|::WireCursor = |wire|::write_identity_list(output, left.offset, lifetimes);
+                    |wire|::write_identity_list(output, right.offset, requirements)
                 }
             }
         }

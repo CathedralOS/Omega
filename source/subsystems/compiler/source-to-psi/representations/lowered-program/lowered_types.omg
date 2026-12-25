@@ -1053,17 +1053,17 @@ public machine set_boundary_method(
         slot: u64,
         value: DeclaredBoundary
     ) -> bool8 {
-        let res: |publication|::SparseIndexInsert = |publication|::pub_sparse_insert(
+        let outcome: |publication|::SparseIndexInsert = |publication|::pub_sparse_insert(
             @mutable target.methods.buckets[..],
             @mutable target.methods.keys[..],
             @mutable target.methods.entry_buckets[..],
             target.methods.count,
             slot
         );
-        match res.ok && res.entry_index < target.methods.values.length {
+        match outcome.ok && outcome.entry_index < target.methods.values.length {
             true -> {
-                target.methods.values[res.entry_index] = value;
-                match res.inserted && target.methods.count < target.methods.keys.length {
+                target.methods.values[outcome.entry_index] = value;
+                match outcome.inserted && target.methods.count < target.methods.keys.length {
                     true -> {
                         target.methods.count = target.methods.count + 1u64;
                     },
@@ -1257,17 +1257,17 @@ public machine set_callable_contract(
             true
         },
         false -> {
-            let res: |publication|::SparseIndexInsert = |publication|::pub_sparse_insert_u32(
+            let outcome: |publication|::SparseIndexInsert = |publication|::pub_sparse_insert_u32(
                 @mutable facts.callable_contracts.buckets[..],
                 @mutable facts.callable_contracts.keys[..],
                 @mutable facts.callable_contracts.entry_buckets[..],
                 facts.callable_contracts.count,
                 slot
             );
-            match res.ok && res.entry_index < facts.callable_contracts.values.length {
+            match outcome.ok && outcome.entry_index < facts.callable_contracts.values.length {
                 true -> {
-                    facts.callable_contracts.values[res.entry_index] = value;
-                    match res.inserted && facts.callable_contracts.count < MAX_SPARSE_CALLABLE_CONTRACTS {
+                    facts.callable_contracts.values[outcome.entry_index] = value;
+                    match outcome.inserted && facts.callable_contracts.count < MAX_SPARSE_CALLABLE_CONTRACTS {
                         true -> {
                             facts.callable_contracts.count = facts.callable_contracts.count + 1u64;
                         },
@@ -1302,7 +1302,7 @@ public machine set_binding_domain(
     slot: u64,
     value: u32
 ) -> bool8 {
-    let res: |publication|::SparseIndexInsert = |publication|::pub_u32_table_set(
+    let outcome: |publication|::SparseIndexInsert = |publication|::pub_u32_table_set(
         @mutable facts.binding_domains.buckets[..],
         @mutable facts.binding_domains.keys[..],
         @mutable facts.binding_domains.entry_buckets[..],
@@ -1311,9 +1311,9 @@ public machine set_binding_domain(
         slot,
         value
     );
-    match res.ok {
+    match outcome.ok {
         true -> {
-            match res.inserted && facts.binding_domains.count < MAX_SPARSE_TYPE_U32 {
+            match outcome.inserted && facts.binding_domains.count < MAX_SPARSE_TYPE_U32 {
                 true -> {
                     facts.binding_domains.count = facts.binding_domains.count + 1u64;
                 },
@@ -1346,7 +1346,7 @@ public machine set_byte_field_domain(
     slot: u64,
     value: u32
 ) -> bool8 {
-    let res: |publication|::SparseIndexInsert = |publication|::pub_u32_table_set(
+    let outcome: |publication|::SparseIndexInsert = |publication|::pub_u32_table_set(
         @mutable facts.byte_field_domains.buckets[..],
         @mutable facts.byte_field_domains.keys[..],
         @mutable facts.byte_field_domains.entry_buckets[..],
@@ -1355,9 +1355,9 @@ public machine set_byte_field_domain(
         slot,
         value
     );
-    match res.ok {
+    match outcome.ok {
         true -> {
-            match res.inserted && facts.byte_field_domains.count < MAX_SPARSE_TYPE_U32 {
+            match outcome.inserted && facts.byte_field_domains.count < MAX_SPARSE_TYPE_U32 {
                 true -> {
                     facts.byte_field_domains.count = facts.byte_field_domains.count + 1u64;
                 },
@@ -1388,7 +1388,7 @@ public machine set_has_cleanup(
         true -> 1u8,
         false -> 0u8
     };
-    let res: |publication|::SparseIndexInsert = |publication|::pub_u8_table_set(
+    let outcome: |publication|::SparseIndexInsert = |publication|::pub_u8_table_set(
         @mutable facts.has_cleanup.buckets[..],
         @mutable facts.has_cleanup.keys[..],
         @mutable facts.has_cleanup.entry_buckets[..],
@@ -1397,9 +1397,9 @@ public machine set_has_cleanup(
         slot,
         encoded
     );
-    match res.ok {
+    match outcome.ok {
         true -> {
-            match res.inserted && facts.has_cleanup.count < MAX_SPARSE_TYPE_U8 {
+            match outcome.inserted && facts.has_cleanup.count < MAX_SPARSE_TYPE_U8 {
                 true -> {
                     facts.has_cleanup.count = facts.has_cleanup.count + 1u64;
                 },
@@ -1432,7 +1432,7 @@ public machine set_boundary_crash(
     slot: u64,
     value: u8
 ) -> bool8 {
-    let res: |publication|::SparseIndexInsert = |publication|::pub_u8_table_set(
+    let outcome: |publication|::SparseIndexInsert = |publication|::pub_u8_table_set(
         @mutable facts.boundary_crashes.buckets[..],
         @mutable facts.boundary_crashes.keys[..],
         @mutable facts.boundary_crashes.entry_buckets[..],
@@ -1441,9 +1441,9 @@ public machine set_boundary_crash(
         slot,
         value
     );
-    match res.ok {
+    match outcome.ok {
         true -> {
-            match res.inserted && facts.boundary_crashes.count < MAX_SPARSE_TYPE_U8 {
+            match outcome.inserted && facts.boundary_crashes.count < MAX_SPARSE_TYPE_U8 {
                 true -> {
                     facts.boundary_crashes.count = facts.boundary_crashes.count + 1u64;
                 },
@@ -1491,17 +1491,17 @@ public machine set_data_parameters(
             true
         },
         false -> {
-            let res: |publication|::SparseIndexInsert = |publication|::pub_sparse_insert(
+            let outcome: |publication|::SparseIndexInsert = |publication|::pub_sparse_insert(
                 @mutable facts.data_parameters.buckets[..],
                 @mutable facts.data_parameters.keys[..],
                 @mutable facts.data_parameters.entry_buckets[..],
                 facts.data_parameters.count,
                 slot
             );
-            match res.ok && res.entry_index < facts.data_parameters.values.length {
+            match outcome.ok && outcome.entry_index < facts.data_parameters.values.length {
                 true -> {
-                    facts.data_parameters.values[res.entry_index] = value;
-                    match res.inserted && facts.data_parameters.count < MAX_SPARSE_TYPE_U32 {
+                    facts.data_parameters.values[outcome.entry_index] = value;
+                    match outcome.inserted && facts.data_parameters.count < MAX_SPARSE_TYPE_U32 {
                         true -> {
                             facts.data_parameters.count = facts.data_parameters.count + 1u64;
                         },
@@ -1546,17 +1546,17 @@ public machine set_waiting(
             true
         },
         false -> {
-            let res: |publication|::SparseIndexInsert = |publication|::pub_sparse_insert(
+            let outcome: |publication|::SparseIndexInsert = |publication|::pub_sparse_insert(
                 @mutable facts.waiting.buckets[..],
                 @mutable facts.waiting.keys[..],
                 @mutable facts.waiting.entry_buckets[..],
                 facts.waiting.count,
                 slot
             );
-            match res.ok && res.entry_index < facts.waiting.values.length {
+            match outcome.ok && outcome.entry_index < facts.waiting.values.length {
                 true -> {
-                    facts.waiting.values[res.entry_index] = value;
-                    match res.inserted && facts.waiting.count < MAX_SPARSE_TYPE_U8 {
+                    facts.waiting.values[outcome.entry_index] = value;
+                    match outcome.inserted && facts.waiting.count < MAX_SPARSE_TYPE_U8 {
                         true -> {
                             facts.waiting.count = facts.waiting.count + 1u64;
                         },
@@ -1591,7 +1591,7 @@ public machine set_domain_predicate_mask(
     slot: u64,
     value: u8
 ) -> bool8 {
-    let res: |publication|::SparseIndexInsert = |publication|::pub_u8_table_set(
+    let outcome: |publication|::SparseIndexInsert = |publication|::pub_u8_table_set(
         @mutable facts.domain_predicates.buckets[..],
         @mutable facts.domain_predicates.keys[..],
         @mutable facts.domain_predicates.entry_buckets[..],
@@ -1600,9 +1600,9 @@ public machine set_domain_predicate_mask(
         slot,
         value
     );
-    match res.ok {
+    match outcome.ok {
         true -> {
-            match res.inserted && facts.domain_predicates.count < MAX_SPARSE_TYPE_U8 {
+            match outcome.inserted && facts.domain_predicates.count < MAX_SPARSE_TYPE_U8 {
                 true -> {
                     facts.domain_predicates.count = facts.domain_predicates.count + 1u64;
                 },
@@ -1646,17 +1646,17 @@ public machine set_declaration(
             true
         },
         false -> {
-            let res: |publication|::SparseIndexInsert = |publication|::pub_sparse_insert(
+            let outcome: |publication|::SparseIndexInsert = |publication|::pub_sparse_insert(
                 @mutable facts.declarations.buckets[..],
                 @mutable facts.declarations.keys[..],
                 @mutable facts.declarations.entry_buckets[..],
                 facts.declarations.count,
                 slot
             );
-            match res.ok && res.entry_index < facts.declarations.values.length {
+            match outcome.ok && outcome.entry_index < facts.declarations.values.length {
                 true -> {
-                    facts.declarations.values[res.entry_index] = value;
-                    match res.inserted && facts.declarations.count < MAX_SPARSE_TYPE_U32 {
+                    facts.declarations.values[outcome.entry_index] = value;
+                    match outcome.inserted && facts.declarations.count < MAX_SPARSE_TYPE_U32 {
                         true -> {
                             facts.declarations.count = facts.declarations.count + 1u64;
                         },
@@ -1691,7 +1691,7 @@ public machine set_boundary_owner(
     slot: u64,
     value: u32
 ) -> bool8 {
-    let res: |publication|::SparseIndexInsert = |publication|::pub_u32_table_set(
+    let outcome: |publication|::SparseIndexInsert = |publication|::pub_u32_table_set(
         @mutable facts.boundary_owner.buckets[..],
         @mutable facts.boundary_owner.keys[..],
         @mutable facts.boundary_owner.entry_buckets[..],
@@ -1700,9 +1700,9 @@ public machine set_boundary_owner(
         slot,
         value
     );
-    match res.ok {
+    match outcome.ok {
         true -> {
-            match res.inserted && facts.boundary_owner.count < MAX_SPARSE_TYPE_U32 {
+            match outcome.inserted && facts.boundary_owner.count < MAX_SPARSE_TYPE_U32 {
                 true -> {
                     facts.boundary_owner.count = facts.boundary_owner.count + 1u64;
                 },
@@ -1735,7 +1735,7 @@ public machine set_variant_owner(
     slot: u64,
     value: u32
 ) -> bool8 {
-    let res: |publication|::SparseIndexInsert = |publication|::pub_u32_table_set(
+    let outcome: |publication|::SparseIndexInsert = |publication|::pub_u32_table_set(
         @mutable facts.variant_owner.buckets[..],
         @mutable facts.variant_owner.keys[..],
         @mutable facts.variant_owner.entry_buckets[..],
@@ -1744,9 +1744,9 @@ public machine set_variant_owner(
         slot,
         value
     );
-    match res.ok {
+    match outcome.ok {
         true -> {
-            match res.inserted && facts.variant_owner.count < MAX_SPARSE_TYPE_U32 {
+            match outcome.inserted && facts.variant_owner.count < MAX_SPARSE_TYPE_U32 {
                 true -> {
                     facts.variant_owner.count = facts.variant_owner.count + 1u64;
                 },
@@ -1779,7 +1779,7 @@ public machine set_variant_arity(
     slot: u64,
     value: u32
 ) -> bool8 {
-    let res: |publication|::SparseIndexInsert = |publication|::pub_u32_table_set(
+    let outcome: |publication|::SparseIndexInsert = |publication|::pub_u32_table_set(
         @mutable facts.variant_arity.buckets[..],
         @mutable facts.variant_arity.keys[..],
         @mutable facts.variant_arity.entry_buckets[..],
@@ -1788,9 +1788,9 @@ public machine set_variant_arity(
         slot,
         value
     );
-    match res.ok {
+    match outcome.ok {
         true -> {
-            match res.inserted && facts.variant_arity.count < MAX_SPARSE_TYPE_U32 {
+            match outcome.inserted && facts.variant_arity.count < MAX_SPARSE_TYPE_U32 {
                 true -> {
                     facts.variant_arity.count = facts.variant_arity.count + 1u64;
                 },

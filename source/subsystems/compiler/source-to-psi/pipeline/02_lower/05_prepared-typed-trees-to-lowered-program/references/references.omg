@@ -2,18 +2,18 @@ use default_obligations.omg as defo;
 use ends.omg as re;
 
 public machine referent_read_path(
-    op: |defo|::DefaultOpSpec,
+    operation: |defo|::DefaultOpSpec,
     segments: @[|re|::PathSegment],
     out_segments: @mutable [|re|::PathSegment]
 ) -> |defo|::ReferentReadOut {
-    |defo|::referent_read_path(op, segments, out_segments)
+    |defo|::referent_read_path(operation, segments, out_segments)
 }
 
 public machine point_eq(
-    a: |re|::ProgramPoint,
-    b: |re|::ProgramPoint
+    left: |re|::ProgramPoint,
+    right: |re|::ProgramPoint
 ) -> bool8 {
-    |re|::point_eq(a, b)
+    |re|::point_eq(left, right)
 }
 
 public machine should_plan_reference_ends(

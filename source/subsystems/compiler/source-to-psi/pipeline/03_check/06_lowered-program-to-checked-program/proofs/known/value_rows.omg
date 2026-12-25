@@ -46,30 +46,30 @@ public machine in_namespace(
 }
 
 machine u64_slice_is_sorted(
-    buf: @[u64],
-    len: u64,
-    idx: u64
+    buffer: @[u64],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= buf.length
-    requires idx >= 1u64
-    requires idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= buffer.length
+    requires index >= 1u64
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> true,
         true ->
-            match buf[idx - 1u64] <= buf[idx] {
+            match buffer[index - 1u64] <= buffer[index] {
                 false -> false,
-                true -> u64_slice_is_sorted(buf, len, idx + 1u64)
+                true -> u64_slice_is_sorted(buffer, byte_length, index + 1u64)
             }
     }
 }
 
 machine sift_down_u64_slice(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     heap_count: u64,
     root_index: u64
 )
-    requires heap_count <= buf.length && root_index < heap_count
+    requires heap_count <= buffer.length && root_index < heap_count
     terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -80,19 +80,19 @@ machine sift_down_u64_slice(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_count - (tail_count - 1u64);
-                    match buf[left_child] < buf[right_child] {
+                    match buffer[left_child] < buffer[right_child] {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_count - largest_child < heap_count - root_index && buf[root_index] < buf[largest_child] {
+            transition heap_count - largest_child < heap_count - root_index && buffer[root_index] < buffer[largest_child] {
                 true -> {
-                    let saved_root: u64 = buf[root_index];
-                    buf[root_index] = buf[largest_child];
-                    buf[largest_child] = saved_root;
-                    sift_down_u64_slice(buf, heap_count, largest_child)
+                    let saved_root: u64 = buffer[root_index];
+                    buffer[root_index] = buffer[largest_child];
+                    buffer[largest_child] = saved_root;
+                    sift_down_u64_slice(buffer, heap_count, largest_child)
                 },
                 false -> {}
             }
@@ -101,91 +101,91 @@ machine sift_down_u64_slice(
 }
 
 machine build_u64_slice_heap(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     heap_count: u64,
     remaining: u64
 )
-    requires heap_count <= buf.length
+    requires heap_count <= buffer.length
     requires remaining <= heap_count
     terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
-            sift_down_u64_slice(buf, heap_count, root);
-            build_u64_slice_heap(buf, heap_count, root)
+            sift_down_u64_slice(buffer, heap_count, root);
+            build_u64_slice_heap(buffer, heap_count, root)
         }
     }
 }
 
 machine drain_u64_slice_heap(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     remaining: u64
 )
-    requires remaining <= buf.length
+    requires remaining <= buffer.length
     terminates by remaining {
     transition remaining > 1u64 {
         false -> {},
         true -> {
             let last: u64 = remaining - 1u64;
-            let top: u64 = buf[0u64];
-            buf[0u64] = buf[last];
-            buf[last] = top;
-            sift_down_u64_slice(buf, last, 0u64);
-            drain_u64_slice_heap(buf, last)
+            let top: u64 = buffer[0u64];
+            buffer[0u64] = buffer[last];
+            buffer[last] = top;
+            sift_down_u64_slice(buffer, last, 0u64);
+            drain_u64_slice_heap(buffer, last)
         }
     }
 }
 
 machine sort_u64_slice(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     _pos: u64,
-    len: u64
+    byte_length: u64
 )
-    requires len <= buf.length {
-    match len <= 1u64 {
+    requires byte_length <= buffer.length {
+    match byte_length <= 1u64 {
         true -> {},
         false ->
-            match u64_slice_is_sorted(@buf[..], len, 1u64) {
+            match u64_slice_is_sorted(@buffer[..], byte_length, 1u64) {
                 true -> {},
                 false -> {
-                    build_u64_slice_heap(buf, len, len / 2u64);
-                    drain_u64_slice_heap(buf, len);
+                    build_u64_slice_heap(buffer, byte_length, byte_length / 2u64);
+                    drain_u64_slice_heap(buffer, byte_length);
                 }
             }
     }
 }
 
 machine dedup_sorted_u64(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     read_pos: u64,
-    len: u64,
+    byte_length: u64,
     write_pos: u64
 ) -> u64
-    requires len <= buf.length
-    requires read_pos <= len
+    requires byte_length <= buffer.length
+    requires read_pos <= byte_length
     requires write_pos <= read_pos
-    ensures result <= len
-    terminates by len - read_pos {
-    match read_pos < len {
+    ensures result <= byte_length
+    terminates by byte_length - read_pos {
+    match read_pos < byte_length {
         false -> write_pos,
         true -> {
-            let v: u64 = buf[read_pos];
+            let value: u64 = buffer[read_pos];
             let next_w: u64 = match write_pos == 0u64 {
                 true -> {
-                    buf[0u64] = v;
+                    buffer[0u64] = value;
                     1u64
                 },
                 false ->
-                    match buf[write_pos - 1u64] == v {
+                    match buffer[write_pos - 1u64] == value {
                         true -> write_pos,
                         false -> {
-                            buf[write_pos] = v;
+                            buffer[write_pos] = value;
                             write_pos + 1u64
                         }
                     }
             };
-            dedup_sorted_u64(buf, read_pos + 1u64, len, next_w)
+            dedup_sorted_u64(buffer, read_pos + 1u64, byte_length, next_w)
         }
     }
 }
@@ -193,21 +193,21 @@ machine dedup_sorted_u64(
 machine filter_in_namespace(
     raw: @[u64],
     raw_len: u64,
-    pos: u64,
+    position: u64,
     ns_start: u64,
     ns_end: u64,
     members: @mutable [u64],
     written: u64
 ) -> u64
     requires raw_len <= raw.length
-    requires pos <= raw_len
+    requires position <= raw_len
     requires written <= members.length
     ensures result <= members.length
-    terminates by raw_len - pos {
-    match pos < raw_len {
+    terminates by raw_len - position {
+    match position < raw_len {
         false -> written,
         true -> {
-            let id: u64 = raw[pos];
+            let id: u64 = raw[position];
             let next_w: u64 = match id >= ns_start && id < ns_end && written < members.length {
                 true -> {
                     members[written] = id;
@@ -215,7 +215,7 @@ machine filter_in_namespace(
                 },
                 false -> written
             };
-            filter_in_namespace(raw, raw_len, pos + 1u64, ns_start, ns_end, members, next_w)
+            filter_in_namespace(raw, raw_len, position + 1u64, ns_start, ns_end, members, next_w)
         }
     }
 }
@@ -230,9 +230,9 @@ public machine build_value_family(
 ) -> ValueFamilyMeta
     requires raw_len <= raw_values.length
     ensures result.member_count <= members.length {
-    let n: u64 = filter_in_namespace(raw_values, raw_len, 0u64, ns_start, ns_end, members, 0u64);
-    sort_u64_slice(members, 0u64, n);
-    let unique: u64 = dedup_sorted_u64(members, 0u64, n, 0u64);
+    let count: u64 = filter_in_namespace(raw_values, raw_len, 0u64, ns_start, ns_end, members, 0u64);
+    sort_u64_slice(members, 0u64, count);
+    let unique: u64 = dedup_sorted_u64(members, 0u64, count, 0u64);
     match unique == 0u64 {
         true -> ValueFamilyMeta {
                 ns_start: ns_start,
@@ -258,13 +258,13 @@ public machine build_value_family(
 
 // Binary search returning lower bound index in `0..=limit`.
 machine bsearch_lower_u64(
-    buf: @[u64],
+    buffer: @[u64],
     lo: u64,
     hi: u64,
     limit: u64,
     target: u64
 ) -> u64
-    requires limit <= buf.length
+    requires limit <= buffer.length
     requires hi <= limit
     requires lo <= hi
     ensures result <= limit
@@ -273,17 +273,17 @@ machine bsearch_lower_u64(
         false -> lo,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            match buf[mid] < target {
+            match buffer[mid] < target {
                 true -> {
                     let next_lo: u64 = mid + 1u64;
                     match hi - next_lo < hi - lo {
-                        true -> bsearch_lower_u64(buf, next_lo, hi, limit, target),
+                        true -> bsearch_lower_u64(buffer, next_lo, hi, limit, target),
                         false -> lo
                     }
                 },
                 false ->
                     match mid - lo < hi - lo {
-                        true -> bsearch_lower_u64(buf, lo, mid, limit, target),
+                        true -> bsearch_lower_u64(buffer, lo, mid, limit, target),
                         false -> lo
                     }
             }
@@ -306,19 +306,19 @@ public machine value_family_index(
                     match value_id >= fam.first_member {
                         false -> INVALID_POS,
                         true -> {
-                            let off: u64 = value_id - fam.first_member;
-                            match off < fam.member_count {
-                                true -> off,
+                            let offset: u64 = value_id - fam.first_member;
+                            match offset < fam.member_count {
+                                true -> offset,
                                 false -> INVALID_POS
                             }
                         }
                     },
                 false -> {
-                    let idx: u64 = bsearch_lower_u64(members, 0u64, fam.member_count, fam.member_count, value_id);
-                    match idx < fam.member_count {
+                    let index: u64 = bsearch_lower_u64(members, 0u64, fam.member_count, fam.member_count, value_id);
+                    match index < fam.member_count {
                         true ->
-                            match members[idx] == value_id {
-                                true -> idx,
+                            match members[index] == value_id {
+                                true -> index,
                                 false -> INVALID_POS
                             },
                         false -> INVALID_POS
@@ -329,19 +329,19 @@ public machine value_family_index(
 }
 
 machine fill_u64_range(
-    buf: @mutable [u64],
-    pos: u64,
-    len: u64,
-    val: u64
+    buffer: @mutable [u64],
+    position: u64,
+    byte_length: u64,
+    value: u64
 )
-    requires len <= buf.length
-    requires pos <= len
-    terminates by len - pos {
-    match pos < len {
+    requires byte_length <= buffer.length
+    requires position <= byte_length
+    terminates by byte_length - position {
+    match position < byte_length {
         false -> {},
         true -> {
-            buf[pos] = val;
-            fill_u64_range(buf, pos + 1u64, len, val)
+            buffer[position] = value;
+            fill_u64_range(buffer, position + 1u64, byte_length, value)
         }
     }
 }

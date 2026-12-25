@@ -103,17 +103,17 @@ public machine validate_unsigned_result(
 }
 
 public machine validate_establish_access_reference(
-    res: StructuralResultSummary,
+    outcome: StructuralResultSummary,
     has_source_type: bool8,
     correspondence_ok: bool8
 ) -> u32 {
-    match !res.is_structural {
+    match !outcome.is_structural {
         true -> ERR_ACCESS_REF_RESULT,
         false ->
             match !has_source_type {
                 true -> ERR_ACCESS_REF_SOURCE,
                 false ->
-                    match res.multiplicity != MULT_AFFINE || res.has_quals || res.has_projected_quals || res.has_claims {
+                    match outcome.multiplicity != MULT_AFFINE || outcome.has_quals || outcome.has_projected_quals || outcome.has_claims {
                         true -> ERR_ACCESS_REF_OBLIGATIONS,
                         false ->
                             match correspondence_ok {
@@ -126,21 +126,21 @@ public machine validate_establish_access_reference(
 }
 
 public machine validate_native_borrow(
-    res: StructuralResultSummary,
+    outcome: StructuralResultSummary,
     dest_declared: bool8,
     is_borrow_at: bool8,
     dest_is_readable_ref: bool8,
     address_is_addr_int: bool8,
     upgrade_source_ok: bool8
 ) -> u32 {
-    match !res.is_structural {
+    match !outcome.is_structural {
         true -> ERR_NATIVE_BORROW_RESULT,
         false ->
             match !dest_declared {
                 true -> ERR_NATIVE_BORROW_UNDECLARED,
                 false ->
-                    match res.multiplicity != MULT_AFFINE || res.has_quals || res.has_projected_quals || res.has_additional_quals || res.has_qual_establishments
-                            || res.has_claims {
+                    match outcome.multiplicity != MULT_AFFINE || outcome.has_quals || outcome.has_projected_quals || outcome.has_additional_quals
+                            || outcome.has_qual_establishments || outcome.has_claims {
                         true -> ERR_NATIVE_BORROW_QUAL,
                         false ->
                             match is_borrow_at {
@@ -161,7 +161,7 @@ public machine validate_native_borrow(
 }
 
 public machine validate_establish_reference(
-    res: StructuralResultSummary,
+    outcome: StructuralResultSummary,
     dest_is_reference: bool8,
     dest_access: u32,
     source_access: u32,
@@ -177,7 +177,7 @@ public machine validate_establish_reference(
     compatible: bool8,
     carrier_copyable: bool8
 ) -> u32 {
-    match !res.is_structural {
+    match !outcome.is_structural {
         true -> ERR_EST_REF_RESULT,
         false ->
             match !dest_is_reference {
@@ -207,11 +207,12 @@ public machine validate_establish_reference(
                                             match !compatible {
                                                 true -> ERR_EST_REF_COMPAT,
                                                 false -> {
-                                                    let valid_mult: bool8 = res.multiplicity == MULT_AFFINE || (res.multiplicity == MULT_UNRESTRICTED
+                                                    let valid_mult: bool8 = outcome.multiplicity == MULT_AFFINE || (outcome.multiplicity == MULT_UNRESTRICTED
                                                         && dest_access == ACCESS_SHARED_BORROW && carrier_copyable);
                                                     let valid_borrow: bool8 = source_access == ACCESS_SHARED_BORROW || source_access == ACCESS_MUTABLE_BORROW
                                                         || source_access == ACCESS_WRITE_ONLY_BORROW;
-                                                    match !valid_mult || res.has_quals || res.has_claims || dest_access != source_access || !valid_borrow {
+                                                    match !valid_mult || outcome.has_quals || outcome.has_claims || dest_access != source_access
+                                                            || !valid_borrow {
                                                         true -> ERR_EST_REF_OWNERSHIP,
                                                         false -> ERR_OK
                                                     }
@@ -247,17 +248,17 @@ public machine validate_release_reference(
 
     machine all_static_steps(
         kinds: @[u32],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= kinds.length
-        terminates by kinds.length - idx {
-        match idx >= kinds.length {
+        requires index <= kinds.length
+        terminates by kinds.length - index {
+        match index >= kinds.length {
             true -> true,
             false -> {
-                let k: u32 = kinds[idx];
-                match k == STEP_CASE || k == STEP_FIELD || k == STEP_FIXED_INDEX {
+                let key: u32 = kinds[index];
+                match key == STEP_CASE || key == STEP_FIELD || key == STEP_FIXED_INDEX {
                     false -> false,
-                    true -> all_static_steps(kinds, idx + 1u64)
+                    true -> all_static_steps(kinds, index + 1u64)
                 }
             }
         }

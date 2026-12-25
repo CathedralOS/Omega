@@ -224,45 +224,45 @@ public machine file_set_count(
         spill: @[u64],
         word_index: u64,
         limit: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         requires limit <= spill.length && word_index <= limit
         terminates by limit - word_index {
         transition word_index < limit {
             true -> {
                 let word_bits: u64 = popcount_u64(spill[word_index]);
-                let next_acc: u64 = match acc <= 18446744073709551615u64 - word_bits {
-                    true -> acc + word_bits,
+                let next_acc: u64 = match accumulator <= 18446744073709551615u64 - word_bits {
+                    true -> accumulator + word_bits,
                     _ -> 18446744073709551615u64
                 };
                 sum_spill(spill, word_index + 1u64, limit, next_acc)
             },
-            _ -> acc
+            _ -> accumulator
         }
     }
 }
 
 public machine file_set_union_into(
-    dst: @mutable FileSet,
+    destination: @mutable FileSet,
     dst_spill: @mutable [u64],
-    src: @FileSet,
+    source: @FileSet,
     src_spill: @[u64]
 ) -> bool8 {
-    let src_active: u64 = match src.spill_word_count <= src_spill.length {
-        true -> src.spill_word_count,
+    let src_active: u64 = match source.spill_word_count <= src_spill.length {
+        true -> source.spill_word_count,
         _ -> src_spill.length
     };
     transition src_active > dst_spill.length {
         true -> false,
         _ -> {
-            dst.inline_words[0] = dst.inline_words[0] | src.inline_words[0];
-            dst.inline_words[1] = dst.inline_words[1] | src.inline_words[1];
-            dst.inline_words[2] = dst.inline_words[2] | src.inline_words[2];
-            dst.inline_words[3] = dst.inline_words[3] | src.inline_words[3];
-            match dst.spill_word_count < src_active {
+            destination.inline_words[0] = destination.inline_words[0] | source.inline_words[0];
+            destination.inline_words[1] = destination.inline_words[1] | source.inline_words[1];
+            destination.inline_words[2] = destination.inline_words[2] | source.inline_words[2];
+            destination.inline_words[3] = destination.inline_words[3] | source.inline_words[3];
+            match destination.spill_word_count < src_active {
                 true -> {
-                    zero_spill_range(dst_spill, dst.spill_word_count, src_active);
-                    dst.spill_word_count = src_active;
+                    zero_spill_range(dst_spill, destination.spill_word_count, src_active);
+                    destination.spill_word_count = src_active;
                 },
                 false -> {}
             };
@@ -290,21 +290,21 @@ public machine file_set_union_into(
 }
 
 public machine file_set_intersect_into(
-    dst: @mutable FileSet,
+    destination: @mutable FileSet,
     dst_spill: @mutable [u64],
-    src: @FileSet,
+    source: @FileSet,
     src_spill: @[u64]
 ) {
-    dst.inline_words[0] = dst.inline_words[0] & src.inline_words[0];
-    dst.inline_words[1] = dst.inline_words[1] & src.inline_words[1];
-    dst.inline_words[2] = dst.inline_words[2] & src.inline_words[2];
-    dst.inline_words[3] = dst.inline_words[3] & src.inline_words[3];
-    let dst_active: u64 = match dst.spill_word_count <= dst_spill.length {
-        true -> dst.spill_word_count,
+    destination.inline_words[0] = destination.inline_words[0] & source.inline_words[0];
+    destination.inline_words[1] = destination.inline_words[1] & source.inline_words[1];
+    destination.inline_words[2] = destination.inline_words[2] & source.inline_words[2];
+    destination.inline_words[3] = destination.inline_words[3] & source.inline_words[3];
+    let dst_active: u64 = match destination.spill_word_count <= dst_spill.length {
+        true -> destination.spill_word_count,
         _ -> dst_spill.length
     };
-    let src_active: u64 = match src.spill_word_count <= src_spill.length {
-        true -> src.spill_word_count,
+    let src_active: u64 = match source.spill_word_count <= src_spill.length {
+        true -> source.spill_word_count,
         _ -> src_spill.length
     };
     let common: u64 = match dst_active <= src_active {
@@ -315,7 +315,7 @@ public machine file_set_intersect_into(
     match common < dst_active {
         true -> {
             zero_spill_range(dst_spill, common, dst_active);
-            dst.spill_word_count = common;
+            destination.spill_word_count = common;
         },
         false -> {}
     };
@@ -339,21 +339,21 @@ public machine file_set_intersect_into(
 }
 
 public machine file_set_difference_into(
-    dst: @mutable FileSet,
+    destination: @mutable FileSet,
     dst_spill: @mutable [u64],
-    src: @FileSet,
+    source: @FileSet,
     src_spill: @[u64]
 ) {
-    dst.inline_words[0] = dst.inline_words[0] & (src.inline_words[0] ^ U64_ALL_ONES);
-    dst.inline_words[1] = dst.inline_words[1] & (src.inline_words[1] ^ U64_ALL_ONES);
-    dst.inline_words[2] = dst.inline_words[2] & (src.inline_words[2] ^ U64_ALL_ONES);
-    dst.inline_words[3] = dst.inline_words[3] & (src.inline_words[3] ^ U64_ALL_ONES);
-    let dst_active: u64 = match dst.spill_word_count <= dst_spill.length {
-        true -> dst.spill_word_count,
+    destination.inline_words[0] = destination.inline_words[0] & (source.inline_words[0] ^ U64_ALL_ONES);
+    destination.inline_words[1] = destination.inline_words[1] & (source.inline_words[1] ^ U64_ALL_ONES);
+    destination.inline_words[2] = destination.inline_words[2] & (source.inline_words[2] ^ U64_ALL_ONES);
+    destination.inline_words[3] = destination.inline_words[3] & (source.inline_words[3] ^ U64_ALL_ONES);
+    let dst_active: u64 = match destination.spill_word_count <= dst_spill.length {
+        true -> destination.spill_word_count,
         _ -> dst_spill.length
     };
-    let src_active: u64 = match src.spill_word_count <= src_spill.length {
-        true -> src.spill_word_count,
+    let src_active: u64 = match source.spill_word_count <= src_spill.length {
+        true -> source.spill_word_count,
         _ -> src_spill.length
     };
     let common: u64 = match dst_active <= src_active {

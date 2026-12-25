@@ -159,15 +159,15 @@ machine find_u64_4_loop(
     items: @[u64],
     count: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= items.length
-    terminates by items.length - idx {
-    match idx < count && idx < items.length {
+    requires index <= items.length
+    terminates by items.length - index {
+    match index < count && index < items.length {
         true ->
-            match items[idx] == target {
-                true -> idx,
-                false -> find_u64_4_loop(items, count, target, idx + 1u64)
+            match items[index] == target {
+                true -> index,
+                false -> find_u64_4_loop(items, count, target, index + 1u64)
             },
         false -> items.length
     }
@@ -176,15 +176,15 @@ machine find_u64_4_loop(
 machine any_false_4_loop(
     flags: @[bool8],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= flags.length
-    terminates by flags.length - idx {
-    match idx < count && idx < flags.length {
+    requires index <= flags.length
+    terminates by flags.length - index {
+    match index < count && index < flags.length {
         true ->
-            match flags[idx] {
+            match flags[index] {
                 false -> true,
-                true -> any_false_4_loop(flags, count, idx + 1u64)
+                true -> any_false_4_loop(flags, count, index + 1u64)
             },
         false -> false
     }
@@ -192,15 +192,15 @@ machine any_false_4_loop(
 
 machine step_pattern_roster(
     input: @RecordPatternInput,
-    cur: u64,
+    current: u64,
     seen: @mutable [bool8],
     erased_seen: @mutable [bool8],
     status: @mutable u64
 ) -> bool8 {
-    match cur < 4u64 {
+    match current < 4u64 {
         false -> false,
         true -> {
-            let row: RosterFieldSpec = input.roster[cur];
+            let row: RosterFieldSpec = input.roster[current];
             match row.component_is_fields {
                 false -> {
                     $status = pat_err_binds_case();
@@ -262,14 +262,14 @@ machine pattern_roster_loop(
     seen: @mutable [bool8],
     erased_seen: @mutable [bool8],
     status: @mutable u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 4u64
-    terminates by 4u64 - idx {
-    match idx < input.roster_count && idx < 4u64 {
+    requires index <= 4u64
+    terminates by 4u64 - index {
+    match index < input.roster_count && index < 4u64 {
         true ->
-            match step_pattern_roster(input, idx, seen, erased_seen, status) {
-                true -> pattern_roster_loop(input, seen, erased_seen, status, idx + 1u64),
+            match step_pattern_roster(input, index, seen, erased_seen, status) {
+                true -> pattern_roster_loop(input, seen, erased_seen, status, index + 1u64),
                 false -> false
             },
         false -> true
@@ -372,22 +372,22 @@ public machine lower_record_pattern(
 
 machine step_literal_authored(
     input: @RecordLiteralInput,
-    cur: u64,
+    current: u64,
     seen: @mutable [bool8],
     erased_seen: @mutable [bool8],
     written: @mutable u64,
     status: @mutable u64
 ) -> bool8 {
-    match cur < 4u64 {
+    match current < 4u64 {
         false -> false,
         true ->
-            match input.authored_symbol_valid[cur] {
+            match input.authored_symbol_valid[current] {
                 false -> {
                     $status = pat_err_missing_symbol();
                     false
                 },
                 true -> {
-                    let sym: u64 = input.authored_symbols[cur];
+                    let sym: u64 = input.authored_symbols[current];
                     let e_pos: u64 = match input.erased_count > 0u64 {
                         true -> find_u64_4_loop(@input.erased_symbols[..], input.erased_count, sym, 0u64),
                         false -> erased_seen.length
@@ -419,10 +419,10 @@ machine step_literal_authored(
                                         },
                                         false -> {
                                             seen[f_pos] = true;
-                                            let w: u64 = $written;
-                                            match w < 100u64 {
+                                            let width: u64 = $written;
+                                            match width < 100u64 {
                                                 true -> {
-                                                    $written = w + 1u64;
+                                                    $written = width + 1u64;
                                                 },
                                                 false -> {}
                                             };
@@ -443,14 +443,14 @@ machine literal_authored_loop(
     erased_seen: @mutable [bool8],
     written: @mutable u64,
     status: @mutable u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 4u64
-    terminates by 4u64 - idx {
-    match idx < input.authored_count && idx < 4u64 {
+    requires index <= 4u64
+    terminates by 4u64 - index {
+    match index < input.authored_count && index < 4u64 {
         true ->
-            match step_literal_authored(input, idx, seen, erased_seen, written, status) {
-                true -> literal_authored_loop(input, seen, erased_seen, written, status, idx + 1u64),
+            match step_literal_authored(input, index, seen, erased_seen, written, status) {
+                true -> literal_authored_loop(input, seen, erased_seen, written, status, index + 1u64),
                 false -> false
             },
         false -> true
@@ -461,19 +461,19 @@ machine fill_determined_erased_loop(
     determined: @[bool8],
     erased_count: u64,
     erased_seen: @mutable [bool8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= determined.length
-    terminates by determined.length - idx {
-    match idx < erased_count && idx < determined.length && idx < erased_seen.length {
+    requires index <= determined.length
+    terminates by determined.length - index {
+    match index < erased_count && index < determined.length && index < erased_seen.length {
         true -> {
-            match !erased_seen[idx] && determined[idx] {
+            match !erased_seen[index] && determined[index] {
                 true -> {
-                    erased_seen[idx] = true;
+                    erased_seen[index] = true;
                 },
                 false -> {}
             };
-            fill_determined_erased_loop(determined, erased_count, erased_seen, idx + 1u64)
+            fill_determined_erased_loop(determined, erased_count, erased_seen, index + 1u64)
         },
         false -> true
     }
@@ -484,21 +484,21 @@ machine count_omitted_zero_loop(
     has_zero: @[bool8],
     field_count: u64,
     mutable_omission: bool8,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= seen.length
-    terminates by seen.length - idx {
-    match idx < field_count && idx < seen.length && idx < has_zero.length {
+    requires index <= seen.length
+    terminates by seen.length - index {
+    match index < field_count && index < seen.length && index < has_zero.length {
         true -> {
-            let add_one: bool8 = !seen[idx] && (!mutable_omission || has_zero[idx]);
-            let next_acc: u64 = match add_one && acc < 100u64 {
-                true -> acc + 1u64,
-                false -> acc
+            let add_one: bool8 = !seen[index] && (!mutable_omission || has_zero[index]);
+            let next_acc: u64 = match add_one && accumulator < 100u64 {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
-            count_omitted_zero_loop(seen, has_zero, field_count, mutable_omission, idx + 1u64, next_acc)
+            count_omitted_zero_loop(seen, has_zero, field_count, mutable_omission, index + 1u64, next_acc)
         },
-        false -> acc
+        false -> accumulator
     }
 }
 

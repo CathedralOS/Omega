@@ -63,17 +63,17 @@ public data ChainCheck [copy] {
 }
 
 public machine bit_length_u64(
-    v: u64
+    value: u64
 ) -> u32
     reaches none
     ensures result <= 64u32 {
-    match v == 0u64 {
+    match value == 0u64 {
         true -> 0u32,
         false -> {
-            let hi32: bool8 = (v & 0xffffffff00000000u64) != 0u64;
+            let hi32: bool8 = (value & 0xffffffff00000000u64) != 0u64;
             let m1: u64 = match hi32 {
-                true -> v >> 32u64,
-                false -> v
+                true -> value >> 32u64,
+                false -> value
             };
             let b1: u32 = match hi32 {
                 true -> 32u32,
@@ -125,17 +125,17 @@ public machine bit_length_u64(
 }
 
 public machine trailing_zeros_u64(
-    v: u64
+    value: u64
 ) -> u32
     reaches none
     ensures result <= 64u32 {
-    match v == 0u64 {
+    match value == 0u64 {
         true -> 64u32,
         false -> {
-            let z32: bool8 = (v & 0xffffffffu64) == 0u64;
+            let z32: bool8 = (value & 0xffffffffu64) == 0u64;
             let m1: u64 = match z32 {
-                true -> v >> 32u64,
-                false -> v
+                true -> value >> 32u64,
+                false -> value
             };
             let b1: u32 = match z32 {
                 true -> 32u32,
@@ -285,11 +285,11 @@ machine carrier_admits_signed_mag(
 }
 
 machine pow2_u64(
-    s: u64
+    state: u64
 ) -> u64
     reaches none
-    requires s < 64u64 {
-    1u64 << s
+    requires state < 64u64 {
+    1u64 << state
 }
 
 // 1:1 with `integer_conversion.rs::closed_with_endpoint_budget` for `IeeeFloatIntegerExact`
@@ -524,13 +524,13 @@ public machine mini_value_from_encoding(
                 false -> fraction,
                 true -> (4u8 + fraction) << (exponent - 1u8)
             };
-            let q: i8 = match negative {
+            let quotient: i8 = match negative {
                 true -> 0i8 - (mag as i8),
                 _ -> mag as i8
             };
             MiniFloatClass {
                 kind: CLASS_FINITE,
-                quarters: q,
+                quarters: quotient,
                 negative: negative,
                 quiet: false,
                 payload: 0u8

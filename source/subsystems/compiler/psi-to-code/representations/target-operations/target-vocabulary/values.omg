@@ -217,16 +217,16 @@ public machine origin_storage_envelope(
 
     machine all_projections_valid(
         path: @[ReferenceOriginProjection],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= path.length
-        terminates by path.length - i {
-        transition i < path.length {
+        requires index <= path.length
+        terminates by path.length - index {
+        transition index < path.length {
             true -> {
-                let k: u8 = path[i].kind;
-                transition k <= PROJ_EXACT_REFERENT || k == PROJ_ELEMENT {
+                let key: u8 = path[index].kind;
+                transition key <= PROJ_EXACT_REFERENT || key == PROJ_ELEMENT {
                     false -> false,
-                    true -> all_projections_valid(path, i + 1u64)
+                    true -> all_projections_valid(path, index + 1u64)
                 }
             },
             false -> true
@@ -235,32 +235,32 @@ public machine origin_storage_envelope(
 
     machine count_leading_exact(
         path: @[ReferenceOriginProjection],
-        i: u64
+        index: u64
     ) -> u64
-        requires i <= path.length
-        terminates by path.length - i {
-        transition i < path.length {
+        requires index <= path.length
+        terminates by path.length - index {
+        transition index < path.length {
             true -> {
-                transition path[i].kind == PROJ_ELEMENT {
-                    true -> i,
-                    false -> count_leading_exact(path, i + 1u64)
+                transition path[index].kind == PROJ_ELEMENT {
+                    true -> index,
+                    false -> count_leading_exact(path, index + 1u64)
                 }
             },
-            false -> i
+            false -> index
         }
     }
 
     machine contains_referent(
         path: @[ReferenceOriginProjection],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= path.length
-        terminates by path.length - i {
-        transition i < path.length {
+        requires index <= path.length
+        terminates by path.length - index {
+        transition index < path.length {
             true -> {
-                transition path[i].kind == PROJ_EXACT_REFERENT {
+                transition path[index].kind == PROJ_EXACT_REFERENT {
                     true -> true,
-                    false -> contains_referent(path, i + 1u64)
+                    false -> contains_referent(path, index + 1u64)
                 }
             },
             false -> false
@@ -295,15 +295,15 @@ public machine origin_has_exact_path(
 
     machine all_exact(
         path: @[ReferenceOriginProjection],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= path.length
-        terminates by path.length - i {
-        transition i < path.length {
+        requires index <= path.length
+        terminates by path.length - index {
+        transition index < path.length {
             true -> {
-                transition path[i].kind <= PROJ_EXACT_REFERENT {
+                transition path[index].kind <= PROJ_EXACT_REFERENT {
                     false -> false,
-                    true -> all_exact(path, i + 1u64)
+                    true -> all_exact(path, index + 1u64)
                 }
             },
             false -> true
@@ -347,16 +347,16 @@ public machine reference_root_contains_place(
     machine scan_origins(
         origins: @[TargetReferenceOrigin],
         place: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= origins.length
-        terminates by origins.length - i {
-        transition i < origins.length {
+        requires index <= origins.length
+        terminates by origins.length - index {
+        transition index < origins.length {
             true -> {
-                let rp: OptPlaceId = origin_base_root_place(origins[i].base);
+                let rp: OptPlaceId = origin_base_root_place(origins[index].base);
                 transition rp.some && rp.place == place {
                     true -> true,
-                    false -> scan_origins(origins, place, i + 1u64)
+                    false -> scan_origins(origins, place, index + 1u64)
                 }
             },
             false -> false

@@ -665,9 +665,10 @@ machine proves_boundary_slice_length(
         false -> {
             let member: u32 = facts.boundary_applications[app_slot].symbol;
             let promise: |ir|::BoundaryResultRange = |ir|::lookup_boundary_result_range(program, member);
-            let pos: u64 = promise.parameter as u64;
-            let arg_slot: u64 = (call.arg_b as u64) +| (pos -| 1u64);
-            let valid: bool8 = promise.result_is_length && pos > 0u64 && pos <= call.imm_u64 && arg_slot < (program.arg_count as u64) && arg_slot < program.args.length;
+            let position: u64 = promise.parameter as u64;
+            let arg_slot: u64 = (call.arg_b as u64) +| (position -| 1u64);
+            let valid: bool8 = promise.result_is_length && position > 0u64 && position <= call.imm_u64 && arg_slot < (program.arg_count as u64)
+                && arg_slot < program.args.length;
             transition valid {
                 false -> false,
                 true -> matches_goal_value(program, start, before, program.args[arg_slot], goal)
@@ -871,15 +872,16 @@ machine param_field_unmodified(
 }
 
 machine is_pure_param_preserving_op(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op == |ir|::OP_CONST_UINT || op == |ir|::OP_CONST_INT || op == |ir|::OP_CONST_BOOL || op == |ir|::OP_PARAM || op == |ir|::OP_LOAD_LOCAL || (op >= |ir|::OP_ADD
-        && op <= |ir|::OP_BIT_NOT) || op == |ir|::OP_DEREF || op == |ir|::OP_CAST || op == |ir|::OP_FIELD_READ || op == |ir|::OP_STRUCT_INIT || op == |ir|::OP_INDEX_READ
-        || op == |ir|::OP_BLOCK_PARAM || op == |ir|::OP_ARRAY_INIT || op == |ir|::OP_CASE_INIT || op == |ir|::OP_CASE_TEST || op == |ir|::OP_CONST_BYTES
-        || op == |ir|::OP_CONST_INTEGER128 || op == |ir|::OP_COLLECTION_LENGTH || op == |ir|::OP_COLLECTION_WINDOW || op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
-        || op == |ir|::OP_MACHINE_VALUE || op == |ir|::OP_CONST_FLOAT || op == |ir|::OP_SIZE_OF || op == |ir|::OP_ALIGN_OF || op == |ir|::OP_STORAGE_ALIGNMENT
-        || op == |ir|::OP_STORAGE_ADDRESS || op == |ir|::OP_BYTE_PREDICATE || op == |ir|::OP_BYTE_WORD_READ || op == |ir|::OP_CPU_SUPPORTS || op == |ir|::OP_SCALAR_BIT
-        || op == |ir|::OP_FLOAT_OPERATION
+    operation == |ir|::OP_CONST_UINT || operation == |ir|::OP_CONST_INT || operation == |ir|::OP_CONST_BOOL || operation == |ir|::OP_PARAM || operation == |ir|::OP_LOAD_LOCAL
+        || (operation >= |ir|::OP_ADD && operation <= |ir|::OP_BIT_NOT) || operation == |ir|::OP_DEREF || operation == |ir|::OP_CAST || operation == |ir|::OP_FIELD_READ
+        || operation == |ir|::OP_STRUCT_INIT || operation == |ir|::OP_INDEX_READ || operation == |ir|::OP_BLOCK_PARAM || operation == |ir|::OP_ARRAY_INIT
+        || operation == |ir|::OP_CASE_INIT || operation == |ir|::OP_CASE_TEST || operation == |ir|::OP_CONST_BYTES || operation == |ir|::OP_CONST_INTEGER128
+        || operation == |ir|::OP_COLLECTION_LENGTH || operation == |ir|::OP_COLLECTION_WINDOW || operation == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
+        || operation == |ir|::OP_MACHINE_VALUE || operation == |ir|::OP_CONST_FLOAT || operation == |ir|::OP_SIZE_OF || operation == |ir|::OP_ALIGN_OF
+        || operation == |ir|::OP_STORAGE_ALIGNMENT || operation == |ir|::OP_STORAGE_ADDRESS || operation == |ir|::OP_BYTE_PREDICATE || operation == |ir|::OP_BYTE_WORD_READ
+        || operation == |ir|::OP_CPU_SUPPORTS || operation == |ir|::OP_SCALAR_BIT || operation == |ir|::OP_FLOAT_OPERATION
 }
 
 machine inst_preserves_param_field(
@@ -1018,9 +1020,9 @@ machine block_param_record_field_identity(
         transition offset >= b_count || b_start +| offset >= program.blocks.length {
             true -> 0u64,
             false -> {
-                let blk: |ir|::LoweredBlock = program.blocks[b_start +| offset];
-                let lo: u64 = blk.inst_start as u64;
-                let hi: u64 = lo +| (blk.inst_count as u64);
+                let block: |ir|::LoweredBlock = program.blocks[b_start +| offset];
+                let lo: u64 = block.inst_start as u64;
+                let hi: u64 = lo +| (block.inst_count as u64);
                 let id: u64 = inst_id as u64;
                 transition id > lo && id <= hi {
                     true -> (b_start +| offset) +| 1u64,
@@ -1043,9 +1045,9 @@ machine block_param_record_field_identity(
 
         machine loaded_local_id(
             program: @|ir|::LoweredProgram,
-            val: u32
+            value: u32
         ) -> u32 {
-            let vid: u64 = val as u64;
+            let vid: u64 = value as u64;
             transition vid > 0u64 && vid <= program.insts.length && vid <= (program.inst_count as u64) && program.insts[vid - 1u64].op == |ir|::OP_LOAD_LOCAL {
                 true -> program.insts[vid - 1u64].arg_a,
                 false -> 0u32
@@ -1055,25 +1057,25 @@ machine block_param_record_field_identity(
         machine scan_block_insts(
             program: @|ir|::LoweredProgram,
             local_id: u32,
-            idx: u64,
+            index: u64,
             end: u64,
             found: u32
         ) -> u64
-            requires idx <= end && end <= program.insts.length
-            terminates by end - idx {
-            transition idx == end {
+            requires index <= end && end <= program.insts.length
+            terminates by end - index {
+            transition index == end {
                 true -> found as u64,
                 false -> {
-                    let inst: |ir|::LoweredInst = program.insts[idx];
+                    let inst: |ir|::LoweredInst = program.insts[index];
                     transition {
                         inst.op == |ir|::OP_STORE_LOCAL && inst.arg_a == local_id ->
-                            match found == 0u32 && inst.arg_b != 0u32 && (inst.arg_b as u64) <= idx {
-                                true -> scan_block_insts(program, local_id, idx + 1u64, end, inst.arg_b),
+                            match found == 0u32 && inst.arg_b != 0u32 && (inst.arg_b as u64) <= index {
+                                true -> scan_block_insts(program, local_id, index + 1u64, end, inst.arg_b),
                                 false -> 4294967296u64
                             },
                         inst.op == |ir|::OP_FIELD_WRITE && loaded_local_id(program, inst.arg_a) == local_id -> 4294967296u64,
                         inst.op == |ir|::OP_BORROW && inst.arg_b != 0u32 && loaded_local_id(program, inst.arg_a) == local_id -> 4294967296u64,
-                        _ -> scan_block_insts(program, local_id, idx + 1u64, end, found)
+                        _ -> scan_block_insts(program, local_id, index + 1u64, end, found)
                     }
                 }
             }
@@ -1091,16 +1093,16 @@ machine block_param_record_field_identity(
             transition offset >= b_count || b_start +| offset >= program.blocks.length {
                 true -> found,
                 false -> {
-                    let blk: |ir|::LoweredBlock = program.blocks[b_start +| offset];
-                    let lo: u64 = blk.inst_start as u64;
-                    let hi: u64 = lo +| (blk.inst_count as u64);
+                    let block: |ir|::LoweredBlock = program.blocks[b_start +| offset];
+                    let lo: u64 = block.inst_start as u64;
+                    let hi: u64 = lo +| (block.inst_count as u64);
                     transition hi > program.insts.length || hi >(program.inst_count as u64) || lo > hi {
                         true -> 0u32,
                         false -> {
-                            let res: u64 = scan_block_insts(program, local_id, lo, hi, found);
-                            transition res > 4294967295u64 {
+                            let outcome: u64 = scan_block_insts(program, local_id, lo, hi, found);
+                            transition outcome > 4294967295u64 {
                                 true -> 0u32,
-                                false -> scan_blocks(program, b_start, b_count, local_id, offset + 1u64, res as u32)
+                                false -> scan_blocks(program, b_start, b_count, local_id, offset + 1u64, outcome as u32)
                             }
                         }
                     }
@@ -1112,26 +1114,26 @@ machine block_param_record_field_identity(
     machine resolve_immutable_scalar(
         program: @|ir|::LoweredProgram,
         row: |ir|::LoweredMachine,
-        val: u32,
+        value: u32,
         depth: u64
     ) -> u32
         terminates by depth {
-        let vid: u64 = val as u64;
+        let vid: u64 = value as u64;
         transition depth == 0u64 || vid == 0u64 || vid > program.insts.length || vid >(program.inst_count as u64) {
-            true -> val,
+            true -> value,
             false -> {
                 let inst: |ir|::LoweredInst = program.insts[vid - 1u64];
                 transition {
                     inst.op == |ir|::OP_LOAD_LOCAL -> {
                         let init: u32 = unique_immutable_store(program, row, inst.arg_a);
-                        match init != 0u32 && init != val {
+                        match init != 0u32 && init != value {
                             true -> resolve_immutable_scalar(program, row, init, depth - 1u64),
-                            false -> val
+                            false -> value
                         }
                     },
-                    inst.op == |ir|::OP_CAST && inst.imm_u64 == 0u64 && inst.arg_a != 0u32 && inst.arg_a != val ->
+                    inst.op == |ir|::OP_CAST && inst.imm_u64 == 0u64 && inst.arg_a != 0u32 && inst.arg_a != value ->
                         resolve_immutable_scalar(program, row, inst.arg_a, depth - 1u64),
-                    _ -> val
+                    _ -> value
                 }
             }
         }
@@ -1236,16 +1238,16 @@ machine block_param_record_field_identity(
                     false -> 0u64
                 },
             false -> {
-                let blk: |ir|::LoweredBlock = program.blocks[b_start +| offset];
+                let block: |ir|::LoweredBlock = program.blocks[b_start +| offset];
                 transition {
-                    blk.terminator_kind == |ir|::TERM_BRANCH && (blk.term_target_true == join_block_id || blk.term_target_false == join_block_id) -> 0u64,
-                    blk.terminator_kind == |ir|::TERM_JUMP && blk.term_target_true == join_block_id -> {
-                        let v: u64 = blk.term_val_a as u64;
-                        transition v == 0u64 || v >= phi_id || v > program.insts.length || count >= 32u64 {
+                    block.terminator_kind == |ir|::TERM_BRANCH && (block.term_target_true == join_block_id || block.term_target_false == join_block_id) -> 0u64,
+                    block.terminator_kind == |ir|::TERM_JUMP && block.term_target_true == join_block_id -> {
+                        let value: u64 = block.term_val_a as u64;
+                        transition value == 0u64 || value >= phi_id || value > program.insts.length || count >= 32u64 {
                             true -> 0u64,
                             false -> {
-                                stack[count] = blk.term_val_a;
-                                starts[count] = blk.inst_start as u64;
+                                stack[count] = block.term_val_a;
+                                starts[count] = block.inst_start as u64;
                                 positions[count] = cur_pos;
                                 push_jump_arms(
                                     program,
@@ -1288,9 +1290,9 @@ machine block_param_record_field_identity(
             fuel == 0u64 -> false,
             _ -> {
                 let top: u64 = count - 1u64;
-                let cur: u32 = stack[top];
+                let current: u32 = stack[top];
                 let cur_pos: u32 = positions[top];
-                let cid: u64 = cur as u64;
+                let cid: u64 = current as u64;
                 transition cid == 0u64 || cid > program.insts.length || cid >(program.inst_count as u64) {
                     true -> false,
                     false -> {
@@ -1298,7 +1300,7 @@ machine block_param_record_field_identity(
                         let inst_kind: u8 = |types|::type_kind(@facts.pool, inst.type_id as u32);
                         let bstart: u64 = starts[top];
                         let before: u64 = cid - 1u64;
-                        let blk_id_plus: u64 = find_def_block_start(program, row.block_start as u64, row.block_count as u64, cur, 0u64);
+                        let blk_id_plus: u64 = find_def_block_start(program, row.block_start as u64, row.block_count as u64, current, 0u64);
                         let eff_start: u64 = match blk_id_plus > 0u64 && (blk_id_plus - 1u64) < program.blocks.length {
                             true -> program.blocks[blk_id_plus - 1u64].inst_start as u64,
                             false -> bstart
@@ -1362,7 +1364,7 @@ machine block_param_record_field_identity(
                                             true -> unique_immutable_store(program, row, inst.arg_a),
                                             false -> 0u32
                                         };
-                                        transition init != 0u32 && init != cur {
+                                        transition init != 0u32 && init != current {
                                             false -> false,
                                             true -> {
                                                 stack[top] = init;

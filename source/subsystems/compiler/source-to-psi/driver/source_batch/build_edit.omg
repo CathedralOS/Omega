@@ -260,8 +260,8 @@ machine all_horizontal_ws_loop(
     transition start < end {
         false -> true,
         true -> {
-            let b: u8 = source[start];
-            match b == 32u8 || b == 9u8 || b == 13u8 {
+            let byte: u8 = source[start];
+            match byte == 32u8 || byte == 9u8 || byte == 13u8 {
                 true -> all_horizontal_ws_loop(source, start + 1u64, end),
                 false -> false
             }

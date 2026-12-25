@@ -63,9 +63,9 @@ public data EvalResult [copy] {
 }
 
 public machine bit_not_u64(
-    x: u64
+    first_value: u64
 ) -> u64 {
-    x ^ MAX_U64
+    first_value ^ MAX_U64
 }
 
 public machine all_bits_u64(
@@ -82,30 +82,30 @@ public machine all_bits_u64(
 }
 
 public machine wrap_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    let a_lo: u64 = a % HIGH_BIT_U64;
-    let b_lo: u64 = b % HIGH_BIT_U64;
+    let a_lo: u64 = left % HIGH_BIT_U64;
+    let b_lo: u64 = right % HIGH_BIT_U64;
     let lo_sum: u64 = a_lo + b_lo;
-    let hi_xor: u64 = (a ^ b) & HIGH_BIT_U64;
+    let hi_xor: u64 = (left ^ right) & HIGH_BIT_U64;
     lo_sum ^ hi_xor
 }
 
 public machine wrap_shl_u64(
-    x: u64,
+    first_value: u64,
     shift: u32
 ) -> u64
     terminates by shift {
     match shift == 0u32 {
-        true -> x,
+        true -> first_value,
         false ->
             match shift >= 64u32 {
                 true -> 0u64,
                 false -> {
-                    let next_x: u64 = match x >= HIGH_BIT_U64 {
-                        true -> (x - HIGH_BIT_U64) * 2u64,
-                        false -> x * 2u64
+                    let next_x: u64 = match first_value >= HIGH_BIT_U64 {
+                        true -> (first_value - HIGH_BIT_U64) * 2u64,
+                        false -> first_value * 2u64
                     };
                     wrap_shl_u64(next_x, shift - 1u32)
                 }
@@ -170,154 +170,154 @@ public machine kb_widen(
 }
 
 public machine kb_differing_bits(
-    a: KnownBits,
-    b: KnownBits
+    left: KnownBits,
+    right: KnownBits
 ) -> u64 {
-    a.mask & b.mask & (a.value ^ b.value)
+    left.mask & right.mask & (left.value ^ right.value)
 }
 
 public machine kb_merge(
-    cur: KnownBits,
+    current: KnownBits,
     incoming: KnownBits
 ) -> MergeBitsResult {
-    let all: u64 = all_bits_u64(cur.width);
+    let all: u64 = all_bits_u64(current.width);
     let mask: u64 = incoming.mask & all;
     let value: u64 = incoming.value & mask;
-    let diff: u64 = kb_differing_bits(cur, incoming) & all;
+    let diff: u64 = kb_differing_bits(current, incoming) & all;
     match diff != 0u64 {
-        true -> MergeBitsResult { ok: false, changed: false, bits: cur },
+        true -> MergeBitsResult { ok: false, changed: false, bits: current },
         false -> {
-            let new_mask: u64 = cur.mask | mask;
-            let new_value: u64 = cur.value | value;
-            let changed: bool8 = new_mask != cur.mask || new_value != cur.value;
+            let new_mask: u64 = current.mask | mask;
+            let new_value: u64 = current.value | value;
+            let changed: bool8 = new_mask != current.mask || new_value != current.value;
             MergeBitsResult {
                 ok: true,
                 changed: changed,
-                bits: KnownBits { mask: new_mask, value: new_value, width: cur.width }
+                bits: KnownBits { mask: new_mask, value: new_value, width: current.width }
             }
         }
     }
 }
 
 public machine kb_bit_and(
-    a: KnownBits,
-    b: KnownBits
+    left: KnownBits,
+    right: KnownBits
 ) -> KnownBits {
-    let all: u64 = all_bits_u64(a.width);
-    let zeros: u64 = (kb_known_zeros(a) | kb_known_zeros(b)) & all;
-    let ones: u64 = (kb_known_ones(a) & kb_known_ones(b)) & all;
-    KnownBits { mask: zeros | ones, value: ones, width: a.width }
+    let all: u64 = all_bits_u64(left.width);
+    let zeros: u64 = (kb_known_zeros(left) | kb_known_zeros(right)) & all;
+    let ones: u64 = (kb_known_ones(left) & kb_known_ones(right)) & all;
+    KnownBits { mask: zeros | ones, value: ones, width: left.width }
 }
 
 public machine kb_bit_or(
-    a: KnownBits,
-    b: KnownBits
+    left: KnownBits,
+    right: KnownBits
 ) -> KnownBits {
-    let all: u64 = all_bits_u64(a.width);
-    let ones: u64 = (kb_known_ones(a) | kb_known_ones(b)) & all;
-    let zeros: u64 = (kb_known_zeros(a) & kb_known_zeros(b)) & all;
-    KnownBits { mask: zeros | ones, value: ones, width: a.width }
+    let all: u64 = all_bits_u64(left.width);
+    let ones: u64 = (kb_known_ones(left) | kb_known_ones(right)) & all;
+    let zeros: u64 = (kb_known_zeros(left) & kb_known_zeros(right)) & all;
+    KnownBits { mask: zeros | ones, value: ones, width: left.width }
 }
 
 public machine kb_bit_xor(
-    a: KnownBits,
-    b: KnownBits
+    left: KnownBits,
+    right: KnownBits
 ) -> KnownBits {
-    let all: u64 = all_bits_u64(a.width);
-    let mask: u64 = a.mask & b.mask & all;
+    let all: u64 = all_bits_u64(left.width);
+    let mask: u64 = left.mask & right.mask & all;
     KnownBits {
         mask: mask,
-        value: (a.value ^ b.value) & mask,
-        width: a.width
+        value: (left.value ^ right.value) & mask,
+        width: left.width
     }
 }
 
 public machine kb_bit_not(
-    a: KnownBits
+    left: KnownBits
 ) -> KnownBits {
-    let all: u64 = all_bits_u64(a.width);
-    let mask: u64 = a.mask & all;
+    let all: u64 = all_bits_u64(left.width);
+    let mask: u64 = left.mask & all;
     KnownBits {
         mask: mask,
-        value: bit_not_u64(a.value) & mask,
-        width: a.width
+        value: bit_not_u64(left.value) & mask,
+        width: left.width
     }
 }
 
 public machine kb_shl(
-    a: KnownBits,
+    left: KnownBits,
     shift: u32
 ) -> KnownBits {
-    match shift >= a.width || shift >= 64u32 {
-        true -> kb_constant(a.width, 0u64),
+    match shift >= left.width || shift >= 64u32 {
+        true -> kb_constant(left.width, 0u64),
         false -> {
-            let all: u64 = all_bits_u64(a.width);
+            let all: u64 = all_bits_u64(left.width);
             let low_zeros: u64 = all_bits_u64(shift);
             KnownBits {
-                mask: (wrap_shl_u64(a.mask, shift) | low_zeros) & all,
-                value: wrap_shl_u64(a.value, shift) & all,
-                width: a.width
+                mask: (wrap_shl_u64(left.mask, shift) | low_zeros) & all,
+                value: wrap_shl_u64(left.value, shift) & all,
+                width: left.width
             }
         }
     }
 }
 
 public machine kb_shr(
-    a: KnownBits,
+    left: KnownBits,
     shift: u32,
     signed: bool8
 ) -> KnownBits {
-    let all: u64 = all_bits_u64(a.width);
-    match a.width == 0u32 {
+    let all: u64 = all_bits_u64(left.width);
+    match left.width == 0u32 {
         true -> kb_unknown(0u32),
         false -> {
-            let sign_pos: u32 = match a.width <= 64u32 {
-                true -> a.width - 1u32,
+            let sign_pos: u32 = match left.width <= 64u32 {
+                true -> left.width - 1u32,
                 false -> 63u32
             };
             let sign_bit: u64 = 1u64 << (sign_pos as u64);
-            match shift >= a.width || shift >= 64u32 {
+            match shift >= left.width || shift >= 64u32 {
                 true ->
                     match !signed {
-                        true -> kb_constant(a.width, 0u64),
+                        true -> kb_constant(left.width, 0u64),
                         false ->
-                            match (a.mask & sign_bit) != 0u64 {
+                            match (left.mask & sign_bit) != 0u64 {
                                 true -> {
-                                    let fill: u64 = match (a.value & sign_bit) != 0u64 {
+                                    let fill: u64 = match (left.value & sign_bit) != 0u64 {
                                         true -> all,
                                         false -> 0u64
                                     };
-                                    kb_constant(a.width, fill)
+                                    kb_constant(left.width, fill)
                                 },
-                                false -> kb_unknown(a.width)
+                                false -> kb_unknown(left.width)
                             }
                     },
                 false -> {
                     let sh: u64 = shift as u64;
-                    let high_mask: u64 = all & bit_not_u64(all_bits_u64(a.width - shift));
+                    let high_mask: u64 = all & bit_not_u64(all_bits_u64(left.width - shift));
                     match !signed {
                         true -> KnownBits {
-                                mask: ((a.mask >> sh) | high_mask) & all,
-                                value: (a.value >> sh) & all,
-                                width: a.width
+                                mask: ((left.mask >> sh) | high_mask) & all,
+                                value: (left.value >> sh) & all,
+                                width: left.width
                             },
                         false ->
-                            match (a.mask & sign_bit) != 0u64 {
+                            match (left.mask & sign_bit) != 0u64 {
                                 true -> {
-                                    let fill: u64 = match (a.value & sign_bit) != 0u64 {
+                                    let fill: u64 = match (left.value & sign_bit) != 0u64 {
                                         true -> high_mask,
                                         false -> 0u64
                                     };
                                     KnownBits {
-                                        mask: ((a.mask >> sh) | high_mask) & all,
-                                        value: ((a.value >> sh) | fill) & all,
-                                        width: a.width
+                                        mask: ((left.mask >> sh) | high_mask) & all,
+                                        value: ((left.value >> sh) | fill) & all,
+                                        width: left.width
                                     }
                                 },
                                 false -> KnownBits {
-                                        mask: (a.mask >> sh) & all,
-                                        value: (a.value >> sh) & all,
-                                        width: a.width
+                                        mask: (left.mask >> sh) & all,
+                                        value: (left.value >> sh) & all,
+                                        width: left.width
                                     }
                             }
                     }
@@ -328,16 +328,16 @@ public machine kb_shr(
 }
 
 public machine trailing_zeros_u64(
-    x: u64
+    first_value: u64
 ) -> u32
     ensures result <= 64u32 {
-    match x == 0u64 {
+    match first_value == 0u64 {
         true -> 64u32,
         false -> {
-            let z32: bool8 = (x & 0xffffffffu64) == 0u64;
+            let z32: bool8 = (first_value & 0xffffffffu64) == 0u64;
             let m1: u64 = match z32 {
-                true -> x >> 32u64,
-                false -> x
+                true -> first_value >> 32u64,
+                false -> first_value
             };
             let b1: u32 = match z32 {
                 true -> 32u32,
@@ -389,73 +389,74 @@ public machine trailing_zeros_u64(
 
 // Forward topological evaluation of every node `0..node_count` into `node_bits`.
 public machine eval_all_nodes(
-    i: u64,
+    index: u64,
     node_count: u64,
     nodes: @[BitTermNode],
     values: @[KnownBits],
     node_bits: @mutable [KnownBits]
 )
-    requires i <= node_count
+    requires index <= node_count
     requires node_count <= nodes.length
     requires node_count <= node_bits.length
-    terminates by node_count - i {
-    match i >= node_count {
+    terminates by node_count - index {
+    match index >= node_count {
         true -> {},
         false -> {
-            let n: BitTermNode = nodes[i];
-            let l: KnownBits = match n.left_node < i {
-                true -> node_bits[n.left_node],
-                false -> kb_unknown(n.width)
+            let count: BitTermNode = nodes[index];
+            let left_bound: KnownBits = match count.left_node < index {
+                true -> node_bits[count.left_node],
+                false -> kb_unknown(count.width)
             };
-            let r: KnownBits = match n.right_node < i {
-                true -> node_bits[n.right_node],
-                false -> kb_unknown(n.width)
+            let range_value: KnownBits = match count.right_node < index {
+                true -> node_bits[count.right_node],
+                false -> kb_unknown(count.width)
             };
-            let computed: KnownBits = match n.kind == TERM_CONST {
-                true -> kb_constant(n.width, n.const_val),
+            let computed: KnownBits = match count.kind == TERM_CONST {
+                true -> kb_constant(count.width, count.const_val),
                 false ->
-                    match n.kind == TERM_VALUE {
+                    match count.kind == TERM_VALUE {
                         true ->
-                            match n.value_slot < values.length {
-                                true -> values[n.value_slot],
-                                false -> kb_unknown(n.width)
+                            match count.value_slot < values.length {
+                                true -> values[count.value_slot],
+                                false -> kb_unknown(count.width)
                             },
                         false ->
-                            match n.kind == TERM_NOT {
-                                true -> kb_bit_not(l),
+                            match count.kind == TERM_NOT {
+                                true -> kb_bit_not(left_bound),
                                 false ->
-                                    match n.kind == TERM_AND {
-                                        true -> kb_bit_and(l, r),
+                                    match count.kind == TERM_AND {
+                                        true -> kb_bit_and(left_bound, range_value),
                                         false ->
-                                            match n.kind == TERM_OR {
-                                                true -> kb_bit_or(l, r),
+                                            match count.kind == TERM_OR {
+                                                true -> kb_bit_or(left_bound, range_value),
                                                 false ->
-                                                    match n.kind == TERM_XOR {
-                                                        true -> kb_bit_xor(l, r),
+                                                    match count.kind == TERM_XOR {
+                                                        true -> kb_bit_xor(left_bound, range_value),
                                                         false ->
-                                                            match n.kind == TERM_WRAP_ADD {
+                                                            match count.kind == TERM_WRAP_ADD {
                                                                 true -> {
-                                                                    let all: u64 = all_bits_u64(n.width);
-                                                                    match (l.mask & all) == all && (r.mask & all) == all {
-                                                                        true -> kb_constant(n.width, wrap_add_u64(l.value, r.value)),
-                                                                        false -> kb_unknown(n.width)
+                                                                    let all: u64 = all_bits_u64(count.width);
+                                                                    match (left_bound.mask & all) == all && (range_value.mask & all) == all {
+                                                                        true -> kb_constant(count.width, wrap_add_u64(left_bound.value, range_value.value)),
+                                                                        false -> kb_unknown(count.width)
                                                                     }
                                                                 },
                                                                 false -> {
-                                                                    let r_all: u64 = all_bits_u64(r.width);
-                                                                    match (r.mask & r_all) != r_all || r.value >= (n.width as u64) || r.value >= 64u64 {
-                                                                        true -> kb_unknown(n.width),
+                                                                    let r_all: u64 = all_bits_u64(range_value.width);
+                                                                    match (range_value.mask & r_all) != r_all || range_value.value >= (count.width as u64)
+                                                                            || range_value.value >= 64u64 {
+                                                                        true -> kb_unknown(count.width),
                                                                         false -> {
-                                                                            let sh: u32 = r.value as u32;
-                                                                            match n.kind == TERM_SHL {
-                                                                                true -> kb_shl(l, sh),
+                                                                            let sh: u32 = range_value.value as u32;
+                                                                            match count.kind == TERM_SHL {
+                                                                                true -> kb_shl(left_bound, sh),
                                                                                 false ->
-                                                                                    match n.kind == TERM_SHR_LOGICAL {
-                                                                                        true -> kb_shr(l, sh, false),
+                                                                                    match count.kind == TERM_SHR_LOGICAL {
+                                                                                        true -> kb_shr(left_bound, sh, false),
                                                                                         false ->
-                                                                                            match n.kind == TERM_SHR_ARITH {
-                                                                                                true -> kb_shr(l, sh, true),
-                                                                                                false -> kb_unknown(n.width)
+                                                                                            match count.kind == TERM_SHR_ARITH {
+                                                                                                true -> kb_shr(left_bound, sh, true),
+                                                                                                false -> kb_unknown(count.width)
                                                                                             }
                                                                                     }
                                                                             }
@@ -469,27 +470,27 @@ public machine eval_all_nodes(
                             }
                     }
             };
-            node_bits[i] = computed;
-            eval_all_nodes(i + 1u64, node_count, nodes, values, node_bits)
+            node_bits[index] = computed;
+            eval_all_nodes(index + 1u64, node_count, nodes, values, node_bits)
         }
     }
 }
 
 machine clear_node_targets(
-    i: u64,
+    index: u64,
     node_count: u64,
     nodes: @[BitTermNode],
     node_targets: @mutable [KnownBits]
 )
-    requires i <= node_count
+    requires index <= node_count
     requires node_count <= nodes.length
     requires node_count <= node_targets.length
-    terminates by node_count - i {
-    match i >= node_count {
+    terminates by node_count - index {
+    match index >= node_count {
         true -> {},
         false -> {
-            node_targets[i] = kb_unknown(nodes[i].width);
-            clear_node_targets(i + 1u64, node_count, nodes, node_targets)
+            node_targets[index] = kb_unknown(nodes[index].width);
+            clear_node_targets(index + 1u64, node_count, nodes, node_targets)
         }
     }
 }
@@ -502,12 +503,12 @@ machine merge_target_slot(
     match slot < node_targets.length {
         false -> true,
         true -> {
-            let cur: KnownBits = node_targets[slot];
-            let m: MergeBitsResult = kb_merge(cur, incoming);
-            match !m.ok {
+            let current: KnownBits = node_targets[slot];
+            let mask: MergeBitsResult = kb_merge(current, incoming);
+            match !mask.ok {
                 true -> false,
                 false -> {
-                    node_targets[slot] = m.bits;
+                    node_targets[slot] = mask.bits;
                     true
                 }
             }
@@ -551,9 +552,9 @@ public machine conflicting_bit(
                                 required_bit: false
                             },
                         false -> {
-                            let idx: u32 = trailing_zeros_u64(diff);
-                            let bit_mask: u64 = match idx < 64u32 {
-                                true -> 1u64 << (idx as u64),
+                            let index: u32 = trailing_zeros_u64(diff);
+                            let bit_mask: u64 = match index < 64u32 {
+                                true -> 1u64 << (index as u64),
                                 false -> 0u64
                             };
                             let l_is_const: bool8 = nodes[goal.left_node].kind == TERM_CONST;
@@ -561,7 +562,7 @@ public machine conflicting_bit(
                             match l_is_const && !r_is_const {
                                 true -> BitConflict {
                                         found: true,
-                                        bit_index: idx,
+                                        bit_index: index,
                                         has_required: true,
                                         required_bit: (lb.value & bit_mask) != 0u64
                                     },
@@ -569,13 +570,13 @@ public machine conflicting_bit(
                                     match !l_is_const && r_is_const {
                                         true -> BitConflict {
                                                 found: true,
-                                                bit_index: idx,
+                                                bit_index: index,
                                                 has_required: true,
                                                 required_bit: (rb.value & bit_mask) != 0u64
                                             },
                                         false -> BitConflict {
                                                 found: true,
-                                                bit_index: idx,
+                                                bit_index: index,
                                                 has_required: false,
                                                 required_bit: false
                                             }
@@ -624,10 +625,10 @@ machine enqueue_value_watchers(
                 true ->
                     match !in_worklist[watcher_eq] && eval_counts[watcher_eq] < 32u64 && queue_len < worklist.length {
                         true -> {
-                            let rem: u64 = worklist.length - queue_len;
-                            let tail_slot: u64 = match queue_head < rem {
+                            let remaining: u64 = worklist.length - queue_len;
+                            let tail_slot: u64 = match queue_head < remaining {
                                 true -> queue_head + queue_len,
-                                false -> queue_head - rem
+                                false -> queue_head - remaining
                             };
                             worklist[tail_slot] = watcher_eq;
                             in_worklist[watcher_eq] = true;
@@ -665,7 +666,7 @@ machine enqueue_value_watchers(
 // empty `node_targets[idx]` and immediately enqueueing watching equalities whenever a value
 // leaf gains known bits.
 machine backward_pass_watch_nodes(
-    rem: u64,
+    remaining: u64,
     eq_count: u64,
     nodes: @[BitTermNode],
     node_bits: @[KnownBits],
@@ -679,25 +680,25 @@ machine backward_pass_watch_nodes(
     queue_head: u64,
     queue_len: u64
 ) -> WatchWorklistStep
-    requires rem <= nodes.length
-    requires rem <= node_bits.length
-    requires rem <= node_targets.length
+    requires remaining <= nodes.length
+    requires remaining <= node_bits.length
+    requires remaining <= node_targets.length
     requires eq_count <= MAX_KNOWN_BITS_EQUALITIES
     requires eq_count <= eval_counts.length
     requires eq_count <= in_worklist.length
     requires eq_count <= worklist.length
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by rem {
-    match rem == 0u64 {
+    terminates by remaining {
+    match remaining == 0u64 {
         true -> WatchWorklistStep { ok: true, queue_len: queue_len },
         false -> {
-            let idx: u64 = rem - 1u64;
-            let target: KnownBits = node_targets[idx];
+            let index: u64 = remaining - 1u64;
+            let target: KnownBits = node_targets[index];
             match target.mask == 0u64 {
                 true ->
                     backward_pass_watch_nodes(
-                        idx,
+                        index,
                         eq_count,
                         nodes,
                         node_bits,
@@ -712,15 +713,15 @@ machine backward_pass_watch_nodes(
                         queue_len
                     ),
                 false -> {
-                    let n: BitTermNode = nodes[idx];
-                    match n.kind == TERM_CONST {
+                    let count: BitTermNode = nodes[index];
+                    match count.kind == TERM_CONST {
                         true -> {
-                            let lit: KnownBits = kb_constant(n.width, n.const_val);
+                            let lit: KnownBits = kb_constant(count.width, count.const_val);
                             match kb_differing_bits(lit, target) != 0u64 {
                                 true -> WatchWorklistStep { ok: false, queue_len: queue_len },
                                 false ->
                                     backward_pass_watch_nodes(
-                                        idx,
+                                        index,
                                         eq_count,
                                         nodes,
                                         node_bits,
@@ -737,12 +738,12 @@ machine backward_pass_watch_nodes(
                             }
                         },
                         false ->
-                            match n.kind == TERM_VALUE {
+                            match count.kind == TERM_VALUE {
                                 true ->
-                                    match n.value_slot < values.length {
+                                    match count.value_slot < values.length {
                                         false ->
                                             backward_pass_watch_nodes(
-                                                idx,
+                                                index,
                                                 eq_count,
                                                 nodes,
                                                 node_bits,
@@ -757,15 +758,15 @@ machine backward_pass_watch_nodes(
                                                 queue_len
                                             ),
                                         true -> {
-                                            let m: MergeBitsResult = kb_merge(values[n.value_slot], target);
-                                            match !m.ok {
+                                            let member: MergeBitsResult = kb_merge(values[count.value_slot], target);
+                                            match !member.ok {
                                                 true -> WatchWorklistStep { ok: false, queue_len: queue_len },
                                                 false -> {
-                                                    values[n.value_slot] = m.bits;
-                                                    match m.changed && n.value_slot + 1u64 < watch_offsets.length {
+                                                    values[count.value_slot] = member.bits;
+                                                    match member.changed && count.value_slot + 1u64 < watch_offsets.length {
                                                         false ->
                                                             backward_pass_watch_nodes(
-                                                                idx,
+                                                                index,
                                                                 eq_count,
                                                                 nodes,
                                                                 node_bits,
@@ -780,12 +781,12 @@ machine backward_pass_watch_nodes(
                                                                 queue_len
                                                             ),
                                                         true -> {
-                                                            let w_start: u64 = watch_offsets[n.value_slot];
-                                                            let w_end: u64 = watch_offsets[n.value_slot + 1u64];
+                                                            let w_start: u64 = watch_offsets[count.value_slot];
+                                                            let w_end: u64 = watch_offsets[count.value_slot + 1u64];
                                                             match w_start <= w_end && w_end <= watch_equalities.length {
                                                                 false ->
                                                                     backward_pass_watch_nodes(
-                                                                        idx,
+                                                                        index,
                                                                         eq_count,
                                                                         nodes,
                                                                         node_bits,
@@ -814,7 +815,7 @@ machine backward_pass_watch_nodes(
                                                                     match next_len <= worklist.length {
                                                                         true ->
                                                                             backward_pass_watch_nodes(
-                                                                                idx,
+                                                                                index,
                                                                                 eq_count,
                                                                                 nodes,
                                                                                 node_bits,
@@ -839,17 +840,17 @@ machine backward_pass_watch_nodes(
                                         }
                                     },
                                 false ->
-                                    match n.kind == TERM_NOT {
+                                    match count.kind == TERM_NOT {
                                         true -> {
-                                            let child_ok: bool8 = match n.left_node < idx {
-                                                true -> merge_target_slot(n.left_node, kb_bit_not(target), node_targets),
+                                            let child_ok: bool8 = match count.left_node < index {
+                                                true -> merge_target_slot(count.left_node, kb_bit_not(target), node_targets),
                                                 false -> true
                                             };
                                             match !child_ok {
                                                 true -> WatchWorklistStep { ok: false, queue_len: queue_len },
                                                 false ->
                                                     backward_pass_watch_nodes(
-                                                        idx,
+                                                        index,
                                                         eq_count,
                                                         nodes,
                                                         node_bits,
@@ -866,77 +867,77 @@ machine backward_pass_watch_nodes(
                                             }
                                         },
                                         false -> {
-                                            let l: KnownBits = match n.left_node < idx {
-                                                true -> node_bits[n.left_node],
-                                                false -> kb_unknown(n.width)
+                                            let left_bound: KnownBits = match count.left_node < index {
+                                                true -> node_bits[count.left_node],
+                                                false -> kb_unknown(count.width)
                                             };
-                                            let r: KnownBits = match n.right_node < idx {
-                                                true -> node_bits[n.right_node],
-                                                false -> kb_unknown(n.width)
+                                            let range_value: KnownBits = match count.right_node < index {
+                                                true -> node_bits[count.right_node],
+                                                false -> kb_unknown(count.width)
                                             };
-                                            let ok_children: bool8 = match n.kind == TERM_AND {
+                                            let ok_children: bool8 = match count.kind == TERM_AND {
                                                 true -> {
                                                     let t_ones: u64 = kb_known_ones(target);
                                                     let t_zeros: u64 = kb_known_zeros(target);
                                                     let lt: KnownBits = KnownBits {
-                                                        mask: t_ones | (t_zeros & kb_known_ones(r)),
+                                                        mask: t_ones | (t_zeros & kb_known_ones(range_value)),
                                                         value: t_ones,
-                                                        width: n.width
+                                                        width: count.width
                                                     };
                                                     let rt: KnownBits = KnownBits {
-                                                        mask: t_ones | (t_zeros & kb_known_ones(l)),
+                                                        mask: t_ones | (t_zeros & kb_known_ones(left_bound)),
                                                         value: t_ones,
-                                                        width: n.width
+                                                        width: count.width
                                                     };
-                                                    let o1: bool8 = match n.left_node < idx {
-                                                        true -> merge_target_slot(n.left_node, lt, node_targets),
+                                                    let o1: bool8 = match count.left_node < index {
+                                                        true -> merge_target_slot(count.left_node, lt, node_targets),
                                                         false -> true
                                                     };
                                                     match !o1 {
                                                         true -> false,
                                                         false ->
-                                                            match n.right_node < idx {
-                                                                true -> merge_target_slot(n.right_node, rt, node_targets),
+                                                            match count.right_node < index {
+                                                                true -> merge_target_slot(count.right_node, rt, node_targets),
                                                                 false -> true
                                                             }
                                                     }
                                                 },
                                                 false ->
-                                                    match n.kind == TERM_OR {
+                                                    match count.kind == TERM_OR {
                                                         true -> {
                                                             let t_ones: u64 = kb_known_ones(target);
                                                             let t_zeros: u64 = kb_known_zeros(target);
-                                                            let l_ones: u64 = t_ones & kb_known_zeros(r);
-                                                            let r_ones: u64 = t_ones & kb_known_zeros(l);
-                                                            let lt: KnownBits = KnownBits { mask: t_zeros | l_ones, value: l_ones, width: n.width };
-                                                            let rt: KnownBits = KnownBits { mask: t_zeros | r_ones, value: r_ones, width: n.width };
-                                                            let o1: bool8 = match n.left_node < idx {
-                                                                true -> merge_target_slot(n.left_node, lt, node_targets),
+                                                            let l_ones: u64 = t_ones & kb_known_zeros(range_value);
+                                                            let r_ones: u64 = t_ones & kb_known_zeros(left_bound);
+                                                            let lt: KnownBits = KnownBits { mask: t_zeros | l_ones, value: l_ones, width: count.width };
+                                                            let rt: KnownBits = KnownBits { mask: t_zeros | r_ones, value: r_ones, width: count.width };
+                                                            let o1: bool8 = match count.left_node < index {
+                                                                true -> merge_target_slot(count.left_node, lt, node_targets),
                                                                 false -> true
                                                             };
                                                             match !o1 {
                                                                 true -> false,
                                                                 false ->
-                                                                    match n.right_node < idx {
-                                                                        true -> merge_target_slot(n.right_node, rt, node_targets),
+                                                                    match count.right_node < index {
+                                                                        true -> merge_target_slot(count.right_node, rt, node_targets),
                                                                         false -> true
                                                                     }
                                                             }
                                                         },
                                                         false ->
-                                                            match n.kind == TERM_XOR {
+                                                            match count.kind == TERM_XOR {
                                                                 true -> {
-                                                                    let lt: KnownBits = kb_bit_xor(target, r);
-                                                                    let rt: KnownBits = kb_bit_xor(target, l);
-                                                                    let o1: bool8 = match n.left_node < idx {
-                                                                        true -> merge_target_slot(n.left_node, lt, node_targets),
+                                                                    let lt: KnownBits = kb_bit_xor(target, range_value);
+                                                                    let rt: KnownBits = kb_bit_xor(target, left_bound);
+                                                                    let o1: bool8 = match count.left_node < index {
+                                                                        true -> merge_target_slot(count.left_node, lt, node_targets),
                                                                         false -> true
                                                                     };
                                                                     match !o1 {
                                                                         true -> false,
                                                                         false ->
-                                                                            match n.right_node < idx {
-                                                                                true -> merge_target_slot(n.right_node, rt, node_targets),
+                                                                            match count.right_node < index {
+                                                                                true -> merge_target_slot(count.right_node, rt, node_targets),
                                                                                 false -> true
                                                                             }
                                                                     }
@@ -949,7 +950,7 @@ machine backward_pass_watch_nodes(
                                                 true -> WatchWorklistStep { ok: false, queue_len: queue_len },
                                                 false ->
                                                     backward_pass_watch_nodes(
-                                                        idx,
+                                                        index,
                                                         eq_count,
                                                         nodes,
                                                         node_bits,

@@ -209,10 +209,10 @@ data IntegerContext [copy] {
 }
 
 machine comparison(
-    op: |exprs|::BinaryOperator
+    operation: |exprs|::BinaryOperator
 ) -> bool8 {
-    op in |exprs|::BinaryOperator::Less || op in |exprs|::BinaryOperator::LessOrEqual || op in |exprs|::BinaryOperator::Greater || op in |exprs|::BinaryOperator::GreaterOrEqual
-        || op in |exprs|::BinaryOperator::Equal || op in |exprs|::BinaryOperator::NotEqual
+    operation in |exprs|::BinaryOperator::Less || operation in |exprs|::BinaryOperator::LessOrEqual || operation in |exprs|::BinaryOperator::Greater
+        || operation in |exprs|::BinaryOperator::GreaterOrEqual || operation in |exprs|::BinaryOperator::Equal || operation in |exprs|::BinaryOperator::NotEqual
 }
 
 const SMALL_PREDICATE_WORK_CAP: u64 = 64u64;

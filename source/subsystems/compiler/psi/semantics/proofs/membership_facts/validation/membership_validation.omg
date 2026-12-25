@@ -52,27 +52,27 @@ public machine validate_roster_canonical(
     }
 
     machine row_lt(
-        a: RosterRow,
-        b: RosterRow
+        left: RosterRow,
+        right: RosterRow
     ) -> bool8 {
-        a.subject_kind < b.subject_kind || (a.subject_kind == b.subject_kind && a.subject_id < b.subject_id) || (a.subject_kind == b.subject_kind
-            && a.subject_id == b.subject_id && a.domain_kind < b.domain_kind) || (a.subject_kind == b.subject_kind && a.subject_id == b.subject_id
-            && a.domain_kind == b.domain_kind && a.domain_id < b.domain_id)
+        left.subject_kind < right.subject_kind || (left.subject_kind == right.subject_kind && left.subject_id < right.subject_id) || (left.subject_kind == right.subject_kind
+            && left.subject_id == right.subject_id && left.domain_kind < right.domain_kind) || (left.subject_kind == right.subject_kind && left.subject_id == right.subject_id
+            && left.domain_kind == right.domain_kind && left.domain_id < right.domain_id)
     }
 
     machine check(
         rows: @[RosterRow],
         prev: RosterRow,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> true,
             true -> {
-                let cur: RosterRow = rows[idx];
-                match row_lt(prev, cur) {
-                    true -> check(rows, cur, idx + 1u64),
+                let current: RosterRow = rows[index];
+                match row_lt(prev, current) {
+                    true -> check(rows, current, index + 1u64),
                     _ -> false
                 }
             }
@@ -109,16 +109,16 @@ public machine transport_scalar_bindings(
 
         machine check_facts(
             facts: @[ScalarFactRow],
-            idx: u64
+            index: u64
         ) -> bool8
-            requires idx >= 1u64 && idx <= facts.length
-            terminates by facts.length - idx {
-            transition idx < facts.length {
+            requires index >= 1u64 && index <= facts.length
+            terminates by facts.length - index {
+            transition index < facts.length {
                 false -> true,
                 true ->
-                    match facts[idx - 1u64].value_id <= facts[idx].value_id {
+                    match facts[index - 1u64].value_id <= facts[index].value_id {
                         false -> false,
-                        true -> check_facts(facts, idx + 1u64)
+                        true -> check_facts(facts, index + 1u64)
                     }
             }
         }
@@ -129,10 +129,10 @@ public machine transport_scalar_bindings(
         source_id: u64,
         fi: u64,
         counted: u64,
-        cap: u64
+        capacity: u64
     ) -> CountFitResult
-        requires fi <= facts.length && counted <= cap
-        ensures result.count <= cap
+        requires fi <= facts.length && counted <= capacity
+        ensures result.count <= capacity
         terminates by facts.length - fi {
         transition fi < facts.length {
             false -> CountFitResult { ok: true, count: counted },
@@ -140,9 +140,9 @@ public machine transport_scalar_bindings(
                 match facts[fi].value_id != source_id {
                     true -> CountFitResult { ok: true, count: counted },
                     false ->
-                        match counted < cap {
+                        match counted < capacity {
                             false -> CountFitResult { ok: false, count: counted },
-                            true -> count_matching_within(facts, source_id, fi + 1u64, counted + 1u64, cap)
+                            true -> count_matching_within(facts, source_id, fi + 1u64, counted + 1u64, capacity)
                         }
                 }
         }
@@ -153,28 +153,28 @@ public machine transport_scalar_bindings(
         bindings: @[ScalarBindingRow],
         bi: u64,
         counted: u64,
-        cap: u64
+        capacity: u64
     ) -> bool8
-        requires bi <= bindings.length && counted <= cap
+        requires bi <= bindings.length && counted <= capacity
         terminates by bindings.length - bi {
         transition bi < bindings.length {
             false -> true,
             true -> {
-                let b: ScalarBindingRow = bindings[bi];
-                match b.source_kind == BIND_NON_VALUE {
-                    true -> bindings_fit_and_valid(facts, bindings, bi + 1u64, counted, cap),
+                let right: ScalarBindingRow = bindings[bi];
+                match right.source_kind == BIND_NON_VALUE {
+                    true -> bindings_fit_and_valid(facts, bindings, bi + 1u64, counted, capacity),
                     false ->
-                        match b.source_kind == BIND_VALUE {
+                        match right.source_kind == BIND_VALUE {
                             false -> false,
                             true -> {
-                                let start: u64 = lower_bound(facts, b.source_id, 0u64, facts.length);
+                                let start: u64 = lower_bound(facts, right.source_id, 0u64, facts.length);
                                 match start <= facts.length {
                                     false -> false,
                                     true -> {
-                                        let step: CountFitResult = count_matching_within(facts, b.source_id, start, counted, cap);
+                                        let step: CountFitResult = count_matching_within(facts, right.source_id, start, counted, capacity);
                                         match step.ok {
                                             false -> false,
-                                            true -> bindings_fit_and_valid(facts, bindings, bi + 1u64, step.count, cap)
+                                            true -> bindings_fit_and_valid(facts, bindings, bi + 1u64, step.count, capacity)
                                         }
                                     }
                                 }
@@ -227,16 +227,16 @@ public machine transport_scalar_bindings(
         transition fi < facts.length {
             false -> written,
             true -> {
-                let f: ScalarFactRow = facts[fi];
-                match f.value_id != source_id {
+                let field_value: ScalarFactRow = facts[fi];
+                match field_value.value_id != source_id {
                     true -> written,
                     _ ->
                         match written < out.length {
                             true -> {
                                 out[written] = ScalarFactRow {
                                     value_id: dest_id,
-                                    domain_kind: f.domain_kind,
-                                    domain_id: f.domain_id
+                                    domain_kind: field_value.domain_kind,
+                                    domain_id: field_value.domain_id
                                 };
                                 copy_matching(facts, source_id, dest_id, out, fi + 1u64, written + 1u64)
                             },
@@ -260,13 +260,13 @@ public machine transport_scalar_bindings(
         transition bi < bindings.length {
             false -> written,
             true -> {
-                let b: ScalarBindingRow = bindings[bi];
-                match b.source_kind != BIND_VALUE {
+                let right: ScalarBindingRow = bindings[bi];
+                match right.source_kind != BIND_VALUE {
                     true -> walk_bindings(facts, bindings, out, bi + 1u64, written),
                     _ -> {
-                        let start: u64 = lower_bound(facts, b.source_id, 0u64, facts.length);
+                        let start: u64 = lower_bound(facts, right.source_id, 0u64, facts.length);
                         let next_w: u64 = match start <= facts.length {
-                            true -> copy_matching(facts, b.source_id, b.destination_id, out, start, written),
+                            true -> copy_matching(facts, right.source_id, right.destination_id, out, start, written),
                             _ -> written
                         };
                         match next_w <= out.length {
@@ -288,15 +288,15 @@ public machine structural_domains_are_dense(
 
     machine check(
         domains: @[DomainDeclRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= domains.length
-        terminates by domains.length - idx {
-        transition idx < domains.length {
+        requires index <= domains.length
+        terminates by domains.length - index {
+        transition index < domains.length {
             false -> true,
             true ->
-                match domains[idx].id == idx + 1u64 {
-                    true -> check(domains, idx + 1u64),
+                match domains[index].id == index + 1u64 {
+                    true -> check(domains, index + 1u64),
                     _ -> false
                 }
         }
@@ -321,22 +321,22 @@ public machine unique_structural_domain(
     machine scan(
         domains: @[DomainDeclRow],
         domain_id: u64,
-        idx: u64,
+        entry_index: u64,
         hits: u64,
         first_idx: u64
     ) -> DomainLookup
-        requires idx <= domains.length
-        terminates by domains.length - idx {
-        transition idx < domains.length {
+        requires entry_index <= domains.length
+        terminates by domains.length - entry_index {
+        transition entry_index < domains.length {
             false -> DomainLookup { found: hits == 1u64, index: first_idx },
             true ->
-                match domains[idx].id == domain_id {
+                match domains[entry_index].id == domain_id {
                     true ->
                         match hits == 0u64 {
-                            true -> scan(domains, domain_id, idx + 1u64, 1u64, idx),
+                            true -> scan(domains, domain_id, entry_index + 1u64, 1u64, entry_index),
                             _ -> DomainLookup { found: false, index: 0u64 }
                         },
-                    _ -> scan(domains, domain_id, idx + 1u64, hits, first_idx)
+                    _ -> scan(domains, domain_id, entry_index + 1u64, hits, first_idx)
                 }
         }
     }
@@ -401,17 +401,17 @@ public machine strip_carrier_qualified_identity(
         haystack: @[u8],
         offset: u64,
         needle: @[u8],
-        idx: u64
+        index: u64
     ) -> bool8
         requires offset <= haystack.length
         requires needle.length <= haystack.length - offset
-        requires idx <= needle.length
-        terminates by needle.length - idx {
-        transition idx < needle.length {
+        requires index <= needle.length
+        terminates by needle.length - index {
+        transition index < needle.length {
             false -> true,
             true ->
-                match haystack[offset + idx] == needle[idx] {
-                    true -> bytes_equal_at(haystack, offset, needle, idx + 1u64),
+                match haystack[offset + index] == needle[index] {
+                    true -> bytes_equal_at(haystack, offset, needle, index + 1u64),
                     _ -> false
                 }
         }
@@ -429,17 +429,17 @@ public machine strip_carrier_qualified_identity(
             bytes: @[u8],
             end: u64,
             target: u8,
-            pos: u64
+            position: u64
         ) -> u64
             requires end <= bytes.length
-            requires pos <= end
-            terminates by pos {
-            transition pos > 0u64 {
+            requires position <= end
+            terminates by position {
+            transition position > 0u64 {
                 false -> end,
                 true ->
-                    match bytes[pos - 1u64] == target {
-                        true -> pos - 1u64,
-                        _ -> scan_back(bytes, end, target, pos - 1u64)
+                    match bytes[position - 1u64] == target {
+                        true -> position - 1u64,
+                        _ -> scan_back(bytes, end, target, position - 1u64)
                     }
             }
         }
@@ -467,47 +467,47 @@ public machine strip_carrier_qualified_identity(
     machine is_canonical_decimal(
         bytes: @[u8],
         start: u64,
-        len: u64,
+        byte_length: u64,
         expected: u64
     ) -> bool8
         requires start <= bytes.length
-        requires len <= bytes.length - start {
-        match len == 0u64 || start >= bytes.length {
+        requires byte_length <= bytes.length - start {
+        match byte_length == 0u64 || start >= bytes.length {
             true -> false,
             _ ->
-                match len > 1u64 {
+                match byte_length > 1u64 {
                     true ->
                         match bytes[start] == 48u8 {
                             true -> false,
-                            _ -> parse_dec(bytes, start, len, 0u64, 0u64, expected)
+                            _ -> parse_dec(bytes, start, byte_length, 0u64, 0u64, expected)
                         },
-                    _ -> parse_dec(bytes, start, len, 0u64, 0u64, expected)
+                    _ -> parse_dec(bytes, start, byte_length, 0u64, 0u64, expected)
                 }
         }
 
         machine parse_dec(
             bytes: @[u8],
             start: u64,
-            len: u64,
+            byte_length: u64,
             offset: u64,
-            acc: u64,
+            accumulator: u64,
             expected: u64
         ) -> bool8
             requires start <= bytes.length
-            requires len <= bytes.length - start
-            requires offset <= len
-            terminates by len - offset {
-            transition offset < len {
+            requires byte_length <= bytes.length - start
+            requires offset <= byte_length
+            terminates by byte_length - offset {
+            transition offset < byte_length {
                 false -> {
-                    acc == expected
+                    accumulator == expected
                 },
                 true -> {
-                    let b: u8 = bytes[start + offset];
-                    match b < 48u8 || b > 57u8 || acc > 0x0FFF_FFFF_FFFF_FFFFu64 {
+                    let byte: u8 = bytes[start + offset];
+                    match byte < 48u8 || byte > 57u8 || accumulator > 0x0FFF_FFFF_FFFF_FFFFu64 {
                         true -> false,
                         _ -> {
-                            let digit: u64 = (b - 48u8) as u64;
-                            parse_dec(bytes, start, len, offset + 1u64, acc * 10u64 + digit, expected)
+                            let digit: u64 = (byte - 48u8) as u64;
+                            parse_dec(bytes, start, byte_length, offset + 1u64, accumulator * 10u64 + digit, expected)
                         }
                     }
                 }

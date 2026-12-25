@@ -166,20 +166,20 @@ public machine retained_specializations_without_checked_adapters(
 
 machine is_strictly_ascending_nonzero_slice_loop(
     values: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= values.length
-    terminates by values.length - idx {
-    transition idx == values.length {
+    requires index <= values.length
+    terminates by values.length - index {
+    transition index == values.length {
         true -> true,
         false -> {
-            let cur: u64 = values[idx];
-            transition cur == 0u64 {
+            let current: u64 = values[index];
+            transition current == 0u64 {
                 true -> false,
                 false -> {
-                    transition idx > 0u64 && values[idx - 1u64] >= cur {
+                    transition index > 0u64 && values[index - 1u64] >= current {
                         true -> false,
-                        false -> is_strictly_ascending_nonzero_slice_loop(values, idx + 1u64)
+                        false -> is_strictly_ascending_nonzero_slice_loop(values, index + 1u64)
                     }
                 }
             }

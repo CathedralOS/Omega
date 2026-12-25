@@ -142,19 +142,19 @@ machine is_overwritable_row(
 }
 
 machine is_memory_or_call_barrier(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op == |selected_ir|::SEL_OP_LOAD_MEM || op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL || op == |selected_ir|::SEL_OP_COPY_BYTES
-        || op == |selected_ir|::SEL_OP_ZERO_BYTES || op == |selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE || op == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL
-        || op == |selected_ir|::SEL_OP_RESULT_POINTER
+    operation == |selected_ir|::SEL_OP_LOAD_MEM || operation == |selected_ir|::SEL_OP_CALL_DIRECT || operation == |selected_ir|::SEL_OP_CALL_EXTERNAL
+        || operation == |selected_ir|::SEL_OP_COPY_BYTES || operation == |selected_ir|::SEL_OP_ZERO_BYTES || operation == |selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE
+        || operation == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL || operation == |selected_ir|::SEL_OP_RESULT_POINTER
 }
 
 machine is_full_def_barrier(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL || op == |selected_ir|::SEL_OP_COPY_BYTES || op == |selected_ir|::SEL_OP_ZERO_BYTES
-        || op == |selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE || op == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL || op == |selected_ir|::SEL_OP_TRAPPING_INTEGER
-        || op == |selected_ir|::SEL_OP_SATURATING_INTEGER
+    operation == |selected_ir|::SEL_OP_CALL_DIRECT || operation == |selected_ir|::SEL_OP_CALL_EXTERNAL || operation == |selected_ir|::SEL_OP_COPY_BYTES
+        || operation == |selected_ir|::SEL_OP_ZERO_BYTES || operation == |selected_ir|::SEL_OP_SCAN_BYTE_SEQUENCE || operation == |selected_ir|::SEL_OP_BYTE_SEQUENCE_EQUAL
+        || operation == |selected_ir|::SEL_OP_TRAPPING_INTEGER || operation == |selected_ir|::SEL_OP_SATURATING_INTEGER
 }
 
 machine sweep_block_loop(
@@ -190,22 +190,22 @@ machine sweep_block_loop(
         true -> {},
         false -> {
             let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
-            let op: u8 = inst.opcode;
-            let dst: u64 = inst.destination_vreg as u64;
+            let operation: u8 = inst.opcode;
+            let destination: u64 = inst.destination_vreg as u64;
             let high_dst: u64 = inst.high_result_vreg as u64;
             let left: u64 = inst.source_left_vreg as u64;
             let right: u64 = inst.source_right_vreg as u64;
-            let is_store: bool8 = op == |selected_ir|::SEL_OP_STORE_MEM;
+            let is_store: bool8 = operation == |selected_ir|::SEL_OP_STORE_MEM;
             let mem_off: u32 = inst.memory_offset;
             let mem_w: u8 = normalized_width(inst.memory_width_bytes);
             let reg_cls: u8 = inst.register_class;
             let overwritable: bool8 = is_overwritable_row(inst);
-            let has_dst: bool8 = |operands|::writes_destination(op);
-            let reads_l: bool8 = |operands|::opcode_reads_left_operand(op);
-            let reads_r: bool8 = |operands|::opcode_reads_right_operand(op);
-            let mem_barrier: bool8 = is_memory_or_call_barrier(op);
-            let def_barrier: bool8 = is_full_def_barrier(op);
-            transition op == |selected_ir|::SEL_OP_NOP {
+            let has_dst: bool8 = |operands|::writes_destination(operation);
+            let reads_l: bool8 = |operands|::opcode_reads_left_operand(operation);
+            let reads_r: bool8 = |operands|::opcode_reads_right_operand(operation);
+            let mem_barrier: bool8 = is_memory_or_call_barrier(operation);
+            let def_barrier: bool8 = is_full_def_barrier(operation);
+            transition operation == |selected_ir|::SEL_OP_NOP {
                 true ->
                     sweep_block_loop(
                         program,
@@ -289,15 +289,15 @@ machine sweep_block_loop(
                         }
                     };
                     // 3. Handle destination definition: kill earlier overwritten pure def, and invalidate store base/value aliases.
-                    match has_dst && dst < MAX_VREGS {
+                    match has_dst && destination < MAX_VREGS {
                         true -> {
-                            match state.store_active && state.store_base == dst {
+                            match state.store_active && state.store_base == destination {
                                 true -> {
                                     state.store_active = false;
                                     state.store_val_live = false;
                                 },
                                 false -> {
-                                    match state.store_active && state.store_val == dst {
+                                    match state.store_active && state.store_val == destination {
                                         true -> {
                                             state.store_val_live = false;
                                         },
@@ -307,7 +307,7 @@ machine sweep_block_loop(
                             };
                             match overwritable && high_dst == 0u64 {
                                 true -> {
-                                    let prev_plus_one: u32 = dso_last[dst];
+                                    let prev_plus_one: u32 = dso_last[destination];
                                     match prev_plus_one != 0u32 && ((prev_plus_one as u64) - 1u64) < cursor {
                                         true -> {
                                             let prev_idx: u64 = (prev_plus_one as u64) - 1u64;
@@ -321,10 +321,10 @@ machine sweep_block_loop(
                                         },
                                         false -> {}
                                     };
-                                    record_def(state, dso_last, dso_dirty, dso_is_dirty, dst, cursor);
+                                    record_def(state, dso_last, dso_dirty, dso_is_dirty, destination, cursor);
                                 },
                                 false -> {
-                                    dso_last[dst] = 0u32;
+                                    dso_last[destination] = 0u32;
                                     match high_dst != 0u64 && high_dst < MAX_VREGS {
                                         true -> {
                                             dso_last[high_dst] = 0u32;
@@ -405,8 +405,8 @@ public machine eliminate_in_range(
         true -> {},
         false -> {
             let start: u64 = si_blocks[block_cursor].instructions_start;
-            let len: u64 = si_blocks[block_cursor].instructions_len;
-            match start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start {
+            let byte_length: u64 = si_blocks[block_cursor].instructions_len;
+            match start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && byte_length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start {
                 true -> {
                     reset_block(state, dso_last, dso_dirty, dso_is_dirty);
                     sweep_block_loop(
@@ -419,7 +419,7 @@ public machine eliminate_in_range(
                         si_arg_vregs,
                         si_arg_param_bits,
                         start,
-                        start + len,
+                        start + byte_length,
                         state,
                         dso_last,
                         dso_dirty,

@@ -29,24 +29,24 @@ public data Obligations [copy] {
 
 public machine read_obligations(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     ids: @mutable Obligations
 ) -> bool8 {
-    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
     ids.count = count.value as u64;
     transition {
         !count.ok || ids.count > LIMIT -> false,
         ids.count == 0 -> true,
         _ -> {
-            let first: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let first: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
             ids.first = first.value;
-            first.ok && first.value != 0 && consecutive(bytes, pos, first.value, ids.count -| 1)
+            first.ok && first.value != 0 && consecutive(bytes, cursor_position, first.value, ids.count -| 1)
         }
     }
 
     machine consecutive(
         bytes: @[u8],
-        pos: @mutable |cursor|::Cursor,
+        cursor_position: @mutable |cursor|::Cursor,
         prior: u64,
         remaining: u64
     ) -> bool8
@@ -54,9 +54,9 @@ public machine read_obligations(
         transition remaining == 0 {
             true -> true,
             false -> {
-                let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+                let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
                 transition id.ok && id.value != 0 && id.value == prior +% 1 {
-                    true -> consecutive(bytes, pos, id.value, remaining - 1),
+                    true -> consecutive(bytes, cursor_position, id.value, remaining - 1),
                     false -> false
                 }
             }
@@ -103,9 +103,9 @@ public machine get_expression(
     pool: @ExpressionPool,
     slot: u16
 ) -> Term {
-    let idx: u64 = slot as u64;
-    match idx != 0u64 && idx <= pool.count && idx <= pool.rows.length {
-        true -> pool.rows[idx - 1u64],
+    let index: u64 = slot as u64;
+    match index != 0u64 && index <= pool.count && index <= pool.rows.length {
+        true -> pool.rows[index - 1u64],
         false -> Term::Invalid
     }
 }
@@ -146,23 +146,24 @@ public machine operand_id(
 }
 
 machine same_operand(
-    a: Operand,
-    b: Operand
+    left: Operand,
+    right: Operand
 ) -> bool8 {
-    match a {
-        Operand::Value { id } -> id != 0 && id == operand_id(b),
+    match left {
+        Operand::Value { id } -> id != 0 && id == operand_id(right),
         Operand::Widened { id, width } ->
-            match b {
-                Operand::Widened { id as other, width as w } -> id != 0 && id == other && width == w,
+            match right {
+                Operand::Widened { id as other, width as word } -> id != 0 && id == other && width == word,
                 _ -> false
             },
         Operand::Field { place, slot, width } ->
-            match b {
-                Operand::Field { place as p, slot as s, width as w } -> place != 0 && place == p && slot == s && width == w,
+            match right {
+                Operand::Field { place as place_id, slot as slot_entry, width as window } ->
+                    place != 0 && place == place_id && slot == slot_entry && width == window,
                 _ -> false
             },
         Operand::Constant { bits } ->
-            match b {
+            match right {
                 Operand::Constant { bits as other } -> bits == other,
                 _ -> false
             },
@@ -444,8 +445,8 @@ machine extension(
     stored: |scalar|::ScalarType,
     ty: |scalar|::ScalarType
 ) -> bool8 {
-    let op: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    op.status == |err|::CODEC_OK && widening(bytes, reader, op.value, stored, ty)
+    let operation: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    operation.status == |err|::CODEC_OK && widening(bytes, reader, operation.value, stored, ty)
 }
 
 machine binary(
@@ -461,7 +462,7 @@ machine binary(
     let left: Operand = operand(bytes, reader, locals, formals, first, ty, source);
     let next: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let right: Operand = operand(bytes, reader, locals, formals, next.value, ty, @mutable second);
-    let op: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let operation: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let result: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
     transition {
         first == 3 && next.value != 1 && next.value != 35 -> {
@@ -469,13 +470,13 @@ machine binary(
             closed(bytes, ty)
         },
         !|scalar|::same_type($source, second) || left in Operand::Invalid || right in Operand::Invalid -> Term::Invalid,
-        next.status != |err|::CODEC_OK || op.status != |err|::CODEC_OK || result.status != |err|::CODEC_OK -> Term::Invalid,
+        next.status != |err|::CODEC_OK || operation.status != |err|::CODEC_OK || result.status != |err|::CODEC_OK -> Term::Invalid,
         !|scalar|::same_type(ty, |scalar|::admitted_type(result.value)) -> Term::Invalid,
-        op.value == 27 && !ty.signed && |scalar|::same_type($source, ty) -> product(bytes, reader, ty, left, right),
+        operation.value == 27 && !ty.signed && |scalar|::same_type($source, ty) -> product(bytes, reader, ty, left, right),
         // Exactly the two checked postfix handles must remain.
         reader.offset > bytes.length || bytes.length - reader.offset != 8 -> Term::Invalid,
-        op.value == 25 || op.value == 26 -> Term::Additive { left: left, right: right, subtract: op.value == 26 },
-        op.value == 29 && |scalar|::same_type($source, ty) && !ty.signed && operand_id(left) != 0 ->
+        operation.value == 25 || operation.value == 26 -> Term::Additive { left: left, right: right, subtract: operation.value == 26 },
+        operation.value == 29 && |scalar|::same_type($source, ty) && !ty.signed && operand_id(left) != 0 ->
             match right {
                 Operand::Constant { bits } ->
                     match bits != 0 {
@@ -632,18 +633,18 @@ public machine before(
 
     machine less(
         bytes: @[u8],
-        a: u64,
+        left: u64,
         split: u64,
-        b: u64,
+        right: u64,
         end: u64
     ) -> bool8
-        requires a <= split && split <= b && b <= end && end <= bytes.length
-        terminates by end - b {
+        requires left <= split && split <= right && right <= end && end <= bytes.length
+        terminates by end - right {
         transition {
-            b == end -> false,
-            a == split -> true,
-            bytes[a] != bytes[b] -> bytes[a] < bytes[b],
-            _ -> less(bytes, a + 1, split, b + 1, end)
+            right == end -> false,
+            left == split -> true,
+            bytes[left] != bytes[right] -> bytes[left] < bytes[right],
+            _ -> less(bytes, left + 1, split, right + 1, end)
         }
     }
 }
@@ -652,11 +653,11 @@ public machine read(
     bytes: @[u8],
     locals: @|homes|::Locals,
     formals: u64,
-    pos: @mutable |cursor|::Cursor
+    cursor_position: @mutable |cursor|::Cursor
 ) -> Comparison {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     let row: |proposition|::Statement = |tables|::read(@mutable reader, bytes, |tables|::Mode::Framed);
-    pos.offset = reader.offset;
+    cursor_position.offset = reader.offset;
     comparison(bytes, locals, formals, row)
 }
 
@@ -739,20 +740,20 @@ machine math_operand(
                 _ -> {
                     let second: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
                     let right: |scalar|::ScalarValue = math_value(bytes, @mutable reader);
-                    let op: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
+                    let operation: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
                     // The proposition reader validated the postfix handles.
                     transition {
                         second.status != |err|::CODEC_OK || second.value != 2 || right.id == 0 || !|scalar|::same_type(left.scalar_type, right.scalar_type) ->
                             invalid,
-                        op.status != |err|::CODEC_OK || reader.offset > bytes.length || bytes.length - reader.offset != 8 -> invalid,
-                        op.value == 3 || op.value == 4 ->
+                        operation.status != |err|::CODEC_OK || reader.offset > bytes.length || bytes.length - reader.offset != 8 -> invalid,
+                        operation.value == 3 || operation.value == 4 ->
                             MathOperand {
                                 carrier: left.scalar_type,
                                 needs_fit: true,
                                 value: Term::Additive {
                                     left: Operand::Value { id: left.id },
                                     right: Operand::Value { id: right.id },
-                                    subtract: op.value == 4
+                                    subtract: operation.value == 4
                                 }
                             },
                         _ -> invalid
@@ -799,14 +800,14 @@ public machine read_entry(
     bytes: @[u8],
     locals: @mutable |homes|::Locals,
     formals: u64,
-    pos: @mutable |cursor|::Cursor
+    cursor_position: @mutable |cursor|::Cursor
 ) -> Comparison {
     // A closed logical table starts with a literal after the row
     // count. Preserve one requirement per call obligation.
-    let first: u64 = pos.offset +| 4;
+    let first: u64 = cursor_position.offset +| 4;
     transition {
         first < bytes.length && (bytes[first] == |proposition|::TRUTH || bytes[first] == |proposition|::FALSEHOOD) ->
-            match |guarantees|::predicate(bytes, locals, pos, |guarantees|::Witness { .. }) {
+            match |guarantees|::predicate(bytes, locals, cursor_position, |guarantees|::Witness { .. }) {
                 true -> Comparison {
                         relation: |proposition|::TRUTH,
                         ty: |scalar|::boolean_type(),
@@ -814,7 +815,7 @@ public machine read_entry(
                     },
                 false -> Comparison { .. }
             },
-        _ -> read_predicate(bytes, locals, formals, pos)
+        _ -> read_predicate(bytes, locals, formals, cursor_position)
     }
 }
 
@@ -824,11 +825,11 @@ machine read_predicate(
     bytes: @[u8],
     locals: @mutable |homes|::Locals,
     formals: u64,
-    pos: @mutable |cursor|::Cursor
+    cursor_position: @mutable |cursor|::Cursor
 ) -> Comparison {
-    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     let row: |proposition|::Statement = |tables|::read(@mutable reader, bytes, |tables|::Mode::Framed);
-    pos.offset = reader.offset;
+    cursor_position.offset = reader.offset;
     transition {
         row.tag != |proposition|::CASE_MEMBERSHIP -> comparison(bytes, locals, formals, row),
         row.status != |err|::CODEC_OK || row.rows != 1 -> Comparison { .. },
@@ -935,54 +936,56 @@ public machine comparison(
 }
 
 public machine same(
-    a: Term,
-    b: Term
+    left_value: Term,
+    second: Term
 ) -> bool8 {
-    transition a {
+    transition left_value {
         Term::Invalid -> false,
         Term::Returned { .. } -> false,
         Term::Remainder { id, divisor } ->
-            match b {
+            match second {
                 Term::Remainder { id as other, divisor as modulus } -> id != 0 && divisor != 0 && id == other && divisor == modulus,
                 _ -> false
             },
         Term::Widened { id, width } ->
-            match b {
+            match second {
                 Term::Widened { id as other, width as bits } -> id != 0 && width == bits && id == other,
                 _ -> false
             },
-        Term::Value { id } -> id != 0 && id == value_id(b),
+        Term::Value { id } -> id != 0 && id == value_id(second),
         Term::Constant { bits } ->
-            match b {
+            match second {
                 Term::Constant { bits as other } -> bits == other,
                 _ -> false
             },
         Term::Affine { id, width, scale, offset } ->
-            match b {
-                Term::Affine { id as other, width as w, scale as k, offset as c } -> id != 0 && id == other && width == w && scale == k && offset == c,
+            match second {
+                Term::Affine { id as other, width as word, scale as key, offset as third } ->
+                    id != 0 && id == other && width == word && scale == key && offset == third,
                 _ -> false
             },
         Term::ScaledSum { addend, factor, scale, width } ->
-            match b {
+            match second {
                 Term::ScaledSum { addend as oa, factor as of, scale as ok, width as ow } ->
                     addend != 0 && factor != 0 && addend == oa && factor == of && scale == ok && width == ow,
                 _ -> false
             },
         Term::Additive { left, right, subtract } ->
-            match b {
-                Term::Additive { left as l, right as r, subtract as minus } ->
-                    subtract == minus && ((same_operand(left, l) && same_operand(right, r)) || (!subtract && same_operand(left, r) && same_operand(right, l))),
+            match second {
+                Term::Additive { left as length, right as range_value, subtract as minus } ->
+                    subtract == minus && ((same_operand(left, length) && same_operand(right, range_value)) || (!subtract && same_operand(left, range_value)
+                        && same_operand(right, length))),
                 _ -> false
             },
         Term::Indexed { place, first, count, id, width } ->
-            match b {
-                Term::Indexed { place as p, first as start, count as n, id as index, width as bits } ->
-                    place == p && first == start && count == n && id == index && width == bits,
+            match second {
+                Term::Indexed { place as place_id, first as start, count as total_count, id as index, width as bits } ->
+                    place == place_id && first == start && count == total_count && id == index && width == bits,
                 _ -> false
             },
         Term::Field { place, slot } ->
-            match b {
-                Term::Field { place as p, slot as f } -> place == p && slot == f,
+            match second {
+                Term::Field { place as position, slot as field_value } -> place == position && slot == field_value,
                 _ -> false
             }
     }

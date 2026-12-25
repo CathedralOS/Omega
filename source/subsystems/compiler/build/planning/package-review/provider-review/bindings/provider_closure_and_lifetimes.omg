@@ -435,16 +435,16 @@ public machine verify_all_local_arguments_retained(
 
     machine is_non_decreasing(
         values: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= values.length
-        terminates by values.length - idx {
-        match values.length <= 1u64 || idx >= values.length - 1u64 {
+        requires index <= values.length
+        terminates by values.length - index {
+        match values.length <= 1u64 || index >= values.length - 1u64 {
             true -> true,
             false ->
-                match values[idx] <= values[idx + 1u64] {
+                match values[index] <= values[index + 1u64] {
                     false -> false,
-                    true -> is_non_decreasing(values, idx + 1u64)
+                    true -> is_non_decreasing(values, index + 1u64)
                 }
         }
     }
@@ -567,17 +567,17 @@ public machine resolve_indexed_installation_reach(
 
     machine is_strictly_sorted(
         rows: @[InstallationReachIndexRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        match rows.length <= 1u64 || idx >= rows.length - 1u64 {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        match rows.length <= 1u64 || index >= rows.length - 1u64 {
             true -> true,
             false -> {
-                let next_row: InstallationReachIndexRow = rows[idx + 1u64];
-                match row_less_than_key(rows[idx], next_row.requirement_id, next_row.target_context_id) {
+                let next_row: InstallationReachIndexRow = rows[index + 1u64];
+                match row_less_than_key(rows[index], next_row.requirement_id, next_row.target_context_id) {
                     false -> false,
-                    true -> is_strictly_sorted(rows, idx + 1u64)
+                    true -> is_strictly_sorted(rows, index + 1u64)
                 }
             }
         }

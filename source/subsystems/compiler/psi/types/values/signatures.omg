@@ -26,9 +26,9 @@ public data StructuralParamDecl [copy] {
 }
 
 public machine param_is_unqualified_root(
-    p: StructuralParamDecl
+    parameter: StructuralParamDecl
 ) -> bool8 {
-    (p.multiplicity == MULT_AFFINE || p.multiplicity == MULT_UNRESTRICTED) && p.quals_len == 0u64 && p.projected_quals_len == 0u64
+    (parameter.multiplicity == MULT_AFFINE || parameter.multiplicity == MULT_UNRESTRICTED) && parameter.quals_len == 0u64 && parameter.projected_quals_len == 0u64
 }
 
 machine find_param_step(
@@ -68,16 +68,16 @@ public data StructuralRefOrigin [copy] {
 }
 
 public machine ref_origin_has_parameter(
-    o: StructuralRefOrigin
+    offset: StructuralRefOrigin
 ) -> bool8 {
-    o.kind == ORIGIN_PARAMETER || o.kind == ORIGIN_UPGRADED_PARAMETER
+    offset.kind == ORIGIN_PARAMETER || offset.kind == ORIGIN_UPGRADED_PARAMETER
 }
 
 public machine ref_origin_access(
-    o: StructuralRefOrigin
+    offset: StructuralRefOrigin
 ) -> u8 {
-    match o.kind == ORIGIN_UPGRADED_PARAMETER {
+    match offset.kind == ORIGIN_UPGRADED_PARAMETER {
         true -> ACCESS_MUTABLE,
-        false -> o.access
+        false -> offset.access
     }
 }

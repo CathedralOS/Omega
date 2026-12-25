@@ -829,12 +829,12 @@ machine emit_hosted_image_impl(
             true -> cursor,
             false -> {
                 let bslot: u64 = bstart + boffset;
-                let blk: @|bound_ir|::BoundBlockEntry = @bf_blocks[bslot];
-                ws.dense_prefix = ws.dense_prefix && blk.block_id == bslot + 1;
-                block_ids[boffset] = blk.block_id;
+                let block: @|bound_ir|::BoundBlockEntry = @bf_blocks[bslot];
+                ws.dense_prefix = ws.dense_prefix && block.block_id == bslot + 1;
+                block_ids[boffset] = block.block_id;
                 block_offsets[boffset] = cursor.text_len;
-                let istart: u64 = blk.instructions_start;
-                let ilen: u64 = blk.instructions_len;
+                let istart: u64 = block.instructions_start;
+                let ilen: u64 = block.instructions_len;
                 transition istart > |bound_ir|::MAX_BOUND_INSTRUCTIONS || ilen > |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart || istart > prog.instruction_count
                         || ilen > prog.instruction_count - istart {
                     true ->
@@ -1631,30 +1631,30 @@ machine optimize_a64_block_text(
     }
 
     machine decode_and_check_block(
-        src: @[u8],
-        off: u64,
+        source: @[u8],
+        offset: u64,
         end_limit: u64,
         count: u64,
-        idx: u64,
+        index: u64,
         out: @mutable [u32]
     ) -> bool8
-        requires idx <= count && count == out.length && off <= end_limit && end_limit <= src.length
-        terminates by count - idx {
-        transition idx >= count {
+        requires index <= count && count == out.length && offset <= end_limit && end_limit <= source.length
+        terminates by count - index {
+        transition index >= count {
             true -> true,
             false -> {
-                transition end_limit < 4u64 || off > end_limit - 4u64 {
+                transition end_limit < 4u64 || offset > end_limit - 4u64 {
                     true -> false,
                     false -> {
-                        let word: u32 = (src[off] as u32) | ((src[off + 1u64] as u32) <<% 8u32) | ((src[off + 2u64] as u32) <<% 16u32) | ((src[off + 3u64] as u32) <<% 24u32);
+                        let word: u32 = (source[offset] as u32) | ((source[offset + 1u64] as u32) <<% 8u32) | ((source[offset + 2u64] as u32) <<% 16u32) | ((source[offset + 3u64] as u32) <<% 24u32);
                         let pc_rel_or_branch: bool8 = word == |a64_ldp|::WORD_ELIDED || |a64_ldp|::decode_aarch64(word).is_barrier || (word & 0x1f00_0000u32) == 0x1000_0000u32
                             || (word & 0x3b00_0000u32) == 0x1800_0000u32 || (word & 0x7c00_0000u32) == 0x1400_0000u32 || (word & 0xff00_0010u32) == 0x5400_0000u32
                             || (word & 0x7e00_0000u32) == 0x3400_0000u32 || (word & 0x7e00_0000u32) == 0x3600_0000u32;
                         transition pc_rel_or_branch {
                             true -> false,
                             false -> {
-                                out[idx] = word;
-                                decode_and_check_block(src, off + 4u64, end_limit, count, idx + 1u64, out)
+                                out[index] = word;
+                                decode_and_check_block(source, offset + 4u64, end_limit, count, index + 1u64, out)
                             }
                         }
                     }
@@ -1665,28 +1665,28 @@ machine optimize_a64_block_text(
 
     machine compact_a64_words(
         words: @[u32],
-        idx: u64,
-        dst: @mutable [u8],
+        index: u64,
+        destination: @mutable [u8],
         write_off: u64,
         end_limit: u64
     ) -> u64
-        requires idx <= words.length && write_off <= end_limit && end_limit <= dst.length
-        terminates by words.length - idx {
-        transition idx >= words.length {
+        requires index <= words.length && write_off <= end_limit && end_limit <= destination.length
+        terminates by words.length - index {
+        transition index >= words.length {
             true -> write_off,
             false -> {
-                let word: u32 = words[idx];
+                let word: u32 = words[index];
                 transition word == |a64_ldp|::WORD_ELIDED {
-                    true -> compact_a64_words(words, idx + 1u64, dst, write_off, end_limit),
+                    true -> compact_a64_words(words, index + 1u64, destination, write_off, end_limit),
                     false -> {
                         transition end_limit < 4u64 || write_off > end_limit - 4u64 {
                             true -> end_limit,
                             false -> {
-                                dst[write_off] = (word & 255u32) as u8;
-                                dst[write_off + 1u64] = ((word >> 8u32) & 255u32) as u8;
-                                dst[write_off + 2u64] = ((word >> 16u32) & 255u32) as u8;
-                                dst[write_off + 3u64] = ((word >> 24u32) & 255u32) as u8;
-                                compact_a64_words(words, idx + 1u64, dst, write_off + 4u64, end_limit)
+                                destination[write_off] = (word & 255u32) as u8;
+                                destination[write_off + 1u64] = ((word >> 8u32) & 255u32) as u8;
+                                destination[write_off + 2u64] = ((word >> 16u32) & 255u32) as u8;
+                                destination[write_off + 3u64] = ((word >> 24u32) & 255u32) as u8;
+                                compact_a64_words(words, index + 1u64, destination, write_off + 4u64, end_limit)
                             }
                         }
                     }

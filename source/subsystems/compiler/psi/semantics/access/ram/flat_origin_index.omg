@@ -54,14 +54,14 @@ machine compare_origins(
 // pass. Only unordered rows need a heap. Sorted duplicates compact directly.
 public machine canonicalize_access_origins(
     rows: @mutable [FlatAccessOrigin],
-    len: u64,
+    byte_length: u64,
     expected_carrier: u64
 ) -> CanonicalOriginsResult
-    requires len <= rows.length
-    ensures result.unique_count <= len {
-    transition len == 0 {
+    requires byte_length <= rows.length
+    ensures result.unique_count <= byte_length {
+    transition byte_length == 0 {
         true -> CanonicalOriginsResult { .. },
-        false -> scan(@mutable rows[0..len], expected_carrier, 0, true, false, true, false)
+        false -> scan(@mutable rows[0..byte_length], expected_carrier, 0, true, false, true, false)
     }
 
     machine scan(
@@ -217,25 +217,25 @@ public machine canonicalize_access_origins(
 // Whole spans and singleton runs at the front need no binary search.
 public machine lookup_callee_caller_range(
     edges: @[CalleeCallerEdge],
-    len: u64,
+    byte_length: u64,
     target_callee: u64
 ) -> CallerRange
-    requires len <= edges.length
-    ensures result.start <= len, result.count <= len - result.start {
+    requires byte_length <= edges.length
+    ensures result.start <= byte_length, result.count <= byte_length - result.start {
     transition {
-        len == 0 || target_callee == 0 -> CallerRange { .. },
-        len > 0 && target_callee < edges[0].callee_id -> CallerRange { .. },
-        len > 0 && target_callee > edges[len - 1].callee_id -> CallerRange { start: len, .. },
+        byte_length == 0 || target_callee == 0 -> CallerRange { .. },
+        byte_length > 0 && target_callee < edges[0].callee_id -> CallerRange { .. },
+        byte_length > 0 && target_callee > edges[byte_length - 1].callee_id -> CallerRange { start: byte_length, .. },
         _ -> {
-            let last: u64 = len - 1;
+            let last: u64 = byte_length - 1;
             let start: u64 = match target_callee == edges[0].callee_id || last == 0 {
                 true -> 0,
                 false -> partition(edges, target_callee, 1, last, false)
             };
             transition {
                 edges[start].callee_id != target_callee -> CallerRange { start: start, .. },
-                edges[last].callee_id == target_callee -> CallerRange { start: start, count: len - start },
-                len - start >= 1 && (start + 1 >= last || edges[start + 1].callee_id != target_callee) -> CallerRange { start: start, count: 1 },
+                edges[last].callee_id == target_callee -> CallerRange { start: start, count: byte_length - start },
+                byte_length - start >= 1 && (start + 1 >= last || edges[start + 1].callee_id != target_callee) -> CallerRange { start: start, count: 1 },
                 _ -> {
                     let after_pair: u64 = start + 2;
                     let end: u64 = partition(edges, target_callee, after_pair, last, true);

@@ -59,10 +59,10 @@ public machine align_up_8(
     reaches none
     requires value <= 1000000000u64
     ensures result >= value && result <= value + 8u64 {
-    let rem: u64 = value % 8u64;
-    match rem == 0u64 {
+    let remaining: u64 = value % 8u64;
+    match remaining == 0u64 {
         true -> value,
-        false -> value + (8u64 - rem)
+        false -> value + (8u64 - remaining)
     }
 }
 

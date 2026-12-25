@@ -60,15 +60,16 @@ public machine should_hoist_membership_match_subject(
 }
 
 public machine is_equality_operator(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op == BIN_OP_EQUAL || op == BIN_OP_NOT_EQUAL
+    operation == BIN_OP_EQUAL || operation == BIN_OP_NOT_EQUAL
 }
 
 public machine is_comparison_operator(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op == BIN_OP_EQUAL || op == BIN_OP_NOT_EQUAL || op == BIN_OP_GREATER || op == BIN_OP_GREATER_OR_EQUAL || op == BIN_OP_LESS || op == BIN_OP_LESS_OR_EQUAL
+    operation == BIN_OP_EQUAL || operation == BIN_OP_NOT_EQUAL || operation == BIN_OP_GREATER || operation == BIN_OP_GREATER_OR_EQUAL || operation == BIN_OP_LESS
+        || operation == BIN_OP_LESS_OR_EQUAL
 }
 
 // Tail-recursive worklist walk over Binary/Unary/Cast expression spines to
@@ -90,11 +91,11 @@ machine subject_contains_hoistable_loop(
                 false -> false,
                 true -> {
                     let handle: u32 = worklist[pop_idx];
-                    let idx: u64 = handle as u64;
-                    match idx < nodes.length {
+                    let index: u64 = handle as u64;
+                    match index < nodes.length {
                         false -> subject_contains_hoistable_loop(nodes, worklist, pop_idx, next_budget),
                         true -> {
-                            let node: SubjectExprNode = nodes[idx];
+                            let node: SubjectExprNode = nodes[index];
                             match node.kind == SUBJ_NODE_RUNTIME_INDEXED || node.kind == SUBJ_NODE_REF_STRUCT_MEMBER {
                                 true -> true,
                                 false ->
@@ -166,11 +167,11 @@ machine unwrap_boolean_guard_wrapper_bounded(
     match remaining_budget == 0u32 {
         true -> current,
         false -> {
-            let idx: u64 = current as u64;
-            match idx < nodes.length {
+            let index: u64 = current as u64;
+            match index < nodes.length {
                 false -> current,
                 true -> {
-                    let node: GuardCmpNode = nodes[idx];
+                    let node: GuardCmpNode = nodes[index];
                     match node.kind == GUARD_NODE_BINARY && is_equality_operator(node.operator) && node.right_is_bool && node.syntax_is_binary {
                         true -> unwrap_boolean_guard_wrapper_bounded(nodes, node.left, remaining_budget - 1u32),
                         false -> current
@@ -193,13 +194,13 @@ public machine unwrap_boolean_guard_wrapper(
 // no nested calls on the other side, and a pure literal left operand when
 // the call is on the right side (preserving left-to-right evaluation order).
 public machine select_scalar_value_call_hoist_side(
-    op: u8,
+    operation: u8,
     left_is_user_call: bool8,
     right_is_user_call: bool8,
     other_side_contains_call: bool8,
     left_is_pure_literal: bool8
 ) -> u8 {
-    match !is_comparison_operator(op) || left_is_user_call == right_is_user_call || other_side_contains_call {
+    match !is_comparison_operator(operation) || left_is_user_call == right_is_user_call || other_side_contains_call {
         true -> CALL_SIDE_NONE,
         false ->
             match left_is_user_call {

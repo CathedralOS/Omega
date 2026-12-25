@@ -354,48 +354,48 @@ data Stream3 [copy] {
 }
 
 machine stream4_push(
-    s: Stream4,
+    text: Stream4,
     cond: bool8,
-    val: u32
+    value: u32
 ) -> Stream4 {
     match cond {
-        false -> s,
+        false -> text,
         true ->
             match {
-                s.count == 0u8 -> Stream4 {
+                text.count == 0u8 -> Stream4 {
                         count: 1u8,
-                        ids: [val, s.ids[1u64], s.ids[2u64], s.ids[3u64]]
+                        ids: [value, text.ids[1u64], text.ids[2u64], text.ids[3u64]]
                     },
-                s.count == 1u8 -> Stream4 {
+                text.count == 1u8 -> Stream4 {
                         count: 2u8,
-                        ids: [s.ids[0u64], val, s.ids[2u64], s.ids[3u64]]
+                        ids: [text.ids[0u64], value, text.ids[2u64], text.ids[3u64]]
                     },
-                s.count == 2u8 -> Stream4 {
+                text.count == 2u8 -> Stream4 {
                         count: 3u8,
-                        ids: [s.ids[0u64], s.ids[1u64], val, s.ids[3u64]]
+                        ids: [text.ids[0u64], text.ids[1u64], value, text.ids[3u64]]
                     },
-                s.count == 3u8 -> Stream4 {
+                text.count == 3u8 -> Stream4 {
                         count: 4u8,
-                        ids: [s.ids[0u64], s.ids[1u64], s.ids[2u64], val]
+                        ids: [text.ids[0u64], text.ids[1u64], text.ids[2u64], value]
                     },
-                _ -> s
+                _ -> text
             }
     }
 }
 
 machine stream3_push(
-    s: Stream3,
+    text: Stream3,
     cond: bool8,
-    val: u32
+    value: u32
 ) -> Stream3 {
     match cond {
-        false -> s,
+        false -> text,
         true ->
             match {
-                s.count == 0u8 -> Stream3 { count: 1u8, ids: [val, s.ids[1u64], s.ids[2u64]] },
-                s.count == 1u8 -> Stream3 { count: 2u8, ids: [s.ids[0u64], val, s.ids[2u64]] },
-                s.count == 2u8 -> Stream3 { count: 3u8, ids: [s.ids[0u64], s.ids[1u64], val] },
-                _ -> s
+                text.count == 0u8 -> Stream3 { count: 1u8, ids: [value, text.ids[1u64], text.ids[2u64]] },
+                text.count == 1u8 -> Stream3 { count: 2u8, ids: [text.ids[0u64], value, text.ids[2u64]] },
+                text.count == 2u8 -> Stream3 { count: 3u8, ids: [text.ids[0u64], text.ids[1u64], value] },
+                _ -> text
             }
     }
 }

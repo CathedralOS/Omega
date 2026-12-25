@@ -74,10 +74,10 @@ public machine joins_collect_dominating_rows_intrusive_csr(
 }
 
 public machine joins_dom_dominates(
-    a: |sc|::DomInterval,
-    b: |sc|::DomInterval
+    left: |sc|::DomInterval,
+    right: |sc|::DomInterval
 ) -> bool8 {
-    |sc|::dom_dominates(a, b)
+    |sc|::dom_dominates(left, right)
 }
 
 public machine joins_in_scope_into(

@@ -61,9 +61,9 @@ machine push_match_children(
         terminates by remaining {
         transition remaining > 0u64 && |pside|::is_ok(prepared) {
             true -> {
-                let idx: u64 = base + (remaining - 1u64);
-                match idx < tables.expressions.subjects.length {
-                    true -> push_fast_body_expr(tables, resolved, tables.expressions.subjects[idx].subject, prepared),
+                let index: u64 = base + (remaining - 1u64);
+                match index < tables.expressions.subjects.length {
+                    true -> push_fast_body_expr(tables, resolved, tables.expressions.subjects[index].subject, prepared),
                     false -> {}
                 };
                 push_subjects(tables, resolved, base, remaining - 1u64, prepared)
@@ -83,10 +83,10 @@ machine push_match_children(
         terminates by remaining {
         transition remaining > 0u64 && |pside|::is_ok(prepared) {
             true -> {
-                let idx: u64 = base + (remaining - 1u64);
-                match idx < tables.expressions.arms.length {
+                let index: u64 = base + (remaining - 1u64);
+                match index < tables.expressions.arms.length {
                     true -> {
-                        let arm: |exprs|::TableMatchArm = tables.expressions.arms[idx];
+                        let arm: |exprs|::TableMatchArm = tables.expressions.arms[index];
                         push_fast_body_expr(tables, resolved, arm.value, prepared);
                         match arm.guard.arena_index != 0u32 {
                             true -> push_fast_body_expr(tables, resolved, arm.guard, prepared),
@@ -533,16 +533,16 @@ machine insert_finish_fast_at(
 
     machine shift_up(
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
-        pos: u64,
+        position: u64,
         stop: u64
     )
-        requires pos < |ps_root|::WORKLIST_CAP && stop <= pos
-        terminates by pos - stop {
-        transition pos > stop {
+        requires position < |ps_root|::WORKLIST_CAP && stop <= position
+        terminates by position - stop {
+        transition position > stop {
             false -> {},
             true -> {
-                prepared.prep_work_items[pos] = prepared.prep_work_items[pos - 1u64];
-                shift_up(prepared, pos - 1u64, stop)
+                prepared.prep_work_items[position] = prepared.prep_work_items[position - 1u64];
+                shift_up(prepared, position - 1u64, stop)
             }
         }
     }

@@ -37,11 +37,11 @@ machine classify_type_role_step(
     match remaining == 0u32 {
         true -> TypeRoleOutcome { has_type_role: false, chain_depth: depth },
         false -> {
-            let idx: u64 = current as u64;
-            match idx < nodes.length {
+            let index: u64 = current as u64;
+            match index < nodes.length {
                 false -> TypeRoleOutcome { has_type_role: false, chain_depth: depth },
                 true -> {
-                    let node: TypeOperandNode = nodes[idx];
+                    let node: TypeOperandNode = nodes[index];
                     match node.kind {
                         1u8 -> TypeRoleOutcome { has_type_role: true, chain_depth: depth + 1u32 },
                         2u8 -> TypeRoleOutcome { has_type_role: true, chain_depth: depth + 1u32 },

@@ -109,46 +109,46 @@ data PushOutcome [copy] {
 }
 
 machine cmp_eq(
-    a: Comparison,
-    b: Comparison
+    left: Comparison,
+    right: Comparison
 ) -> bool8 {
-    a.kind == b.kind && a.from_id == b.from_id && a.to_id == b.to_id
+    left.kind == right.kind && left.from_id == right.from_id && left.to_id == right.to_id
 }
 
 machine bounded_index(
     start: u64,
-    off: u64,
+    offset: u64,
     limit: u64
 ) -> u64
     ensures result <= limit {
-    transition start <= limit && off < limit - start {
-        true -> start + off,
+    transition start <= limit && offset < limit - start {
+        true -> start + offset,
         false -> limit
     }
 }
 
 machine span_in_bounds(
     start: u64,
-    len: u64,
+    length: u64,
     limit: u64
 ) -> bool8 {
-    start <= limit && len <= limit - start
+    start <= limit && length <= limit - start
 }
 
 machine lookup_witness_loop(
     pub_w: @[u64],
     act_w: @[u64],
     target: u64,
-    idx: u64
+    index: u64
 ) -> LookupU64
-    requires idx <= pub_w.length && pub_w.length == act_w.length
-    terminates by pub_w.length - idx {
-    match idx < pub_w.length {
+    requires index <= pub_w.length && pub_w.length == act_w.length
+    terminates by pub_w.length - index {
+    match index < pub_w.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
-            match pub_w[idx] == target {
-                true -> LookupU64 { found: true, value: act_w[idx] },
-                false -> lookup_witness_loop(pub_w, act_w, target, idx + 1u64)
+            match pub_w[index] == target {
+                true -> LookupU64 { found: true, value: act_w[index] },
+                false -> lookup_witness_loop(pub_w, act_w, target, index + 1u64)
             }
     }
 }
@@ -167,16 +167,16 @@ public machine lookup_witness(
 machine find_type_loop(
     types: @[TypeRow],
     target: u64,
-    idx: u64
+    index: u64
 ) -> LookupU64
-    requires idx <= types.length
-    terminates by types.length - idx {
-    match idx < types.length {
+    requires index <= types.length
+    terminates by types.length - index {
+    match index < types.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
-            match types[idx].id == target {
-                true -> LookupU64 { found: true, value: idx },
-                false -> find_type_loop(types, target, idx + 1u64)
+            match types[index].id == target {
+                true -> LookupU64 { found: true, value: index },
+                false -> find_type_loop(types, target, index + 1u64)
             }
     }
 }
@@ -184,16 +184,16 @@ machine find_type_loop(
 machine find_callable_loop(
     callables: @[CallableRow],
     target: u64,
-    idx: u64
+    index: u64
 ) -> LookupU64
-    requires idx <= callables.length
-    terminates by callables.length - idx {
-    match idx < callables.length {
+    requires index <= callables.length
+    terminates by callables.length - index {
+    match index < callables.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
-            match callables[idx].id == target {
-                true -> LookupU64 { found: true, value: idx },
-                false -> find_callable_loop(callables, target, idx + 1u64)
+            match callables[index].id == target {
+                true -> LookupU64 { found: true, value: index },
+                false -> find_callable_loop(callables, target, index + 1u64)
             }
     }
 }
@@ -202,16 +202,16 @@ machine domain_matches_loop(
     pairs: @[DomainPair],
     from_d: u64,
     to_d: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= pairs.length
-    terminates by pairs.length - idx {
-    match idx < pairs.length {
+    requires index <= pairs.length
+    terminates by pairs.length - index {
+    match index < pairs.length {
         false -> false,
         true ->
-            match pairs[idx].from_domain == from_d && pairs[idx].to_domain == to_d {
+            match pairs[index].from_domain == from_d && pairs[index].to_domain == to_d {
                 true -> true,
-                false -> domain_matches_loop(pairs, from_d, to_d, idx + 1u64)
+                false -> domain_matches_loop(pairs, from_d, to_d, index + 1u64)
             }
     }
 }
@@ -229,15 +229,15 @@ public machine domain_matches(
 
 machine zero_used_bytes(
     used: @mutable [u8],
-    len: u64,
-    i: u64
+    byte_length: u64,
+    index: u64
 )
-    requires len <= used.length && i <= len
-    terminates by len - i {
-    transition i < len {
+    requires byte_length <= used.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            used[i] = 0u8;
-            zero_used_bytes(used, len, i + 1u64)
+            used[index] = 0u8;
+            zero_used_bytes(used, byte_length, index + 1u64)
         },
         false -> {}
     }
@@ -248,22 +248,22 @@ machine whole_domains_equal_loop(
     pub_start: u64,
     act_d: @[u64],
     act_start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> bool8
-    requires off <= len
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> true,
         true -> {
-            let pi: u64 = bounded_index(pub_start, off, pub_d.length);
-            let ai: u64 = bounded_index(act_start, off, act_d.length);
+            let pi: u64 = bounded_index(pub_start, offset, pub_d.length);
+            let ai: u64 = bounded_index(act_start, offset, act_d.length);
             match pi < pub_d.length && ai < act_d.length {
                 false -> false,
                 true ->
                     match pub_d[pi] == act_d[ai] {
                         false -> false,
-                        true -> whole_domains_equal_loop(pub_d, pub_start, act_d, act_start, len, off + 1u64)
+                        true -> whole_domains_equal_loop(pub_d, pub_start, act_d, act_start, byte_length, offset + 1u64)
                     }
             }
         }
@@ -275,22 +275,22 @@ machine find_unused_domain_match_slice(
     req_domain: u64,
     act_d: @[u64],
     act_start: u64,
-    len: u64,
+    byte_length: u64,
     used: @[u8],
-    off: u64
+    offset: u64
 ) -> LookupU64
-    requires off <= len && len <= used.length
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length && byte_length <= used.length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> LookupU64 { found: false, value: 0u64 },
         true -> {
-            let ai: u64 = bounded_index(act_start, off, act_d.length);
-            match used[off] == 0u8 && ai < act_d.length {
-                false -> find_unused_domain_match_slice(pairs, req_domain, act_d, act_start, len, used, off + 1u64),
+            let ai: u64 = bounded_index(act_start, offset, act_d.length);
+            match used[offset] == 0u8 && ai < act_d.length {
+                false -> find_unused_domain_match_slice(pairs, req_domain, act_d, act_start, byte_length, used, offset + 1u64),
                 true ->
                     match domain_matches(pairs, req_domain, act_d[ai]) {
-                        true -> LookupU64 { found: true, value: off },
-                        false -> find_unused_domain_match_slice(pairs, req_domain, act_d, act_start, len, used, off + 1u64)
+                        true -> LookupU64 { found: true, value: offset },
+                        false -> find_unused_domain_match_slice(pairs, req_domain, act_d, act_start, byte_length, used, offset + 1u64)
                     }
             }
         }
@@ -303,25 +303,25 @@ machine match_whole_domains_slice_loop(
     pub_start: u64,
     act_d: @[u64],
     act_start: u64,
-    len: u64,
-    off: u64,
+    byte_length: u64,
+    offset: u64,
     used: @mutable [u8]
 ) -> bool8
-    requires off <= len && len <= used.length
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length && byte_length <= used.length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> true,
         true -> {
-            let pi: u64 = bounded_index(pub_start, off, pub_d.length);
+            let pi: u64 = bounded_index(pub_start, offset, pub_d.length);
             match pi < pub_d.length {
                 false -> false,
                 true -> {
-                    let hit: LookupU64 = find_unused_domain_match_slice(pairs, pub_d[pi], act_d, act_start, len, used, 0u64);
-                    match hit.found && hit.value < len {
+                    let hit: LookupU64 = find_unused_domain_match_slice(pairs, pub_d[pi], act_d, act_start, byte_length, used, 0u64);
+                    match hit.found && hit.value < byte_length {
                         false -> false,
                         true -> {
                             used[hit.value] = 1u8;
-                            match_whole_domains_slice_loop(pairs, pub_d, pub_start, act_d, act_start, len, off + 1u64, used)
+                            match_whole_domains_slice_loop(pairs, pub_d, pub_start, act_d, act_start, byte_length, offset + 1u64, used)
                         }
                     }
                 }
@@ -366,22 +366,22 @@ machine proj_quals_equal_loop(
     pub_start: u64,
     act_q: @[PathQualRow],
     act_start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> bool8
-    requires off <= len
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> true,
         true -> {
-            let pi: u64 = bounded_index(pub_start, off, pub_q.length);
-            let ai: u64 = bounded_index(act_start, off, act_q.length);
+            let pi: u64 = bounded_index(pub_start, offset, pub_q.length);
+            let ai: u64 = bounded_index(act_start, offset, act_q.length);
             match pi < pub_q.length && ai < act_q.length {
                 false -> false,
                 true ->
                     match pub_q[pi].path_tag == act_q[ai].path_tag && pub_q[pi].domain_id == act_q[ai].domain_id {
                         false -> false,
-                        true -> proj_quals_equal_loop(pub_q, pub_start, act_q, act_start, len, off + 1u64)
+                        true -> proj_quals_equal_loop(pub_q, pub_start, act_q, act_start, byte_length, offset + 1u64)
                     }
             }
         }
@@ -393,22 +393,22 @@ machine find_unused_proj_match_slice(
     req: PathQualRow,
     act_q: @[PathQualRow],
     act_start: u64,
-    len: u64,
+    byte_length: u64,
     used: @[u8],
-    off: u64
+    offset: u64
 ) -> LookupU64
-    requires off <= len && len <= used.length
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length && byte_length <= used.length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> LookupU64 { found: false, value: 0u64 },
         true -> {
-            let ai: u64 = bounded_index(act_start, off, act_q.length);
-            match used[off] == 0u8 && ai < act_q.length {
-                false -> find_unused_proj_match_slice(pairs, req, act_q, act_start, len, used, off + 1u64),
+            let ai: u64 = bounded_index(act_start, offset, act_q.length);
+            match used[offset] == 0u8 && ai < act_q.length {
+                false -> find_unused_proj_match_slice(pairs, req, act_q, act_start, byte_length, used, offset + 1u64),
                 true ->
                     match req.path_tag == act_q[ai].path_tag && domain_matches(pairs, req.domain_id, act_q[ai].domain_id) {
-                        true -> LookupU64 { found: true, value: off },
-                        false -> find_unused_proj_match_slice(pairs, req, act_q, act_start, len, used, off + 1u64)
+                        true -> LookupU64 { found: true, value: offset },
+                        false -> find_unused_proj_match_slice(pairs, req, act_q, act_start, byte_length, used, offset + 1u64)
                     }
             }
         }
@@ -421,25 +421,25 @@ machine match_proj_quals_slice_loop(
     pub_start: u64,
     act_q: @[PathQualRow],
     act_start: u64,
-    len: u64,
-    off: u64,
+    byte_length: u64,
+    offset: u64,
     used: @mutable [u8]
 ) -> bool8
-    requires off <= len && len <= used.length
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length && byte_length <= used.length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> true,
         true -> {
-            let pi: u64 = bounded_index(pub_start, off, pub_q.length);
+            let pi: u64 = bounded_index(pub_start, offset, pub_q.length);
             match pi < pub_q.length {
                 false -> false,
                 true -> {
-                    let hit: LookupU64 = find_unused_proj_match_slice(pairs, pub_q[pi], act_q, act_start, len, used, 0u64);
-                    match hit.found && hit.value < len {
+                    let hit: LookupU64 = find_unused_proj_match_slice(pairs, pub_q[pi], act_q, act_start, byte_length, used, 0u64);
+                    match hit.found && hit.value < byte_length {
                         false -> false,
                         true -> {
                             used[hit.value] = 1u8;
-                            match_proj_quals_slice_loop(pairs, pub_q, pub_start, act_q, act_start, len, off + 1u64, used)
+                            match_proj_quals_slice_loop(pairs, pub_q, pub_start, act_q, act_start, byte_length, offset + 1u64, used)
                         }
                     }
                 }
@@ -483,22 +483,22 @@ machine field_ids_identical_loop(
     fields: @[FieldRow],
     pf_start: u64,
     af_start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> bool8
-    requires off <= len
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> true,
         true -> {
-            let pi: u64 = bounded_index(pf_start, off, fields.length);
-            let ai: u64 = bounded_index(af_start, off, fields.length);
+            let pi: u64 = bounded_index(pf_start, offset, fields.length);
+            let ai: u64 = bounded_index(af_start, offset, fields.length);
             match pi < fields.length && ai < fields.length {
                 false -> false,
                 true ->
                     match fields[pi].id == fields[ai].id {
                         false -> false,
-                        true -> field_ids_identical_loop(fields, pf_start, af_start, len, off + 1u64)
+                        true -> field_ids_identical_loop(fields, pf_start, af_start, byte_length, offset + 1u64)
                     }
             }
         }
@@ -509,24 +509,24 @@ machine reqs_equal_loop(
     reqs: @[ReqClause],
     pub_start: u64,
     act_start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> bool8
-    requires off <= len
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> true,
         true -> {
-            let pi: u64 = bounded_index(pub_start, off, reqs.length);
-            let ai: u64 = bounded_index(act_start, off, reqs.length);
+            let pi: u64 = bounded_index(pub_start, offset, reqs.length);
+            let ai: u64 = bounded_index(act_start, offset, reqs.length);
             match pi < reqs.length && ai < reqs.length {
                 false -> false,
                 true -> {
-                    let a: ReqClause = reqs[pi];
-                    let b: ReqClause = reqs[ai];
-                    match a.root_place == b.root_place && a.first_field_id == b.first_field_id && a.clause_body_tag == b.clause_body_tag {
+                    let left: ReqClause = reqs[pi];
+                    let right: ReqClause = reqs[ai];
+                    match left.root_place == right.root_place && left.first_field_id == right.first_field_id && left.clause_body_tag == right.clause_body_tag {
                         false -> false,
-                        true -> reqs_equal_loop(reqs, pub_start, act_start, len, off + 1u64)
+                        true -> reqs_equal_loop(reqs, pub_start, act_start, byte_length, offset + 1u64)
                     }
                 }
             }
@@ -539,20 +539,20 @@ machine find_field_offset_loop(
     f_start: u64,
     f_len: u64,
     field_id: u64,
-    off: u64
+    offset: u64
 ) -> LookupU64
-    requires off <= f_len
-    terminates by f_len - off {
-    match off < f_len {
+    requires offset <= f_len
+    terminates by f_len - offset {
+    match offset < f_len {
         false -> LookupU64 { found: false, value: 0u64 },
         true -> {
-            let fi: u64 = bounded_index(f_start, off, fields.length);
+            let fi: u64 = bounded_index(f_start, offset, fields.length);
             match fi < fields.length {
                 false -> LookupU64 { found: false, value: 0u64 },
                 true ->
                     match fields[fi].id == field_id {
-                        true -> LookupU64 { found: true, value: off },
-                        false -> find_field_offset_loop(fields, f_start, f_len, field_id, off + 1u64)
+                        true -> LookupU64 { found: true, value: offset },
+                        false -> find_field_offset_loop(fields, f_start, f_len, field_id, offset + 1u64)
                     }
             }
         }
@@ -562,24 +562,24 @@ machine find_field_offset_loop(
 machine find_unused_req_match_slice(
     reqs: @[ReqClause],
     act_start: u64,
-    len: u64,
+    byte_length: u64,
     mapped: ReqClause,
     used: @[u8],
-    off: u64
+    offset: u64
 ) -> LookupU64
-    requires off <= len && len <= used.length
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length && byte_length <= used.length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> LookupU64 { found: false, value: 0u64 },
         true -> {
-            let ai: u64 = bounded_index(act_start, off, reqs.length);
-            match used[off] == 0u8 && ai < reqs.length {
-                false -> find_unused_req_match_slice(reqs, act_start, len, mapped, used, off + 1u64),
+            let ai: u64 = bounded_index(act_start, offset, reqs.length);
+            match used[offset] == 0u8 && ai < reqs.length {
+                false -> find_unused_req_match_slice(reqs, act_start, byte_length, mapped, used, offset + 1u64),
                 true -> {
-                    let b: ReqClause = reqs[ai];
-                    match b.root_place == mapped.root_place && b.first_field_id == mapped.first_field_id && b.clause_body_tag == mapped.clause_body_tag {
-                        true -> LookupU64 { found: true, value: off },
-                        false -> find_unused_req_match_slice(reqs, act_start, len, mapped, used, off + 1u64)
+                    let right: ReqClause = reqs[ai];
+                    match right.root_place == mapped.root_place && right.first_field_id == mapped.first_field_id && right.clause_body_tag == mapped.clause_body_tag {
+                        true -> LookupU64 { found: true, value: offset },
+                        false -> find_unused_req_match_slice(reqs, act_start, byte_length, mapped, used, offset + 1u64)
                     }
                 }
             }
@@ -591,33 +591,45 @@ machine reqs_remapped_slice_loop(
     reqs: @[ReqClause],
     pub_start: u64,
     act_start: u64,
-    len: u64,
+    byte_length: u64,
     fields: @[FieldRow],
     pf_start: u64,
     pf_len: u64,
     af_start: u64,
     af_len: u64,
-    off: u64,
+    offset: u64,
     used: @mutable [u8]
 ) -> bool8
-    requires off <= len && len <= used.length
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length && byte_length <= used.length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> true,
         true -> {
-            let pi: u64 = bounded_index(pub_start, off, reqs.length);
+            let pi: u64 = bounded_index(pub_start, offset, reqs.length);
             match pi < reqs.length {
                 false -> false,
                 true -> {
                     let clause: ReqClause = reqs[pi];
                     match clause.root_place == SELF_ROOT_PLACE && clause.first_field_id != 0u64 {
                         false -> {
-                            let hit: LookupU64 = find_unused_req_match_slice(reqs, act_start, len, clause, used, 0u64);
-                            match hit.found && hit.value < len {
+                            let hit: LookupU64 = find_unused_req_match_slice(reqs, act_start, byte_length, clause, used, 0u64);
+                            match hit.found && hit.value < byte_length {
                                 false -> false,
                                 true -> {
                                     used[hit.value] = 1u8;
-                                    reqs_remapped_slice_loop(reqs, pub_start, act_start, len, fields, pf_start, pf_len, af_start, af_len, off + 1u64, used)
+                                    reqs_remapped_slice_loop(
+                                        reqs,
+                                        pub_start,
+                                        act_start,
+                                        byte_length,
+                                        fields,
+                                        pf_start,
+                                        pf_len,
+                                        af_start,
+                                        af_len,
+                                        offset + 1u64,
+                                        used
+                                    )
                                 }
                             }
                         },
@@ -635,8 +647,8 @@ machine reqs_remapped_slice_loop(
                                                 first_field_id: fields[afi].id,
                                                 clause_body_tag: clause.clause_body_tag
                                             };
-                                            let hit: LookupU64 = find_unused_req_match_slice(reqs, act_start, len, mapped, used, 0u64);
-                                            match hit.found && hit.value < len {
+                                            let hit: LookupU64 = find_unused_req_match_slice(reqs, act_start, byte_length, mapped, used, 0u64);
+                                            match hit.found && hit.value < byte_length {
                                                 false -> false,
                                                 true -> {
                                                     used[hit.value] = 1u8;
@@ -644,13 +656,13 @@ machine reqs_remapped_slice_loop(
                                                         reqs,
                                                         pub_start,
                                                         act_start,
-                                                        len,
+                                                        byte_length,
                                                         fields,
                                                         pf_start,
                                                         pf_len,
                                                         af_start,
                                                         af_len,
-                                                        off + 1u64,
+                                                        offset + 1u64,
                                                         used
                                                     )
                                                 }
@@ -743,18 +755,18 @@ machine check_record_fields_loop(
     fields: @[FieldRow],
     pf_start: u64,
     af_start: u64,
-    len: u64,
-    off: u64,
+    byte_length: u64,
+    offset: u64,
     pending: @mutable [Comparison],
     pending_len: u64
 ) -> PushOutcome
-    requires off <= len
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> PushOutcome { ok: true, pending_len: pending_len },
         true -> {
-            let pi: u64 = bounded_index(pf_start, off, fields.length);
-            let ai: u64 = bounded_index(af_start, off, fields.length);
+            let pi: u64 = bounded_index(pf_start, offset, fields.length);
+            let ai: u64 = bounded_index(af_start, offset, fields.length);
             match pi < fields.length && ai < fields.length {
                 false -> PushOutcome { ok: false, pending_len: pending_len },
                 true -> {
@@ -763,10 +775,10 @@ machine check_record_fields_loop(
                     match pf.decl_identity != 0u64 && pf.decl_identity == af.decl_identity && pf.meta_tag == af.meta_tag {
                         false -> PushOutcome { ok: false, pending_len: pending_len },
                         true -> {
-                            let res: PushOutcome = check_field_type(pf, af, pending, pending_len);
-                            match res.ok {
-                                false -> res,
-                                true -> check_record_fields_loop(fields, pf_start, af_start, len, off + 1u64, pending, res.pending_len)
+                            let outcome: PushOutcome = check_field_type(pf, af, pending, pending_len);
+                            match outcome.ok {
+                                false -> outcome,
+                                true -> check_record_fields_loop(fields, pf_start, af_start, byte_length, offset + 1u64, pending, outcome.pending_len)
                             }
                         }
                     }
@@ -901,19 +913,19 @@ machine check_params_loop(
     act_w: @[u64],
     pub_start: u64,
     act_start: u64,
-    len: u64,
-    off: u64,
+    byte_length: u64,
+    offset: u64,
     pending: @mutable [Comparison],
     pending_len: u64,
     used_scratch: @mutable [u8]
 ) -> PushOutcome
-    requires off <= len
-    terminates by len - off {
-    match off < len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> PushOutcome { ok: true, pending_len: pending_len },
         true -> {
-            let pi: u64 = bounded_index(pub_start, off, params.length);
-            let ai: u64 = bounded_index(act_start, off, params.length);
+            let pi: u64 = bounded_index(pub_start, offset, params.length);
+            let ai: u64 = bounded_index(act_start, offset, params.length);
             match pi < params.length && ai < params.length {
                 false -> PushOutcome { ok: false, pending_len: pending_len },
                 true -> {
@@ -954,8 +966,8 @@ machine check_params_loop(
                                                         act_w,
                                                         pub_start,
                                                         act_start,
-                                                        len,
-                                                        off + 1u64,
+                                                        byte_length,
+                                                        offset + 1u64,
                                                         pending,
                                                         pending_len,
                                                         used_scratch
@@ -1012,8 +1024,8 @@ machine check_params_loop(
                                                                 act_w,
                                                                 pub_start,
                                                                 act_start,
-                                                                len,
-                                                                off + 1u64,
+                                                                byte_length,
+                                                                offset + 1u64,
                                                                 pending,
                                                                 pushed.pending_len,
                                                                 used_scratch
@@ -1048,8 +1060,8 @@ machine check_params_loop(
                                                         act_w,
                                                         pub_start,
                                                         act_start,
-                                                        len,
-                                                        off + 1u64,
+                                                        byte_length,
+                                                        offset + 1u64,
                                                         pending,
                                                         pending_len,
                                                         used_scratch
@@ -1219,14 +1231,14 @@ machine seen_scan_inline(
 
 machine zero_u32_slots(
     slots: @mutable [u32],
-    i: u64
+    index: u64
 )
-    requires i <= slots.length
-    terminates by slots.length - i {
-    transition i < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         true -> {
-            slots[i] = 0u32;
-            zero_u32_slots(slots, i + 1u64)
+            slots[index] = 0u32;
+            zero_u32_slots(slots, index + 1u64)
         },
         false -> {}
     }
@@ -1466,7 +1478,7 @@ machine substitution_dfs_slice(
                             ),
                         false -> {
                             let next_seen_len: u64 = insert_res.seen_len;
-                            let res: PushOutcome = match pair.kind == CMP_STORAGE {
+                            let outcome: PushOutcome = match pair.kind == CMP_STORAGE {
                                 true -> check_storage_pair(types, fields, reqs, pub_w, act_w, pair.from_id, pair.to_id, pending, next_pending_len, used_scratch),
                                 false ->
                                     match pair.kind == CMP_CALLABLE {
@@ -1490,7 +1502,7 @@ machine substitution_dfs_slice(
                                     }
                             };
                             let stride: u64 = pending.length + 1u64;
-                            match res.ok && next_seen_len <= seen.length && res.pending_len <= pending.length && (stride * (seen.length - next_seen_len)) + res.pending_len < (stride * (seen.length - seen_len)) + pending_len {
+                            match outcome.ok && next_seen_len <= seen.length && outcome.pending_len <= pending.length && (stride * (seen.length - next_seen_len)) + outcome.pending_len < (stride * (seen.length - seen_len)) + pending_len {
                                 false -> false,
                                 true ->
                                     substitution_dfs_slice(
@@ -1505,7 +1517,7 @@ machine substitution_dfs_slice(
                                         pub_w,
                                         act_w,
                                         pending,
-                                        res.pending_len,
+                                        outcome.pending_len,
                                         seen,
                                         next_seen_len,
                                         seen_slots,

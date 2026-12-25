@@ -64,18 +64,18 @@ public machine rebinding_insert_slice(
     source: u64,
     target: u64
 ) -> RebindInsertOutcome {
-    let n: u64 = $count;
-    match n <= pairs.length {
+    let total_count: u64 = $count;
+    match total_count <= pairs.length {
         false -> RebindInsertOutcome { ok: false, previous: REBIND_NONE },
         true -> {
-            let prev: u64 = rebinding_lookup_slice(@pairs[..], n, source);
+            let prev: u64 = rebinding_lookup_slice(@pairs[..], total_count, source);
             match prev != REBIND_NONE {
                 true -> RebindInsertOutcome { ok: true, previous: prev },
                 false ->
-                    match n < pairs.length {
+                    match total_count < pairs.length {
                         true -> {
-                            pairs[n] = SymbolPair { source: source, target: target };
-                            $count = n + 1u64;
+                            pairs[total_count] = SymbolPair { source: source, target: target };
+                            $count = total_count + 1u64;
                             RebindInsertOutcome { ok: true, previous: REBIND_NONE }
                         },
                         false -> RebindInsertOutcome { ok: false, previous: REBIND_NONE }
@@ -322,24 +322,24 @@ public machine rebinding_finalize_first_wins_slices(
     count: @mutable u64,
     sorted_order: @mutable [u64]
 ) -> bool8 {
-    let n: u64 = $count;
-    match n <= pairs.length && n <= sorted_order.length {
+    let total_count: u64 = $count;
+    match total_count <= pairs.length && total_count <= sorted_order.length {
         false -> false,
         true ->
-            match n == 0u64 {
+            match total_count == 0u64 {
                 true -> true,
                 false ->
-                    match n == 1u64 {
+                    match total_count == 1u64 {
                         true -> {
                             sorted_order[0u64] = 0u64;
                             true
                         },
                         false -> {
-                            init_iota_indices(sorted_order, n, 0u64);
-                            build_heap_by_source(@pairs[..], sorted_order, n, n / 2u64);
-                            drain_heap_by_source(@pairs[..], sorted_order, n);
-                            let unique_count: u64 = dedup_first_wins_order(@pairs[..], sorted_order, n, 1u64, 1u64);
-                            match unique_count < n {
+                            init_iota_indices(sorted_order, total_count, 0u64);
+                            build_heap_by_source(@pairs[..], sorted_order, total_count, total_count / 2u64);
+                            drain_heap_by_source(@pairs[..], sorted_order, total_count);
+                            let unique_count: u64 = dedup_first_wins_order(@pairs[..], sorted_order, total_count, 1u64, 1u64);
+                            match unique_count < total_count {
                                 true -> {
                                     match unique_count > 1u64 {
                                         true -> {

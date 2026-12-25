@@ -27,27 +27,27 @@ public data MemoryOrderingResult [copy] {
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none {
-    transition a.length != b.length {
+    transition left_slice.length != bytes.length {
         true -> false,
-        false -> cmp_at(a, b, 0u64)
+        false -> cmp_at(left_slice, bytes, 0u64)
     }
 
     machine cmp_at(
-        a: @[u8],
-        b: @[u8],
-        idx: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires a.length == b.length, idx <= a.length
+        requires left_slice.length == bytes.length, index <= left_slice.length
         reaches none
-        terminates by a.length - idx {
+        terminates by left_slice.length - index {
         transition {
-            idx >= a.length -> true,
-            a[idx] != b[idx] -> false,
-            _ -> cmp_at(a, b, idx + 1u64)
+            index >= left_slice.length -> true,
+            left_slice[index] != bytes[index] -> false,
+            _ -> cmp_at(left_slice, bytes, index + 1u64)
         }
     }
 }
@@ -191,11 +191,11 @@ public machine plan_compare_exchange_once(
 }
 
 public machine plan_same(
-    a: AtomicOrderingPlan,
-    b: AtomicOrderingPlan
+    left: AtomicOrderingPlan,
+    right: AtomicOrderingPlan
 ) -> bool8
     reaches none {
-    a.tag == b.tag && a.success == b.success && a.failure == b.failure
+    left.tag == right.tag && left.success == right.success && left.failure == right.failure
 }
 
 public machine plan_success(
@@ -228,13 +228,13 @@ public const OUTCOME_CASE_EXCHANGED: u8 = 1u8;
 public const OUTCOME_CASE_UNCOMMITTED: u8 = 2u8;
 
 public machine outcome_case_name(
-    c: u8
+    byte: u8
 ) -> @[u8]
     reaches none {
     transition {
-        c == OUTCOME_CASE_MISMATCHED -> "Mismatched",
-        c == OUTCOME_CASE_EXCHANGED -> "Exchanged",
-        c == OUTCOME_CASE_UNCOMMITTED -> "Uncommitted",
+        byte == OUTCOME_CASE_MISMATCHED -> "Mismatched",
+        byte == OUTCOME_CASE_EXCHANGED -> "Exchanged",
+        byte == OUTCOME_CASE_UNCOMMITTED -> "Uncommitted",
         _ -> ""
     }
 }
@@ -271,11 +271,11 @@ public data AtomicCompareExchangeOutcomeCaseSchema [copy] {
 }
 
 public machine outcome_case_schema_same(
-    a: AtomicCompareExchangeOutcomeCaseSchema,
-    b: AtomicCompareExchangeOutcomeCaseSchema
+    left: AtomicCompareExchangeOutcomeCaseSchema,
+    right: AtomicCompareExchangeOutcomeCaseSchema
 ) -> bool8
     reaches none {
-    a.case_kind == b.case_kind && a.tag == b.tag && a.payload == b.payload
+    left.case_kind == right.case_kind && left.tag == right.tag && left.payload == right.payload
 }
 
 public const OUTCOME_COMPARE_EXCHANGE: u8 = 0u8;
@@ -470,20 +470,20 @@ public const OBSERVING_SHAPE_EXCHANGED_OR_MISMATCHED: u8 = 0u8;
 public const OBSERVING_SHAPE_EXCHANGED_OR_MISMATCHED_OR_UNCOMMITTED: u8 = 1u8;
 
 public machine observing_op_result_shape(
-    op: u8
+    operation: u8
 ) -> u8
     reaches none {
-    transition op == OBSERVING_OP_DECISIVE {
+    transition operation == OBSERVING_OP_DECISIVE {
         true -> OBSERVING_SHAPE_EXCHANGED_OR_MISMATCHED,
         false -> OBSERVING_SHAPE_EXCHANGED_OR_MISMATCHED_OR_UNCOMMITTED
     }
 }
 
 public machine observing_op_outcome_identity(
-    op: u8
+    operation: u8
 ) -> u8
     reaches none {
-    transition op == OBSERVING_OP_DECISIVE {
+    transition operation == OBSERVING_OP_DECISIVE {
         true -> OUTCOME_COMPARE_EXCHANGE,
         false -> OUTCOME_COMPARE_EXCHANGE_ONCE
     }
@@ -562,11 +562,11 @@ public machine cx_once_custody_for_observation(
 }
 
 public machine cx_once_custody_is_canonical(
-    c: AtomicCompareExchangeOnceResultCustody
+    count: AtomicCompareExchangeOnceResultCustody
 ) -> bool8
     reaches none {
-    c.attempt == ATTEMPT_SINGLE_ATTEMPT && ((c.observation == OBSERVATION_OBSERVING && c.outcome_identity == OUTCOME_COMPARE_EXCHANGE_ONCE) || (c.observation == OBSERVATION_NON_OBSERVING
-        && c.outcome_identity == OUTCOME_TRY_EXCHANGE_ONCE))
+    count.attempt == ATTEMPT_SINGLE_ATTEMPT && ((count.observation == OBSERVATION_OBSERVING && count.outcome_identity == OUTCOME_COMPARE_EXCHANGE_ONCE)
+        || (count.observation == OBSERVATION_NON_OBSERVING && count.outcome_identity == OUTCOME_TRY_EXCHANGE_ONCE))
 }
 
 // Same-context asynchronous interruption ordering (`Atomic::interruption_fence`,

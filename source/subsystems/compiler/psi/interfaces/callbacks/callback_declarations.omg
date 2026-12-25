@@ -121,8 +121,8 @@ public machine roster_callback_declaration(
     usage: CallbackUseDeclaration
 ) -> CallbackDeclarationView
     requires req_len <= requirements.length {
-    let idx: u64 = usage.requirement_index;
-    transition idx < req_len {
+    let index: u64 = usage.requirement_index;
+    transition index < req_len {
         false ->
             CallbackDeclarationView {
                 valid: false,
@@ -133,7 +133,7 @@ public machine roster_callback_declaration(
                 requirement_overload_identity: 0u64
             },
         true -> {
-            let req: CallbackRequirementDeclaration = requirements[idx];
+            let req: CallbackRequirementDeclaration = requirements[index];
             CallbackDeclarationView {
                 valid: true,
                 has_registration: usage.has_registration,

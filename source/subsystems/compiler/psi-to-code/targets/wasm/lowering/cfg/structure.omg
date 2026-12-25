@@ -26,16 +26,16 @@ data ScopeCounts [copy] {
 }
 
 machine zero_u64_prefix(
-    buf: @mutable [u64],
-    i: u64,
-    n: u64
+    buffer: @mutable [u64],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= buf.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= buffer.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            buf[i] = 0;
-            zero_u64_prefix(buf, i + 1, n)
+            buffer[index] = 0;
+            zero_u64_prefix(buffer, index + 1, count)
         },
         false -> {}
     }
@@ -98,13 +98,13 @@ public machine structure_slices(
                 ) {
                 false -> false,
                 true -> {
-                    let n: u64 = ord.count;
-                    let m: u64 = ord.edge_count;
-                    transition n == 0 || n > total_blocks || m > order_edges.length || m > preds.length {
+                    let total_count: u64 = ord.count;
+                    let mask: u64 = ord.edge_count;
+                    transition total_count == 0 || total_count > total_blocks || mask > order_edges.length || mask > preds.length {
                         true -> false,
                         false -> {
-                            plan_header.count = n;
-                            install_slices(@order_block[..n], plan_header, plan_position, plan_rows, 0);
+                            plan_header.count = total_count;
+                            install_slices(@order_block[..total_count], plan_header, plan_position, plan_rows, 0);
                             transition ord.dispatch {
                                 true -> fallback_header(plan_header),
                                 false ->
@@ -112,8 +112,8 @@ public machine structure_slices(
                                         @order_block[..],
                                         @order_conditional[..],
                                         @order_edges[..],
-                                        n,
-                                        m,
+                                        total_count,
+                                        mask,
                                         plan_header,
                                         plan_rows,
                                         plan_scopes,
@@ -140,14 +140,14 @@ machine install_slices(
     plan_header: @mutable PlanHeader,
     plan_position: @mutable [u64],
     plan_rows: @mutable [Block],
-    i: u64
+    index: u64
 )
-    requires i <= block_offsets.length && block_offsets.length <= plan_rows.length
-    terminates by block_offsets.length - i {
-    transition i < block_offsets.length {
+    requires index <= block_offsets.length && block_offsets.length <= plan_rows.length
+    terminates by block_offsets.length - index {
+    transition index < block_offsets.length {
         true -> {
-            let block: u64 = block_offsets[i];
-            plan_rows[i] = Block {
+            let block: u64 = block_offsets[index];
+            plan_rows[index] = Block {
                 offset: block,
                 first: 0,
                 opens: 0,
@@ -158,11 +158,11 @@ machine install_slices(
             };
             match block < plan_position.length {
                 true -> {
-                    plan_position[block] = i;
+                    plan_position[block] = index;
                 },
                 false -> {}
             };
-            install_slices(block_offsets, plan_header, plan_position, plan_rows, i + 1)
+            install_slices(block_offsets, plan_header, plan_position, plan_rows, index + 1)
         },
         false -> {
             plan_header.dispatch = false;
@@ -181,8 +181,8 @@ machine scopes_slices(
     order_block: @[u64],
     order_conditional: @[bool8],
     order_edges: @[|cfg|::CfgEdgePair],
-    n: u64,
-    m: u64,
+    count: u64,
+    mask: u64,
     plan_header: @mutable PlanHeader,
     plan_rows: @mutable [Block],
     plan_scopes: @mutable [|cfg|::ScopeOpenEntry],
@@ -195,45 +195,45 @@ machine scopes_slices(
     loops: @mutable [|cfg|::ScopeSpan],
     forwards: @mutable [|cfg|::ScopeSpan]
 ) -> bool8
-    requires n > 0
-        && n <= 1073741824
-        && n <= order_block.length
-        && n <= plan_rows.length
-        && n < offsets.length
-        && n <= stamps.length
-        && n <= work.length
-        && n <= through.length
-        && n <= from.length
-        && n <= loops.length
-        && n <= forwards.length
-        && m <= order_edges.length
-        && m <= preds.length {
-    zero_u64_prefix(stamps, 0, n);
-    zero_u64_prefix(through, 0, n);
-    zero_u64_prefix(from, 0, n);
-    let total: u64 = |cfg|::build_rpo_predecessors_csr(n, order_edges, m, offsets, work, preds);
+    requires count > 0
+        && count <= 1073741824
+        && count <= order_block.length
+        && count <= plan_rows.length
+        && count < offsets.length
+        && count <= stamps.length
+        && count <= work.length
+        && count <= through.length
+        && count <= from.length
+        && count <= loops.length
+        && count <= forwards.length
+        && mask <= order_edges.length
+        && mask <= preds.length {
+    zero_u64_prefix(stamps, 0, count);
+    zero_u64_prefix(through, 0, count);
+    zero_u64_prefix(from, 0, count);
+    let total: u64 = |cfg|::build_rpo_predecessors_csr(count, order_edges, mask, offsets, work, preds);
     mutable counts: ScopeCounts = ScopeCounts { loop_count: 0, forward_count: 0 };
     transition {
-        total != m -> false,
-        !scan_slices(order_block, order_conditional, order_edges, n, m, @offsets[..], @preds[..], stamps, work, through, from, 0) ->
+        total != mask -> false,
+        !scan_slices(order_block, order_conditional, order_edges, count, mask, @offsets[..], @preds[..], stamps, work, through, from, 0) ->
             fallback_header(plan_header),
-        !collect_slices(@through[..], @from[..], loops, forwards, @mutable counts, 0, n) -> false,
+        !collect_slices(@through[..], @from[..], loops, forwards, @mutable counts, 0, count) -> false,
         _ -> {
-            let l: u64 = counts.loop_count;
-            let f: u64 = counts.forward_count;
-            transition l > n || f > n || l + f > plan_scopes.length {
+            let left_bound: u64 = counts.loop_count;
+            let field_value: u64 = counts.forward_count;
+            transition left_bound > count || field_value > count || left_bound + field_value > plan_scopes.length {
                 true -> false,
                 false -> {
-                    let scope_total: u64 = l + f;
-                    |cfg|::resolve_forward_span_crossings_dsu(n, @loops[..], l, forwards, f, work, stamps);
-                    open(@loops[..l], true, @mutable plan_scopes[..l], 0);
-                    open(@forwards[..f], false, @mutable plan_scopes[l..scope_total], 0);
+                    let scope_total: u64 = left_bound + field_value;
+                    |cfg|::resolve_forward_span_crossings_dsu(count, @loops[..], left_bound, forwards, field_value, work, stamps);
+                    open(@loops[..left_bound], true, @mutable plan_scopes[..left_bound], 0);
+                    open(@forwards[..field_value], false, @mutable plan_scopes[left_bound..scope_total], 0);
                     |cfg|::sort_scope_opens_flat(plan_scopes, scope_total);
                     // A branch can only target an enclosing loop or forward
                     // block. Refuse to draw crossing scopes around nested loops.
-                    transition nest_slices(plan_rows, @plan_scopes[..], n, 0, scope_total, preds, 0, scope_total * 2) {
+                    transition nest_slices(plan_rows, @plan_scopes[..], count, 0, scope_total, preds, 0, scope_total * 2) {
                         false -> fallback_header(plan_header),
-                        true -> heights_slices(plan_rows, 0, n, 0, 0)
+                        true -> heights_slices(plan_rows, 0, count, 0, 0)
                     }
                 }
             }
@@ -245,62 +245,62 @@ machine scan_slices(
     order_block: @[u64],
     order_conditional: @[bool8],
     order_edges: @[|cfg|::CfgEdgePair],
-    n: u64,
-    m: u64,
+    count: u64,
+    mask: u64,
     offsets: @[u64],
     preds: @[u64],
     stamps: @mutable [u64],
     work: @mutable [u64],
     through: @mutable [u64],
     from: @mutable [u64],
-    i: u64
+    index: u64
 ) -> bool8
-    requires n <= order_block.length
-        && n < offsets.length
-        && n <= stamps.length
-        && n <= work.length
-        && n <= through.length
-        && n <= from.length
-        && i <= m
-        && m <= order_edges.length
-        && m <= preds.length
-    terminates by m - i {
-    transition i < m {
+    requires count <= order_block.length
+        && count < offsets.length
+        && count <= stamps.length
+        && count <= work.length
+        && count <= through.length
+        && count <= from.length
+        && index <= mask
+        && mask <= order_edges.length
+        && mask <= preds.length
+    terminates by mask - index {
+    transition index < mask {
         false -> true,
         true -> {
-            let edge: |cfg|::CfgEdgePair = order_edges[i];
-            let u: u64 = edge.src_node;
-            let v: u64 = edge.dst_node;
+            let edge: |cfg|::CfgEdgePair = order_edges[index];
+            let unit_value: u64 = edge.src_node;
+            let value: u64 = edge.dst_node;
             transition {
-                u >= n || v >= n -> false,
-                v <= u -> {
-                    let end: u64 = |cfg|::compute_natural_loop_max_pos(@offsets[..n + 1], @preds[..m], v, u, i + 1, stamps, work);
-                    transition end >= n {
+                unit_value >= count || value >= count -> false,
+                value <= unit_value -> {
+                    let end: u64 = |cfg|::compute_natural_loop_max_pos(@offsets[..count + 1], @preds[..mask], value, unit_value, index + 1, stamps, work);
+                    transition end >= count {
                         true -> false,
                         false -> {
-                            match end + 1 > through[v] {
+                            match end + 1 > through[value] {
                                 true -> {
-                                    through[v] = end + 1;
+                                    through[value] = end + 1;
                                 },
                                 false -> {}
                             };
-                            scan_slices(order_block, order_conditional, order_edges, n, m, offsets, preds, stamps, work, through, from, i + 1)
+                            scan_slices(order_block, order_conditional, order_edges, count, mask, offsets, preds, stamps, work, through, from, index + 1)
                         }
                     }
                 },
                 _ -> {
-                    let block: u64 = order_block[u];
+                    let block: u64 = order_block[unit_value];
                     transition block >= order_conditional.length {
                         true -> false,
                         false -> {
-                            let fallthrough: bool8 = v == u + 1 && !order_conditional[block];
-                            match !fallthrough && (from[v] == 0 || u + 1 < from[v]) {
+                            let fallthrough: bool8 = value == unit_value + 1 && !order_conditional[block];
+                            match !fallthrough && (from[value] == 0 || unit_value + 1 < from[value]) {
                                 true -> {
-                                    from[v] = u + 1;
+                                    from[value] = unit_value + 1;
                                 },
                                 false -> {}
                             };
-                            scan_slices(order_block, order_conditional, order_edges, n, m, offsets, preds, stamps, work, through, from, i + 1)
+                            scan_slices(order_block, order_conditional, order_edges, count, mask, offsets, preds, stamps, work, through, from, index + 1)
                         }
                     }
                 }
@@ -315,36 +315,36 @@ machine collect_slices(
     loops: @mutable [|cfg|::ScopeSpan],
     forwards: @mutable [|cfg|::ScopeSpan],
     counts: @mutable ScopeCounts,
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= through.length && n <= from.length && n <= loops.length && n <= forwards.length
-    terminates by n - i {
-    transition i == n {
+    requires index <= count && count <= through.length && count <= from.length && count <= loops.length && count <= forwards.length
+    terminates by count - index {
+    transition index == count {
         true -> true,
         false -> {
-            let l: u64 = counts.loop_count;
-            let f: u64 = counts.forward_count;
-            let start: u64 = from[i];
-            let end: u64 = through[i];
-            transition l >= n || f >= n {
+            let left_bound: u64 = counts.loop_count;
+            let field_value: u64 = counts.forward_count;
+            let start: u64 = from[index];
+            let end: u64 = through[index];
+            transition left_bound >= count || field_value >= count {
                 true -> false,
                 false -> {
                     match end != 0 {
                         true -> {
-                            loops[l] = |cfg|::ScopeSpan { start_pos: i, end_pos: end - 1 };
-                            counts.loop_count = l + 1;
+                            loops[left_bound] = |cfg|::ScopeSpan { start_pos: index, end_pos: end - 1 };
+                            counts.loop_count = left_bound + 1;
                         },
                         false -> {}
                     };
-                    match start != 0 && i != 0 {
+                    match start != 0 && index != 0 {
                         true -> {
-                            forwards[f] = |cfg|::ScopeSpan { start_pos: start - 1, end_pos: i - 1 };
-                            counts.forward_count = f + 1;
+                            forwards[field_value] = |cfg|::ScopeSpan { start_pos: start - 1, end_pos: index - 1 };
+                            counts.forward_count = field_value + 1;
                         },
                         false -> {}
                     };
-                    collect_slices(through, from, loops, forwards, counts, i + 1, n)
+                    collect_slices(through, from, loops, forwards, counts, index + 1, count)
                 }
             }
         }
@@ -355,15 +355,15 @@ machine open(
     spans: @[|cfg|::ScopeSpan],
     loop: bool8,
     out: @mutable [|cfg|::ScopeOpenEntry],
-    i: u64
+    index: u64
 )
-    requires i <= spans.length && spans.length <= out.length
-    terminates by spans.length - i {
-    transition i < spans.length {
+    requires index <= spans.length && spans.length <= out.length
+    terminates by spans.length - index {
+    transition index < spans.length {
         false -> {},
         true -> {
-            let span: |cfg|::ScopeSpan = spans[i];
-            out[i] = |cfg|::ScopeOpenEntry {
+            let span: |cfg|::ScopeSpan = spans[index];
+            out[index] = |cfg|::ScopeOpenEntry {
                 open_pos: span.start_pos,
                 close_pos: span.end_pos,
                 is_loop: loop,
@@ -372,7 +372,7 @@ machine open(
                     false -> span.end_pos +| 1
                 }
             };
-            open(spans, loop, out, i + 1)
+            open(spans, loop, out, index + 1)
         }
     }
 }
@@ -380,27 +380,27 @@ machine open(
 machine nest_slices(
     plan_rows: @mutable [Block],
     plan_scopes: @[|cfg|::ScopeOpenEntry],
-    n: u64,
-    i: u64,
+    count: u64,
+    index: u64,
     end: u64,
     stack: @mutable [u64],
     depth: u64,
     remaining: u64
 ) -> bool8
-    requires n <= plan_rows.length && i <= end && end <= plan_scopes.length && depth <= stack.length
+    requires count <= plan_rows.length && index <= end && end <= plan_scopes.length && depth <= stack.length
     terminates by remaining {
-    transition i == end {
+    transition index == end {
         true -> true,
         false -> {
-            let row: |cfg|::ScopeOpenEntry = plan_scopes[i];
+            let row: |cfg|::ScopeOpenEntry = plan_scopes[index];
             let start: u64 = row.open_pos;
             let close: u64 = row.close_pos;
             let label: u64 = row.label_id;
             transition {
                 remaining == 0 -> false,
-                depth > 0 && stack[depth - 1] < start -> nest_slices(plan_rows, plan_scopes, n, i, end, stack, depth - 1, remaining - 1),
+                depth > 0 && stack[depth - 1] < start -> nest_slices(plan_rows, plan_scopes, count, index, end, stack, depth - 1, remaining - 1),
                 depth > 0 && stack[depth - 1] < close -> false,
-                depth >= stack.length || start >= n || close >= n || label >= n -> false,
+                depth >= stack.length || start >= count || close >= count || label >= count -> false,
                 _ -> {
                     stack[depth] = close;
                     plan_rows[start].opens = plan_rows[start].opens +| 1;
@@ -413,7 +413,7 @@ machine nest_slices(
                             plan_rows[label].forward_height = depth + 1;
                         }
                     };
-                    nest_slices(plan_rows, plan_scopes, n, i + 1, end, stack, depth + 1, remaining - 1)
+                    nest_slices(plan_rows, plan_scopes, count, index + 1, end, stack, depth + 1, remaining - 1)
                 }
             }
         }
@@ -422,24 +422,24 @@ machine nest_slices(
 
 machine heights_slices(
     plan_rows: @mutable [Block],
-    i: u64,
-    n: u64,
+    index: u64,
+    count: u64,
     first: u64,
     depth: u64
 ) -> bool8
-    requires i <= n && n <= plan_rows.length
-    terminates by n - i {
-    transition i == n {
+    requires index <= count && count <= plan_rows.length
+    terminates by count - index {
+    transition index == count {
         true -> depth == 0,
         false -> {
-            let row: Block = plan_rows[i];
+            let row: Block = plan_rows[index];
             let active: u64 = depth +| row.opens;
             transition active < row.closes {
                 true -> false,
                 false -> {
-                    plan_rows[i].first = first;
-                    plan_rows[i].depth = active;
-                    heights_slices(plan_rows, i + 1, n, first +| row.opens, active - row.closes)
+                    plan_rows[index].first = first;
+                    plan_rows[index].depth = active;
+                    heights_slices(plan_rows, index + 1, count, first +| row.opens, active - row.closes)
                 }
             }
         }
@@ -454,23 +454,23 @@ public machine branch_depth_slices(
     plan_header: PlanHeader,
     plan_position: @[u64],
     plan_rows: @[Block],
-    pos: u64,
+    position: u64,
     dest: u64,
     conditional: bool8
 ) -> u64 {
     transition {
-        pos >= plan_header.count || pos >= plan_rows.length || dest >= plan_position.length -> |cfg|::NO_ENTRY_NODE,
+        position >= plan_header.count || position >= plan_rows.length || dest >= plan_position.length -> |cfg|::NO_ENTRY_NODE,
         _ -> {
             let to: u64 = plan_position[dest];
             transition {
                 to >= plan_header.count || to >= plan_rows.length || plan_rows[to].offset != dest -> |cfg|::NO_ENTRY_NODE,
                 // Arm pos has already closed pos + 1 dispatch blocks.
-                plan_header.dispatch && conditional -> plan_header.count - pos,
-                plan_header.dispatch -> plan_header.count - pos - 1,
-                !conditional && to == pos + 1 -> FALLTHROUGH,
+                plan_header.dispatch && conditional -> plan_header.count - position,
+                plan_header.dispatch -> plan_header.count - position - 1,
+                !conditional && to == position + 1 -> FALLTHROUGH,
                 _ -> {
-                    let depth: u64 = plan_rows[pos].depth;
-                    let height: u64 = match to <= pos {
+                    let depth: u64 = plan_rows[position].depth;
+                    let height: u64 = match to <= position {
                         true -> plan_rows[to].loop_height,
                         false -> plan_rows[to].forward_height
                     };

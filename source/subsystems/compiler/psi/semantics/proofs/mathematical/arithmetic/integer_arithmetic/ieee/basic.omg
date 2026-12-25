@@ -21,7 +21,7 @@ public machine emit(
     mutable ctors: [|rules|::Constructor; 3];
     mutable domains: [u32; 3];
     mutable recursive: [|rules|::RecursiveField; 2];
-    let pos: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_pos);
+    let position: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_pos);
     let bit_list_ends: [u64; 3] = [0, 1, 2];
     let bit_list_fields: [|plain|::Field; 2] = [|plain|::Field::Recursive, |plain|::Field::Recursive];
     ops.bit_list = |plain|::emit(
@@ -61,8 +61,8 @@ public machine emit(
     let count: u32 = |ico|::term_constant_zero(arena, terms, ops.count);
     let split_bits_ty_ends: [u64; 2] = [1, 3];
     let split_bits_ty_fields: [|plain|::Field; 3] = [
-        |plain|::Field::Payload { ty: pos },
-        |plain|::Field::Payload { ty: pos },
+        |plain|::Field::Payload { ty: position },
+        |plain|::Field::Payload { ty: position },
         |plain|::Field::Payload { ty: bits }
     ];
     ops.split_bits_ty = |plain|::emit(
@@ -119,7 +119,7 @@ public machine emit(
     ops.sl_mk = ops.sl_ty +| 1;
     ops.sl_rec = ops.sl_ty +| 2;
     let narrow_ty_ends: [u64; 3] = [0, 0, 1];
-    let narrow_ty_fields: [|plain|::Field; 1] = [|plain|::Field::Payload { ty: pos }];
+    let narrow_ty_fields: [|plain|::Field; 1] = [|plain|::Field::Payload { ty: position }];
     ops.narrow_ty = |plain|::emit(
         arena,
         terms,
@@ -198,7 +198,7 @@ machine define_prepend_bits(
     let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero_2, constant_zero_2);
     let ty: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero, arrow);
     let recursor: u32 = |ico|::term_constant_level(arena, terms, ops.bit_list_rec, |ico|::TYPE_ZERO);
-    let m: u32 = |ico|::term_lambda(arena, terms, constant_zero, arrow);
+    let mask: u32 = |ico|::term_lambda(arena, terms, constant_zero, arrow);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let c_nil: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, bound_0);
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
@@ -211,7 +211,7 @@ machine define_prepend_bits(
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, apply1_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, arrow, abstraction_3);
     let c_1: u32 = |ico|::term_lambda(arena, terms, constant_zero, abstraction_4);
-    let args_1: [u32; 5] = [m, c_nil, c_0, c_1, bound_0];
+    let args_1: [u32; 5] = [mask, c_nil, c_0, c_1, bound_0];
     let apply_many: u32 = |ico|::term_apply_many(arena, terms, recursor, @args_1[..]);
     let body_term: u32 = |ico|::term_lambda(arena, terms, constant_zero, apply_many);
     |ico|::define(arena, terms, decls, ty, body_term, 2, |shape|::Conclusion::Value)
@@ -231,7 +231,7 @@ machine define_prepend_zeros(
     let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero_2, constant_zero_2);
     let ty: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero, arrow);
     let recursor: u32 = |ico|::term_constant_level(arena, terms, ops.count_rec, |ico|::TYPE_ZERO);
-    let m: u32 = |ico|::term_lambda(arena, terms, constant_zero, arrow);
+    let mask: u32 = |ico|::term_lambda(arena, terms, constant_zero, arrow);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let cz: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, bound_0);
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
@@ -240,7 +240,7 @@ machine define_prepend_zeros(
     let abstraction: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, apply1);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, arrow, abstraction);
     let cs: u32 = |ico|::term_lambda(arena, terms, constant_zero, abstraction_2);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, recursor, m, cz, cs, bound_0);
+    let apply_four: u32 = |ico|::term_apply_four(arena, terms, recursor, mask, cz, cs, bound_0);
     let body_term: u32 = |ico|::term_lambda(arena, terms, constant_zero, apply_four);
     |ico|::define(arena, terms, decls, ty, body_term, 2, |shape|::Conclusion::Value)
 }
@@ -270,7 +270,7 @@ machine define_split_bits(
     let cz: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, apply2);
     let mp: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, constant_zero_3);
     let constant_zero_5: u32 = |ico|::term_constant_zero(arena, terms, bin.pos_one);
-    let p1: u32 = |ico|::term_apply1(arena, terms, ops.split_small, constant_zero_5);
+    let second_param: u32 = |ico|::term_apply1(arena, terms, ops.split_small, constant_zero_5);
     let ms: u32 = |ico|::term_lambda(arena, terms, constant_zero_3, constant_zero_3);
     let apply1: u32 = |ico|::term_apply1(arena, terms, bin.pos_x0, bound_0);
     let apply1_2: u32 = |ico|::term_apply1(arena, terms, ops.split_small, apply1);
@@ -295,7 +295,7 @@ machine define_split_bits(
     let apply_four_2: u32 = |ico|::term_apply_four(arena, terms, srec, ms, br_s_2, br_f_2, applied);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, constant_zero_3, apply_four_2);
     let abstraction_6: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, abstraction_5);
-    let args_1: [u32; 5] = [mp, p1, abstraction_3, abstraction_6, bound_0];
+    let args_1: [u32; 5] = [mp, second_param, abstraction_3, abstraction_6, bound_0];
     let apply_many: u32 = |ico|::term_apply_many(arena, terms, prec, @args_1[..]);
     let abstraction_7: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, apply_many);
     let abstraction_8: u32 = |ico|::term_lambda(arena, terms, arrow, abstraction_7);
@@ -317,7 +317,7 @@ machine define_bitlist_all_zero(
     let two_type: u32 = |ico|::term_two(arena, terms);
     let ty: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero, two_type);
     let recursor: u32 = |ico|::term_constant_level(arena, terms, ops.bit_list_rec, |ico|::TYPE_ZERO);
-    let m: u32 = |ico|::term_lambda(arena, terms, constant_zero, two_type);
+    let mask: u32 = |ico|::term_lambda(arena, terms, constant_zero, two_type);
     let two_one: u32 = |ico|::term_two_one(arena, terms);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, two_type, bound_0);
@@ -325,7 +325,7 @@ machine define_bitlist_all_zero(
     let two_zero: u32 = |ico|::term_two_zero(arena, terms);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, two_type, two_zero);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, constant_zero, abstraction_3);
-    let args_1: [u32; 5] = [m, two_one, abstraction_2, abstraction_4, bound_0];
+    let args_1: [u32; 5] = [mask, two_one, abstraction_2, abstraction_4, bound_0];
     let apply_many: u32 = |ico|::term_apply_many(arena, terms, recursor, @args_1[..]);
     let body_term: u32 = |ico|::term_lambda(arena, terms, constant_zero, apply_many);
     |ico|::define(arena, terms, decls, ty, body_term, 1, |shape|::Conclusion::Value)
@@ -343,7 +343,7 @@ machine define_bitlist_all_one(
     let two_type: u32 = |ico|::term_two(arena, terms);
     let ty: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero, two_type);
     let recursor: u32 = |ico|::term_constant_level(arena, terms, ops.bit_list_rec, |ico|::TYPE_ZERO);
-    let m: u32 = |ico|::term_lambda(arena, terms, constant_zero, two_type);
+    let mask: u32 = |ico|::term_lambda(arena, terms, constant_zero, two_type);
     let two_one: u32 = |ico|::term_two_one(arena, terms);
     let two_zero: u32 = |ico|::term_two_zero(arena, terms);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, two_type, two_zero);
@@ -351,7 +351,7 @@ machine define_bitlist_all_one(
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, two_type, bound_0);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, constant_zero, abstraction_3);
-    let args_1: [u32; 5] = [m, two_one, abstraction_2, abstraction_4, bound_0];
+    let args_1: [u32; 5] = [mask, two_one, abstraction_2, abstraction_4, bound_0];
     let apply_many: u32 = |ico|::term_apply_many(arena, terms, recursor, @args_1[..]);
     let body_term: u32 = |ico|::term_lambda(arena, terms, constant_zero, apply_many);
     |ico|::define(arena, terms, decls, ty, body_term, 1, |shape|::Conclusion::Value)
@@ -371,7 +371,7 @@ machine define_bitlist_to_bin(
     let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_int);
     let ty: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero, constant_zero_2);
     let recursor: u32 = |ico|::term_constant_level(arena, terms, ops.bit_list_rec, |ico|::TYPE_ZERO);
-    let m: u32 = |ico|::term_lambda(arena, terms, constant_zero, constant_zero_2);
+    let mask: u32 = |ico|::term_lambda(arena, terms, constant_zero, constant_zero_2);
     let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_zero);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let apply1: u32 = |ico|::term_apply1(arena, terms, arith.bin_double, bound_0);
@@ -380,7 +380,7 @@ machine define_bitlist_to_bin(
     let apply1_2: u32 = |ico|::term_apply1(arena, terms, arith.bin_odd, bound_0);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, apply1_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, constant_zero, abstraction_3);
-    let args_1: [u32; 5] = [m, constant_zero_3, abstraction_2, abstraction_4, bound_0];
+    let args_1: [u32; 5] = [mask, constant_zero_3, abstraction_2, abstraction_4, bound_0];
     let apply_many: u32 = |ico|::term_apply_many(arena, terms, recursor, @args_1[..]);
     let body_term: u32 = |ico|::term_lambda(arena, terms, constant_zero, apply_many);
     |ico|::define(arena, terms, decls, ty, body_term, 1, |shape|::Conclusion::Value)
@@ -455,7 +455,7 @@ machine define_strip_msb(
     let ct: u32 = |ico|::term_constant_zero(arena, terms, ops.count);
     let prec: u32 = |ico|::term_constant_level(arena, terms, bin.pos_rec, |ico|::TYPE_ZERO);
     let srec: u32 = |ico|::term_constant_level(arena, terms, ops.strip_rec, |ico|::TYPE_ZERO);
-    let m: u32 = |ico|::term_lambda(arena, terms, constant_zero, constant_zero_2);
+    let mask: u32 = |ico|::term_lambda(arena, terms, constant_zero, constant_zero_2);
     let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, ops.bit_nil);
     let constant_zero_4: u32 = |ico|::term_constant_zero(arena, terms, ops.count_z);
     let c1: u32 = |ico|::term_apply2(arena, terms, ops.strip_mk, constant_zero_3, constant_zero_4);
@@ -479,7 +479,7 @@ machine define_strip_msb(
     let apply_many_2: u32 = |ico|::term_apply_many(arena, terms, srec, @args_2[..]);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, apply_many_2);
     let abstraction_6: u32 = |ico|::term_lambda(arena, terms, constant_zero, abstraction_5);
-    let args_3: [u32; 5] = [m, c1, abstraction_3, abstraction_6, bound_0];
+    let args_3: [u32; 5] = [mask, c1, abstraction_3, abstraction_6, bound_0];
     let apply_many_3: u32 = |ico|::term_apply_many(arena, terms, prec, @args_3[..]);
     let body_term: u32 = |ico|::term_lambda(arena, terms, constant_zero, apply_many_3);
     |ico|::define(arena, terms, decls, ty, body_term, 1, |shape|::Conclusion::Value)
@@ -506,23 +506,23 @@ machine define_pad_to_bits(
     let cz: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, constant_zero_4);
     let mp: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, constant_zero_3);
     let bound_2: u32 = |ico|::term_variable(arena, terms, 2);
-    let m: u32 = |ico|::term_lambda(arena, terms, constant_zero, constant_zero_3);
+    let mask: u32 = |ico|::term_lambda(arena, terms, constant_zero, constant_zero_3);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let apply1: u32 = |ico|::term_apply1(arena, terms, ops.bit_0, bound_0);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, constant_zero_3, apply1);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, constant_zero, abstraction);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, crec, m, constant_zero_4, abstraction_2, bound_2);
-    let p1: u32 = |ico|::term_apply1(arena, terms, ops.bit_1, apply_four);
+    let apply_four: u32 = |ico|::term_apply_four(arena, terms, crec, mask, constant_zero_4, abstraction_2, bound_2);
+    let second_param: u32 = |ico|::term_apply1(arena, terms, ops.bit_1, apply_four);
     let bound_3: u32 = |ico|::term_variable(arena, terms, 3);
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
     let applied: u32 = |ico|::term_apply(arena, terms, bound_3, bound_1);
     let apply1_2: u32 = |ico|::term_apply1(arena, terms, ops.bit_0, applied);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, constant_zero_3, apply1_2);
-    let p0: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, abstraction_3);
+    let first_param: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, abstraction_3);
     let apply1_3: u32 = |ico|::term_apply1(arena, terms, ops.bit_1, applied);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, constant_zero_3, apply1_3);
     let px1: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, abstraction_4);
-    let args_1: [u32; 5] = [mp, p1, p0, px1, bound_0];
+    let args_1: [u32; 5] = [mp, second_param, first_param, px1, bound_0];
     let apply_many: u32 = |ico|::term_apply_many(arena, terms, prec, @args_1[..]);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, apply_many);
     let abstraction_6: u32 = |ico|::term_lambda(arena, terms, arrow, abstraction_5);
@@ -546,14 +546,14 @@ machine define_bitlist_rem_info(
     let two_type: u32 = |ico|::term_two(arena, terms);
     let brec: u32 = |ico|::term_constant_level(arena, terms, ops.bit_list_rec, |ico|::TYPE_ZERO);
     let rrec: u32 = |ico|::term_constant_level(arena, terms, ops.ri_rec, |ico|::TYPE_ZERO);
-    let m: u32 = |ico|::term_lambda(arena, terms, constant_zero, constant_zero_2);
+    let mask: u32 = |ico|::term_lambda(arena, terms, constant_zero, constant_zero_2);
     let two_zero: u32 = |ico|::term_two_zero(arena, terms);
     let cnil: u32 = |ico|::term_apply2(arena, terms, ops.ri_mk, two_zero, two_zero);
     let bound_2: u32 = |ico|::term_variable(arena, terms, 2);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, bound_2);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, constant_zero, abstraction);
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
-    let args_1: [u32; 5] = [m, cnil, abstraction_2, abstraction_2, bound_1];
+    let args_1: [u32; 5] = [mask, cnil, abstraction_2, abstraction_2, bound_1];
     let apply_many: u32 = |ico|::term_apply_many(arena, terms, brec, @args_1[..]);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, apply_many);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, constant_zero, abstraction_3);
@@ -567,12 +567,12 @@ machine define_bitlist_rem_info(
     let apply_many_2: u32 = |ico|::term_apply_many(arena, terms, rrec, @args_2[..]);
     let abstraction_6: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, apply_many_2);
     let abstraction_7: u32 = |ico|::term_lambda(arena, terms, constant_zero, abstraction_6);
-    let args_3: [u32; 5] = [m, t_nil, abstraction_7, abstraction_7, bound_1];
+    let args_3: [u32; 5] = [mask, t_nil, abstraction_7, abstraction_7, bound_1];
     let apply_many_3: u32 = |ico|::term_apply_many(arena, terms, brec, @args_3[..]);
     let abstraction_8: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, apply_many_3);
     let abstraction_9: u32 = |ico|::term_lambda(arena, terms, constant_zero, abstraction_8);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
-    let args_4: [u32; 5] = [m, cnil, abstraction_4, abstraction_9, bound_0];
+    let args_4: [u32; 5] = [mask, cnil, abstraction_4, abstraction_9, bound_0];
     let apply_many_4: u32 = |ico|::term_apply_many(arena, terms, brec, @args_4[..]);
     let body_term: u32 = |ico|::term_lambda(arena, terms, constant_zero, apply_many_4);
     |ico|::define(arena, terms, decls, ty, body_term, 1, |shape|::Conclusion::Value)
@@ -637,7 +637,7 @@ machine define_ieee_negate(
     let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ieee.ieee_meaning);
     let ty: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero, constant_zero);
     let bi: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_int);
-    let p: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_pos);
+    let position: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_pos);
     let irec: u32 = |ico|::term_constant_level(arena, terms, ieee.ieee_meaning_rec, |ico|::TYPE_ZERO);
     let brec: u32 = |ico|::term_constant_level(arena, terms, bin.bin_int_rec, |ico|::TYPE_ZERO);
     let mm: u32 = |ico|::term_lambda(arena, terms, constant_zero, constant_zero);
@@ -646,10 +646,10 @@ machine define_ieee_negate(
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let apply1: u32 = |ico|::term_apply1(arena, terms, bin.bin_neg_ctor, bound_0);
     let apply1_2: u32 = |ico|::term_apply1(arena, terms, ieee.ieee_finite, apply1);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, p, apply1_2);
+    let abstraction: u32 = |ico|::term_lambda(arena, terms, position, apply1_2);
     let apply1_3: u32 = |ico|::term_apply1(arena, terms, bin.bin_pos_ctor, bound_0);
     let apply1_4: u32 = |ico|::term_apply1(arena, terms, ieee.ieee_finite, apply1_3);
-    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, p, apply1_4);
+    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, position, apply1_4);
     let args_1: [u32; 5] = [mb, constant_zero_2, abstraction, abstraction_2, bound_0];
     let apply_many: u32 = |ico|::term_apply_many(arena, terms, brec, @args_1[..]);
     let c_fin: u32 = |ico|::term_lambda(arena, terms, bi, apply_many);
@@ -680,17 +680,17 @@ machine define_ieee_min(
     decls: @mutable [|tw|::Declaration],
     ieee: |ico|::IeeeOps
 ) -> u32 {
-    let m: u32 = |ico|::term_constant_zero(arena, terms, ieee.ieee_meaning);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, m, m);
-    let ty: u32 = |ico|::term_arrow(arena, terms, memo, work, m, arrow);
+    let mask: u32 = |ico|::term_constant_zero(arena, terms, ieee.ieee_meaning);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, mask, mask);
+    let ty: u32 = |ico|::term_arrow(arena, terms, memo, work, mask, arrow);
     let two_type: u32 = |ico|::term_two(arena, terms);
-    let cm: u32 = |ico|::term_lambda(arena, terms, two_type, m);
+    let cm: u32 = |ico|::term_lambda(arena, terms, two_type, mask);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
     let apply2: u32 = |ico|::term_apply2(arena, terms, ieee.ieee_lt, bound_1, bound_0);
     let case_two: u32 = |ico|::term_case_two(arena, terms, cm, bound_0, bound_1, apply2);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, m, case_two);
-    let body_term: u32 = |ico|::term_lambda(arena, terms, m, abstraction);
+    let abstraction: u32 = |ico|::term_lambda(arena, terms, mask, case_two);
+    let body_term: u32 = |ico|::term_lambda(arena, terms, mask, abstraction);
     |ico|::define(arena, terms, decls, ty, body_term, 2, |shape|::Conclusion::Value)
 }
 
@@ -702,17 +702,17 @@ machine define_ieee_max(
     decls: @mutable [|tw|::Declaration],
     ieee: |ico|::IeeeOps
 ) -> u32 {
-    let m: u32 = |ico|::term_constant_zero(arena, terms, ieee.ieee_meaning);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, m, m);
-    let ty: u32 = |ico|::term_arrow(arena, terms, memo, work, m, arrow);
+    let mask: u32 = |ico|::term_constant_zero(arena, terms, ieee.ieee_meaning);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, mask, mask);
+    let ty: u32 = |ico|::term_arrow(arena, terms, memo, work, mask, arrow);
     let two_type: u32 = |ico|::term_two(arena, terms);
-    let cm: u32 = |ico|::term_lambda(arena, terms, two_type, m);
+    let cm: u32 = |ico|::term_lambda(arena, terms, two_type, mask);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
     let apply2: u32 = |ico|::term_apply2(arena, terms, ieee.ieee_lt, bound_0, bound_1);
     let case_two: u32 = |ico|::term_case_two(arena, terms, cm, bound_0, bound_1, apply2);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, m, case_two);
-    let body_term: u32 = |ico|::term_lambda(arena, terms, m, abstraction);
+    let abstraction: u32 = |ico|::term_lambda(arena, terms, mask, case_two);
+    let body_term: u32 = |ico|::term_lambda(arena, terms, mask, abstraction);
     |ico|::define(arena, terms, decls, ty, body_term, 2, |shape|::Conclusion::Value)
 }
 
@@ -821,7 +821,7 @@ machine define_narrow_sub(
     let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, ops.narrow_ty);
     let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero_2, constant_zero_3);
     let ty: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero, arrow);
-    let p: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_pos);
+    let position: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_pos);
     let sb: u32 = |ico|::term_constant_zero(arena, terms, ops.split_bits_ty);
     let srec: u32 = |ico|::term_constant_level(arena, terms, ops.split_bits_rec, |ico|::TYPE_ZERO);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
@@ -829,12 +829,12 @@ machine define_narrow_sub(
     let sig53: u32 = |ico|::term_apply2(arena, terms, ops.prepend_bits, bound_0, constant_zero_4);
     let ms: u32 = |ico|::term_lambda(arena, terms, sb, constant_zero_3);
     let constant_zero_5: u32 = |ico|::term_constant_zero(arena, terms, ops.narrow_zero);
-    let br_s: u32 = |ico|::term_lambda(arena, terms, p, constant_zero_5);
+    let br_s: u32 = |ico|::term_lambda(arena, terms, position, constant_zero_5);
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
     let apply2: u32 = |ico|::term_apply2(arena, terms, ops.round_up_pos, bound_1, bound_0);
     let apply1: u32 = |ico|::term_apply1(arena, terms, ops.narrow_fin, apply2);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, apply1);
-    let br_f: u32 = |ico|::term_lambda(arena, terms, p, abstraction);
+    let br_f: u32 = |ico|::term_lambda(arena, terms, position, abstraction);
     let apply2_2: u32 = |ico|::term_apply2(arena, terms, ops.split_bits, bound_1, sig53);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, srec, ms, br_s, br_f, apply2_2);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, constant_zero_2, apply_four);
@@ -1002,13 +1002,13 @@ machine define_narrow_after_52(
     let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ops.split_bits_ty);
     let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, ops.narrow_ty);
     let ty: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero, constant_zero_2);
-    let p: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_pos);
+    let position: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_pos);
     let bl: u32 = |ico|::term_constant_zero(arena, terms, ops.bit_list);
     let srec: u32 = |ico|::term_constant_level(arena, terms, ops.split_bits_rec, |ico|::TYPE_ZERO);
     let c7: u32 = count_literal(arena, terms, ops, 7);
     let ms: u32 = |ico|::term_lambda(arena, terms, constant_zero, constant_zero_2);
     let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, ops.narrow_zero);
-    let br_small: u32 = |ico|::term_lambda(arena, terms, p, constant_zero_3);
+    let br_small: u32 = |ico|::term_lambda(arena, terms, position, constant_zero_3);
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let constant_zero_4: u32 = |ico|::term_constant_zero(arena, terms, ops.narrow_after_7);
@@ -1016,7 +1016,7 @@ machine define_narrow_after_52(
     let args_1: [u32; 3] = [bound_1, bound_0, apply2];
     let apply_many: u32 = |ico|::term_apply_many(arena, terms, constant_zero_4, @args_1[..]);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, bl, apply_many);
-    let br_full: u32 = |ico|::term_lambda(arena, terms, p, abstraction);
+    let br_full: u32 = |ico|::term_lambda(arena, terms, position, abstraction);
     let apply_four: u32 = |ico|::term_apply_four(arena, terms, srec, ms, br_small, br_full, bound_0);
     let body_term: u32 = |ico|::term_lambda(arena, terms, constant_zero, apply_four);
     |ico|::define(arena, terms, decls, ty, body_term, 1, |shape|::Conclusion::Value)
@@ -1055,7 +1055,7 @@ machine define_ieee_widen_32_to_64(
     let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ieee.ieee_meaning);
     let ty: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero, constant_zero);
     let bi: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_int);
-    let p: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_pos);
+    let position: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_pos);
     let irec: u32 = |ico|::term_constant_level(arena, terms, ieee.ieee_meaning_rec, |ico|::TYPE_ZERO);
     let brec: u32 = |ico|::term_constant_level(arena, terms, bin.bin_int_rec, |ico|::TYPE_ZERO);
     let mm: u32 = |ico|::term_lambda(arena, terms, constant_zero, constant_zero);
@@ -1066,10 +1066,10 @@ machine define_ieee_widen_32_to_64(
     let apply1_2: u32 = |ico|::term_apply1(arena, terms, ops.widen_mag, bound_0);
     let apply1_3: u32 = |ico|::term_apply1(arena, terms, bin.bin_pos_ctor, apply1_2);
     let apply1_4: u32 = |ico|::term_apply1(arena, terms, ieee.ieee_finite, apply1_3);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, p, apply1_4);
+    let abstraction: u32 = |ico|::term_lambda(arena, terms, position, apply1_4);
     let apply1_5: u32 = |ico|::term_apply1(arena, terms, bin.bin_neg_ctor, apply1_2);
     let apply1_6: u32 = |ico|::term_apply1(arena, terms, ieee.ieee_finite, apply1_5);
-    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, p, apply1_6);
+    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, position, apply1_6);
     let args_1: [u32; 5] = [mb, apply1, abstraction, abstraction_2, bound_0];
     let apply_many: u32 = |ico|::term_apply_many(arena, terms, brec, @args_1[..]);
     let c_fin: u32 = |ico|::term_lambda(arena, terms, bi, apply_many);
@@ -1106,7 +1106,7 @@ machine define_wrap_narrow_res(
     let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, ieee.ieee_meaning);
     let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero, constant_zero_2);
     let ty: u32 = |ico|::term_arrow(arena, terms, memo, work, two_type, arrow);
-    let p: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_pos);
+    let position: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_pos);
     let nrec: u32 = |ico|::term_constant_level(arena, terms, ops.narrow_rec, |ico|::TYPE_ZERO);
     let mn: u32 = |ico|::term_lambda(arena, terms, constant_zero, constant_zero_2);
     let cm: u32 = |ico|::term_lambda(arena, terms, two_type, constant_zero_2);
@@ -1125,7 +1125,7 @@ machine define_wrap_narrow_res(
     let apply1_5: u32 = |ico|::term_apply1(arena, terms, ieee.ieee_finite, apply1_4);
     let bound_2: u32 = |ico|::term_variable(arena, terms, 2);
     let case_two: u32 = |ico|::term_case_two(arena, terms, cm, apply1_3, apply1_5, bound_2);
-    let cf: u32 = |ico|::term_lambda(arena, terms, p, case_two);
+    let cf: u32 = |ico|::term_lambda(arena, terms, position, case_two);
     let args_1: [u32; 5] = [mn, cz, ci, cf, bound_0];
     let apply_many: u32 = |ico|::term_apply_many(arena, terms, nrec, @args_1[..]);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, constant_zero, apply_many);
@@ -1146,7 +1146,7 @@ machine define_ieee_narrow_64_to_32(
     let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, ieee.ieee_meaning);
     let ty: u32 = |ico|::term_arrow(arena, terms, memo, work, constant_zero, constant_zero);
     let bi: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_int);
-    let p: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_pos);
+    let position: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_pos);
     let irec: u32 = |ico|::term_constant_level(arena, terms, ieee.ieee_meaning_rec, |ico|::TYPE_ZERO);
     let brec: u32 = |ico|::term_constant_level(arena, terms, bin.bin_int_rec, |ico|::TYPE_ZERO);
     let mm: u32 = |ico|::term_lambda(arena, terms, constant_zero, constant_zero);
@@ -1157,10 +1157,10 @@ machine define_ieee_narrow_64_to_32(
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let apply1_2: u32 = |ico|::term_apply1(arena, terms, ops.narrow_mag, bound_0);
     let apply2: u32 = |ico|::term_apply2(arena, terms, ops.wrap_narrow_res, two_zero, apply1_2);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, p, apply2);
+    let abstraction: u32 = |ico|::term_lambda(arena, terms, position, apply2);
     let two_one: u32 = |ico|::term_two_one(arena, terms);
     let apply2_2: u32 = |ico|::term_apply2(arena, terms, ops.wrap_narrow_res, two_one, apply1_2);
-    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, p, apply2_2);
+    let abstraction_2: u32 = |ico|::term_lambda(arena, terms, position, apply2_2);
     let args_1: [u32; 5] = [mb, apply1, abstraction, abstraction_2, bound_0];
     let apply_many: u32 = |ico|::term_apply_many(arena, terms, brec, @args_1[..]);
     let c_fin: u32 = |ico|::term_lambda(arena, terms, bi, apply_many);
@@ -1188,10 +1188,10 @@ public machine count_literal(
     arena: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
     ops: @|ico|::IeeeBasicOps,
-    n: u32
+    count: u32
 ) -> u32 {
     let zero: u32 = |ico|::term_constant_zero(arena, terms, ops.count_z);
-    count_succ(arena, terms, ops.count_s, n, zero)
+    count_succ(arena, terms, ops.count_s, count, zero)
 }
 
 public machine count_succ(
@@ -1224,13 +1224,13 @@ machine define_widen_sub_dispatch(
 ) -> u32 {
     let count: u32 = |ico|::term_constant_zero(arena, terms, ops.count);
     let bits: u32 = |ico|::term_constant_zero(arena, terms, ops.bit_list);
-    let pos: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_pos);
-    let result: u32 = |ico|::term_arrow(arena, terms, memo, work, bits, pos);
+    let position: u32 = |ico|::term_constant_zero(arena, terms, bin.bin_pos);
+    let result: u32 = |ico|::term_arrow(arena, terms, memo, work, bits, position);
     let ty: u32 = |ico|::term_arrow(arena, terms, memo, work, count, result);
-    let rec: u32 = |ico|::term_constant_level(arena, terms, ops.count_rec, |ico|::TYPE_ZERO);
+    let record: u32 = |ico|::term_constant_level(arena, terms, ops.count_rec, |ico|::TYPE_ZERO);
     let motive: u32 = |ico|::term_lambda(arena, terms, count, result);
     // Assemble from the longest 23-bit subnormal toward the outer case.
-    let cases: u32 = widen_cases(arena, terms, bin, ops, count, bits, result, rec, motive, 22, 0);
+    let cases: u32 = widen_cases(arena, terms, bin, ops, count, bits, result, record, motive, 22, 0);
     let body: u32 = |ico|::term_lambda(arena, terms, count, cases);
     |ico|::define(arena, terms, decls, ty, body, 2, |shape|::Conclusion::Value)
 }
@@ -1243,7 +1243,7 @@ machine widen_cases(
     count: u32,
     bits: u32,
     result: u32,
-    rec: u32,
+    record: u32,
     motive: u32,
     width: u32,
     remaining: u32
@@ -1265,12 +1265,12 @@ machine widen_cases(
                 false -> 1
             };
             let length: u32 = |ico|::term_variable(arena, terms, depth);
-            |ico|::term_apply_four(arena, terms, rec, motive, exact, successor, length)
+            |ico|::term_apply_four(arena, terms, record, motive, exact, successor, length)
         }
     };
     transition width == 0 {
         true -> current,
-        false -> widen_cases(arena, terms, bin, ops, count, bits, result, rec, motive, width - 1, current)
+        false -> widen_cases(arena, terms, bin, ops, count, bits, result, record, motive, width - 1, current)
     }
 }
 
@@ -1288,14 +1288,14 @@ machine define_narrow_sub_6(
     let bits: u32 = |ico|::term_constant_zero(arena, terms, ops.bit_list);
     let result: u32 = |ico|::term_constant_zero(arena, terms, ops.narrow_ty);
     let ty: u32 = |ico|::term_arrow2(arena, terms, memo, work, bits, bits, result);
-    let rec: u32 = |ico|::term_constant_level(arena, terms, ops.bit_list_rec, |ico|::TYPE_ZERO);
+    let record: u32 = |ico|::term_constant_level(arena, terms, ops.bit_list_rec, |ico|::TYPE_ZERO);
     let motive: u32 = |ico|::term_lambda(arena, terms, bits, result);
     let zero: u32 = |ico|::term_constant_zero(arena, terms, ops.narrow_zero);
     // The low seven exponent bits have 128 possible values. Each pass
     // replaces a pair of branches with the recursor that selects them.
     mutable cases: [u32; 128];
     narrow_leaves(arena, terms, bin, ops, result, zero, @mutable cases, 0);
-    narrow_levels(arena, terms, bits, result, rec, motive, zero, @mutable cases, 64);
+    narrow_levels(arena, terms, bits, result, record, motive, zero, @mutable cases, 64);
     let tree: u32 = cases[0];
     let body: u32 = |ico|::term_lambda2(arena, terms, bits, bits, tree);
     |ico|::define(arena, terms, decls, ty, body, 2, |shape|::Conclusion::Value)
@@ -1323,11 +1323,11 @@ machine narrow_leaves(
                 (low & 63) < 41 -> zero,
                 low == 105 -> {
                     let two: u32 = |ico|::term_two(arena, terms);
-                    let m: u32 = |ico|::term_lambda(arena, terms, two, result);
+                    let mask: u32 = |ico|::term_lambda(arena, terms, two, result);
                     let one: u32 = |ico|::term_constant_zero(arena, terms, bin.pos_one);
                     let least: u32 = |ico|::term_apply1(arena, terms, ops.narrow_fin, one);
                     let tie: u32 = |ico|::term_apply1(arena, terms, ops.bitlist_all_zero, fraction);
-                    |ico|::term_case_two(arena, terms, m, least, zero, tie)
+                    |ico|::term_case_two(arena, terms, mask, least, zero, tie)
                 },
                 _ -> {
                     let shift: u32 = count_literal(arena, terms, ops, (158 - low) as u32);
@@ -1345,7 +1345,7 @@ machine narrow_levels(
     terms: @mutable [|tw|::TermNode],
     bits: u32,
     result: u32,
-    rec: u32,
+    record: u32,
     motive: u32,
     zero: u32,
     cases: @mutable [u32; 128],
@@ -1356,8 +1356,8 @@ machine narrow_levels(
     transition place == 0 {
         true -> {},
         false -> {
-            narrow_level(arena, terms, bits, result, rec, motive, zero, cases, place, 0);
-            narrow_levels(arena, terms, bits, result, rec, motive, zero, cases, place / 2)
+            narrow_level(arena, terms, bits, result, record, motive, zero, cases, place, 0);
+            narrow_levels(arena, terms, bits, result, record, motive, zero, cases, place / 2)
         }
     }
 }
@@ -1367,7 +1367,7 @@ machine narrow_level(
     terms: @mutable [|tw|::TermNode],
     bits: u32,
     result: u32,
-    rec: u32,
+    record: u32,
     motive: u32,
     zero: u32,
     cases: @mutable [u32; 128],
@@ -1383,15 +1383,15 @@ machine narrow_level(
             let node: u32 = match low + (128 - place) < 105 {
                 true -> zero,
                 false -> {
-                    let off: u32 = |ico|::term_lambda2(arena, terms, bits, result, cases[low]);
+                    let offset: u32 = |ico|::term_lambda2(arena, terms, bits, result, cases[low]);
                     let on: u32 = |ico|::term_lambda2(arena, terms, bits, result, cases[low + place]);
                     let tail: u32 = |ico|::term_variable(arena, terms, 1);
-                    let args: [u32; 5] = [motive, zero, off, on, tail];
-                    |ico|::term_apply_many(arena, terms, rec, @args[..])
+                    let args: [u32; 5] = [motive, zero, offset, on, tail];
+                    |ico|::term_apply_many(arena, terms, record, @args[..])
                 }
             };
             cases[low] = node;
-            narrow_level(arena, terms, bits, result, rec, motive, zero, cases, place, low + 1)
+            narrow_level(arena, terms, bits, result, record, motive, zero, cases, place, low + 1)
         }
     }
 }

@@ -71,29 +71,29 @@ public data SuffixRebaseResult [copy] {
 // --- SuffixRebase helpers ---------------------------------------------------
 
 public machine suffix_rebase_retain_base(
-    r: SuffixRebase,
+    range_value: SuffixRebase,
     occurrence: u64
 ) -> OptionalOccurrence
     reaches none {
-    match occurrence < r.source_frontier {
+    match occurrence < range_value.source_frontier {
         true -> OptionalOccurrence { found: true, occurrence_id: occurrence },
         _ -> OptionalOccurrence { found: false, occurrence_id: 0u64 }
     }
 }
 
 public machine suffix_rebase_extension(
-    r: SuffixRebase,
+    range_value: SuffixRebase,
     occurrence: u64
 ) -> OptionalOccurrence
     reaches none {
-    match occurrence >= r.source_frontier && occurrence < r.source_end {
+    match occurrence >= range_value.source_frontier && occurrence < range_value.source_end {
         true -> {
-            let offset: u64 = occurrence - r.source_frontier;
-            let df: u64 = r.destination_frontier;
+            let offset: u64 = occurrence - range_value.source_frontier;
+            let df: u64 = range_value.destination_frontier;
             match df <= 4294967295u64 {
                 true -> {
-                    let rem: u64 = 4294967295u64 - df;
-                    match offset <= rem {
+                    let remaining: u64 = 4294967295u64 - df;
+                    match offset <= remaining {
                         true -> OptionalOccurrence { found: true, occurrence_id: df + offset },
                         _ -> OptionalOccurrence { found: false, occurrence_id: 0u64 }
                     }
@@ -106,14 +106,14 @@ public machine suffix_rebase_extension(
 }
 
 public machine suffix_rebase_appended(
-    r: SuffixRebase,
+    range_value: SuffixRebase,
     occurrence: u64
 ) -> OptionalOccurrence
     reaches none {
-    let base: OptionalOccurrence = suffix_rebase_retain_base(r, occurrence);
+    let base: OptionalOccurrence = suffix_rebase_retain_base(range_value, occurrence);
     match base.found {
         true -> base,
-        _ -> suffix_rebase_extension(r, occurrence)
+        _ -> suffix_rebase_extension(range_value, occurrence)
     }
 }
 
@@ -237,34 +237,46 @@ public machine ledger_record_late_bound(
 
 public machine ledger_source_coordinate_occurrence(
     rows: @[AuthoredDeclarationSelection],
-    len: u64,
+    byte_length: u64,
     source_span: |st|::SourceSpan,
     exposure: u8,
     kind: u8
 ) -> OccurrenceResult
-    requires len <= rows.length {
-    scan(rows, len, source_span, exposure, kind, 0u64, false, 0u64, false, false)
+    requires byte_length <= rows.length {
+    scan(rows, byte_length, source_span, exposure, kind, 0u64, false, 0u64, false, false)
 
     machine scan(
         rows: @[AuthoredDeclarationSelection],
-        len: u64,
+        byte_length: u64,
         span: |st|::SourceSpan,
         exp: u8,
-        k: u8,
-        idx: u64,
+        key: u8,
+        index: u64,
         has_sel: bool8,
         sel_id: u64,
         ambiguous: bool8,
         partitioned: bool8
     ) -> OccurrenceResult
-        requires idx <= len && len <= rows.length
-        terminates by len - idx {
-        transition idx < len {
+        requires index <= byte_length && byte_length <= rows.length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                let row: AuthoredDeclarationSelection = rows[idx];
-                match |st|::source_span_eq(row.source_span, span) && row.exposure == exp && row.kind == k {
-                    true -> scan(rows, len, span, exp, k, idx + 1u64, true, row.occurrence_id, ambiguous || has_sel, partitioned || row.has_compiler_partition),
-                    _ -> scan(rows, len, span, exp, k, idx + 1u64, has_sel, sel_id, ambiguous, partitioned)
+                let row: AuthoredDeclarationSelection = rows[index];
+                match |st|::source_span_eq(row.source_span, span) && row.exposure == exp && row.kind == key {
+                    true ->
+                        scan(
+                            rows,
+                            byte_length,
+                            span,
+                            exp,
+                            key,
+                            index + 1u64,
+                            true,
+                            row.occurrence_id,
+                            ambiguous || has_sel,
+                            partitioned || row.has_compiler_partition
+                        ),
+                    _ -> scan(rows, byte_length, span, exp, key, index + 1u64, has_sel, sel_id, ambiguous, partitioned)
                 }
             },
             _ ->
@@ -272,19 +284,27 @@ public machine ledger_source_coordinate_occurrence(
                     true -> OccurrenceResult {
                             status: COORD_ERR_COMPILER_COPY_REQUIRES_OWNER,
                             occurrence_id: 0u64,
-                            new_len: len
+                            new_len: byte_length
                         },
                     _ ->
                         match ambiguous {
                             true -> OccurrenceResult {
                                     status: COORD_ERR_AMBIGUOUS,
                                     occurrence_id: 0u64,
-                                    new_len: len
+                                    new_len: byte_length
                                 },
                             _ ->
                                 match has_sel {
-                                    true -> OccurrenceResult { status: COORD_OK, occurrence_id: sel_id, new_len: len },
-                                    _ -> OccurrenceResult { status: COORD_ERR_MISSING, occurrence_id: 0u64, new_len: len }
+                                    true -> OccurrenceResult {
+                                            status: COORD_OK,
+                                            occurrence_id: sel_id,
+                                            new_len: byte_length
+                                        },
+                                    _ -> OccurrenceResult {
+                                            status: COORD_ERR_MISSING,
+                                            occurrence_id: 0u64,
+                                            new_len: byte_length
+                                        }
                                 }
                         }
                 }
@@ -294,33 +314,33 @@ public machine ledger_source_coordinate_occurrence(
 
 public machine ledger_resolved_occurrence(
     rows: @[AuthoredDeclarationSelection],
-    len: u64,
+    byte_length: u64,
     source_span: |st|::SourceSpan,
     exposure: u8,
     kind: u8,
     selected_symbol: |sym|::SymbolHandle
 ) -> OptionalOccurrence
-    requires len <= rows.length {
-    scan(rows, len, source_span, exposure, kind, selected_symbol, 0u64)
+    requires byte_length <= rows.length {
+    scan(rows, byte_length, source_span, exposure, kind, selected_symbol, 0u64)
 
     machine scan(
         rows: @[AuthoredDeclarationSelection],
-        len: u64,
+        byte_length: u64,
         span: |st|::SourceSpan,
         exp: u8,
-        k: u8,
+        key: u8,
         sym_h: |sym|::SymbolHandle,
-        idx: u64
+        index: u64
     ) -> OptionalOccurrence
-        requires idx <= len && len <= rows.length
-        terminates by len - idx {
-        transition idx < len {
+        requires index <= byte_length && byte_length <= rows.length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                let row: AuthoredDeclarationSelection = rows[idx];
-                match |st|::source_span_eq(row.source_span, span) && row.exposure == exp && row.kind == k && !row.has_compiler_partition && row.target.kind == |ds|::TARGET_KIND_RESOLVED
+                let row: AuthoredDeclarationSelection = rows[index];
+                match |st|::source_span_eq(row.source_span, span) && row.exposure == exp && row.kind == key && !row.has_compiler_partition && row.target.kind == |ds|::TARGET_KIND_RESOLVED
                         && row.target.symbol.raw == sym_h.raw {
                     true -> OptionalOccurrence { found: true, occurrence_id: row.occurrence_id },
-                    _ -> scan(rows, len, span, exp, k, sym_h, idx + 1u64)
+                    _ -> scan(rows, byte_length, span, exp, key, sym_h, index + 1u64)
                 }
             },
             _ -> OptionalOccurrence { found: false, occurrence_id: 0u64 }
@@ -330,13 +350,13 @@ public machine ledger_resolved_occurrence(
 
 public machine ledger_retain_top_level_static_argument_position(
     rows: @mutable [AuthoredDeclarationSelection],
-    len: u64,
+    byte_length: u64,
     occurrence: u64,
     position: u64
 ) -> u8
-    requires len <= rows.length
+    requires byte_length <= rows.length
     reaches none {
-    match occurrence < len && rows[occurrence].occurrence_id == occurrence {
+    match occurrence < byte_length && rows[occurrence].occurrence_id == occurrence {
         false -> FIN_ERR_UNKNOWN_OCCURRENCE,
         true -> {
             let row: AuthoredDeclarationSelection = rows[occurrence];
@@ -356,17 +376,17 @@ public machine ledger_retain_top_level_static_argument_position(
 
 public machine ledger_finalize_late_bound(
     rows: @mutable [AuthoredDeclarationSelection],
-    len: u64,
+    byte_length: u64,
     occurrence: u64,
     expected_binding: u8,
     selected_symbol: |sym|::SymbolHandle
 ) -> u8
-    requires len <= rows.length
+    requires byte_length <= rows.length
     reaches none {
     match selected_symbol.raw == |sym|::HANDLE_INVALID {
         true -> FIN_ERR_INVALID_SYMBOL,
         _ ->
-            match occurrence < len && rows[occurrence].occurrence_id == occurrence {
+            match occurrence < byte_length && rows[occurrence].occurrence_id == occurrence {
                 false -> FIN_ERR_UNKNOWN_OCCURRENCE,
                 true -> {
                     let row: AuthoredDeclarationSelection = rows[occurrence];
@@ -388,14 +408,14 @@ public machine ledger_finalize_late_bound(
 
 public machine ledger_finalize_intrinsic(
     rows: @mutable [AuthoredDeclarationSelection],
-    len: u64,
+    byte_length: u64,
     occurrence: u64,
     expected_binding: u8,
     intrinsic: |ds|::AuthoredDeclarationSelectionIntrinsic
 ) -> u8
-    requires len <= rows.length
+    requires byte_length <= rows.length
     reaches none {
-    match occurrence < len && rows[occurrence].occurrence_id == occurrence {
+    match occurrence < byte_length && rows[occurrence].occurrence_id == occurrence {
         false -> FIN_ERR_UNKNOWN_OCCURRENCE,
         true -> {
             let row: AuthoredDeclarationSelection = rows[occurrence];
@@ -472,28 +492,29 @@ public machine ledger_replace_prefix_and_rebase_suffix(
     }
 
     machine check_prefix(
-        src: @[AuthoredDeclarationSelection],
-        dst: @[AuthoredDeclarationSelection],
+        source: @[AuthoredDeclarationSelection],
+        destination: @[AuthoredDeclarationSelection],
         frontier: u64,
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= frontier && frontier <= src.length && frontier <= dst.length
-        terminates by frontier - idx {
-        transition idx < frontier {
+        requires index <= frontier && frontier <= source.length && frontier <= destination.length
+        terminates by frontier - index {
+        transition index < frontier {
             true -> {
-                let s: AuthoredDeclarationSelection = src[idx];
-                let d: AuthoredDeclarationSelection = dst[idx];
-                let same_id: bool8 = s.occurrence_id == d.occurrence_id && |st|::source_span_eq(s.source_span, d.source_span) && s.exposure == d.exposure
-                    && s.kind == d.kind && s.has_compiler_partition == d.has_compiler_partition && (!s.has_compiler_partition || s.compiler_partition == d.compiler_partition)
-                    && s.has_static_arg_position == d.has_static_arg_position && (!s.has_static_arg_position || s.static_arg_position == d.static_arg_position);
+                let state: AuthoredDeclarationSelection = source[index];
+                let declaration: AuthoredDeclarationSelection = destination[index];
+                let same_id: bool8 = state.occurrence_id == declaration.occurrence_id && |st|::source_span_eq(state.source_span, declaration.source_span)
+                    && state.exposure == declaration.exposure && state.kind == declaration.kind && state.has_compiler_partition == declaration.has_compiler_partition
+                    && (!state.has_compiler_partition || state.compiler_partition == declaration.compiler_partition) && state.has_static_arg_position == declaration.has_static_arg_position
+                    && (!state.has_static_arg_position || state.static_arg_position == declaration.static_arg_position);
                 match same_id {
                     false -> REBASE_ERR_PREFIX_IDENTITY_MISMATCH,
                     true -> {
-                        let compat: bool8 = |ds|::selection_target_eq(s.target, d.target) || (s.target.kind == |ds|::TARGET_KIND_LATE_BOUND && (d.target.kind == |ds|::TARGET_KIND_RESOLVED
-                            || d.target.kind == |ds|::TARGET_KIND_INTRINSIC));
+                        let compat: bool8 = |ds|::selection_target_eq(state.target, declaration.target) || (state.target.kind == |ds|::TARGET_KIND_LATE_BOUND
+                            && (declaration.target.kind == |ds|::TARGET_KIND_RESOLVED || declaration.target.kind == |ds|::TARGET_KIND_INTRINSIC));
                         match compat {
                             false -> REBASE_ERR_PREFIX_TARGET_MISMATCH,
-                            true -> check_prefix(src, dst, frontier, idx + 1u64)
+                            true -> check_prefix(source, destination, frontier, index + 1u64)
                         }
                     }
                 }
@@ -503,17 +524,17 @@ public machine ledger_replace_prefix_and_rebase_suffix(
     }
 
     machine copy_dest(
-        dst: @[AuthoredDeclarationSelection],
+        destination: @[AuthoredDeclarationSelection],
         dst_len: u64,
         out: @mutable [AuthoredDeclarationSelection],
-        idx: u64
+        index: u64
     )
-        requires idx <= dst_len && dst_len <= dst.length && dst_len <= out.length
-        terminates by dst_len - idx {
-        transition idx < dst_len {
+        requires index <= dst_len && dst_len <= destination.length && dst_len <= out.length
+        terminates by dst_len - index {
+        transition index < dst_len {
             true -> {
-                out[idx] = dst[idx];
-                copy_dest(dst, dst_len, out, idx + 1u64)
+                out[index] = destination[index];
+                copy_dest(destination, dst_len, out, index + 1u64)
             },
             false -> {}
         }
@@ -523,26 +544,26 @@ public machine ledger_replace_prefix_and_rebase_suffix(
         ext_src: @[AuthoredDeclarationSelection],
         ext_dst: @mutable [AuthoredDeclarationSelection],
         dest_frontier: u64,
-        idx: u64
+        index: u64
     )
-        requires idx <= ext_src.length && ext_src.length == ext_dst.length
+        requires index <= ext_src.length && ext_src.length == ext_dst.length
         requires dest_frontier <= 4294967295u64 && ext_src.length <= 4294967295u64
-        terminates by ext_src.length - idx {
-        transition idx < ext_src.length {
+        terminates by ext_src.length - index {
+        transition index < ext_src.length {
             true -> {
-                let s: AuthoredDeclarationSelection = ext_src[idx];
-                ext_dst[idx] = AuthoredDeclarationSelection {
-                    occurrence_id: dest_frontier + idx,
-                    source_span: s.source_span,
-                    exposure: s.exposure,
-                    kind: s.kind,
-                    has_compiler_partition: s.has_compiler_partition,
-                    compiler_partition: s.compiler_partition,
-                    target: s.target,
-                    has_static_arg_position: s.has_static_arg_position,
-                    static_arg_position: s.static_arg_position
+                let state: AuthoredDeclarationSelection = ext_src[index];
+                ext_dst[index] = AuthoredDeclarationSelection {
+                    occurrence_id: dest_frontier + index,
+                    source_span: state.source_span,
+                    exposure: state.exposure,
+                    kind: state.kind,
+                    has_compiler_partition: state.has_compiler_partition,
+                    compiler_partition: state.compiler_partition,
+                    target: state.target,
+                    has_static_arg_position: state.has_static_arg_position,
+                    static_arg_position: state.static_arg_position
                 };
-                copy_suffix(ext_src, ext_dst, dest_frontier, idx + 1u64)
+                copy_suffix(ext_src, ext_dst, dest_frontier, index + 1u64)
             },
             false -> {}
         }

@@ -100,30 +100,30 @@ public machine caller_nominal_matches(
 machine check_telescope_args_loop(
     static_args: @[u64],
     telescope: @[TelescopeParamRow],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= static_args.length
-    terminates by static_args.length - idx {
-    match idx < static_args.length {
+    requires index <= static_args.length
+    terminates by static_args.length - index {
+    match index < static_args.length {
         false -> MATCH_TRUE,
         true ->
-            match idx < telescope.length {
+            match index < telescope.length {
                 false -> MATCH_FALSE,
                 true -> {
-                    let arg: u64 = static_args[idx];
-                    let param: TelescopeParamRow = telescope[idx];
+                    let arg: u64 = static_args[index];
+                    let param: TelescopeParamRow = telescope[index];
                     match param.kind == PARAM_TYPE {
                         true ->
                             match arg == param.expected_id {
                                 false -> MATCH_FALSE,
-                                true -> check_telescope_args_loop(static_args, telescope, idx + 1u64)
+                                true -> check_telescope_args_loop(static_args, telescope, index + 1u64)
                             },
                         false ->
                             match param.kind == PARAM_CONST {
                                 true ->
                                     match param.has_const_identity && arg == param.expected_id {
                                         false -> MATCH_FALSE,
-                                        true -> check_telescope_args_loop(static_args, telescope, idx + 1u64)
+                                        true -> check_telescope_args_loop(static_args, telescope, index + 1u64)
                                     },
                                 false -> MATCH_ERR_UNSUPPORTED_PARAM
                             }
@@ -194,37 +194,37 @@ public machine caller_matches_machine(
 machine find_domain_loop(
     domains: @[DomainDeclRow],
     id: u64,
-    idx: u64
+    index: u64
 ) -> LookupU64
-    requires idx <= domains.length
-    terminates by domains.length - idx {
-    match idx < domains.length {
+    requires index <= domains.length
+    terminates by domains.length - index {
+    match index < domains.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
-            match domains[idx].id == id {
-                true -> LookupU64 { found: true, value: idx },
-                false -> find_domain_loop(domains, id, idx + 1u64)
+            match domains[index].id == id {
+                true -> LookupU64 { found: true, value: index },
+                false -> find_domain_loop(domains, id, index + 1u64)
             }
     }
 }
 
 machine u64_slice_contains_loop(
-    buf: @[u64],
-    len: u64,
+    buffer: @[u64],
+    byte_length: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> false,
         true ->
-            match idx < buf.length {
+            match index < buffer.length {
                 false -> false,
                 true ->
-                    match buf[idx] == target {
+                    match buffer[index] == target {
                         true -> true,
-                        false -> u64_slice_contains_loop(buf, len, target, idx + 1u64)
+                        false -> u64_slice_contains_loop(buffer, byte_length, target, index + 1u64)
                     }
             }
     }
@@ -236,20 +236,20 @@ public data ClosureCollectResult [copy] {
 }
 
 machine push_unique_id(
-    buf: @mutable [u64],
-    len: u64,
+    buffer: @mutable [u64],
+    byte_length: u64,
     id: u64
 ) -> ClosureCollectResult
-    requires len <= buf.length
-    ensures result.len <= buf.length {
-    match u64_slice_contains_loop(@buf[..], len, id, 0u64) {
-        true -> ClosureCollectResult { ok: true, len: len },
+    requires byte_length <= buffer.length
+    ensures result.len <= buffer.length {
+    match u64_slice_contains_loop(@buffer[..], byte_length, id, 0u64) {
+        true -> ClosureCollectResult { ok: true, len: byte_length },
         false ->
-            match len < buf.length {
-                false -> ClosureCollectResult { ok: false, len: len },
+            match byte_length < buffer.length {
+                false -> ClosureCollectResult { ok: false, len: byte_length },
                 true -> {
-                    buf[len] = id;
-                    ClosureCollectResult { ok: true, len: len + 1u64 }
+                    buffer[byte_length] = id;
+                    ClosureCollectResult { ok: true, len: byte_length + 1u64 }
                 }
             }
     }
@@ -258,25 +258,25 @@ machine push_unique_id(
 machine expand_required_edges_loop(
     req_edges: @[u64],
     start: u64,
-    len: u64,
-    off: u64,
+    byte_length: u64,
+    offset: u64,
     out_buf: @mutable [u64],
     out_len: u64
 ) -> ClosureCollectResult
-    requires off <= len && out_len <= out_buf.length
+    requires offset <= byte_length && out_len <= out_buf.length
     ensures result.len <= out_buf.length
-    terminates by len - off {
-    match off < len {
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> ClosureCollectResult { ok: true, len: out_len },
         true ->
-            match start <= req_edges.length && off < req_edges.length - start {
+            match start <= req_edges.length && offset < req_edges.length - start {
                 false -> ClosureCollectResult { ok: false, len: out_len },
                 true -> {
-                    let idx: u64 = start + off;
-                    let step: ClosureCollectResult = push_unique_id(out_buf, out_len, req_edges[idx]);
+                    let index: u64 = start + offset;
+                    let step: ClosureCollectResult = push_unique_id(out_buf, out_len, req_edges[index]);
                     match step.ok {
                         false -> step,
-                        true -> expand_required_edges_loop(req_edges, start, len, off + 1u64, out_buf, step.len)
+                        true -> expand_required_edges_loop(req_edges, start, byte_length, offset + 1u64, out_buf, step.len)
                     }
                 }
             }
@@ -285,20 +285,20 @@ machine expand_required_edges_loop(
 
 machine closure_seed_loop(
     seeds: @[u64],
-    idx: u64,
+    index: u64,
     out_buf: @mutable [u64],
     out_len: u64
 ) -> ClosureCollectResult
-    requires idx <= seeds.length && out_len <= out_buf.length
+    requires index <= seeds.length && out_len <= out_buf.length
     ensures result.len <= out_buf.length
-    terminates by seeds.length - idx {
-    match idx < seeds.length {
+    terminates by seeds.length - index {
+    match index < seeds.length {
         false -> ClosureCollectResult { ok: true, len: out_len },
         true -> {
-            let step: ClosureCollectResult = push_unique_id(out_buf, out_len, seeds[idx]);
+            let step: ClosureCollectResult = push_unique_id(out_buf, out_len, seeds[index]);
             match step.ok {
                 false -> step,
-                true -> closure_seed_loop(seeds, idx + 1u64, out_buf, step.len)
+                true -> closure_seed_loop(seeds, index + 1u64, out_buf, step.len)
             }
         }
     }
@@ -327,8 +327,8 @@ machine closure_bfs_loop(
                     let expanded: ClosureCollectResult = match dhit.found && dhit.value < domains.length {
                         false -> ClosureCollectResult { ok: true, len: cur_len },
                         true -> {
-                            let d: DomainDeclRow = domains[dhit.value];
-                            expand_required_edges_loop(req_edges, d.req_start, d.req_len, 0u64, out_buf, cur_len)
+                            let declaration: DomainDeclRow = domains[dhit.value];
+                            expand_required_edges_loop(req_edges, declaration.req_start, declaration.req_len, 0u64, out_buf, cur_len)
                         }
                     };
                     match expanded.ok {
@@ -364,17 +364,17 @@ machine check_routed_domains_loop(
     deliv_computed: bool8,
     deliv_len: u64,
     fuel: u64,
-    idx: u64
+    index: u64
 ) -> LookupU64
-    requires idx <= req_len
-    terminates by req_len - idx {
-    match idx < req_len {
+    requires index <= req_len
+    terminates by req_len - index {
+    match index < req_len {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
-            match idx < required_ids.length {
+            match index < required_ids.length {
                 false -> LookupU64 { found: true, value: 0u64 },
                 true -> {
-                    let id: u64 = required_ids[idx];
+                    let id: u64 = required_ids[index];
                     let dhit: LookupU64 = find_domain_loop(domains, id, 0u64);
                     match dhit.found && dhit.value < domains.length && domains[dhit.value].has_routes {
                         false ->
@@ -388,7 +388,7 @@ machine check_routed_domains_loop(
                                 deliv_computed,
                                 deliv_len,
                                 fuel,
-                                idx + 1u64
+                                index + 1u64
                             ),
                         true -> {
                             let deliv_res: ClosureCollectResult = match deliv_computed {
@@ -410,7 +410,7 @@ machine check_routed_domains_loop(
                                                 true,
                                                 deliv_res.len,
                                                 fuel,
-                                                idx + 1u64
+                                                index + 1u64
                                             ),
                                         false ->
                                             match domains[dhit.value].caller_authorized {
@@ -425,7 +425,7 @@ machine check_routed_domains_loop(
                                                         true,
                                                         deliv_res.len,
                                                         fuel,
-                                                        idx + 1u64
+                                                        index + 1u64
                                                     ),
                                                 false -> LookupU64 { found: true, value: id }
                                             }

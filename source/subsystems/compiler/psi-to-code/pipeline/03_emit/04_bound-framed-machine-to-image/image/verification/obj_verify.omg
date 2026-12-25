@@ -118,21 +118,21 @@ machine is_power_of_two_u32(
 }
 
 machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a >= b {
-        true -> a,
-        false -> b
+    match left >= right {
+        true -> left,
+        false -> right
     }
 }
 
 machine saturating_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a <= 18446744073709551615u64 - b {
-        true -> a + b,
+    match left <= 18446744073709551615u64 - right {
+        true -> left + right,
         false -> 18446744073709551615u64
     }
 }
@@ -180,8 +180,8 @@ machine read_u16_le_at(
     match base <= bytes.length && delta <= bytes.length - base {
         false -> ReadU16 { ok: false, value: 0u16 },
         true -> {
-            let r: |cb|::OptU16 = |cb|::u16_at(bytes, base + delta);
-            ReadU16 { ok: r.some == true, value: r.value }
+            let range_value: |cb|::OptU16 = |cb|::u16_at(bytes, base + delta);
+            ReadU16 { ok: range_value.some == true, value: range_value.value }
         }
     }
 }
@@ -194,8 +194,8 @@ machine read_u32_le_at(
     match base <= bytes.length && delta <= bytes.length - base {
         false -> ReadU32 { ok: false, value: 0u32 },
         true -> {
-            let r: |cb|::OptU32 = |cb|::u32_at(bytes, base + delta);
-            ReadU32 { ok: r.some == true, value: r.value }
+            let range_value: |cb|::OptU32 = |cb|::u32_at(bytes, base + delta);
+            ReadU32 { ok: range_value.some == true, value: range_value.value }
         }
     }
 }
@@ -219,8 +219,8 @@ machine read_u64_le_at(
     match base <= bytes.length && delta <= bytes.length - base {
         false -> ReadU64 { ok: false, value: 0u64 },
         true -> {
-            let r: |cb|::OptU64 = |cb|::u64_at(bytes, base + delta);
-            ReadU64 { ok: r.some == true, value: r.value }
+            let range_value: |cb|::OptU64 = |cb|::u64_at(bytes, base + delta);
+            ReadU64 { ok: range_value.some == true, value: range_value.value }
         }
     }
 }

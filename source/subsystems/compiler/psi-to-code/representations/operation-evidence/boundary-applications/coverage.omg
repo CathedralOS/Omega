@@ -48,8 +48,8 @@ machine hash_u32_le_bytes(
     enc: @mutable |dde|::DomainDigestEncoder,
     value: u32
 ) {
-    let b: [u8; 4] = |cb|::u32_to_le_bytes(value);
-    |dde|::dde_bytes(enc, @b[..]);
+    let bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
+    |dde|::dde_bytes(enc, @bytes[..]);
 }
 
 machine hash_pool_span(
@@ -57,10 +57,10 @@ machine hash_pool_span(
     pool: @[u8],
     span: |oa|::TextSpan
 ) {
-    let s: u64 = span.start as u64;
-    let l: u64 = span.len as u64;
-    match s <= pool.length && l <= pool.length - s {
-        true -> |dde|::dde_bytes(enc, @pool[s..s + l]),
+    let state: u64 = span.start as u64;
+    let left_bound: u64 = span.len as u64;
+    match state <= pool.length && left_bound <= pool.length - state {
+        true -> |dde|::dde_bytes(enc, @pool[state..state + left_bound]),
         false -> |dde|::dde_bytes(enc, @pool[0u64..0u64])
     }
 }
@@ -90,14 +90,14 @@ machine encode_application_slices(
         args: @[BoundaryApplicationArgument],
         pool: @[u8],
         base: u64,
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     )
-        requires i <= len && base <= args.length && len <= args.length - base
-        terminates by len - i {
-        transition i < len {
+        requires index <= byte_length && base <= args.length && byte_length <= args.length - base
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                let arg: BoundaryApplicationArgument = args[base + i];
+                let arg: BoundaryApplicationArgument = args[base + index];
                 let ord_bytes: [u8; 4] = |cb|::u32_to_le_bytes(arg.binder_ordinal);
                 match arg.kind == ARG_TYPE {
                     true -> {
@@ -113,7 +113,7 @@ machine encode_application_slices(
                         hash_pool_span(enc, pool, arg.value_encoding);
                     }
                 };
-                encode_args(enc, args, pool, base, len, i + 1u64)
+                encode_args(enc, args, pool, base, byte_length, index + 1u64)
             },
             false -> {}
         }
@@ -122,35 +122,35 @@ machine encode_application_slices(
 
 machine encode_realization(
     enc: @mutable |dde|::DomainDigestEncoder,
-    r: @|real|::BoundaryApplicationRealization
+    range_value: @|real|::BoundaryApplicationRealization
 ) {
-    match r.role {
+    match range_value.role {
         3u8 -> {
             |dde|::dde_byte(enc, 3u8);
-            |dde|::dde_raw(enc, @r.commitment_a[..]);
-            |dde|::dde_raw(enc, @r.commitment_b[..]);
-            |dde|::dde_raw(enc, @r.commitment_c[..]);
+            |dde|::dde_raw(enc, @range_value.commitment_a[..]);
+            |dde|::dde_raw(enc, @range_value.commitment_b[..]);
+            |dde|::dde_raw(enc, @range_value.commitment_c[..]);
         },
         0u8 -> {
             |dde|::dde_byte(enc, 0u8);
-            hash_u32_le_bytes(enc, r.machine_decl);
-            hash_u32_le_bytes(enc, r.state_decl);
-            |dde|::dde_raw(enc, @r.commitment_a[..]);
+            hash_u32_le_bytes(enc, range_value.machine_decl);
+            hash_u32_le_bytes(enc, range_value.state_decl);
+            |dde|::dde_raw(enc, @range_value.commitment_a[..]);
         },
         1u8 -> {
             |dde|::dde_byte(enc, 1u8);
-            hash_u32_le_bytes(enc, r.template_decl);
-            hash_u32_le_bytes(enc, r.machine_decl);
-            hash_u32_le_bytes(enc, r.state_decl);
-            |dde|::dde_raw(enc, @r.commitment_a[..]);
-            |dde|::dde_raw(enc, @r.commitment_b[..]);
+            hash_u32_le_bytes(enc, range_value.template_decl);
+            hash_u32_le_bytes(enc, range_value.machine_decl);
+            hash_u32_le_bytes(enc, range_value.state_decl);
+            |dde|::dde_raw(enc, @range_value.commitment_a[..]);
+            |dde|::dde_raw(enc, @range_value.commitment_b[..]);
         },
         _ -> {
             |dde|::dde_byte(enc, 2u8);
-            let ilen: u64 = r.intrinsic_len as u64;
+            let ilen: u64 = range_value.intrinsic_len as u64;
             match ilen <= |real|::INTRINSIC_MAX_BYTES {
-                true -> |dde|::dde_raw(enc, @r.intrinsic_bytes[0u64..ilen]),
-                false -> |dde|::dde_raw(enc, @r.intrinsic_bytes[..])
+                true -> |dde|::dde_raw(enc, @range_value.intrinsic_bytes[0u64..ilen]),
+                false -> |dde|::dde_raw(enc, @range_value.intrinsic_bytes[..])
             }
         }
     }
@@ -187,30 +187,30 @@ machine span_valid_pool_len(
     span: |oa|::TextSpan,
     pool_len: u64
 ) -> bool8 {
-    let s: u64 = span.start as u64;
-    let l: u64 = span.len as u64;
-    s <= pool_len && l <= pool_len - s
+    let state: u64 = span.start as u64;
+    let length: u64 = span.len as u64;
+    state <= pool_len && length <= pool_len - state
 }
 
 machine args_valid_slices(
     args: @[BoundaryApplicationArgument],
     pool_len: u64,
     base: u64,
-    len: u64,
-    i: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires i <= len && base <= args.length && len <= args.length - base
-    terminates by len - i {
-    transition i < len {
+    requires index <= byte_length && base <= args.length && byte_length <= args.length - base
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> true,
         true -> {
-            let arg: BoundaryApplicationArgument = args[base + i];
+            let arg: BoundaryApplicationArgument = args[base + index];
             let ok: bool8 = match arg.kind == ARG_TYPE {
                 true -> true,
                 false -> arg.kind == ARG_CONST && span_valid_pool_len(arg.value_type, pool_len) && span_valid_pool_len(arg.value_encoding, pool_len)
             };
             match ok {
-                true -> args_valid_slices(args, pool_len, base, len, i + 1u64),
+                true -> args_valid_slices(args, pool_len, base, byte_length, index + 1u64),
                 false -> false
             }
         }
@@ -223,15 +223,15 @@ machine coverage_rows_valid_slices(
     args: @[BoundaryApplicationArgument],
     pool_len: u64,
     real_rows: @[|real|::BoundaryApplicationRealizationCompanion],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= demand_rows.length && demand_rows.length == demand_ops.length && demand_rows.length == real_rows.length
-    terminates by demand_rows.length - idx {
-    transition idx < demand_rows.length {
+    requires index <= demand_rows.length && demand_rows.length == demand_ops.length && demand_rows.length == real_rows.length
+    terminates by demand_rows.length - index {
+    transition index < demand_rows.length {
         false -> true,
         true -> {
-            let demand: TerminalBoundaryApplicationDemand = demand_rows[idx];
-            let op_ok: bool8 = demand.terminal_operation == demand_ops[idx];
+            let demand: TerminalBoundaryApplicationDemand = demand_rows[index];
+            let op_ok: bool8 = demand.terminal_operation == demand_ops[index];
             let demand_ok: bool8 = op_ok && span_valid_pool_len(demand.overload, pool_len) && match demand.application_kind == APP_EMPTY {
                 true -> true,
                 false -> {
@@ -246,9 +246,9 @@ machine coverage_rows_valid_slices(
                     )
                 }
             };
-            let real_ok: bool8 = |real|::companion_is_valid(@real_rows[idx]);
+            let real_ok: bool8 = |real|::companion_is_valid(@real_rows[index]);
             match demand_ok && real_ok {
-                true -> coverage_rows_valid_slices(demand_rows, demand_ops, args, pool_len, real_rows, idx + 1u64),
+                true -> coverage_rows_valid_slices(demand_rows, demand_ops, args, pool_len, real_rows, index + 1u64),
                 false -> false
             }
         }
@@ -299,19 +299,19 @@ public machine coverage_build_references_slices(
         real_rows: @[|real|::BoundaryApplicationRealizationCompanion],
         out_refs: @mutable [OperatorApplicationCoverageRef],
         enc: @mutable |dde|::DomainDigestEncoder,
-        i: u64
+        index: u64
     )
-        requires i <= demand_rows.length && demand_rows.length <= real_rows.length && demand_rows.length <= out_refs.length
-        terminates by demand_rows.length - i {
-        transition i < demand_rows.length {
+        requires index <= demand_rows.length && demand_rows.length <= real_rows.length && demand_rows.length <= out_refs.length
+        terminates by demand_rows.length - index {
+        transition index < demand_rows.length {
             true -> {
-                let d: [u8; 32] = coverage_identity_slices(enc, terminal, @demand_rows[i], args, pool, @real_rows[i]);
-                out_refs[i] = OperatorApplicationCoverageRef {
+                let depth: [u8; 32] = coverage_identity_slices(enc, terminal, @demand_rows[index], args, pool, @real_rows[index]);
+                out_refs[index] = OperatorApplicationCoverageRef {
                     terminal: terminal,
-                    terminal_operation: demand_rows[i].terminal_operation,
-                    coverage: d
+                    terminal_operation: demand_rows[index].terminal_operation,
+                    coverage: depth
                 };
-                fill_refs(terminal, demand_rows, args, pool, real_rows, out_refs, enc, i + 1u64)
+                fill_refs(terminal, demand_rows, args, pool, real_rows, out_refs, enc, index + 1u64)
             },
             false -> {}
         }
@@ -369,20 +369,20 @@ public machine coverage_validate_for_terminal_slices(
         real_rows: @[|real|::BoundaryApplicationRealizationCompanion],
         refs: @[OperatorApplicationCoverageRef],
         enc: @mutable |dde|::DomainDigestEncoder,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= demand_rows.length && demand_rows.length == real_rows.length && demand_rows.length == refs.length
-        terminates by demand_rows.length - i {
-        transition i < demand_rows.length {
+        requires index <= demand_rows.length && demand_rows.length == real_rows.length && demand_rows.length == refs.length
+        terminates by demand_rows.length - index {
+        transition index < demand_rows.length {
             true -> {
-                let actual: OperatorApplicationCoverageRef = refs[i];
-                let expected_op: u64 = demand_rows[i].terminal_operation;
+                let actual: OperatorApplicationCoverageRef = refs[index];
+                let expected_op: u64 = demand_rows[index].terminal_operation;
                 match !|real|::psi_identity_eq(@actual.terminal, @terminal) || actual.terminal_operation != expected_op {
                     true -> false,
                     false -> {
-                        let expected_cov: [u8; 32] = coverage_identity_slices(enc, terminal, @demand_rows[i], args, pool, @real_rows[i]);
+                        let expected_cov: [u8; 32] = coverage_identity_slices(enc, terminal, @demand_rows[index], args, pool, @real_rows[index]);
                         match |real|::digest32_eq(@actual.coverage, @expected_cov) {
-                            true -> check_refs(terminal, demand_rows, args, pool, real_rows, refs, enc, i + 1u64),
+                            true -> check_refs(terminal, demand_rows, args, pool, real_rows, refs, enc, index + 1u64),
                             false -> false
                         }
                     }

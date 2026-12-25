@@ -13,10 +13,10 @@ public data MachineFunctionIdentity [copy] {
 }
 
 public machine function_identity_eq(
-    a: MachineFunctionIdentity,
-    b: MachineFunctionIdentity
+    left: MachineFunctionIdentity,
+    right: MachineFunctionIdentity
 ) -> bool8 {
-    a.program_digest == b.program_digest && a.kind == b.kind && a.ordinal == b.ordinal
+    left.program_digest == right.program_digest && left.kind == right.kind && left.ordinal == right.ordinal
 }
 
 public data SemanticEmissionFacts [copy] {
@@ -154,18 +154,18 @@ machine refs_equal_iter(
     stored: @[MachineFunctionIdentity],
     stored_start: u64,
     actual: @[MachineFunctionIdentity],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires stored_start <= stored.length && len <= stored.length - stored_start && len == actual.length && idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires stored_start <= stored.length && byte_length <= stored.length - stored_start && byte_length == actual.length && index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> true,
         false -> {
-            let eq: bool8 = function_identity_eq(stored[stored_start + idx], actual[idx]);
+            let eq: bool8 = function_identity_eq(stored[stored_start + index], actual[index]);
             transition (!eq) {
                 true -> false,
-                false -> refs_equal_iter(stored, stored_start, actual, len, idx + 1u64)
+                false -> refs_equal_iter(stored, stored_start, actual, byte_length, index + 1u64)
             }
         }
     }

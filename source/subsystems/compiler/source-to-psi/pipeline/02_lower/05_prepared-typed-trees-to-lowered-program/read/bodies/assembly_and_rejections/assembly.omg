@@ -42,13 +42,13 @@ machine scan_service_providers(
     vocab: u64,
     has_machine_scope: bool8,
     machine_scope: u64,
-    idx: u64,
+    index: u64,
     found_count: u64,
     found_reach: u64
 ) -> ServiceResolveResult
-    requires idx <= traits.length
-    terminates by traits.length - idx {
-    match idx < traits.length {
+    requires index <= traits.length
+    terminates by traits.length - index {
+    match index < traits.length {
         false ->
             match found_count == 0u64 {
                 true -> ServiceResolveResult {
@@ -79,20 +79,20 @@ machine scan_service_providers(
                     }
             },
         true -> {
-            let t: TraitServiceEntry = traits[idx];
-            let scope_ok: bool8 = !has_machine_scope || (t.has_scope && t.dep_scope == machine_scope);
-            match t.vocabulary == vocab && scope_ok {
-                false -> scan_service_providers(traits, vocab, has_machine_scope, machine_scope, idx + 1u64, found_count, found_reach),
+            let target: TraitServiceEntry = traits[index];
+            let scope_ok: bool8 = !has_machine_scope || (target.has_scope && target.dep_scope == machine_scope);
+            match target.vocabulary == vocab && scope_ok {
+                false -> scan_service_providers(traits, vocab, has_machine_scope, machine_scope, index + 1u64, found_count, found_reach),
                 true -> {
                     let next_count: u64 = match found_count < 2u64 {
                         true -> found_count + 1u64,
                         false -> 2u64
                     };
                     let next_reach: u64 = match found_count == 0u64 {
-                        true -> t.service_reach_id,
+                        true -> target.service_reach_id,
                         false -> found_reach
                     };
-                    scan_service_providers(traits, vocab, has_machine_scope, machine_scope, idx + 1u64, next_count, next_reach)
+                    scan_service_providers(traits, vocab, has_machine_scope, machine_scope, index + 1u64, next_count, next_reach)
                 }
             }
         }
@@ -102,16 +102,16 @@ machine scan_service_providers(
 machine ceiling_contains(
     ceiling: @[u64],
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= ceiling.length
-    terminates by ceiling.length - idx {
-    match idx < ceiling.length {
+    requires index <= ceiling.length
+    terminates by ceiling.length - index {
+    match index < ceiling.length {
         false -> false,
         true ->
-            match ceiling[idx] == target {
+            match ceiling[index] == target {
                 true -> true,
-                false -> ceiling_contains(ceiling, target, idx + 1u64)
+                false -> ceiling_contains(ceiling, target, index + 1u64)
             }
     }
 }
@@ -128,32 +128,32 @@ public machine resolve_service_authority(
     match authority {
         0u64 -> ServiceResolveResult { status: ASM_OK, has_service: false, service_reach_id: 0u64 },
         1u64 -> {
-            let res: ServiceResolveResult = scan_service_providers(traits, VOCAB_PORT_IO, has_machine_scope, machine_scope, 0u64, 0u64, 0u64);
-            match res.status != ASM_OK {
-                true -> res,
+            let outcome: ServiceResolveResult = scan_service_providers(traits, VOCAB_PORT_IO, has_machine_scope, machine_scope, 0u64, 0u64, 0u64);
+            match outcome.status != ASM_OK {
+                true -> outcome,
                 false ->
-                    match has_written_ceiling && !ceiling_contains(written_ceiling, res.service_reach_id, 0u64) {
+                    match has_written_ceiling && !ceiling_contains(written_ceiling, outcome.service_reach_id, 0u64) {
                         true -> ServiceResolveResult {
                                 status: ASM_REJECT,
                                 has_service: false,
                                 service_reach_id: 0u64
                             },
-                        false -> res
+                        false -> outcome
                     }
             }
         },
         2u64 -> {
-            let res: ServiceResolveResult = scan_service_providers(traits, VOCAB_MACHINE_CONTROL, has_machine_scope, machine_scope, 0u64, 0u64, 0u64);
-            match res.status != ASM_OK {
-                true -> res,
+            let computed: ServiceResolveResult = scan_service_providers(traits, VOCAB_MACHINE_CONTROL, has_machine_scope, machine_scope, 0u64, 0u64, 0u64);
+            match computed.status != ASM_OK {
+                true -> computed,
                 false ->
-                    match has_written_ceiling && !ceiling_contains(written_ceiling, res.service_reach_id, 0u64) {
+                    match has_written_ceiling && !ceiling_contains(written_ceiling, computed.service_reach_id, 0u64) {
                         true -> ServiceResolveResult {
                                 status: ASM_REJECT,
                                 has_service: false,
                                 service_reach_id: 0u64
                             },
-                        false -> res
+                        false -> computed
                     }
             }
         },
@@ -168,17 +168,17 @@ public machine resolve_service_authority(
 machine widths_match_loop(
     actual_bits: @[u64],
     expected_bits: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
     requires actual_bits.length == expected_bits.length
-    requires idx <= actual_bits.length
-    terminates by actual_bits.length - idx {
-    match idx < actual_bits.length {
+    requires index <= actual_bits.length
+    terminates by actual_bits.length - index {
+    match index < actual_bits.length {
         false -> true,
         true ->
-            match actual_bits[idx] == expected_bits[idx] {
+            match actual_bits[index] == expected_bits[index] {
                 false -> false,
-                true -> widths_match_loop(actual_bits, expected_bits, idx + 1u64)
+                true -> widths_match_loop(actual_bits, expected_bits, index + 1u64)
             }
     }
 }

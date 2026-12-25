@@ -111,7 +111,7 @@ machine is_supported_fixed_int(
 }
 
 machine lower_arith_scalar_op(
-    op: |scalar_body|::ScalarOperation,
+    operation: |scalar_body|::ScalarOperation,
     dest_cursor: u64,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @mutable [u8],
@@ -131,8 +131,8 @@ machine lower_arith_scalar_op(
         && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
         && dest_cursor <= OP_CAPACITY {
-    let op_kind: u8 = op.kind;
-    let res_ty: |scalar_body|::ScalarType = op.result.scalar_type;
+    let op_kind: u8 = operation.kind;
+    let res_ty: |scalar_body|::ScalarType = operation.result.scalar_type;
     let mapped_result_type: u8 = map_scalar_type(res_ty);
     let admit_kind: u8 = match op_kind {
         |structural|::OP_EXACT_INTEGER_ADD -> |abstract_ir|::ADMIT_OP_ADD,
@@ -162,14 +162,14 @@ machine lower_arith_scalar_op(
         true -> {
             ad_ops[dest_cursor] = |abstract_ir|::AdmittedOpInput {
                 operation_kind: admit_kind,
-                psi_operation: op.id,
-                result_value_id: op.result.id,
-                left_value_id: op.left,
-                right_value_id: op.right,
+                psi_operation: operation.id,
+                result_value_id: operation.result.id,
+                left_value_id: operation.left,
+                right_value_id: operation.right,
                 result_scalar_type: mapped_result_type,
                 register_class: |abstract_ir|::REG_CLASS_GPR64,
                 overflow_policy: policy,
-                obligation: op.obligation,
+                obligation: operation.obligation,
                 ..
             };
             ScalarOpEmitOutcome { ok: true, next_dest: dest_cursor + 1 }
@@ -178,7 +178,7 @@ machine lower_arith_scalar_op(
 }
 
 machine lower_shift_scalar_op(
-    op: |scalar_body|::ScalarOperation,
+    operation: |scalar_body|::ScalarOperation,
     count_type: |scalar_body|::ScalarType,
     dest_cursor: u64,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
@@ -199,20 +199,20 @@ machine lower_shift_scalar_op(
         && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
         && dest_cursor <= OP_CAPACITY {
-    let ty: |scalar_body|::ScalarType = op.result.scalar_type;
-    let right: bool8 = op.kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT || op.kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT;
+    let ty: |scalar_body|::ScalarType = operation.result.scalar_type;
+    let right: bool8 = operation.kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT || operation.kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT;
     let shift: |abstract_ir|::AdmittedOpInput = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_SHIFT,
-        psi_operation: op.id,
-        obligation: op.obligation,
-        overflow_policy: match op.obligation != 0 {
+        psi_operation: operation.id,
+        obligation: operation.obligation,
+        overflow_policy: match operation.obligation != 0 {
             true -> |integer|::SHIFT_POLICY_EXACT,
             false -> |integer|::SHIFT_POLICY_WRAPPING
         },
         shift_site: |abstract_ir|::IntegerShiftSite { count_type: map_scalar_type(count_type), right: right },
-        result_value_id: op.result.id,
-        left_value_id: op.left,
-        right_value_id: op.right,
+        result_value_id: operation.result.id,
+        left_value_id: operation.left,
+        right_value_id: operation.right,
         result_scalar_type: map_scalar_type(ty),
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         ..
@@ -228,7 +228,7 @@ machine lower_shift_scalar_op(
 
 machine lower_compare_scalar_op(
     types: @[|scalar_body|::ScalarType],
-    op: |scalar_body|::ScalarOperation,
+    operation: |scalar_body|::ScalarOperation,
     dest_cursor: u64,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @mutable [u8],
@@ -248,28 +248,28 @@ machine lower_compare_scalar_op(
         && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
         && dest_cursor <= OP_CAPACITY {
-    let left: |scalar_body|::ScalarType = |value_types|::get(types, op.left);
-    let right: |scalar_body|::ScalarType = |value_types|::get(types, op.right);
+    let left: |scalar_body|::ScalarType = |value_types|::get(types, operation.left);
+    let right: |scalar_body|::ScalarType = |value_types|::get(types, operation.right);
     transition dest_cursor < OP_CAPACITY && left.tag != 0 && right.tag != 0 {
         false -> failed_scalar_op(dest_cursor),
         true -> {
-            let predicate: u8 = match op.kind {
+            let predicate: u8 = match operation.kind {
                 |scalar_body|::INTEGER_LESS_THAN -> |abstract_ir|::COMPARE_LESS_THAN,
                 |scalar_body|::INTEGER_LESS_OR_EQUAL -> |abstract_ir|::COMPARE_LESS_OR_EQUAL,
                 _ -> |abstract_ir|::COMPARE_EQUAL
             };
             ad_ops[dest_cursor] = |abstract_ir|::AdmittedOpInput {
                 operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
-                psi_operation: op.id,
-                result_value_id: op.result.id,
-                result_scalar_type: map_scalar_type(op.result.scalar_type),
+                psi_operation: operation.id,
+                result_value_id: operation.result.id,
+                result_scalar_type: map_scalar_type(operation.result.scalar_type),
                 comparison: |abstract_ir|::ScalarComparison {
                     predicate: predicate,
                     left_type: map_scalar_type(left),
                     right_type: map_scalar_type(right)
                 },
-                left_value_id: op.left,
-                right_value_id: op.right,
+                left_value_id: operation.left,
+                right_value_id: operation.right,
                 register_class: |abstract_ir|::REG_CLASS_GPR64,
                 ..
             };
@@ -418,20 +418,20 @@ machine supports_call(
     target: u8,
     types: @[|scalar_body|::ScalarType],
     arguments: @[u64],
-    op: |scalar_body|::ScalarOperation,
+    operation: |scalar_body|::ScalarOperation,
     rec_res: |inputs|::RecordResult
 ) -> bool8 {
     let alpha_target: bool8 = target == |abstract_ir|::TARGET_ARCH_ALPHA;
-    match op.external {
-        |scalar_body|::ExternalCall::None -> op.callee != 0,
-        |scalar_body|::ExternalCall::Import { .. } -> !alpha_target && op.callee == 0,
+    match operation.external {
+        |scalar_body|::ExternalCall::None -> operation.callee != 0,
+        |scalar_body|::ExternalCall::Import { .. } -> !alpha_target && operation.callee == 0,
         |scalar_body|::ExternalCall::AlphaReadByte ->
-            alpha_target && op.callee == 0 && op.kind == |scalar_body|::SCALAR_CALL && op.argument_count == 0 && op.record_arguments.count == 0
-                && rec_res.count == 0 && |scalar_body|::same_type(op.result.scalar_type, |scalar_body|::signed_type(32)),
+            alpha_target && operation.callee == 0 && operation.kind == |scalar_body|::SCALAR_CALL && operation.argument_count == 0 && operation.record_arguments.count == 0
+                && rec_res.count == 0 && |scalar_body|::same_type(operation.result.scalar_type, |scalar_body|::signed_type(32)),
         |scalar_body|::ExternalCall::AlphaWriteByte ->
-            alpha_target && op.callee == 0 && op.kind == |scalar_body|::UNIT_CALL && op.argument_count == 1 && op.record_arguments.count == 0
-                && rec_res.count == 0 && op.argument_start < arguments.length && |scalar_body|::same_type(
-                |value_types|::get(types, arguments[op.argument_start]),
+            alpha_target && operation.callee == 0 && operation.kind == |scalar_body|::UNIT_CALL && operation.argument_count == 1 && operation.record_arguments.count == 0
+                && rec_res.count == 0 && operation.argument_start < arguments.length && |scalar_body|::same_type(
+                |value_types|::get(types, arguments[operation.argument_start]),
                 |scalar_body|::unsigned_type(8)
             )
     }
@@ -445,7 +445,7 @@ machine lower_one_scalar_op(
     literals: @[u8],
     external_imports: @|publication|::ExternalImportTable,
     arguments: @[u64],
-    op: |scalar_body|::ScalarOperation,
+    operation: |scalar_body|::ScalarOperation,
     dest_cursor: u64,
     locals: @mutable |record_fields|::LocalFields,
     zext: @mutable [u8],
@@ -475,8 +475,8 @@ machine lower_one_scalar_op(
         && homes_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && arrays_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && dest_cursor <= OP_CAPACITY {
-    let op_kind: u8 = op.kind;
-    let mapped_result_type: u8 = map_scalar_type(op.result.scalar_type);
+    let op_kind: u8 = operation.kind;
+    let mapped_result_type: u8 = map_scalar_type(operation.result.scalar_type);
     match {
         op_kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL -> {
             let step: |record_fields|::FieldStep = |record_fields|::lower_byte_literal(
@@ -486,7 +486,7 @@ machine lower_one_scalar_op(
                 fields_buf,
                 homes_buf,
                 arrays_buf,
-                op,
+                operation,
                 dest_cursor,
                 out_input,
                 ad_ops
@@ -500,8 +500,8 @@ machine lower_one_scalar_op(
                 @fields_buf[..],
                 @homes_buf[..],
                 @arrays_buf[..],
-                op,
-                |scalar_body|::get_runtime_index(runtime_indices, op.runtime_index_slot),
+                operation,
+                |scalar_body|::get_runtime_index(runtime_indices, operation.runtime_index_slot),
                 dest_cursor,
                 out_input,
                 ad_args,
@@ -518,8 +518,8 @@ machine lower_one_scalar_op(
                 fields_buf,
                 homes_buf,
                 arrays_buf,
-                op,
-                |scalar_body|::get_runtime_index(runtime_indices, op.runtime_index_slot),
+                operation,
+                |scalar_body|::get_runtime_index(runtime_indices, operation.runtime_index_slot),
                 mapped_result_type,
                 in_entry_chain,
                 dest_cursor,
@@ -537,27 +537,27 @@ machine lower_one_scalar_op(
                             true -> |abstract_ir|::ADMIT_OP_CONST_BOOL,
                             false -> |abstract_ir|::ADMIT_OP_CONST_INT
                         },
-                        result_value_id: op.result.id,
+                        result_value_id: operation.result.id,
                         result_scalar_type: mapped_result_type,
                         register_class: |abstract_ir|::REG_CLASS_GPR64,
                         has_immediate: true,
-                        immediate_magnitude: op.constant,
+                        immediate_magnitude: operation.constant,
                         ..
                     };
                     ScalarOpEmitOutcome { ok: true, next_dest: dest_cursor + 1u64 }
                 }
             },
         (op_kind >= |scalar_body|::WRAPPING_INTEGER_ADD && op_kind <= |scalar_body|::SATURATING_INTEGER_MULTIPLY) || (op_kind >= |structural|::OP_EXACT_INTEGER_ADD && op_kind <= |structural|::OP_SATURATING_INTEGER_REMAINDER) ->
-            lower_arith_scalar_op(op, dest_cursor, out_input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops),
+            lower_arith_scalar_op(operation, dest_cursor, out_input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops),
         op_kind == |scalar_body|::BOOLEAN_NOT || op_kind == |scalar_body|::INTEGER_BITWISE_NOT ->
             match dest_cursor < OP_CAPACITY {
                 false -> failed_scalar_op(dest_cursor),
                 true -> {
                     ad_ops[dest_cursor] = |abstract_ir|::AdmittedOpInput {
                         operation_kind: |abstract_ir|::ADMIT_OP_NOT,
-                        psi_operation: op.id,
-                        result_value_id: op.result.id,
-                        left_value_id: op.left,
+                        psi_operation: operation.id,
+                        result_value_id: operation.result.id,
+                        left_value_id: operation.left,
                         result_scalar_type: mapped_result_type,
                         register_class: |abstract_ir|::REG_CLASS_GPR64,
                         ..
@@ -566,8 +566,8 @@ machine lower_one_scalar_op(
                 }
             },
         op_kind == |scalar_body|::INTEGER_WIDEN || op_kind == |structural|::OP_INTEGER_EXACT_CAST -> {
-            let src_ty: |scalar_body|::ScalarType = |value_types|::get(types, op.left);
-            let dst_ty: |scalar_body|::ScalarType = op.result.scalar_type;
+            let src_ty: |scalar_body|::ScalarType = |value_types|::get(types, operation.left);
+            let dst_ty: |scalar_body|::ScalarType = operation.result.scalar_type;
             match dest_cursor < OP_CAPACITY && is_supported_fixed_int(src_ty) && is_supported_fixed_int(dst_ty) {
                 false -> failed_scalar_op(dest_cursor),
                 true -> {
@@ -577,11 +577,11 @@ machine lower_one_scalar_op(
                     };
                     ad_ops[dest_cursor] = |abstract_ir|::AdmittedOpInput {
                         operation_kind: kind,
-                        psi_operation: op.id,
-                        obligation: op.obligation,
+                        psi_operation: operation.id,
+                        obligation: operation.obligation,
                         conversion_source_type: map_scalar_type(src_ty),
-                        result_value_id: op.result.id,
-                        left_value_id: op.left,
+                        result_value_id: operation.result.id,
+                        left_value_id: operation.left,
                         result_scalar_type: mapped_result_type,
                         register_class: |abstract_ir|::REG_CLASS_GPR64,
                         ..
@@ -601,9 +601,9 @@ machine lower_one_scalar_op(
                     };
                     ad_ops[dest_cursor] = |abstract_ir|::AdmittedOpInput {
                         operation_kind: admit_kind,
-                        result_value_id: op.result.id,
-                        left_value_id: op.left,
-                        right_value_id: op.right,
+                        result_value_id: operation.result.id,
+                        left_value_id: operation.left,
+                        right_value_id: operation.right,
                         result_scalar_type: mapped_result_type,
                         register_class: |abstract_ir|::REG_CLASS_GPR64,
                         ..
@@ -613,21 +613,21 @@ machine lower_one_scalar_op(
             },
         // Shifts and trapping integers both read an independently typed
         // operand. Only Convert uses its left input as that operand.
-        |scalar_body|::is_trapping_integer(@op) || op_kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT || op_kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT || op_kind == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || op_kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT -> {
-            let convert: bool8 = |scalar_body|::is_trapping_conversion(@op) == true;
-            let left_raw: |scalar_body|::ScalarType = |value_types|::get(types, op.left);
+        |scalar_body|::is_trapping_integer(@operation) || op_kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT || op_kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT || op_kind == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || op_kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT -> {
+            let convert: bool8 = |scalar_body|::is_trapping_conversion(@operation) == true;
+            let left_raw: |scalar_body|::ScalarType = |value_types|::get(types, operation.left);
             let operand: |scalar_body|::ScalarType = match convert {
                 true -> left_raw,
-                false -> |value_types|::get(types, op.right)
+                false -> |value_types|::get(types, operation.right)
             };
-            match op.constant <= 255 && dest_cursor < OP_CAPACITY && is_supported_fixed_int(left_raw) && is_supported_fixed_int(operand) && is_supported_fixed_int(op.result.scalar_type)
-                    && (convert || |scalar_body|::same_type(left_raw, op.result.scalar_type)) {
+            match operation.constant <= 255 && dest_cursor < OP_CAPACITY && is_supported_fixed_int(left_raw) && is_supported_fixed_int(operand)
+                    && is_supported_fixed_int(operation.result.scalar_type) && (convert || |scalar_body|::same_type(left_raw, operation.result.scalar_type)) {
                 false -> failed_scalar_op(dest_cursor),
                 true ->
-                    match !|scalar_body|::is_trapping_integer(@op) {
+                    match !|scalar_body|::is_trapping_integer(@operation) {
                         true ->
                             lower_shift_scalar_op(
-                                op,
+                                operation,
                                 operand,
                                 dest_cursor,
                                 out_input,
@@ -643,14 +643,14 @@ machine lower_one_scalar_op(
                         false -> {
                             ad_ops[dest_cursor] = |abstract_ir|::AdmittedOpInput {
                                 operation_kind: |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER,
-                                psi_operation: op.id,
-                                result_value_id: op.result.id,
-                                left_value_id: op.left,
-                                right_value_id: op.right,
+                                psi_operation: operation.id,
+                                result_value_id: operation.result.id,
+                                left_value_id: operation.left,
+                                right_value_id: operation.right,
                                 result_scalar_type: mapped_result_type,
                                 register_class: |abstract_ir|::REG_CLASS_GPR64,
                                 trapping: |abstract_ir|::TrappingInteger {
-                                    primitive: op.constant as u8,
+                                    primitive: operation.constant as u8,
                                     operand_type: map_scalar_type(operand)
                                 },
                                 ..
@@ -661,31 +661,31 @@ machine lower_one_scalar_op(
             }
         },
         op_kind == |scalar_body|::INTEGER_EQUAL || op_kind == |scalar_body|::BOOLEAN_EQUAL || op_kind == |scalar_body|::INTEGER_LESS_THAN || op_kind == |scalar_body|::INTEGER_LESS_OR_EQUAL ->
-            lower_compare_scalar_op(types, op, dest_cursor, out_input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops),
+            lower_compare_scalar_op(types, operation, dest_cursor, out_input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops),
         op_kind == |scalar_body|::SCALAR_CALL || op_kind == |scalar_body|::UNIT_CALL -> {
-            let arg_start: u64 = op.argument_start;
-            let arg_count: u64 = |dense_values|::arity(records, op.record_arguments) +| op.argument_count;
+            let arg_start: u64 = operation.argument_start;
+            let arg_count: u64 = |dense_values|::arity(records, operation.record_arguments) +| operation.argument_count;
             let start: u64 = out_input.arguments.count;
             transition {
-                !supports_call(out_input.target_arch, types, arguments, op, |scalar_body|::get_record_result(record_results, op.record_result_slot)) ->
+                !supports_call(out_input.target_arch, types, arguments, operation, |scalar_body|::get_record_result(record_results, operation.record_result_slot)) ->
                     failed_scalar_op(dest_cursor),
-                arg_start > arguments.length || op.argument_count > arguments.length - arg_start -> failed_scalar_op(dest_cursor),
+                arg_start > arguments.length || operation.argument_count > arguments.length - arg_start -> failed_scalar_op(dest_cursor),
                 dest_cursor >= OP_CAPACITY || start > ad_args.length || arg_count > ad_args.length - start || arg_count > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS ->
                     failed_scalar_op(dest_cursor),
                 _ -> {
                     let end: u64 = start + arg_count;
                     mutable call_at: u64 = dest_cursor;
-                    let is_external: bool8 = !(op.external in |scalar_body|::ExternalCall::None);
-                    let ext_idx: u64 = match op.external {
-                        |scalar_body|::ExternalCall::None -> op.callee,
+                    let is_external: bool8 = !(operation.external in |scalar_body|::ExternalCall::None);
+                    let ext_idx: u64 = match operation.external {
+                        |scalar_body|::ExternalCall::None -> operation.callee,
                         |scalar_body|::ExternalCall::Import { index } -> index,
                         |scalar_body|::ExternalCall::AlphaReadByte -> |alpha|::ALPHA_SERVICE_CONSOLE_READ,
                         |scalar_body|::ExternalCall::AlphaWriteByte -> |alpha|::ALPHA_SERVICE_CONSOLE_WRITE_BYTE
                     };
-                    let packed: bool8 = match op.external in |scalar_body|::ExternalCall::Import {
+                    let packed: bool8 = match operation.external in |scalar_body|::ExternalCall::Import {
                         true ->
                             ext_idx < external_imports.count && ext_idx < external_imports.entries.length && pack_external_call_arguments(
-                                op.id,
+                                operation.id,
                                 external_imports.entries[ext_idx],
                                 locals,
                                 zext,
@@ -693,25 +693,25 @@ machine lower_one_scalar_op(
                                 homes_buf,
                                 arrays_buf,
                                 records,
-                                op.record_arguments,
+                                operation.record_arguments,
                                 in_entry_chain,
-                                @arguments[arg_start..arg_start + op.argument_count],
+                                @arguments[arg_start..arg_start + operation.argument_count],
                                 ad_ops,
                                 @mutable call_at,
                                 @mutable ad_args[start..end]
                             ),
                         false ->
                             pack_call_arguments(
-                                op.id,
+                                operation.id,
                                 locals,
                                 zext,
                                 fields_buf,
                                 homes_buf,
                                 arrays_buf,
                                 records,
-                                op.record_arguments,
+                                operation.record_arguments,
                                 in_entry_chain,
-                                @arguments[arg_start..arg_start + op.argument_count],
+                                @arguments[arg_start..arg_start + operation.argument_count],
                                 ad_ops,
                                 @mutable call_at,
                                 @mutable ad_args[start..end]
@@ -723,14 +723,14 @@ machine lower_one_scalar_op(
                         true -> {
                             out_input.arguments.count = end;
                             let res_id: u64 = match op_kind == |scalar_body|::SCALAR_CALL {
-                                true -> op.result.id,
+                                true -> operation.result.id,
                                 false -> 0u64
                             };
                             let res_ty: u8 = match op_kind == |scalar_body|::SCALAR_CALL {
                                 true -> mapped_result_type,
                                 false -> |abstract_ir|::SCALAR_TYPE_UNIT
                             };
-                            let rec_res: |inputs|::RecordResult = |scalar_body|::get_record_result(record_results, op.record_result_slot);
+                            let rec_res: |inputs|::RecordResult = |scalar_body|::get_record_result(record_results, operation.record_result_slot);
                             transition rec_res.count <= 0xffffffffu64 {
                                 false -> failed_scalar_op(dest_cursor),
                                 true -> {
@@ -775,7 +775,7 @@ machine lower_one_scalar_op(
 machine bind_checked_integer(
     machine_id: u64,
     proofs: @|scalar_body|::ProofWordPool,
-    op: |scalar_body|::ScalarOperation,
+    operation: |scalar_body|::ScalarOperation,
     index: u64,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @mutable [u8],
@@ -796,9 +796,9 @@ machine bind_checked_integer(
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
     mutable fingerprint: [u8; 32];
     transition {
-        index >= OP_CAPACITY || !|scalar_body|::native_checked_integer(op.kind) -> false,
-        ad_ops[index].psi_operation != op.id || ad_ops[index].obligation != op.obligation -> false,
-        !|scalar_body|::proof_bundle_bytes(@op, proofs, @mutable fingerprint) -> false,
+        index >= OP_CAPACITY || !|scalar_body|::native_checked_integer(operation.kind) -> false,
+        ad_ops[index].psi_operation != operation.id || ad_ops[index].obligation != operation.obligation -> false,
+        !|scalar_body|::proof_bundle_bytes(@operation, proofs, @mutable fingerprint) -> false,
         _ ->
             match out_input.entry {
                 |abstract_ir|::EntryInput::Published { entry } -> {
@@ -806,8 +806,8 @@ machine bind_checked_integer(
                         entry.terminal,
                         fingerprint,
                         machine_id,
-                        op.id,
-                        op.obligation
+                        operation.id,
+                        operation.obligation
                     );
                     |abstract_ir|::set_integer_evidence(
                         out_input,
@@ -873,7 +873,7 @@ machine translate_scalar_ops(
     transition offset < count {
         false -> ScalarOpEmitOutcome { ok: true, next_dest: dest_cursor },
         true -> {
-            let op: |scalar_body|::ScalarOperation = ops[op_start + offset];
+            let operation: |scalar_body|::ScalarOperation = ops[op_start + offset];
             let step: ScalarOpEmitOutcome = lower_one_scalar_op(
                 types,
                 records,
@@ -882,7 +882,7 @@ machine translate_scalar_ops(
                 literals,
                 external_imports,
                 arguments,
-                op,
+                operation,
                 dest_cursor,
                 locals,
                 zext,
@@ -900,10 +900,10 @@ machine translate_scalar_ops(
                 ad_blks,
                 ad_ops
             );
-            transition step.ok && step.next_dest >= dest_cursor && step.next_dest <= OP_CAPACITY && (op.obligation == 0 || bind_checked_integer(
+            transition step.ok && step.next_dest >= dest_cursor && step.next_dest <= OP_CAPACITY && (operation.obligation == 0 || bind_checked_integer(
                     machine_id,
                     proofs,
-                    op,
+                    operation,
                     dest_cursor,
                     out_input,
                     ad_types,
@@ -1039,16 +1039,17 @@ machine append_bindings(
         && count <= |scalar_body|::MAX_BLOCKS - first {
     let slot: u64 = find_machine_block_slot(table, first, count, successor.target);
     let start: u64 = successor.argument_start;
-    let n: u64 = successor.argument_count;
+    let total_count: u64 = successor.argument_count;
     transition {
-        slot >= |scalar_body|::MAX_BLOCKS || start > arguments.length || n > arguments.length - start -> false,
+        slot >= |scalar_body|::MAX_BLOCKS || start > arguments.length || total_count > arguments.length - start -> false,
         _ -> {
             let target: |scalar_body|::ScalarBlock = table.rows[slot];
-            let p: u64 = target.first_param;
-            transition target.param_count == n && p <= table.params.length && n <= table.params.length - p {
+            let position: u64 = target.first_param;
+            transition target.param_count == total_count && position <= table.params.length && total_count <= table.params.length - position {
                 false -> false,
                 true ->
-                    append_scalars(@table.params[p..p + n], @arguments[start..start + n], bindings, ad_bindings, 0) && |record_fields|::edge_bindings(
+                    append_scalars(@table.params[position..position + total_count], @arguments[start..start + total_count], bindings, ad_bindings, 0)
+                        && |record_fields|::edge_bindings(
                         locals,
                         zext,
                         fields_buf,
@@ -1567,17 +1568,17 @@ machine translate_blocks(
                 total_ops: op_cursor
             },
         true -> {
-            let blk: |scalar_body|::ScalarBlock = blocks_table.rows[first_block + block_offset];
+            let current_block: |scalar_body|::ScalarBlock = blocks_table.rows[first_block + block_offset];
             let transfers: |inputs|::BlockInputs = blocks_table.transfers[first_block + block_offset];
-            let local_op_start: u64 = blk.first_op;
-            let op_count: u64 = blk.op_count;
+            let local_op_start: u64 = current_block.first_op;
+            let op_count: u64 = current_block.op_count;
             transition dest_block_cursor >= |abstract_ir|::MAX_ABSTRACT_BLOCKS || local_op_start > ops.length || op_count > ops.length - local_op_start
                     || op_count > OP_CAPACITY - op_cursor {
                 true ->
                     BlockTranslationStatus {
                         ok: false,
                         error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE,
-                        error_site: blk.id,
+                        error_site: current_block.id,
                         total_blocks: dest_block_cursor,
                         total_ops: op_cursor
                     },
@@ -1607,7 +1608,7 @@ machine translate_blocks(
                         fields_buf,
                         homes_buf,
                         arrays_buf,
-                        record_entry != 0u64 && blk.id == record_entry,
+                        record_entry != 0u64 && current_block.id == record_entry,
                         out_input,
                         ad_types,
                         ad_bindings,
@@ -1623,13 +1624,13 @@ machine translate_blocks(
                             BlockTranslationStatus {
                                 ok: false,
                                 error_code: BRIDGE_ERR_UNSUPPORTED_OP,
-                                error_site: blk.id,
+                                error_site: current_block.id,
                                 total_blocks: dest_block_cursor,
                                 total_ops: op_cursor
                             },
                         false -> {
-                            let arity: u64 = blk.param_count +| |dense_values|::arity(@blocks_table.records, transfers.parameters);
-                            let translated: BlockTranslationStatus = match blk.exit {
+                            let arity: u64 = current_block.param_count +| |dense_values|::arity(@blocks_table.records, transfers.parameters);
+                            let translated: BlockTranslationStatus = match current_block.exit {
                                 |scalar_body|::ScalarExit::StructuralCase { dispatch } -> {
                                     let maximum: u64 = match dispatch.count > 2 {
                                         true -> highest_block(@blocks_table.rows[first_block..first_block + block_count], 0, 0),
@@ -1644,7 +1645,7 @@ machine translate_blocks(
                                         dispatch.count,
                                         maximum,
                                         |abstract_ir|::AdmittedBlockInput {
-                                            block_id: blk.id,
+                                            block_id: current_block.id,
                                             scalar_param_count: arity,
                                             operations_start: op_cursor as u32,
                                             ..
@@ -1674,7 +1675,7 @@ machine translate_blocks(
                                         first_block,
                                         block_count,
                                         arguments,
-                                        blk.exit,
+                                        current_block.exit,
                                         transfers,
                                         external_imports,
                                         locals,
@@ -1692,11 +1693,11 @@ machine translate_blocks(
                                     match block.terminator_kind == 0 || post_op_cursor < op_cursor || post_op_cursor > OP_CAPACITY {
                                         true -> BlockTranslationStatus {
                                                 error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE,
-                                                error_site: blk.id,
+                                                error_site: current_block.id,
                                                 ..
                                             },
                                         false -> {
-                                            block.block_id = blk.id;
+                                            block.block_id = current_block.id;
                                             block.scalar_param_count = arity;
                                             block.operations_start = op_cursor as u32;
                                             block.operations_len = (post_op_cursor -| op_cursor) as u32;
@@ -1726,7 +1727,7 @@ machine translate_blocks(
                                         block_offset + 1u64,
                                         block_count,
                                         translated.total_ops,
-                                        next_entry_block(record_entry, blk),
+                                        next_entry_block(record_entry, current_block),
                                         locals,
                                         zext,
                                         fields_buf,
@@ -2556,19 +2557,19 @@ machine populate_tail_plan_rows(
         transition op_index >= op_end || op_index >= ad_ops.length {
             true -> best,
             false -> {
-                let op: |abstract_ir|::AdmittedOpInput = ad_ops[op_index];
-                match accumulate_calls && op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+                let operation: |abstract_ir|::AdmittedOpInput = ad_ops[op_index];
+                match accumulate_calls && operation.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
                     true -> {
-                        $extra_bindings = $extra_bindings +| (op.arguments.count as u64);
+                        $extra_bindings = $extra_bindings +| (operation.arguments.count as u64);
                     },
                     false -> {}
                 };
-                let res_end: u64 = match op.result_field_count > 0u32 {
-                    true -> op.result_value_id +| ((op.result_field_count as u64) -| 1u64),
-                    false -> op.result_value_id
+                let res_end: u64 = match operation.result_field_count > 0u32 {
+                    true -> operation.result_value_id +| ((operation.result_field_count as u64) -| 1u64),
+                    false -> operation.result_value_id
                 };
-                let step0: u64 = max_u64(best, max_u64(res_end, max_u64(op.left_value_id, op.right_value_id)));
-                let step1: u64 = max_arg_reg(@input.arguments, ad_args, op.arguments.start as u64, op.arguments.count as u64, 0u64, step0);
+                let step0: u64 = max_u64(best, max_u64(res_end, max_u64(operation.left_value_id, operation.right_value_id)));
+                let step1: u64 = max_arg_reg(@input.arguments, ad_args, operation.arguments.start as u64, operation.arguments.count as u64, 0u64, step0);
                 max_op_reg(
                     input,
                     ad_types,
@@ -2617,27 +2618,27 @@ machine populate_tail_plan_rows(
         transition block_index >= block_end || block_index >= ad_blks.length {
             true -> best,
             false -> {
-                let blk: |abstract_ir|::AdmittedBlockInput = ad_blks[block_index];
-                let step0: u64 = max_u64(best, blk.terminator_value_id as u64);
-                let step1: u64 = max_arg_reg(@input.arguments, ad_args, blk.returned_fields.start as u64, blk.returned_fields.count as u64, 0u64, step0);
+                let block: |abstract_ir|::AdmittedBlockInput = ad_blks[block_index];
+                let step0: u64 = max_u64(best, block.terminator_value_id as u64);
+                let step1: u64 = max_arg_reg(@input.arguments, ad_args, block.returned_fields.start as u64, block.returned_fields.count as u64, 0u64, step0);
                 let step2: u64 = max_binding_reg(
                     @input.bindings,
                     ad_bindings,
-                    blk.scalar_edges.taken.start as u64,
-                    blk.scalar_edges.taken.count as u64,
+                    block.scalar_edges.taken.start as u64,
+                    block.scalar_edges.taken.count as u64,
                     0u64,
                     step1
                 );
                 let step3: u64 = max_binding_reg(
                     @input.bindings,
                     ad_bindings,
-                    blk.scalar_edges.other.start as u64,
-                    blk.scalar_edges.other.count as u64,
+                    block.scalar_edges.other.start as u64,
+                    block.scalar_edges.other.count as u64,
                     0u64,
                     step2
                 );
-                let op_start: u64 = blk.operations_start as u64;
-                let op_end: u64 = op_start +| (blk.operations_len as u64);
+                let op_start: u64 = block.operations_start as u64;
+                let op_end: u64 = op_start +| (block.operations_len as u64);
                 let step4: u64 = match op_end >= op_start {
                     true ->
                         max_op_reg(

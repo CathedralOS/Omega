@@ -340,7 +340,7 @@ machine admits_displacement(
 
 machine alloc_vreg(
     st: @mutable ZtState,
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     bits: u16,
     class_id: u32,
     origin: ZtRegOrigin,
@@ -351,7 +351,7 @@ machine alloc_vreg(
     has_entry_fixed_view: bool8,
     entry_fixed_view: u32
 ) -> ZtRegResult {
-    match st.reg_len >= regs.length {
+    match st.reg_len >= registers.length {
         true -> ZtRegResult {
                 status: ZtStatus::CapacityExceeded,
                 has_reg: false,
@@ -362,7 +362,7 @@ machine alloc_vreg(
                 true -> ZtRegResult { status: ZtStatus::Custody, has_reg: false, reg: 0u32 },
                 false -> {
                     let id: u32 = st.reg_len as u32;
-                    regs[st.reg_len] = ZtVReg {
+                    registers[st.reg_len] = ZtVReg {
                         id: id,
                         bits: bits,
                         class_id: class_id,
@@ -443,21 +443,21 @@ machine push_pointer(
 
 machine find_addr_cache_loop(
     cache: @[ZtAddrCacheEntry],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     base_reg: u32,
     offset: u32
 ) -> ZtRegResult
-    requires len <= cache.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= cache.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> ZtRegResult { status: ZtStatus::Ok, has_reg: false, reg: 0u32 },
         false -> {
-            let entry: ZtAddrCacheEntry = cache[idx];
+            let entry: ZtAddrCacheEntry = cache[index];
             match entry.base_reg == base_reg && entry.offset == offset {
                 true -> ZtRegResult { status: ZtStatus::Ok, has_reg: true, reg: entry.derived_reg },
-                false -> find_addr_cache_loop(cache, len, idx + 1u64, base_reg, offset)
+                false -> find_addr_cache_loop(cache, byte_length, index + 1u64, base_reg, offset)
             }
         }
     }
@@ -466,7 +466,7 @@ machine find_addr_cache_loop(
 machine displaced_memory_pointer(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     addr_cache: @mutable [ZtAddrCacheEntry],
     place: u32,
     pointer: u32,
@@ -497,7 +497,19 @@ machine displaced_memory_pointer(
                     },
                 false -> {
                     let keys: ZtConstraintKeys = st.keys;
-                    let derived_res: ZtRegResult = alloc_vreg(st, regs, 64u16, keys.gpr_class, ZtRegOrigin::Transport, place, offset, 0u32, false, false, 0u32);
+                    let derived_res: ZtRegResult = alloc_vreg(
+                        st,
+                        registers,
+                        64u16,
+                        keys.gpr_class,
+                        ZtRegOrigin::Transport,
+                        place,
+                        offset,
+                        0u32,
+                        false,
+                        false,
+                        0u32
+                    );
                     mutable status: ZtStatus = derived_res.status;
                     match status_is_ok(status) {
                         true -> {
@@ -691,7 +703,7 @@ machine emit_zero_chunk_store_inst(
 machine emit_single_zero_chunk(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     footprints: @mutable [ZtFootprint],
     addr_cache: @mutable [ZtAddrCacheEntry],
     chunk: |zt|::ZeroChunk,
@@ -711,7 +723,7 @@ machine emit_single_zero_chunk(
         false -> {
             let off_u32: u32 = chunk.offset as u32;
             let width_u32: u32 = chunk.width as u32;
-            let ptr_res: ZtPointerResult = displaced_memory_pointer(st, insts, regs, addr_cache, place, pointer, off_u32, width_u32, operation);
+            let ptr_res: ZtPointerResult = displaced_memory_pointer(st, insts, registers, addr_cache, place, pointer, off_u32, width_u32, operation);
             mutable status: ZtStatus = ptr_res.status;
             match status_is_ok(status) {
                 true -> {
@@ -744,7 +756,7 @@ machine emit_single_zero_chunk(
 machine emit_zero_chunks_loop(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     footprints: @mutable [ZtFootprint],
     addr_cache: @mutable [ZtAddrCacheEntry],
     chunks: @[|zt|::ZeroChunk],
@@ -770,7 +782,7 @@ machine emit_zero_chunks_loop(
             let step_status: ZtStatus = emit_single_zero_chunk(
                 st,
                 insts,
-                regs,
+                registers,
                 footprints,
                 addr_cache,
                 chunks[chunk_index],
@@ -791,7 +803,7 @@ machine emit_zero_chunks_loop(
                     emit_zero_chunks_loop(
                         st,
                         insts,
-                        regs,
+                        registers,
                         footprints,
                         addr_cache,
                         chunks,
@@ -816,7 +828,7 @@ machine emit_zero_chunks_loop(
 machine materialize_zero_reg(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     needed: bool8,
     allowed: bool8,
     bits: u16,
@@ -832,7 +844,7 @@ machine materialize_zero_reg(
         !needed -> ZtRegResult { status: ZtStatus::Ok, has_reg: false, reg: 0u32 },
         !allowed -> ZtRegResult { status: ZtStatus::Custody, has_reg: false, reg: 0u32 },
         _ -> {
-            let alloc_res: ZtRegResult = alloc_vreg(st, regs, bits, reg_class, origin, place, 0u32, 0u32, false, false, 0u32);
+            let alloc_res: ZtRegResult = alloc_vreg(st, registers, bits, reg_class, origin, place, 0u32, 0u32, false, false, 0u32);
             match status_is_ok(alloc_res.status) {
                 false -> alloc_res,
                 true -> {
@@ -870,7 +882,7 @@ machine materialize_zero_reg(
 public machine emit_zero_chunks(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     footprints: @mutable [ZtFootprint],
     addr_cache: @mutable [ZtAddrCacheEntry],
     operation: u32,
@@ -898,7 +910,7 @@ public machine emit_zero_chunks(
                     let r256: ZtRegResult = materialize_zero_reg(
                         st,
                         insts,
-                        regs,
+                        registers,
                         needs.needs_vec256,
                         keys.allow_vector128_copy && keys.has_packed_materialize_zero_256 && keys.has_packed_store_256,
                         256u16,
@@ -921,7 +933,7 @@ public machine emit_zero_chunks(
                     let r128: ZtRegResult = materialize_zero_reg(
                         st,
                         insts,
-                        regs,
+                        registers,
                         needs.needs_vec128,
                         keys.allow_vector128_copy && keys.has_packed_materialize_zero && keys.has_packed_store_128,
                         128u16,
@@ -944,7 +956,7 @@ public machine emit_zero_chunks(
                     let rgpr: ZtRegResult = materialize_zero_reg(
                         st,
                         insts,
-                        regs,
+                        registers,
                         needs.needs_gpr,
                         true,
                         64u16,
@@ -968,7 +980,7 @@ public machine emit_zero_chunks(
                     emit_zero_chunks_loop(
                         st,
                         insts,
-                        regs,
+                        registers,
                         footprints,
                         addr_cache,
                         chunks,
@@ -993,7 +1005,7 @@ public machine emit_zero_chunks(
 machine emit_zero_bytes_inst(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     footprints: @mutable [ZtFootprint],
     operation: u32,
     place: u32,
@@ -1005,7 +1017,7 @@ machine emit_zero_bytes_inst(
     match !keys.has_zero_bytes {
         true -> ZtStatus::Custody,
         false -> {
-            let count_res: ZtRegResult = alloc_vreg(st, regs, 64u16, keys.gpr_class, ZtRegOrigin::Transport, place, 0u32, 0u32, false, false, 0u32);
+            let count_res: ZtRegResult = alloc_vreg(st, registers, 64u16, keys.gpr_class, ZtRegOrigin::Transport, place, 0u32, 0u32, false, false, 0u32);
             mutable status: ZtStatus = count_res.status;
             match status_is_ok(status) {
                 true -> {
@@ -1037,7 +1049,7 @@ machine emit_zero_bytes_inst(
                 true -> {
                     let cursor_res: ZtRegResult = alloc_vreg(
                         st,
-                        regs,
+                        registers,
                         64u16,
                         keys.gpr_class,
                         ZtRegOrigin::InstructionScratch,
@@ -1090,7 +1102,7 @@ machine emit_zero_bytes_inst(
 public machine emit_whole_home_zero_fill(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     footprints: @mutable [ZtFootprint],
     addr_cache: @mutable [ZtAddrCacheEntry],
     operation: u32,
@@ -1110,9 +1122,9 @@ public machine emit_whole_home_zero_fill(
         plan.mode == |zt|::ZERO_MODE_INLINE ->
             match plan.chunk_count > 20u64 {
                 true -> ZtStatus::Custody,
-                false -> emit_zero_chunks(st, insts, regs, footprints, addr_cache, operation, place, pointer, @chunks[..], plan.chunk_count, role)
+                false -> emit_zero_chunks(st, insts, registers, footprints, addr_cache, operation, place, pointer, @chunks[..], plan.chunk_count, role)
             },
-        _ -> emit_zero_bytes_inst(st, insts, regs, footprints, operation, place, pointer, byte_size, role)
+        _ -> emit_zero_bytes_inst(st, insts, registers, footprints, operation, place, pointer, byte_size, role)
     }
 }
 
@@ -1121,38 +1133,38 @@ public machine emit_whole_home_zero_fill(
 // ============================================================================
 
 machine chunk_comes_before(
-    a: |zt|::ZeroChunk,
-    b: |zt|::ZeroChunk
+    left: |zt|::ZeroChunk,
+    right: |zt|::ZeroChunk
 ) -> bool8 {
-    match a.offset < b.offset {
+    match left.offset < right.offset {
         true -> true,
         false ->
-            match a.offset == b.offset {
-                true -> a.width > b.width,
+            match left.offset == right.offset {
+                true -> left.width > right.width,
                 false -> false
             }
     }
 }
 
 machine copy_chunks_loop(
-    src: @[|zt|::ZeroChunk],
-    dst: @mutable [|zt|::ZeroChunk],
-    len: u64,
-    idx: u64
+    source: @[|zt|::ZeroChunk],
+    destination: @mutable [|zt|::ZeroChunk],
+    byte_length: u64,
+    index: u64
 ) -> ZtStatus
-    requires len <= src.length
-    requires len <= dst.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= source.length
+    requires byte_length <= destination.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> ZtStatus::Ok,
         false -> {
-            let c: |zt|::ZeroChunk = src[idx];
-            match c.offset > MAX_U32_U64 || c.width == 0u64 || c.width > 32u64 {
+            let count: |zt|::ZeroChunk = source[index];
+            match count.offset > MAX_U32_U64 || count.width == 0u64 || count.width > 32u64 {
                 true -> ZtStatus::Invalid,
                 false -> {
-                    dst[idx] = c;
-                    copy_chunks_loop(src, dst, len, idx + 1u64)
+                    destination[index] = count;
+                    copy_chunks_loop(source, destination, byte_length, index + 1u64)
                 }
             }
         }
@@ -1160,29 +1172,29 @@ machine copy_chunks_loop(
 }
 
 machine chunks_is_sorted_loop(
-    buf: @[|zt|::ZeroChunk],
-    len: u64,
-    idx: u64
+    buffer: @[|zt|::ZeroChunk],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= buf.length
-    requires idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires byte_length <= buffer.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> true,
         false ->
-            match idx > 0u64 && chunk_comes_before(buf[idx], buf[idx - 1u64]) {
+            match index > 0u64 && chunk_comes_before(buffer[index], buffer[index - 1u64]) {
                 true -> false,
-                false -> chunks_is_sorted_loop(buf, len, idx + 1u64)
+                false -> chunks_is_sorted_loop(buffer, byte_length, index + 1u64)
             }
     }
 }
 
 machine chunks_sift_down(
-    buf: @mutable [|zt|::ZeroChunk],
+    buffer: @mutable [|zt|::ZeroChunk],
     root: u64,
     heap_len: u64
 )
-    requires heap_len <= buf.length && root < heap_len
+    requires heap_len <= buffer.length && root < heap_len
     terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
@@ -1192,19 +1204,19 @@ machine chunks_sift_down(
             let best: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right: u64 = heap_len - (rem_after_left - 1u64);
-                    match chunk_comes_before(buf[left], buf[right]) {
+                    match chunk_comes_before(buffer[left], buffer[right]) {
                         true -> right,
                         false -> left
                     }
                 },
                 false -> left
             };
-            transition best > root && heap_len - best < heap_len - root && chunk_comes_before(buf[root], buf[best]) {
+            transition best > root && heap_len - best < heap_len - root && chunk_comes_before(buffer[root], buffer[best]) {
                 true -> {
-                    let tmp: |zt|::ZeroChunk = buf[root];
-                    buf[root] = buf[best];
-                    buf[best] = tmp;
-                    chunks_sift_down(buf, best, heap_len)
+                    let temporary: |zt|::ZeroChunk = buffer[root];
+                    buffer[root] = buffer[best];
+                    buffer[best] = temporary;
+                    chunks_sift_down(buffer, best, heap_len)
                 },
                 false -> {}
             }
@@ -1214,52 +1226,52 @@ machine chunks_sift_down(
 }
 
 machine chunks_heapify_loop(
-    buf: @mutable [|zt|::ZeroChunk],
-    idx: u64,
-    len: u64
+    buffer: @mutable [|zt|::ZeroChunk],
+    index: u64,
+    byte_length: u64
 )
-    requires len <= buf.length && idx <= len
-    terminates by idx {
-    transition idx > 0u64 {
+    requires byte_length <= buffer.length && index <= byte_length
+    terminates by index {
+    transition index > 0u64 {
         true -> {
-            let parent: u64 = idx - 1u64;
-            chunks_sift_down(buf, parent, len);
-            chunks_heapify_loop(buf, parent, len)
+            let parent: u64 = index - 1u64;
+            chunks_sift_down(buffer, parent, byte_length);
+            chunks_heapify_loop(buffer, parent, byte_length)
         },
         false -> {}
     }
 }
 
 machine chunks_extract_loop(
-    buf: @mutable [|zt|::ZeroChunk],
+    buffer: @mutable [|zt|::ZeroChunk],
     end: u64
 )
-    requires end <= buf.length
+    requires end <= buffer.length
     terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: |zt|::ZeroChunk = buf[0u64];
-            buf[0u64] = buf[last];
-            buf[last] = tmp;
-            chunks_sift_down(buf, 0u64, last);
-            chunks_extract_loop(buf, last)
+            let temporary: |zt|::ZeroChunk = buffer[0u64];
+            buffer[0u64] = buffer[last];
+            buffer[last] = temporary;
+            chunks_sift_down(buffer, 0u64, last);
+            chunks_extract_loop(buffer, last)
         },
         false -> {}
     }
 }
 
 machine sort_chunks_loop(
-    buf: @mutable [|zt|::ZeroChunk],
-    len: u64,
+    buffer: @mutable [|zt|::ZeroChunk],
+    byte_length: u64,
     _idx: u64
 ) -> bool8
-    requires len <= buf.length
-    requires _idx <= len {
-    match len > 1u64 && !chunks_is_sorted_loop(buf, len, 1u64) {
+    requires byte_length <= buffer.length
+    requires _idx <= byte_length {
+    match byte_length > 1u64 && !chunks_is_sorted_loop(buffer, byte_length, 1u64) {
         true -> {
-            chunks_heapify_loop(buf, len / 2u64, len);
-            chunks_extract_loop(buf, len);
+            chunks_heapify_loop(buffer, byte_length / 2u64, byte_length);
+            chunks_extract_loop(buffer, byte_length);
             true
         },
         false -> true
@@ -1281,20 +1293,20 @@ machine emit_run_chunks_loop(
     match cursor >= run_end {
         true -> CoalesceResult { status: ZtStatus::Ok, count: out_len },
         false -> {
-            let rem: u64 = run_end - cursor;
-            let w: u64 = match max_width >= 32u64 && rem >= 32u64 {
+            let remaining: u64 = run_end - cursor;
+            let word: u64 = match max_width >= 32u64 && remaining >= 32u64 {
                 true -> 32u64,
                 false ->
-                    match max_width >= 16u64 && rem >= 16u64 {
+                    match max_width >= 16u64 && remaining >= 16u64 {
                         true -> 16u64,
                         false ->
-                            match rem >= 8u64 {
+                            match remaining >= 8u64 {
                                 true -> 8u64,
                                 false ->
-                                    match rem >= 4u64 {
+                                    match remaining >= 4u64 {
                                         true -> 4u64,
                                         false ->
-                                            match rem >= 2u64 {
+                                            match remaining >= 2u64 {
                                                 true -> 2u64,
                                                 false -> 1u64
                                             }
@@ -1305,11 +1317,11 @@ machine emit_run_chunks_loop(
             match out_len >= out_chunks.length {
                 true -> CoalesceResult { status: ZtStatus::CapacityExceeded, count: 0u64 },
                 false ->
-                    match cursor > MAX_U32_U64 || cursor > run_end - w {
+                    match cursor > MAX_U32_U64 || cursor > run_end - word {
                         true -> CoalesceResult { status: ZtStatus::Invalid, count: 0u64 },
                         false -> {
-                            out_chunks[out_len] = |zt|::ZeroChunk { offset: cursor, width: w };
-                            emit_run_chunks_loop(run_start, run_end, cursor + w, max_width, out_chunks, out_len + 1u64)
+                            out_chunks[out_len] = |zt|::ZeroChunk { offset: cursor, width: word };
+                            emit_run_chunks_loop(run_start, run_end, cursor + word, max_width, out_chunks, out_len + 1u64)
                         }
                     }
             }
@@ -1319,43 +1331,44 @@ machine emit_run_chunks_loop(
 
 machine coalesce_sorted_runs_loop(
     sorted: @[|zt|::ZeroChunk],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     run_start: u64,
     run_end: u64,
     max_width: u64,
     out_chunks: @mutable [|zt|::ZeroChunk],
     out_len: u64
 ) -> CoalesceResult
-    requires len <= sorted.length
-    requires idx <= len
+    requires byte_length <= sorted.length
+    requires index <= byte_length
     requires run_start <= run_end
     requires out_len <= out_chunks.length
-    terminates by len - idx {
-    match idx >= len {
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> emit_run_chunks_loop(run_start, run_end, run_start, max_width, out_chunks, out_len),
         false -> {
-            let c: |zt|::ZeroChunk = sorted[idx];
-            let end_val: u64 = match c.width > MAX_U32_U64 || c.offset > MAX_U32_U64 - c.width {
+            let third: |zt|::ZeroChunk = sorted[index];
+            let end_val: u64 = match third.width > MAX_U32_U64 || third.offset > MAX_U32_U64 - third.width {
                 true -> MAX_U32_U64,
-                false -> c.offset + c.width
+                false -> third.offset + third.width
             };
-            match c.offset <= run_end {
+            match third.offset <= run_end {
                 true -> {
                     let next_end: u64 = match end_val > run_end {
                         true -> end_val,
                         false -> run_end
                     };
-                    coalesce_sorted_runs_loop(sorted, len, idx + 1u64, run_start, next_end, max_width, out_chunks, out_len)
+                    coalesce_sorted_runs_loop(sorted, byte_length, index + 1u64, run_start, next_end, max_width, out_chunks, out_len)
                 },
                 false -> {
                     let flushed: CoalesceResult = emit_run_chunks_loop(run_start, run_end, run_start, max_width, out_chunks, out_len);
                     match status_is_ok(flushed.status) {
                         false -> flushed,
                         true ->
-                            match flushed.count > out_chunks.length || c.offset > end_val {
+                            match flushed.count > out_chunks.length || third.offset > end_val {
                                 true -> CoalesceResult { status: ZtStatus::Invalid, count: 0u64 },
-                                false -> coalesce_sorted_runs_loop(sorted, len, idx + 1u64, c.offset, end_val, max_width, out_chunks, flushed.count)
+                                false ->
+                                    coalesce_sorted_runs_loop(sorted, byte_length, index + 1u64, third.offset, end_val, max_width, out_chunks, flushed.count)
                             }
                     }
                 }
@@ -1419,7 +1432,7 @@ public machine coalesce_leaf_stores_with_max(
 machine emit_zeroed_init_storage(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     footprints: @mutable [ZtFootprint],
     addr_cache: @mutable [ZtAddrCacheEntry],
     spec: ZeroedEstablishSpec,
@@ -1437,7 +1450,7 @@ machine emit_zeroed_init_storage(
                     emit_zero_chunks(
                         st,
                         insts,
-                        regs,
+                        registers,
                         footprints,
                         addr_cache,
                         spec.operation,
@@ -1448,14 +1461,26 @@ machine emit_zeroed_init_storage(
                         ZtMemoryRole::WritePlace
                     )
             },
-        _ -> emit_whole_home_zero_fill(st, insts, regs, footprints, addr_cache, spec.operation, spec.place, ptr_reg, spec.byte_size, ZtMemoryRole::WritePlace)
+        _ ->
+            emit_whole_home_zero_fill(
+                st,
+                insts,
+                registers,
+                footprints,
+                addr_cache,
+                spec.operation,
+                spec.place,
+                ptr_reg,
+                spec.byte_size,
+                ZtMemoryRole::WritePlace
+            )
     }
 }
 
 public machine emit_zeroed_establish(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     footprints: @mutable [ZtFootprint],
     slots: @mutable [ZtLocalSlot],
     pointers: @mutable [ZtPlacePointer],
@@ -1512,7 +1537,7 @@ public machine emit_zeroed_establish(
                 alignment: spec.alignment
             };
             st.slot_len = st.slot_len + 1u64;
-            let ptr_res: ZtRegResult = alloc_vreg(st, regs, 64u16, keys.gpr_class, ZtRegOrigin::Transport, spec.place, 0u32, 0u32, false, false, 0u32);
+            let ptr_res: ZtRegResult = alloc_vreg(st, registers, 64u16, keys.gpr_class, ZtRegOrigin::Transport, spec.place, 0u32, 0u32, false, false, 0u32);
             mutable status: ZtStatus = ptr_res.status;
             match status_is_ok(status) {
                 true -> {
@@ -1541,7 +1566,7 @@ public machine emit_zeroed_establish(
             };
             match status_is_ok(status) {
                 true -> {
-                    status = emit_zeroed_init_storage(st, insts, regs, footprints, addr_cache, spec, mode, ptr_res.reg, @coalesced_buf[..], coal.count);
+                    status = emit_zeroed_init_storage(st, insts, registers, footprints, addr_cache, spec, mode, ptr_res.reg, @coalesced_buf[..], coal.count);
                 },
                 false -> {}
             };
@@ -1560,7 +1585,7 @@ public machine emit_zeroed_establish(
 machine emit_word_binary(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     kind: ZtInstKind,
     key: u32,
     place: u32,
@@ -1570,7 +1595,7 @@ machine emit_word_binary(
     provenance_op: u32
 ) -> ZtRegResult {
     let keys: ZtConstraintKeys = st.keys;
-    let out_r: ZtRegResult = alloc_vreg(st, regs, 64u16, keys.gpr_class, ZtRegOrigin::Transport, place, offset, 0u32, false, false, 0u32);
+    let out_r: ZtRegResult = alloc_vreg(st, registers, 64u16, keys.gpr_class, ZtRegOrigin::Transport, place, offset, 0u32, false, false, 0u32);
     match status_is_ok(out_r.status) {
         false -> out_r,
         true -> {
@@ -1602,7 +1627,7 @@ machine emit_word_binary(
 machine emit_tag_chunk_load(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     footprints: @mutable [ZtFootprint],
     addr_cache: @mutable [ZtAddrCacheEntry],
     spec: TagReadSpec,
@@ -1619,7 +1644,7 @@ machine emit_tag_chunk_load(
         8u32 -> keys.has_load64,
         _ -> false
     };
-    let ptr_res: ZtPointerResult = displaced_memory_pointer(st, insts, regs, addr_cache, spec.place, pointer, at_offset, width_u32, spec.provenance_op);
+    let ptr_res: ZtPointerResult = displaced_memory_pointer(st, insts, registers, addr_cache, spec.place, pointer, at_offset, width_u32, spec.provenance_op);
     mutable status: ZtStatus = ptr_res.status;
     mutable part_reg: u32 = 0u32;
     match status_is_ok(status) {
@@ -1630,7 +1655,7 @@ machine emit_tag_chunk_load(
             };
             let part_res: ZtRegResult = alloc_vreg(
                 st,
-                regs,
+                registers,
                 reg_bits,
                 keys.gpr_class,
                 ZtRegOrigin::CaseTag,
@@ -1704,7 +1729,7 @@ machine emit_tag_chunk_load(
 machine combine_tag_read_chunk(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     spec: TagReadSpec,
     at_offset: u32,
     start_u32: u32,
@@ -1712,7 +1737,7 @@ machine combine_tag_read_chunk(
     part_reg: u32
 ) -> ZtRegResult {
     let keys: ZtConstraintKeys = st.keys;
-    let shift_res: ZtRegResult = alloc_vreg(st, regs, 64u16, keys.gpr_class, ZtRegOrigin::Transport, spec.place, at_offset, 0u32, false, false, 0u32);
+    let shift_res: ZtRegResult = alloc_vreg(st, registers, 64u16, keys.gpr_class, ZtRegOrigin::Transport, spec.place, at_offset, 0u32, false, false, 0u32);
     mutable status: ZtStatus = shift_res.status;
     match status_is_ok(status) {
         true -> {
@@ -1745,7 +1770,7 @@ machine combine_tag_read_chunk(
             let sh_res: ZtRegResult = emit_word_binary(
                 st,
                 insts,
-                regs,
+                registers,
                 ZtInstKind::WrappingShiftLeftI64,
                 keys.shl_i64,
                 spec.place,
@@ -1762,14 +1787,25 @@ machine combine_tag_read_chunk(
     match status_is_ok(status) {
         false -> ZtRegResult { status: status, has_reg: false, reg: 0u32 },
         true ->
-            emit_word_binary(st, insts, regs, ZtInstKind::BitwiseOrI64, keys.or_i64, spec.place, spec.offset, assembled_reg, shifted_reg, spec.provenance_op)
+            emit_word_binary(
+                st,
+                insts,
+                registers,
+                ZtInstKind::BitwiseOrI64,
+                keys.or_i64,
+                spec.place,
+                spec.offset,
+                assembled_reg,
+                shifted_reg,
+                spec.provenance_op
+            )
     }
 }
 
 machine emit_tag_read_chunks_loop(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     footprints: @mutable [ZtFootprint],
     addr_cache: @mutable [ZtAddrCacheEntry],
     spec: TagReadSpec,
@@ -1800,11 +1836,11 @@ machine emit_tag_read_chunks_loop(
                         true -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
                         false -> {
                             let at_offset: u32 = spec.offset + start_u32;
-                            let part_res: ZtRegResult = emit_tag_chunk_load(st, insts, regs, footprints, addr_cache, spec, pointer, at_offset, width_u32);
+                            let part_res: ZtRegResult = emit_tag_chunk_load(st, insts, registers, footprints, addr_cache, spec, pointer, at_offset, width_u32);
                             let next_res: ZtRegResult = match {
                                 !status_is_ok(part_res.status) -> part_res,
                                 !has_assembled -> part_res,
-                                _ -> combine_tag_read_chunk(st, insts, regs, spec, at_offset, start_u32, assembled_reg, part_res.reg)
+                                _ -> combine_tag_read_chunk(st, insts, registers, spec, at_offset, start_u32, assembled_reg, part_res.reg)
                             };
                             match status_is_ok(next_res.status) {
                                 false -> next_res,
@@ -1812,7 +1848,7 @@ machine emit_tag_read_chunks_loop(
                                     emit_tag_read_chunks_loop(
                                         st,
                                         insts,
-                                        regs,
+                                        registers,
                                         footprints,
                                         addr_cache,
                                         spec,
@@ -1835,24 +1871,24 @@ machine emit_tag_read_chunks_loop(
 public machine emit_tag_read_memory(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     footprints: @mutable [ZtFootprint],
     addr_cache: @mutable [ZtAddrCacheEntry],
     spec: TagReadSpec,
     pointer: u32
 ) -> ZtRegResult {
     mutable chunks: [|zt|::ZeroChunk; 4];
-    let n: u64 = |zt|::plan_tag_chunks(spec.width as u64, @mutable chunks[..]);
-    match n == 0u64 || n > 4u64 {
+    let count: u64 = |zt|::plan_tag_chunks(spec.width as u64, @mutable chunks[..]);
+    match count == 0u64 || count > 4u64 {
         true -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
-        false -> emit_tag_read_chunks_loop(st, insts, regs, footprints, addr_cache, spec, pointer, @chunks[..], n, 0u64, false, 0u32)
+        false -> emit_tag_read_chunks_loop(st, insts, registers, footprints, addr_cache, spec, pointer, @chunks[..], count, 0u64, false, 0u32)
     }
 }
 
 public machine emit_tag_low_bits(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     place: u32,
     offset: u32,
     width: u32,
@@ -1866,7 +1902,7 @@ public machine emit_tag_low_bits(
         false ->
             match plan.kind == |zt|::LOW_BITS_MASK {
                 true -> {
-                    let mask_r: ZtRegResult = alloc_vreg(st, regs, 64u16, keys.gpr_class, ZtRegOrigin::Transport, place, offset, 0u32, false, false, 0u32);
+                    let mask_r: ZtRegResult = alloc_vreg(st, registers, 64u16, keys.gpr_class, ZtRegOrigin::Transport, place, offset, 0u32, false, false, 0u32);
                     match status_is_ok(mask_r.status) {
                         false -> mask_r,
                         true -> {
@@ -1896,7 +1932,7 @@ public machine emit_tag_low_bits(
                                     emit_word_binary(
                                         st,
                                         insts,
-                                        regs,
+                                        registers,
                                         ZtInstKind::BitwiseAndI64,
                                         keys.and_i64,
                                         place,
@@ -1922,7 +1958,7 @@ public machine emit_tag_low_bits(
                                     }
                             }
                     };
-                    let out_r: ZtRegResult = alloc_vreg(st, regs, 64u16, keys.gpr_class, ZtRegOrigin::Transport, place, offset, 0u32, false, false, 0u32);
+                    let out_r: ZtRegResult = alloc_vreg(st, registers, 64u16, keys.gpr_class, ZtRegOrigin::Transport, place, offset, 0u32, false, false, 0u32);
                     match status_is_ok(out_r.status) {
                         false -> out_r,
                         true -> {
@@ -1960,20 +1996,20 @@ public machine emit_tag_low_bits(
 
 machine find_zero_fragment_loop(
     fragments: @[ZtFragmentEntry],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     place: u32
 ) -> ZtRegResult
-    requires len <= fragments.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= fragments.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
         false -> {
-            let f: ZtFragmentEntry = fragments[idx];
-            match f.place == place && f.byte_offset == 0u32 {
-                true -> ZtRegResult { status: ZtStatus::Ok, has_reg: true, reg: f.reg },
-                false -> find_zero_fragment_loop(fragments, len, idx + 1u64, place)
+            let field_value: ZtFragmentEntry = fragments[index];
+            match field_value.place == place && field_value.byte_offset == 0u32 {
+                true -> ZtRegResult { status: ZtStatus::Ok, has_reg: true, reg: field_value.reg },
+                false -> find_zero_fragment_loop(fragments, byte_length, index + 1u64, place)
             }
         }
     }
@@ -1982,7 +2018,7 @@ machine find_zero_fragment_loop(
 machine resolve_case_tag_reg(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     footprints: @mutable [ZtFootprint],
     addr_cache: @mutable [ZtAddrCacheEntry],
     fragments: @[ZtFragmentEntry],
@@ -1995,7 +2031,7 @@ machine resolve_case_tag_reg(
             emit_tag_read_memory(
                 st,
                 insts,
-                regs,
+                registers,
                 footprints,
                 addr_cache,
                 TagReadSpec {
@@ -2017,7 +2053,7 @@ machine resolve_case_tag_reg(
                     let frag_res: ZtRegResult = find_zero_fragment_loop(fragments, fragment_len, 0u64, spec.place);
                     match status_is_ok(frag_res.status) {
                         false -> frag_res,
-                        true -> emit_tag_low_bits(st, insts, regs, spec.place, spec.tag_byte_offset, spec.tag_byte_size, frag_res.reg, spec.operation)
+                        true -> emit_tag_low_bits(st, insts, registers, spec.place, spec.tag_byte_offset, spec.tag_byte_size, frag_res.reg, spec.operation)
                     }
                 }
             }
@@ -2027,18 +2063,30 @@ machine resolve_case_tag_reg(
 machine emit_case_membership_compare(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     spec: CaseMembershipSpec,
     tag_reg: u32,
     cmp_op: u64
 ) -> ZtRegResult {
     let keys: ZtConstraintKeys = st.keys;
-    let out_res: ZtRegResult = alloc_vreg(st, regs, 1u16, keys.gpr_class, ZtRegOrigin::ScalarValue, spec.place, 0u32, spec.result_value, false, false, 0u32);
+    let out_res: ZtRegResult = alloc_vreg(
+        st,
+        registers,
+        1u16,
+        keys.gpr_class,
+        ZtRegOrigin::ScalarValue,
+        spec.place,
+        0u32,
+        spec.result_value,
+        false,
+        false,
+        0u32
+    );
     mutable status: ZtStatus = out_res.status;
     mutable cmp_reg: u32 = 0u32;
     match status_is_ok(status) {
         true -> {
-            let cmp_reg_res: ZtRegResult = alloc_vreg(st, regs, 64u16, keys.gpr_class, ZtRegOrigin::Transport, spec.place, 0u32, 0u32, false, false, 0u32);
+            let cmp_reg_res: ZtRegResult = alloc_vreg(st, registers, 64u16, keys.gpr_class, ZtRegOrigin::Transport, spec.place, 0u32, 0u32, false, false, 0u32);
             status = cmp_reg_res.status;
             cmp_reg = cmp_reg_res.reg;
         },
@@ -2144,7 +2192,7 @@ machine emit_case_membership_compare(
 public machine emit_case_membership_observe(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     footprints: @mutable [ZtFootprint],
     addr_cache: @mutable [ZtAddrCacheEntry],
     fragments: @[ZtFragmentEntry],
@@ -2155,14 +2203,14 @@ public machine emit_case_membership_observe(
     match !spec.has_result || !spec.result_is_boolean {
         true -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
         false -> {
-            let tag_res: ZtRegResult = resolve_case_tag_reg(st, insts, regs, footprints, addr_cache, fragments, fragment_len, spec);
+            let tag_res: ZtRegResult = resolve_case_tag_reg(st, insts, registers, footprints, addr_cache, fragments, fragment_len, spec);
             match status_is_ok(tag_res.status) {
                 false -> tag_res,
                 true -> {
                     let cmp_op: u64 = |zt|::plan_case_membership_cmp(spec.discriminant, spec.case_tag);
                     match cmp_op == |zt|::CMP_OP_INVALID {
                         true -> ZtRegResult { status: ZtStatus::Invalid, has_reg: false, reg: 0u32 },
-                        false -> emit_case_membership_compare(st, insts, regs, spec, tag_res.reg, cmp_op)
+                        false -> emit_case_membership_compare(st, insts, registers, spec, tag_res.reg, cmp_op)
                     }
                 }
             }
@@ -2207,7 +2255,7 @@ public machine append_tagged_case_coverage(
 machine emit_single_scalar_case_tag_chunk(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     footprints: @mutable [ZtFootprint],
     addr_cache: @mutable [ZtAddrCacheEntry],
     spec: ScalarCaseTagSpec,
@@ -2225,7 +2273,7 @@ machine emit_single_scalar_case_tag_chunk(
                     let keys: ZtConstraintKeys = st.keys;
                     let tag_res: ZtRegResult = alloc_vreg(
                         st,
-                        regs,
+                        registers,
                         64u16,
                         keys.gpr_class,
                         ZtRegOrigin::Transport,
@@ -2270,7 +2318,7 @@ machine emit_single_scalar_case_tag_chunk(
                             let ptr_res: ZtPointerResult = displaced_memory_pointer(
                                 st,
                                 insts,
-                                regs,
+                                registers,
                                 addr_cache,
                                 spec.place,
                                 spec.pointer_reg,
@@ -2335,7 +2383,7 @@ machine emit_single_scalar_case_tag_chunk(
 machine emit_scalar_case_tag_chunks_loop(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     footprints: @mutable [ZtFootprint],
     addr_cache: @mutable [ZtAddrCacheEntry],
     spec: ScalarCaseTagSpec,
@@ -2349,10 +2397,10 @@ machine emit_scalar_case_tag_chunks_loop(
     match chunk_index >= count {
         true -> ZtStatus::Ok,
         false -> {
-            let step_status: ZtStatus = emit_single_scalar_case_tag_chunk(st, insts, regs, footprints, addr_cache, spec, chunks[chunk_index]);
+            let step_status: ZtStatus = emit_single_scalar_case_tag_chunk(st, insts, registers, footprints, addr_cache, spec, chunks[chunk_index]);
             match status_is_ok(step_status) {
                 false -> step_status,
-                true -> emit_scalar_case_tag_chunks_loop(st, insts, regs, footprints, addr_cache, spec, chunks, count, chunk_index + 1u64)
+                true -> emit_scalar_case_tag_chunks_loop(st, insts, registers, footprints, addr_cache, spec, chunks, count, chunk_index + 1u64)
             }
         }
     }
@@ -2361,7 +2409,7 @@ machine emit_scalar_case_tag_chunks_loop(
 public machine emit_scalar_case_tag_stores(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     footprints: @mutable [ZtFootprint],
     addr_cache: @mutable [ZtAddrCacheEntry],
     spec: ScalarCaseTagSpec
@@ -2375,7 +2423,7 @@ public machine emit_scalar_case_tag_stores(
                     let chunk_count: u64 = |zt|::plan_tag_chunks(spec.tag_byte_size as u64, @mutable chunks[..]);
                     match chunk_count == 0u64 || chunk_count > 4u64 {
                         true -> ZtStatus::Invalid,
-                        false -> emit_scalar_case_tag_chunks_loop(st, insts, regs, footprints, addr_cache, spec, @chunks[..], chunk_count, 0u64)
+                        false -> emit_scalar_case_tag_chunks_loop(st, insts, registers, footprints, addr_cache, spec, @chunks[..], chunk_count, 0u64)
                     }
                 }
             },
@@ -2398,14 +2446,14 @@ public machine emit_scalar_case_tag_stores(
 machine emit_frame_address_vreg(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     place: u32,
     byte_size: u32,
     slot_idx: u32,
     operation: u32
 ) -> ZtRegResult {
     let keys: ZtConstraintKeys = st.keys;
-    let ptr_res: ZtRegResult = alloc_vreg(st, regs, 64u16, keys.gpr_class, ZtRegOrigin::Transport, place, 0u32, 0u32, false, false, 0u32);
+    let ptr_res: ZtRegResult = alloc_vreg(st, registers, 64u16, keys.gpr_class, ZtRegOrigin::Transport, place, 0u32, 0u32, false, false, 0u32);
     match status_is_ok(ptr_res.status) {
         false -> ptr_res,
         true -> {
@@ -2441,7 +2489,7 @@ machine emit_frame_address_vreg(
 public machine emit_indirect_result_entry(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     spec: IndirectEntrySpec
 ) -> ZtStatus {
     match {
@@ -2466,7 +2514,7 @@ public machine emit_indirect_result_entry(
                         true -> 0u32,
                         false -> spec.result_place
                     };
-                    let in_res: ZtRegResult = alloc_vreg(st, regs, 64u16, keys.gpr_class, origin, place, 0u32, 0u32, false, true, spec.fixed_register_view);
+                    let in_res: ZtRegResult = alloc_vreg(st, registers, 64u16, keys.gpr_class, origin, place, 0u32, 0u32, false, true, spec.fixed_register_view);
                     mutable status: ZtStatus = in_res.status;
                     mutable ret_reg: u32 = 0u32;
                     match status_is_ok(status) {
@@ -2475,7 +2523,7 @@ public machine emit_indirect_result_entry(
                                 true -> 1u32,
                                 false -> 0u32
                             };
-                            let ret_res: ZtRegResult = alloc_vreg(st, regs, 64u16, keys.gpr_class, origin, place, 0u32, ret_op, false, false, 0u32);
+                            let ret_res: ZtRegResult = alloc_vreg(st, registers, 64u16, keys.gpr_class, origin, place, 0u32, ret_op, false, false, 0u32);
                             status = ret_res.status;
                             ret_reg = ret_res.reg;
                         },
@@ -2522,15 +2570,15 @@ public machine emit_indirect_result_entry(
 
 machine find_slot_loop(
     slots: @[ZtLocalSlot],
-    len: u64,
+    byte_length: u64,
     slot_index: u64,
     operation: u32,
     place: u32
 ) -> ZtRegResult
-    requires len <= slots.length
-    requires slot_index <= len
-    terminates by len - slot_index {
-    match slot_index >= len {
+    requires byte_length <= slots.length
+    requires slot_index <= byte_length
+    terminates by byte_length - slot_index {
+    match slot_index >= byte_length {
         true -> ZtRegResult { status: ZtStatus::Ok, has_reg: false, reg: 0u32 },
         false -> {
             let slot_entry: ZtLocalSlot = slots[slot_index];
@@ -2540,7 +2588,7 @@ machine find_slot_loop(
                         true -> ZtRegResult { status: ZtStatus::Custody, has_reg: false, reg: 0u32 },
                         false -> ZtRegResult { status: ZtStatus::Ok, has_reg: true, reg: slot_index as u32 }
                     },
-                false -> find_slot_loop(slots, len, slot_index + 1u64, operation, place)
+                false -> find_slot_loop(slots, byte_length, slot_index + 1u64, operation, place)
             }
         }
     }
@@ -2549,7 +2597,7 @@ machine find_slot_loop(
 public machine emit_indirect_prepare_call(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     slots: @mutable [ZtLocalSlot],
     spec: IndirectCallSpec
 ) -> ZtRegResult {
@@ -2576,7 +2624,7 @@ public machine emit_indirect_prepare_call(
                         alignment: spec.alignment
                     };
                     st.slot_len = cur_len + 1u64;
-                    emit_frame_address_vreg(st, insts, regs, spec.result_place, spec.byte_size, slot_idx, spec.operation)
+                    emit_frame_address_vreg(st, insts, registers, spec.result_place, spec.byte_size, slot_idx, spec.operation)
                 }
             }
         }
@@ -2586,7 +2634,7 @@ public machine emit_indirect_prepare_call(
 public machine emit_indirect_finish_call(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     slots: @[ZtLocalSlot],
     pointers: @mutable [ZtPlacePointer],
     spec: IndirectCallSpec
@@ -2601,7 +2649,7 @@ public machine emit_indirect_finish_call(
                 !status_is_ok(found.status) -> found.status,
                 !found.has_reg -> ZtStatus::Invalid,
                 _ -> {
-                    let ptr_res: ZtRegResult = emit_frame_address_vreg(st, insts, regs, spec.result_place, spec.byte_size, found.reg, spec.operation);
+                    let ptr_res: ZtRegResult = emit_frame_address_vreg(st, insts, registers, spec.result_place, spec.byte_size, found.reg, spec.operation);
                     match status_is_ok(ptr_res.status) {
                         false -> ptr_res.status,
                         true -> push_pointer(st, pointers, spec.result_place, ptr_res.reg)
@@ -2683,12 +2731,12 @@ machine emit_indirect_return_copy(
 machine emit_indirect_return_scalar(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     spec: IndirectReturnSpec,
     result_ptr: u32
 ) -> ZtStatus {
     let keys: ZtConstraintKeys = st.keys;
-    let out_res: ZtRegResult = alloc_vreg(st, regs, 64u16, keys.gpr_class, ZtRegOrigin::Transport, spec.dest_place, 0u32, 0u32, false, false, 0u32);
+    let out_res: ZtRegResult = alloc_vreg(st, registers, 64u16, keys.gpr_class, ZtRegOrigin::Transport, spec.dest_place, 0u32, 0u32, false, false, 0u32);
     mutable status: ZtStatus = out_res.status;
     match status_is_ok(status) {
         true -> {
@@ -2746,7 +2794,7 @@ machine emit_indirect_return_scalar(
 public machine emit_indirect_return(
     st: @mutable ZtState,
     insts: @mutable [ZtInst],
-    regs: @mutable [ZtVReg],
+    registers: @mutable [ZtVReg],
     footprints: @mutable [ZtFootprint],
     spec: IndirectReturnSpec
 ) -> ZtStatus {
@@ -2764,7 +2812,7 @@ public machine emit_indirect_return(
                 false -> copy_status,
                 true ->
                     match plan.returns_scalar_pointer {
-                        true -> emit_indirect_return_scalar(st, insts, regs, spec, result_ptr),
+                        true -> emit_indirect_return_scalar(st, insts, registers, spec, result_ptr),
                         false ->
                             push_inst(
                                 st,

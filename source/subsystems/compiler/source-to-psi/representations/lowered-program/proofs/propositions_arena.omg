@@ -101,53 +101,53 @@ public data PostorderScratch [copy] {
 }
 
 machine pa_clear_buckets(
-    idx: @mutable ArenaIndex,
-    i: u64
+    index: @mutable ArenaIndex,
+    entry_index: u64
 )
-    requires i <= PA_BUCKETS
+    requires entry_index <= PA_BUCKETS
     reaches none
-    terminates by PA_BUCKETS - i {
-    transition i < PA_BUCKETS {
+    terminates by PA_BUCKETS - entry_index {
+    transition entry_index < PA_BUCKETS {
         true -> {
-            idx.buckets[i] = PA_EMPTY_SLOT;
-            pa_clear_buckets(idx, i + 1u64)
+            index.buckets[entry_index] = PA_EMPTY_SLOT;
+            pa_clear_buckets(index, entry_index + 1u64)
         },
         false -> {}
     }
 }
 
 public machine pa_index_reset(
-    idx: @mutable ArenaIndex
+    index: @mutable ArenaIndex
 )
     reaches none {
-    idx.len = 0u64;
-    pa_clear_buckets(idx, 0u64);
+    index.len = 0u64;
+    pa_clear_buckets(index, 0u64);
 }
 
 public machine pa_hash_u64(
-    v: u64
+    value: u64
 ) -> u64
     reaches none {
     // SplitMix-style deterministic mixer matching fast integer index hashing.
-    let x1: u64 = (v ^ (v >> 30u64)) *% 13787848793156543929u64;
+    let x1: u64 = (value ^ (value >> 30u64)) *% 13787848793156543929u64;
     let x2: u64 = (x1 ^ (x1 >> 27u64)) *% 10723151780598845931u64;
     x2 ^ (x2 >> 31u64)
 }
 
 machine pa_hash_slice_loop(
     elems: @[u32],
-    i: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires i <= elems.length
+    requires index <= elems.length
     reaches none
-    terminates by elems.length - i {
-    transition i < elems.length {
+    terminates by elems.length - index {
+    transition index < elems.length {
         true -> {
-            let next: u64 = (acc ^ (elems[i] as u64)) *% 1099511628211u64;
-            pa_hash_slice_loop(elems, i + 1u64, next)
+            let next: u64 = (accumulator ^ (elems[index] as u64)) *% 1099511628211u64;
+            pa_hash_slice_loop(elems, index + 1u64, next)
         },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
@@ -159,25 +159,25 @@ public machine pa_hash_u32_slice(
 }
 
 machine pa_row_find_chain(
-    blk: @ArenaRowBlock,
+    block: @ArenaRowBlock,
     hash: u64,
     value: u64,
-    cur: u32
+    current: u32
 ) -> u32
     reaches none
-    terminates by cur {
-    let n: u64 = blk.len;
-    transition cur != PA_EMPTY_SLOT && n <= PA_MAX_ROWS {
+    terminates by current {
+    let count: u64 = block.len;
+    transition current != PA_EMPTY_SLOT && count <= PA_MAX_ROWS {
         true -> {
-            let slot: u64 = cur as u64;
-            transition slot < n {
+            let slot: u64 = current as u64;
+            transition slot < count {
                 true -> {
-                    transition blk.index.hashes[slot] == hash && blk.values[slot] == value {
-                        true -> cur,
+                    transition block.index.hashes[slot] == hash && block.values[slot] == value {
+                        true -> current,
                         _ -> {
-                            let prev: u32 = blk.index.previous[slot];
-                            match prev < cur {
-                                true -> pa_row_find_chain(blk, hash, value, prev),
+                            let prev: u32 = block.index.previous[slot];
+                            match prev < current {
+                                true -> pa_row_find_chain(block, hash, value, prev),
                                 _ -> PA_EMPTY_SLOT
                             }
                         }
@@ -191,34 +191,34 @@ machine pa_row_find_chain(
 }
 
 machine pa_row_block_find(
-    blk: @ArenaRowBlock,
+    block: @ArenaRowBlock,
     hash: u64,
     value: u64
 ) -> u32
     reaches none {
-    transition blk.len == 0u64 {
+    transition block.len == 0u64 {
         true -> PA_EMPTY_SLOT,
         _ -> {
             let bucket: u64 = hash & PA_BUCKET_MASK;
-            pa_row_find_chain(blk, hash, value, blk.index.buckets[bucket])
+            pa_row_find_chain(block, hash, value, block.index.buckets[bucket])
         }
     }
 }
 
 machine pa_index_append(
-    idx: @mutable ArenaIndex,
+    index: @mutable ArenaIndex,
     hash: u64
 ) -> u32
     reaches none {
-    let id: u64 = idx.len;
+    let id: u64 = index.len;
     transition id < PA_MAX_ROWS {
         true -> {
             let bucket: u64 = hash & PA_BUCKET_MASK;
-            let prev: u32 = idx.buckets[bucket];
-            idx.previous[id] = prev;
-            idx.hashes[id] = hash;
-            idx.buckets[bucket] = id as u32;
-            idx.len = id + 1u64;
+            let prev: u32 = index.buckets[bucket];
+            index.previous[id] = prev;
+            index.hashes[id] = hash;
+            index.buckets[bucket] = id as u32;
+            index.len = id + 1u64;
             id as u32
         },
         _ -> PA_EMPTY_SLOT
@@ -320,7 +320,7 @@ public machine pa_rows_get(
     id: u32
 ) -> ArenaRowLookup
     reaches none {
-    let idx: u64 = id as u64;
+    let index: u64 = id as u64;
     let blen: u64 = match rows.has_body {
         true -> rows.body.len,
         _ -> 0u64
@@ -328,10 +328,10 @@ public machine pa_rows_get(
     let plen: u64 = rows.phase.len;
     transition blen <= PA_MAX_ROWS && plen <= PA_MAX_ROWS {
         true -> {
-            transition idx < blen {
-                true -> ArenaRowLookup { found: true, value: rows.body.values[idx] },
+            transition index < blen {
+                true -> ArenaRowLookup { found: true, value: rows.body.values[index] },
                 _ -> {
-                    let rel: u64 = idx - blen;
+                    let rel: u64 = index - blen;
                     transition rel < plen && rel < PA_MAX_ROWS {
                         true -> ArenaRowLookup { found: true, value: rows.phase.values[rel] },
                         _ -> ArenaRowLookup { found: false, value: 0u64 }
@@ -344,19 +344,19 @@ public machine pa_rows_get(
 }
 
 machine pa_slice_eq_loop(
-    blk: @ArenaOperandBlock,
+    block: @ArenaOperandBlock,
     start: u64,
     elems: @[u32],
-    i: u64
+    index: u64
 ) -> bool8
-    requires start <= PA_MAX_ELEMS && i <= elems.length && elems.length <= PA_MAX_ELEMS - start
+    requires start <= PA_MAX_ELEMS && index <= elems.length && elems.length <= PA_MAX_ELEMS - start
     reaches none
-    terminates by elems.length - i {
-    transition i < elems.length {
+    terminates by elems.length - index {
+    transition index < elems.length {
         true -> {
-            transition blk.elements[start + i] != elems[i] {
+            transition block.elements[start + index] != elems[index] {
                 true -> false,
-                _ -> pa_slice_eq_loop(blk, start, elems, i + 1u64)
+                _ -> pa_slice_eq_loop(block, start, elems, index + 1u64)
             }
         },
         false -> true
@@ -364,32 +364,32 @@ machine pa_slice_eq_loop(
 }
 
 machine pa_slice_find_chain(
-    blk: @ArenaOperandBlock,
+    block: @ArenaOperandBlock,
     offset: u64,
     hash: u64,
     elems: @[u32],
-    cur: u32
+    current: u32
 ) -> u32
     reaches none
-    terminates by cur {
-    let slen: u64 = blk.spans_len;
-    let elen: u64 = blk.elements_len;
-    transition cur != PA_EMPTY_SLOT && slen <= PA_MAX_ROWS && elen <= PA_MAX_ELEMS {
+    terminates by current {
+    let slen: u64 = block.spans_len;
+    let elen: u64 = block.elements_len;
+    transition current != PA_EMPTY_SLOT && slen <= PA_MAX_ROWS && elen <= PA_MAX_ELEMS {
         true -> {
-            let slot: u64 = cur as u64;
+            let slot: u64 = current as u64;
             transition slot < slen {
                 true -> {
-                    let prev: u32 = blk.index.previous[slot];
-                    let is_hit: bool8 = match blk.index.hashes[slot] == hash {
+                    let prev: u32 = block.index.previous[slot];
+                    let is_hit: bool8 = match block.index.hashes[slot] == hash {
                         true -> {
-                            let sp: ArenaSpan = blk.spans[slot];
+                            let sp: ArenaSpan = block.spans[slot];
                             let sp_start: u64 = sp.start as u64;
                             let sp_len: u64 = sp.len as u64;
                             match sp_len == elems.length && sp_start >= offset {
                                 true -> {
                                     let local_start: u64 = sp_start - offset;
                                     match local_start <= elen && elems.length <= PA_MAX_ELEMS - local_start {
-                                        true -> pa_slice_eq_loop(blk, local_start, elems, 0u64),
+                                        true -> pa_slice_eq_loop(block, local_start, elems, 0u64),
                                         _ -> false
                                     }
                                 },
@@ -399,10 +399,10 @@ machine pa_slice_find_chain(
                         _ -> false
                     };
                     match is_hit {
-                        true -> cur,
+                        true -> current,
                         _ ->
-                            match prev < cur {
-                                true -> pa_slice_find_chain(blk, offset, hash, elems, prev),
+                            match prev < current {
+                                true -> pa_slice_find_chain(block, offset, hash, elems, prev),
                                 _ -> PA_EMPTY_SLOT
                             }
                     }
@@ -415,18 +415,18 @@ machine pa_slice_find_chain(
 }
 
 machine pa_copy_elems(
-    blk: @mutable ArenaOperandBlock,
+    block: @mutable ArenaOperandBlock,
     dst_start: u64,
     elems: @[u32],
-    i: u64
+    index: u64
 )
-    requires dst_start <= PA_MAX_ELEMS && i <= elems.length && elems.length <= PA_MAX_ELEMS - dst_start
+    requires dst_start <= PA_MAX_ELEMS && index <= elems.length && elems.length <= PA_MAX_ELEMS - dst_start
     reaches none
-    terminates by elems.length - i {
-    transition i < elems.length {
+    terminates by elems.length - index {
+    transition index < elems.length {
         true -> {
-            blk.elements[dst_start + i] = elems[i];
-            pa_copy_elems(blk, dst_start, elems, i + 1u64)
+            block.elements[dst_start + index] = elems[index];
+            pa_copy_elems(block, dst_start, elems, index + 1u64)
         },
         false -> {}
     }
@@ -568,7 +568,7 @@ public machine pa_col_get(
     id: u32
 ) -> ArenaColLookup
     reaches none {
-    let idx: u64 = id as u64;
+    let index: u64 = id as u64;
     let blen: u64 = match col.has_body {
         true -> col.body_len,
         _ -> 0u64
@@ -576,10 +576,10 @@ public machine pa_col_get(
     let plen: u64 = col.phase_len;
     transition blen <= PA_MAX_ROWS && plen <= PA_MAX_ROWS {
         true -> {
-            transition idx < blen {
-                true -> ArenaColLookup { found: true, value: col.body[idx] },
+            transition index < blen {
+                true -> ArenaColLookup { found: true, value: col.body[index] },
                 _ -> {
-                    let rel: u64 = idx - blen;
+                    let rel: u64 = index - blen;
                     transition rel < plen && rel < PA_MAX_ROWS {
                         true -> ArenaColLookup { found: true, value: col.phase[rel] },
                         _ -> ArenaColLookup { found: false, value: 0u32 }
@@ -606,14 +606,14 @@ machine po_push_children_rev(
             let wlen: u64 = scratch.work_len;
             transition wlen < PA_MAX_WORK {
                 true -> {
-                    let idx: u64 = end - 1u64;
+                    let index: u64 = end - 1u64;
                     scratch.work[wlen] = PostorderWork {
                         kind: PO_WORK_VISIT,
-                        node: graph.children[idx],
+                        node: graph.children[index],
                         child_count: 0u64
                     };
                     scratch.work_len = wlen + 1u64;
-                    po_push_children_rev(graph, scratch, start, idx)
+                    po_push_children_rev(graph, scratch, start, index)
                 },
                 _ -> false
             }
@@ -625,7 +625,7 @@ machine po_push_children_rev(
 machine po_pop_sum(
     scratch: @mutable PostorderScratch,
     remaining: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     reaches none
     terminates by remaining {
@@ -633,26 +633,26 @@ machine po_pop_sum(
     transition remaining > 0u64 && rlen > 0u64 && rlen <= PA_MAX_WORK {
         true -> {
             let top: u64 = rlen - 1u64;
-            let v: u64 = scratch.results[top];
+            let value: u64 = scratch.results[top];
             scratch.results_len = top;
-            po_pop_sum(scratch, remaining - 1u64, acc +% v)
+            po_pop_sum(scratch, remaining - 1u64, accumulator +% value)
         },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
 machine po_zero_visited(
     visited: @mutable [u8],
-    idx: u64
+    index: u64
 )
-    requires visited.length == 64u64 && idx <= 64u64
+    requires visited.length == 64u64 && index <= 64u64
     reaches none
-    terminates by 64u64 - idx {
-    match idx >= 64u64 {
+    terminates by 64u64 - index {
+    match index >= 64u64 {
         true -> {},
         _ -> {
-            visited[idx] = 0u8;
-            po_zero_visited(visited, idx + 1u64)
+            visited[index] = 0u8;
+            po_zero_visited(visited, index + 1u64)
         }
     }
 }

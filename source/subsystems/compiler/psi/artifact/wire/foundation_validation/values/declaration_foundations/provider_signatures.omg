@@ -34,10 +34,10 @@ public machine matches(
 }
 
 machine same_type(
-    a: |places|::ScalarTypeWire,
-    b: |places|::ScalarTypeWire
+    left: |places|::ScalarTypeWire,
+    right: |places|::ScalarTypeWire
 ) -> bool8 {
-    a.tag == b.tag && a.sub_tag == b.sub_tag && a.width_bits == b.width_bits && a.contract_id == b.contract_id
+    left.tag == right.tag && left.sub_tag == right.sub_tag && left.width_bits == right.width_bits && left.contract_id == right.contract_id
 }
 
 machine parameters(
@@ -48,18 +48,18 @@ machine parameters(
     count: u64,
     structural: bool8
 ) -> bool8 {
-    mutable a: |wire|::WireReader = |wire|::WireReader { offset: left };
-    mutable b: |wire|::WireReader = |wire|::WireReader { offset: right };
+    mutable first: |wire|::WireReader = |wire|::WireReader { offset: left };
+    mutable second: |wire|::WireReader = |wire|::WireReader { offset: right };
     transition count == 0 {
         true -> true,
         false -> {
-            let n: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable a, required, 1);
-            let m: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable b, actual, 1);
-            n.status == |codec|::CODEC_OK && m.status == |codec|::CODEC_OK && n.value == count && m.value == count && pairs(
+            let total_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable first, required, 1);
+            let mask: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable second, actual, 1);
+            total_count.status == |codec|::CODEC_OK && mask.status == |codec|::CODEC_OK && total_count.value == count && mask.value == count && pairs(
                 required,
-                @mutable a,
+                @mutable first,
                 actual,
-                @mutable b,
+                @mutable second,
                 count,
                 structural,
                 0
@@ -69,9 +69,9 @@ machine parameters(
 
     machine pairs(
         required: @[u8],
-        a: @mutable |wire|::WireReader,
+        left: @mutable |wire|::WireReader,
         actual: @[u8],
-        b: @mutable |wire|::WireReader,
+        right: @mutable |wire|::WireReader,
         count: u64,
         structural: bool8,
         index: u64
@@ -83,19 +83,23 @@ machine parameters(
             false -> {
                 let ok: bool8 = match structural {
                     true -> {
-                        let x: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(a, required, index, true);
-                        let y: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(b, actual, index, true);
-                        x.status == |codec|::CODEC_OK && y.status == |codec|::CODEC_OK && x.storage == y.storage && x.position == y.position
+                        let first_value: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(left, required, index, true);
+                        let second_value: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(right, actual, index, true);
+                        first_value.status == |codec|::CODEC_OK && second_value.status == |codec|::CODEC_OK && first_value.storage == second_value.storage
+                            && first_value.position == second_value.position
                     },
                     false -> {
-                        let x: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(a, required);
-                        let y: |contracts|::ScalarDeclaration = |contracts|::decode_value_declaration(b, actual);
-                        x.status == |codec|::CODEC_OK && y.status == |codec|::CODEC_OK && same_type(x.value, y.scalar_type)
+                        let left_value: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(left, required);
+                        let right_value: |contracts|::ScalarDeclaration = |contracts|::decode_value_declaration(right, actual);
+                        left_value.status == |codec|::CODEC_OK && right_value.status == |codec|::CODEC_OK && same_type(
+                            left_value.value,
+                            right_value.scalar_type
+                        )
                     }
                 };
                 transition ok {
                     false -> false,
-                    true -> pairs(required, a, actual, b, count, structural, index + 1)
+                    true -> pairs(required, left, actual, right, count, structural, index + 1)
                 }
             }
         }
@@ -109,28 +113,30 @@ machine result(
     right: u64,
     tag: u8
 ) -> bool8 {
-    mutable a: |wire|::WireReader = |wire|::WireReader { offset: left };
-    mutable b: |wire|::WireReader = |wire|::WireReader { offset: right };
+    mutable first: |wire|::WireReader = |wire|::WireReader { offset: left };
+    mutable second: |wire|::WireReader = |wire|::WireReader { offset: right };
     transition {
         tag == |tags|::CALL_RESULT_UNIT -> true,
         left >= required.length || right >= actual.length || required[left] != tag || actual[right] != tag -> false,
         _ -> {
-            a.offset = left + 1;
-            b.offset = right + 1;
+            first.offset = left + 1;
+            second.offset = right + 1;
             transition {
                 tag == |tags|::CALL_RESULT_SCALAR -> {
-                    let x: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable a, required);
-                    let quals: |wire|::ReadU64Result = |wire|::read_u64(@mutable a, required);
-                    let y: |contracts|::ScalarDeclaration = |contracts|::decode_value_declaration(@mutable b, actual);
-                    x.status == |codec|::CODEC_OK && quals.status == |codec|::CODEC_OK && y.status == |codec|::CODEC_OK && same_type(x.value, y.scalar_type)
-                        && quals.value == y.qualifications
+                    let first_value: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable first, required);
+                    let quals: |wire|::ReadU64Result = |wire|::read_u64(@mutable first, required);
+                    let second_value: |contracts|::ScalarDeclaration = |contracts|::decode_value_declaration(@mutable second, actual);
+                    first_value.status == |codec|::CODEC_OK && quals.status == |codec|::CODEC_OK && second_value.status == |codec|::CODEC_OK && same_type(
+                        first_value.value,
+                        second_value.scalar_type
+                    ) && quals.value == second_value.qualifications
                 },
                 tag == |tags|::CALL_RESULT_STRUCTURAL -> {
-                    let place: |wire|::ReadU64Result = |wire|::read_id(@mutable b, actual);
-                    let x: |wire|::ReadU64Result = |wire|::read_id(@mutable a, required);
-                    let y: |wire|::ReadU64Result = |wire|::read_id(@mutable b, actual);
-                    place.status == |codec|::CODEC_OK && x.status == |codec|::CODEC_OK && y.status == |codec|::CODEC_OK && x.value == y.value
-                        && a.offset < required.length && b.offset < actual.length && required[a.offset] == actual[b.offset]
+                    let place: |wire|::ReadU64Result = |wire|::read_id(@mutable second, actual);
+                    let left_value: |wire|::ReadU64Result = |wire|::read_id(@mutable first, required);
+                    let right_value: |wire|::ReadU64Result = |wire|::read_id(@mutable second, actual);
+                    place.status == |codec|::CODEC_OK && left_value.status == |codec|::CODEC_OK && right_value.status == |codec|::CODEC_OK && left_value.value == right_value.value
+                        && first.offset < required.length && second.offset < actual.length && required[first.offset] == actual[second.offset]
                 },
                 _ -> false
             }

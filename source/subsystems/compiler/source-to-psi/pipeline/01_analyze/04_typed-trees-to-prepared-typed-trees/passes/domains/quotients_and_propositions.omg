@@ -103,11 +103,11 @@ public machine generated_spec_empty(
 machine find_template(
     templates: @[GenericTemplate],
     sym: u32,
-    i: u64
+    index: u64
 ) -> u64
-    requires i <= templates.length
+    requires index <= templates.length
     ensures result <= templates.length {
-    match i == 0u64 && templates.length > 0u64 {
+    match index == 0u64 && templates.length > 0u64 {
         true -> {
             let s64: u64 = sym as u64;
             match s64 > 0u64 && s64 - 1u64 < templates.length && templates[s64 - 1u64].symbol == sym {
@@ -131,22 +131,22 @@ machine find_template(
                     }
             }
         },
-        false -> scan(templates, sym, i)
+        false -> scan(templates, sym, index)
     }
 
     machine scan(
         rows: @[GenericTemplate],
         wanted: u32,
-        pos: u64
+        position: u64
     ) -> u64
-        requires pos <= rows.length
+        requires position <= rows.length
         ensures result <= rows.length
-        terminates by rows.length - pos {
-        transition pos < rows.length {
+        terminates by rows.length - position {
+        transition position < rows.length {
             true ->
-                match rows[pos].symbol == wanted {
-                    true -> pos,
-                    false -> scan(rows, wanted, pos + 1u64)
+                match rows[position].symbol == wanted {
+                    true -> position,
+                    false -> scan(rows, wanted, position + 1u64)
                 },
             false -> rows.length
         }
@@ -160,17 +160,17 @@ machine find_existing_spec(
     arity: u32,
     arg0: u32,
     arg1: u32,
-    i: u64
+    index: u64
 ) -> u64
-    requires table_len <= table.length && i <= table_len
+    requires table_len <= table.length && index <= table_len
     ensures result <= table_len
-    terminates by table_len - i {
-    transition i < table_len {
+    terminates by table_len - index {
+    transition index < table_len {
         true -> {
-            let e: GeneratedSpecEntry = table[i];
-            match e.template == template && e.arity == arity && e.arg0 == arg0 && e.arg1 == arg1 {
-                true -> i,
-                _ -> find_existing_spec(table, table_len, template, arity, arg0, arg1, i + 1u64)
+            let entry: GeneratedSpecEntry = table[index];
+            match entry.template == template && entry.arity == arity && entry.arg0 == arg0 && entry.arg1 == arg1 {
+                true -> index,
+                _ -> find_existing_spec(table, table_len, template, arity, arg0, arg1, index + 1u64)
             }
         },
         _ -> table_len
@@ -311,24 +311,24 @@ public machine select_specialization_instance(
                                                                     );
                                                                     match existing < table_len {
                                                                         true -> {
-                                                                            let e: GeneratedSpecEntry = table[existing];
-                                                                            let take_f: bool8 = !defer_formula && e.has_deferred_formula;
+                                                                            let entry: GeneratedSpecEntry = table[existing];
+                                                                            let take_f: bool8 = !defer_formula && entry.has_deferred_formula;
                                                                             match take_f {
                                                                                 true -> {
                                                                                     table[existing] = GeneratedSpecEntry {
-                                                                                        template: e.template,
-                                                                                        arity: e.arity,
-                                                                                        arg0: e.arg0,
-                                                                                        arg1: e.arg1,
-                                                                                        instance: e.instance,
+                                                                                        template: entry.template,
+                                                                                        arity: entry.arity,
+                                                                                        arg0: entry.arg0,
+                                                                                        arg1: entry.arg1,
+                                                                                        instance: entry.instance,
                                                                                         has_deferred_formula: false,
                                                                                         deferred_formula: 0u32
                                                                                     };
                                                                                     SelectSpecResult {
                                                                                         status: SPEC_OK,
-                                                                                        instance: e.instance,
+                                                                                        instance: entry.instance,
                                                                                         returned_formula: true,
-                                                                                        formula_expr: e.deferred_formula,
+                                                                                        formula_expr: entry.deferred_formula,
                                                                                         next_table_len: table_len,
                                                                                         next_gen_sym: next_gen_sym
                                                                                     }
@@ -336,7 +336,7 @@ public machine select_specialization_instance(
                                                                                 _ ->
                                                                                     SelectSpecResult {
                                                                                         status: SPEC_OK,
-                                                                                        instance: e.instance,
+                                                                                        instance: entry.instance,
                                                                                         returned_formula: false,
                                                                                         formula_expr: 0u32,
                                                                                         next_table_len: table_len,
@@ -424,7 +424,7 @@ public machine close_quotients(
         arg_pool: @[u32],
         rows: @mutable [QuotientDataRow],
         row_len: u64,
-        pos: u64,
+        position: u64,
         prop_table: @mutable [GeneratedSpecEntry],
         prop_len: u64,
         conf_table: @mutable [GeneratedSpecEntry],
@@ -433,12 +433,12 @@ public machine close_quotients(
         closed_cnt: u32,
         unserved_cnt: u32
     ) -> CloseQuotientsResult
-        requires row_len <= rows.length && pos <= row_len && prop_len <= prop_table.length && conf_len <= conf_table.length
+        requires row_len <= rows.length && position <= row_len && prop_len <= prop_table.length && conf_len <= conf_table.length
         ensures result.next_prop_len <= prop_table.length && result.next_conf_len <= conf_table.length
-        terminates by row_len - pos {
-        transition pos < row_len {
+        terminates by row_len - position {
+        transition position < row_len {
             true -> {
-                let row: QuotientDataRow = rows[pos];
+                let row: QuotientDataRow = rows[position];
                 let needs_close: bool8 = row.has_quotient && row.type_param_count == 0u32 && (row.relation_arg_len > 0u32 || (row.has_equivalence
                     && (row.equiv_rel_arg_len > 0u32 || row.equiv_conf_arg_len > 0u32)));
                 match !needs_close {
@@ -450,7 +450,7 @@ public machine close_quotients(
                             arg_pool,
                             rows,
                             row_len,
-                            pos + 1u64,
+                            position + 1u64,
                             prop_table,
                             prop_len,
                             conf_table,
@@ -460,7 +460,7 @@ public machine close_quotients(
                             unserved_cnt
                         ),
                     _ -> {
-                        let r1: SelectSpecResult = select_specialization_instance(
+                        let second_value: SelectSpecResult = select_specialization_instance(
                             prop_templates,
                             type_refs,
                             arg_pool,
@@ -472,7 +472,7 @@ public machine close_quotients(
                             prop_len,
                             gen_sym
                         );
-                        match r1.status != SPEC_OK {
+                        match second_value.status != SPEC_OK {
                             true -> {
                                 let nu: u32 = match unserved_cnt < 4294967295u32 {
                                     true -> unserved_cnt + 1u32,
@@ -485,12 +485,12 @@ public machine close_quotients(
                                     arg_pool,
                                     rows,
                                     row_len,
-                                    pos + 1u64,
+                                    position + 1u64,
                                     prop_table,
-                                    r1.next_table_len,
+                                    second_value.next_table_len,
                                     conf_table,
                                     conf_len,
-                                    r1.next_gen_sym,
+                                    second_value.next_gen_sym,
                                     closed_cnt,
                                     nu
                                 )
@@ -498,11 +498,11 @@ public machine close_quotients(
                             _ ->
                                 match !row.has_equivalence {
                                     true -> {
-                                        rows[pos] = QuotientDataRow {
+                                        rows[position] = QuotientDataRow {
                                             symbol: row.symbol,
                                             has_quotient: true,
                                             type_param_count: 0u32,
-                                            relation_symbol: r1.instance,
+                                            relation_symbol: second_value.instance,
                                             relation_arg_start: 0u32,
                                             relation_arg_len: 0u32,
                                             has_equivalence: false,
@@ -524,12 +524,12 @@ public machine close_quotients(
                                             arg_pool,
                                             rows,
                                             row_len,
-                                            pos + 1u64,
+                                            position + 1u64,
                                             prop_table,
-                                            r1.next_table_len,
+                                            second_value.next_table_len,
                                             conf_table,
                                             conf_len,
-                                            r1.next_gen_sym,
+                                            second_value.next_gen_sym,
                                             nc,
                                             unserved_cnt
                                         )
@@ -544,8 +544,8 @@ public machine close_quotients(
                                             row.equiv_rel_arg_len,
                                             true,
                                             prop_table,
-                                            r1.next_table_len,
-                                            r1.next_gen_sym
+                                            second_value.next_table_len,
+                                            second_value.next_gen_sym
                                         );
                                         match r2.status != SPEC_OK {
                                             true -> {
@@ -560,7 +560,7 @@ public machine close_quotients(
                                                     arg_pool,
                                                     rows,
                                                     row_len,
-                                                    pos + 1u64,
+                                                    position + 1u64,
                                                     prop_table,
                                                     r2.next_table_len,
                                                     conf_table,
@@ -596,7 +596,7 @@ public machine close_quotients(
                                                             arg_pool,
                                                             rows,
                                                             row_len,
-                                                            pos + 1u64,
+                                                            position + 1u64,
                                                             prop_table,
                                                             r2.next_table_len,
                                                             conf_table,
@@ -607,11 +607,11 @@ public machine close_quotients(
                                                         )
                                                     },
                                                     _ -> {
-                                                        rows[pos] = QuotientDataRow {
+                                                        rows[position] = QuotientDataRow {
                                                             symbol: row.symbol,
                                                             has_quotient: true,
                                                             type_param_count: 0u32,
-                                                            relation_symbol: r1.instance,
+                                                            relation_symbol: second_value.instance,
                                                             relation_arg_start: 0u32,
                                                             relation_arg_len: 0u32,
                                                             has_equivalence: true,
@@ -633,7 +633,7 @@ public machine close_quotients(
                                                             arg_pool,
                                                             rows,
                                                             row_len,
-                                                            pos + 1u64,
+                                                            position + 1u64,
                                                             prop_table,
                                                             r2.next_table_len,
                                                             conf_table,
@@ -706,15 +706,15 @@ public machine resolve_default_owner(
 
     machine find_enclosing(
         parents: @[DefaultParentEdge],
-        cur: u32,
+        current: u32,
         hare: u32,
         hare_active: bool8,
         declaring_trait: u32,
         remaining_steps: u64
     ) -> DefaultOwnerResult
         terminates by remaining_steps {
-        let ci: u64 = cur as u64;
-        transition remaining_steps == 0u64 || cur == 0u32 || ci >= parents.length {
+        let ci: u64 = current as u64;
+        transition remaining_steps == 0u64 || current == 0u32 || ci >= parents.length {
             true -> owner_not_found(),
             _ -> {
                 let edge: DefaultParentEdge = parents[ci];
@@ -724,7 +724,7 @@ public machine resolve_default_owner(
                             true -> DefaultOwnerResult {
                                     status: SPEC_OK,
                                     found: true,
-                                    machine_symbol: cur,
+                                    machine_symbol: current,
                                     requirement: edge.requirement
                                 },
                             _ -> owner_not_found()
@@ -752,16 +752,16 @@ public machine resolve_default_owner(
         declaring_trait: u32,
         demanded_mask: u64,
         has_demand_filter: bool8,
-        i: u64,
+        index: u64,
         has_sel: bool8,
         sel_machine: u32,
         sel_req: u32
     ) -> DefaultOwnerResult
-        requires i <= owners.length
-        terminates by owners.length - i {
-        transition i < owners.length {
+        requires index <= owners.length
+        terminates by owners.length - index {
+        transition index < owners.length {
             true -> {
-                let start_owner: u32 = owners[i];
+                let start_owner: u32 = owners[index];
                 let enc: DefaultOwnerResult = find_enclosing(parents, start_owner, start_owner, true, declaring_trait, parents.length);
                 let is_demanded: bool8 = match !has_demand_filter {
                     true -> true,
@@ -772,7 +772,7 @@ public machine resolve_default_owner(
                         }
                 };
                 match enc.found && is_demanded {
-                    false -> scan_owners(parents, owners, declaring_trait, demanded_mask, has_demand_filter, i + 1u64, has_sel, sel_machine, sel_req),
+                    false -> scan_owners(parents, owners, declaring_trait, demanded_mask, has_demand_filter, index + 1u64, has_sel, sel_machine, sel_req),
                     _ ->
                         match has_sel && (sel_machine != enc.machine_symbol || sel_req != enc.requirement) {
                             true -> DefaultOwnerResult {
@@ -788,7 +788,7 @@ public machine resolve_default_owner(
                                     declaring_trait,
                                     demanded_mask,
                                     has_demand_filter,
-                                    i + 1u64,
+                                    index + 1u64,
                                     true,
                                     enc.machine_symbol,
                                     enc.requirement

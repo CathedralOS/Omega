@@ -290,19 +290,19 @@ public data CollectBuildBodiesResult [copy] {
 machine digest32_eq(
     left: @[u8],
     right: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
     requires left.length == 32u64
     requires right.length == 32u64
-    requires idx <= 32u64
-    terminates by 32u64 - idx
+    requires index <= 32u64
+    terminates by 32u64 - index
     reaches none {
-    match idx < 32u64 {
+    match index < 32u64 {
         false -> true,
         true ->
-            match left[idx] == right[idx] {
+            match left[index] == right[index] {
                 false -> false,
-                true -> digest32_eq(left, right, idx + 1u64)
+                true -> digest32_eq(left, right, index + 1u64)
             }
     }
 }
@@ -319,24 +319,24 @@ machine build_body_scope_matches(
 machine collect_accepted_build_bodies_loop(
     activation: BuildBodyScopeAnchor,
     candidates: @[BuildBodyCandidate],
-    idx: u64,
+    index: u64,
     out: @mutable [AcceptedBuildBodyRow],
     written: u64
 ) -> CollectBuildBodiesResult
-    requires idx <= candidates.length
+    requires index <= candidates.length
     requires written <= out.length
-    terminates by candidates.length - idx
+    terminates by candidates.length - index
     reaches none {
-    transition idx < candidates.length {
+    transition index < candidates.length {
         false -> CollectBuildBodiesResult { status: COLLECT_BODIES_OK, count: written },
         true -> {
-            let candidate: BuildBodyCandidate = candidates[idx];
+            let candidate: BuildBodyCandidate = candidates[index];
             let eligible: bool8 = candidate.is_public && candidate.supplies_checked_body && !candidate.is_instantiated && build_body_scope_matches(
                 activation,
                 candidate.scope
             );
             transition eligible {
-                false -> collect_accepted_build_bodies_loop(activation, candidates, idx + 1u64, out, written),
+                false -> collect_accepted_build_bodies_loop(activation, candidates, index + 1u64, out, written),
                 true -> {
                     transition written < out.length {
                         false -> CollectBuildBodiesResult { status: COLLECT_BODIES_ERR_CAPACITY, count: written },
@@ -345,7 +345,7 @@ machine collect_accepted_build_bodies_loop(
                                 declaration_id: candidate.declaration_id,
                                 machine_id: candidate.machine_id
                             };
-                            collect_accepted_build_bodies_loop(activation, candidates, idx + 1u64, out, written + 1u64)
+                            collect_accepted_build_bodies_loop(activation, candidates, index + 1u64, out, written + 1u64)
                         }
                     }
                 }

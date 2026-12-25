@@ -85,15 +85,15 @@ machine clamp_u64_to_u32(
 
 // Classify one binary equality/inequality fact against template side kinds.
 public machine classify_equality_fact(
-    op: u32,
+    operation: u32,
     left_side: u32,
     left_binder_or_type: u32,
     right_side: u32,
     right_binder_or_type: u32
 ) -> ClassifiedFact {
     let absent: u32 = |tsm|::TE_ABSENT;
-    let is_eq: bool8 = op == FACT_OP_EQUAL || op == FACT_OP_NOT_EQUAL;
-    let negated: bool8 = op == FACT_OP_NOT_EQUAL;
+    let is_eq: bool8 = operation == FACT_OP_EQUAL || operation == FACT_OP_NOT_EQUAL;
+    let negated: bool8 = operation == FACT_OP_NOT_EQUAL;
     match is_eq {
         false -> ClassifiedFact {
                 kind: EQ_KIND_NON_TYPE,
@@ -183,15 +183,15 @@ public machine defined_through_cycle(
 
     machine clear_visited(
         visited: @mutable [bool8],
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= visited.length
-        terminates by visited.length - idx {
-        match idx == visited.length {
-            true -> idx,
+        requires index <= visited.length
+        terminates by visited.length - index {
+        match index == visited.length {
+            true -> index,
             false -> {
-                visited[idx] = false;
-                clear_visited(visited, idx + 1u64)
+                visited[index] = false;
+                clear_visited(visited, index + 1u64)
             }
         }
     }
@@ -260,10 +260,10 @@ public machine defined_through_cycle(
                     false -> {
                         let top_idx: u64 = stack_len - 1u64;
                         let node: u32 = stack[top_idx];
-                        let res: PushNeighborsResult = push_neighbors(start, node, edges, 0u64, visited, stack, top_idx);
-                        match res.hit_cycle {
+                        let outcome: PushNeighborsResult = push_neighbors(start, node, edges, 0u64, visited, stack, top_idx);
+                        match outcome.hit_cycle {
                             true -> true,
-                            false -> dfs(start, edges, visited, stack, res.next_len, budget - 1u64)
+                            false -> dfs(start, edges, visited, stack, outcome.next_len, budget - 1u64)
                         }
                     }
                 }
@@ -277,11 +277,11 @@ machine branch_refuted_by_constructor(
     types: @[|tsm|::TypeNode],
     bindings: @[|tsm|::BindingSlot]
 ) -> bool8 {
-    let idx: u64 = eq_idx as u64;
-    match idx >= equations.length {
+    let index: u64 = eq_idx as u64;
+    match index >= equations.length {
         true -> false,
         false -> {
-            let eq: TypeEquationRow = equations[idx];
+            let eq: TypeEquationRow = equations[index];
             match eq.kind == EQ_KIND_STRUCTURAL {
                 false -> false,
                 true -> {
@@ -597,15 +597,15 @@ public machine solve_type_equations(
     machine init_settled(
         settled: @mutable [bool8],
         top_count: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= top_count && top_count <= settled.length
-        terminates by top_count - idx {
-        match idx == top_count {
-            true -> idx,
+        requires index <= top_count && top_count <= settled.length
+        terminates by top_count - index {
+        match index == top_count {
+            true -> index,
             false -> {
-                settled[idx] = false;
-                init_settled(settled, top_count, idx + 1u64)
+                settled[index] = false;
+                init_settled(settled, top_count, index + 1u64)
             }
         }
     }
@@ -613,16 +613,16 @@ public machine solve_type_equations(
     machine find_unbound_binder(
         bindings: @[|tsm|::BindingSlot],
         param_count: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= param_count && param_count <= bindings.length
-        terminates by param_count - idx {
-        match idx == param_count {
+        requires index <= param_count && param_count <= bindings.length
+        terminates by param_count - index {
+        match index == param_count {
             true -> param_count,
             false ->
-                match bindings[idx].tag == |tsm|::BINDING_UNBOUND {
-                    true -> idx,
-                    false -> find_unbound_binder(bindings, param_count, idx + 1u64)
+                match bindings[index].tag == |tsm|::BINDING_UNBOUND {
+                    true -> index,
+                    false -> find_unbound_binder(bindings, param_count, index + 1u64)
                 }
         }
     }
@@ -630,23 +630,23 @@ public machine solve_type_equations(
     machine find_unsettled_eq(
         settled: @[bool8],
         top_count: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= top_count && top_count <= settled.length
-        terminates by top_count - idx {
-        match idx == top_count {
+        requires index <= top_count && top_count <= settled.length
+        terminates by top_count - index {
+        match index == top_count {
             true -> top_count,
             false ->
-                match !settled[idx] {
-                    true -> idx,
-                    false -> find_unsettled_eq(settled, top_count, idx + 1u64)
+                match !settled[index] {
+                    true -> index,
+                    false -> find_unsettled_eq(settled, top_count, index + 1u64)
                 }
         }
     }
 
     machine run_one_round(
         top_count: u64,
-        idx: u64,
+        index: u64,
         progressed: bool8,
         equations: @[TypeEquationRow],
         types: @[|tsm|::TypeNode],
@@ -663,14 +663,14 @@ public machine solve_type_equations(
         construct_vals: @mutable [u32],
         step_budget: u64
     ) -> RoundResult
-        requires idx <= top_count
+        requires index <= top_count
             && top_count <= equations.length
             && top_count <= settled.length
             && params.length <= bindings.length
             && out_len <= out_types.length
         ensures result.next_out_len <= out_types.length
-        terminates by top_count - idx {
-        match idx == top_count {
+        terminates by top_count - index {
+        match index == top_count {
             true -> RoundResult {
                     status: SOLVE_OK,
                     progressed: progressed,
@@ -678,11 +678,11 @@ public machine solve_type_equations(
                     offending: |tsm|::TE_ABSENT
                 },
             false ->
-                match settled[idx] {
+                match settled[index] {
                     true ->
                         run_one_round(
                             top_count,
-                            idx + 1u64,
+                            index + 1u64,
                             progressed,
                             equations,
                             types,
@@ -700,8 +700,8 @@ public machine solve_type_equations(
                             step_budget
                         ),
                     false -> {
-                        let res: |tsm|::ConstructResult = apply_top_equation(
-                            idx,
+                        let outcome: |tsm|::ConstructResult = apply_top_equation(
+                            index,
                             equations,
                             types,
                             arg_handles,
@@ -716,12 +716,12 @@ public machine solve_type_equations(
                             construct_vals,
                             step_budget
                         );
-                        match res.status {
+                        match outcome.status {
                             0u32 -> {
-                                settled[idx] = true;
+                                settled[index] = true;
                                 run_one_round(
                                     top_count,
-                                    idx + 1u64,
+                                    index + 1u64,
                                     true,
                                     equations,
                                     types,
@@ -732,7 +732,7 @@ public machine solve_type_equations(
                                     bindings,
                                     settled,
                                     out_types,
-                                    res.next_arena_len,
+                                    outcome.next_arena_len,
                                     match_work,
                                     construct_steps,
                                     construct_vals,
@@ -742,7 +742,7 @@ public machine solve_type_equations(
                             1u32 ->
                                 run_one_round(
                                     top_count,
-                                    idx + 1u64,
+                                    index + 1u64,
                                     progressed,
                                     equations,
                                     types,
@@ -753,7 +753,7 @@ public machine solve_type_equations(
                                     bindings,
                                     settled,
                                     out_types,
-                                    res.next_arena_len,
+                                    outcome.next_arena_len,
                                     match_work,
                                     construct_steps,
                                     construct_vals,
@@ -763,15 +763,15 @@ public machine solve_type_equations(
                                 RoundResult {
                                     status: SOLVE_ERR_MISMATCH,
                                     progressed: progressed,
-                                    next_out_len: res.next_arena_len,
-                                    offending: clamp_u64_to_u32(idx)
+                                    next_out_len: outcome.next_arena_len,
+                                    offending: clamp_u64_to_u32(index)
                                 },
                             _ ->
                                 RoundResult {
                                     status: SOLVE_ERR_CONFLICT,
                                     progressed: progressed,
-                                    next_out_len: res.next_arena_len,
-                                    offending: clamp_u64_to_u32(idx)
+                                    next_out_len: outcome.next_arena_len,
+                                    offending: clamp_u64_to_u32(index)
                                 }
                         }
                     }

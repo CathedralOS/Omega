@@ -152,19 +152,19 @@ machine lookup_descending_marker_loop(
 machine markers_strictly_descending_loop(
     markers: @[DescendingMarkerEntry],
     marker_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires marker_count <= markers.length
-    requires idx <= marker_count
-    terminates by marker_count - idx {
+    requires index <= marker_count
+    terminates by marker_count - index {
     match marker_count <= 1u64 {
         true -> true,
         false ->
-            match idx >= marker_count - 1u64 {
+            match index >= marker_count - 1u64 {
                 true -> true,
                 false ->
-                    match markers[idx].opaque_identity > markers[idx + 1u64].opaque_identity {
-                        true -> markers_strictly_descending_loop(markers, marker_count, idx + 1u64),
+                    match markers[index].opaque_identity > markers[index + 1u64].opaque_identity {
+                        true -> markers_strictly_descending_loop(markers, marker_count, index + 1u64),
                         false -> false
                     }
             }

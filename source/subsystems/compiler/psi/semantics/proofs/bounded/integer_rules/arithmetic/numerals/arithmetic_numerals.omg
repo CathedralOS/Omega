@@ -127,18 +127,18 @@ public machine decode_adopted_numeral_step(
 machine pos_order_depth_loop(
     lo: u64,
     hi: u64,
-    acc: u64,
-    rem: u64
+    accumulator: u64,
+    remaining: u64
 ) -> u64
-    terminates by rem {
-    transition rem == 0u64 || lo >= hi {
-        true -> acc,
+    terminates by remaining {
+    transition remaining == 0u64 || lo >= hi {
+        true -> accumulator,
         false -> {
             transition lo == 0u64 || (lo >> 1u64) == (hi >> 1u64) {
                 true -> {
-                    (acc & 127u64) + 1u64
+                    (accumulator & 127u64) + 1u64
                 },
-                false -> pos_order_depth_loop(lo >> 1u64, hi >> 1u64, (acc & 127u64) + 1u64, rem - 1u64)
+                false -> pos_order_depth_loop(lo >> 1u64, hi >> 1u64, (accumulator & 127u64) + 1u64, remaining - 1u64)
             }
         }
     }
@@ -156,16 +156,16 @@ machine pow2_plan_loop(
     exp: u64,
     squarings: u64,
     odd_doubles: u64,
-    rem: u64
+    remaining: u64
 ) -> Pow2Plan
-    terminates by rem {
-    transition rem == 0u64 || exp <= 1u64 {
+    terminates by remaining {
+    transition remaining == 0u64 || exp <= 1u64 {
         true -> Pow2Plan { squarings: squarings, odd_doubles: odd_doubles },
         false -> {
             let next_sq: u64 = (squarings & 127u64) + 1u64;
             let is_odd: bool8 = (exp & 1u64) != 0u64;
             let next_odd: u64 = select_u64(is_odd, (odd_doubles & 127u64) + 1u64, odd_doubles);
-            pow2_plan_loop(exp >> 1u64, next_sq, next_odd, rem - 1u64)
+            pow2_plan_loop(exp >> 1u64, next_sq, next_odd, remaining - 1u64)
         }
     }
 }

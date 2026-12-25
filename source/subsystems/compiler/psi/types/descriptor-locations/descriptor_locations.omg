@@ -140,35 +140,36 @@ public machine seg_unknown_contents(
 }
 
 public machine segment_eq(
-    x: DescriptorPathSegment,
-    y: DescriptorPathSegment
+    first_value: DescriptorPathSegment,
+    second_value: DescriptorPathSegment
 ) -> bool8 {
-    x.kind == y.kind && x.a == y.a && x.b == y.b && x.has_c == y.has_c && x.c == y.c
+    first_value.kind == second_value.kind && first_value.a == second_value.a && first_value.b == second_value.b && first_value.has_c == second_value.has_c
+        && first_value.c == second_value.c
 }
 
 public machine segment_lt(
-    x: DescriptorPathSegment,
-    y: DescriptorPathSegment
+    first_value: DescriptorPathSegment,
+    second_value: DescriptorPathSegment
 ) -> bool8 {
-    transition x.kind != y.kind {
+    transition first_value.kind != second_value.kind {
         true -> {
-            x.kind < y.kind
+            first_value.kind < second_value.kind
         },
         false -> {
-            transition x.a != y.a {
+            transition first_value.a != second_value.a {
                 true -> {
-                    x.a < y.a
+                    first_value.a < second_value.a
                 },
                 false -> {
-                    transition x.b != y.b {
+                    transition first_value.b != second_value.b {
                         true -> {
-                            x.b < y.b
+                            first_value.b < second_value.b
                         },
                         false -> {
-                            transition x.has_c != y.has_c {
-                                true -> !x.has_c,
+                            transition first_value.has_c != second_value.has_c {
+                                true -> !first_value.has_c,
                                 false -> {
-                                    x.c < y.c
+                                    first_value.c < second_value.c
                                 }
                             }
                         }
@@ -212,17 +213,17 @@ machine suffix(
 
 machine prefix(
     paths: @[DescriptorPathSegment],
-    a: u64,
+    left: u64,
     a_end: u64,
-    b: u64,
+    right: u64,
     b_end: u64
 ) -> Suffix
-    requires a <= a_end && a_end <= paths.length && b <= b_end && b_end <= paths.length
-    terminates by a_end - a {
+    requires left <= a_end && a_end <= paths.length && right <= b_end && b_end <= paths.length
+    terminates by a_end - left {
     transition {
-        a == a_end -> Suffix { present: true, start: b },
-        b == b_end || !segment_eq(paths[a], paths[b]) -> Suffix { .. },
-        _ -> prefix(paths, a + 1u64, a_end, b + 1u64, b_end)
+        left == a_end -> Suffix { present: true, start: right },
+        right == b_end || !segment_eq(paths[left], paths[right]) -> Suffix { .. },
+        _ -> prefix(paths, left + 1u64, a_end, right + 1u64, b_end)
     }
 }
 
@@ -245,19 +246,19 @@ public machine classify_path(
 
 machine classify(
     paths: @[DescriptorPathSegment],
-    i: u64,
+    index: u64,
     end: u64,
     canonical: bool8
 ) -> PathProperties
-    requires i <= end && end <= paths.length
-    terminates by end - i {
-    transition i == end {
+    requires index <= end && end <= paths.length
+    terminates by end - index {
+    transition index == end {
         true -> PathProperties { canonical: canonical, captured: true },
         false -> {
-            let kind: u8 = paths[i].kind;
+            let kind: u8 = paths[index].kind;
             transition {
-                kind == SEG_FIELD || kind == SEG_FIXED_INDEX || kind == SEG_CASE || kind == SEG_REFERENT -> classify(paths, i + 1u64, end, canonical),
-                kind == SEG_FIXED_RANGE || kind == SEG_REPR_VIEW -> classify(paths, i + 1u64, end, false),
+                kind == SEG_FIELD || kind == SEG_FIXED_INDEX || kind == SEG_CASE || kind == SEG_REFERENT -> classify(paths, index + 1u64, end, canonical),
+                kind == SEG_FIXED_RANGE || kind == SEG_REPR_VIEW -> classify(paths, index + 1u64, end, false),
                 _ -> PathProperties { .. }
             }
         }
@@ -307,18 +308,18 @@ public machine location_transported(
 
 machine copy_path(
     paths: @mutable [DescriptorPathSegment],
-    src: u64,
+    source: u64,
     end: u64,
     out: u64
 ) -> bool8
-    requires src <= end && end <= paths.length
-    terminates by end - src {
+    requires source <= end && end <= paths.length
+    terminates by end - source {
     transition {
-        src == end -> true,
+        source == end -> true,
         out >= paths.length -> false,
         _ -> {
-            paths[out] = paths[src];
-            copy_path(paths, src + 1u64, end, out + 1u64)
+            paths[out] = paths[source];
+            copy_path(paths, source + 1u64, end, out + 1u64)
         }
     }
 }
@@ -381,18 +382,19 @@ machine may_overlap_step(
     transition segment_index == left_len || segment_index == right_len {
         true -> true,
         false -> {
-            let a: DescriptorPathSegment = left[segment_index];
-            let b: DescriptorPathSegment = right[segment_index];
+            let first: DescriptorPathSegment = left[segment_index];
+            let second: DescriptorPathSegment = right[segment_index];
             transition {
-                segment_eq(a, b) || (is_dynamic_elem(a.kind) && is_any_elem_index(b.kind)) || (is_dynamic_elem(b.kind) && is_any_elem_index(a.kind)) ->
+                segment_eq(first, second) || (is_dynamic_elem(first.kind) && is_any_elem_index(second.kind)) || (is_dynamic_elem(second.kind) && is_any_elem_index(first.kind)) ->
                     may_overlap_step(overlaps, overlaps_len, left, left_len, right, right_len, segment_index + 1u64),
-                a.kind == SEG_FIELD && b.kind == SEG_FIELD -> fields_intersect_step(overlaps, 0u64, overlaps_len, a.a, b.a),
-                a.kind == SEG_FIXED_RANGE && b.kind == SEG_FIXED_RANGE -> a.a >= a.b || b.a >= b.b || (a.a < b.b && b.a < a.b),
-                a.kind == SEG_FIXED_RANGE && b.kind == SEG_FIXED_INDEX -> range_at(a, b.a),
-                a.kind == SEG_FIXED_INDEX && b.kind == SEG_FIXED_RANGE -> range_at(b, a.a),
-                a.kind == SEG_EXTENT -> !is_extent_disjoint_other(b.kind),
-                b.kind == SEG_EXTENT -> !is_extent_disjoint_other(a.kind),
-                _ -> a.kind != SEG_FIXED_INDEX || b.kind != SEG_FIXED_INDEX
+                first.kind == SEG_FIELD && second.kind == SEG_FIELD -> fields_intersect_step(overlaps, 0u64, overlaps_len, first.a, second.a),
+                first.kind == SEG_FIXED_RANGE && second.kind == SEG_FIXED_RANGE ->
+                    first.a >= first.b || second.a >= second.b || (first.a < second.b && second.a < first.b),
+                first.kind == SEG_FIXED_RANGE && second.kind == SEG_FIXED_INDEX -> range_at(first, second.a),
+                first.kind == SEG_FIXED_INDEX && second.kind == SEG_FIXED_RANGE -> range_at(second, first.a),
+                first.kind == SEG_EXTENT -> !is_extent_disjoint_other(second.kind),
+                second.kind == SEG_EXTENT -> !is_extent_disjoint_other(first.kind),
+                _ -> first.kind != SEG_FIXED_INDEX || second.kind != SEG_FIXED_INDEX
             }
         }
     }

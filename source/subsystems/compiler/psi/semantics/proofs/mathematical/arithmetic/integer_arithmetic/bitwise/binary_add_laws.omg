@@ -153,8 +153,8 @@ machine prove_int_succ_double(
     let apply1_2: u32 = |ico|::term_apply1(arena, terms, core.int_odd, bound_2);
     let h2: u32 = |ico|::term_id(arena, terms, integer, apply1_2, bound_0);
     let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_1, one);
-    let g: u32 = |ico|::term_id(arena, terms, integer, apply2, bound_0);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, h2, g);
+    let group: u32 = |ico|::term_id(arena, terms, integer, apply2, bound_0);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, h2, group);
     let arrow_2: u32 = |ico|::term_arrow(arena, terms, memo, work, h1, arrow);
     let binder: u32 = |ico|::term_pi(arena, terms, integer, arrow_2);
     let binder_2: u32 = |ico|::term_pi(arena, terms, integer, binder);
@@ -207,8 +207,8 @@ machine prove_int_succ_odd(
     let apply1_2: u32 = |ico|::term_apply1(arena, terms, core.int_double, bound_2);
     let h3: u32 = |ico|::term_id(arena, terms, integer, apply1_2, bound_0);
     let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_1, one);
-    let g: u32 = |ico|::term_id(arena, terms, integer, apply2_2, bound_0);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, h3, g);
+    let group: u32 = |ico|::term_id(arena, terms, integer, apply2_2, bound_0);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, h3, group);
     let arrow_2: u32 = |ico|::term_arrow(arena, terms, memo, work, h2, arrow);
     let arrow_3: u32 = |ico|::term_arrow(arena, terms, memo, work, h1, arrow_2);
     let binder: u32 = |ico|::term_pi(arena, terms, integer, arrow_3);
@@ -295,8 +295,8 @@ machine prove_int_add_dd(
     let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_2, bound_1);
     let h4: u32 = |ico|::term_id(arena, terms, integer, apply2, bound_0);
     let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_5, bound_4);
-    let g: u32 = |ico|::term_id(arena, terms, integer, apply2_2, bound_3);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, h4, g);
+    let group: u32 = |ico|::term_id(arena, terms, integer, apply2_2, bound_3);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, h4, group);
     let arrow_2: u32 = |ico|::term_arrow(arena, terms, memo, work, h3, arrow);
     let arrow_3: u32 = |ico|::term_arrow(arena, terms, memo, work, h2, arrow_2);
     let arrow_4: u32 = |ico|::term_arrow(arena, terms, memo, work, h1, arrow_3);
@@ -336,7 +336,7 @@ machine prove_int_add_dd(
     let t2: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, s0, s2, s3, t1, e23);
     let t3: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, s0, s3, dsh, t2, e34);
     let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, s0, dsh, bound_7, t3, bound_1);
-    let abstraction_3: u32 = |ico|::term_lambda(arena, terms, g, trans);
+    let abstraction_3: u32 = |ico|::term_lambda(arena, terms, group, trans);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, h1, abstraction_3);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, h1, abstraction_4);
     let abstraction_6: u32 = |ico|::term_lambda(arena, terms, h1, abstraction_5);
@@ -375,8 +375,8 @@ machine prove_int_add_do(
     let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_2, bound_1);
     let h4: u32 = |ico|::term_id(arena, terms, integer, apply2, bound_0);
     let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_5, bound_4);
-    let g: u32 = |ico|::term_id(arena, terms, integer, apply2_2, bound_3);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, h4, g);
+    let group: u32 = |ico|::term_id(arena, terms, integer, apply2_2, bound_3);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, h4, group);
     let arrow_2: u32 = |ico|::term_arrow(arena, terms, memo, work, h3, arrow);
     let arrow_3: u32 = |ico|::term_arrow(arena, terms, memo, work, h2, arrow_2);
     let arrow_4: u32 = |ico|::term_arrow(arena, terms, memo, work, h1, arrow_3);
@@ -443,7 +443,7 @@ machine prove_int_add_do(
     let t5: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, s0, s5, s6, t4, e56);
     let t6: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, s0, s6, osh, t5, e67);
     let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, s0, osh, bound_7, t6, bound_1);
-    let abstraction_4: u32 = |ico|::term_lambda(arena, terms, g, trans);
+    let abstraction_4: u32 = |ico|::term_lambda(arena, terms, group, trans);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, h2_2, abstraction_4);
     let abstraction_6: u32 = |ico|::term_lambda(arena, terms, h2_2, abstraction_5);
     let abstraction_7: u32 = |ico|::term_lambda(arena, terms, h1, abstraction_6);
@@ -482,8 +482,8 @@ machine prove_int_add_od(
     let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_2, bound_1);
     let h4: u32 = |ico|::term_id(arena, terms, integer, apply2, bound_0);
     let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_5, bound_4);
-    let g: u32 = |ico|::term_id(arena, terms, integer, apply2_2, bound_3);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, h4, g);
+    let group: u32 = |ico|::term_id(arena, terms, integer, apply2_2, bound_3);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, h4, group);
     let arrow_2: u32 = |ico|::term_arrow(arena, terms, memo, work, h3, arrow);
     let arrow_3: u32 = |ico|::term_arrow(arena, terms, memo, work, h2, arrow_2);
     let arrow_4: u32 = |ico|::term_arrow(arena, terms, memo, work, h1, arrow_3);
@@ -519,7 +519,7 @@ machine prove_int_add_od(
     let apply2_7: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_8, bound_9);
     let apply2_8: u32 = |ico|::term_apply2(arena, terms, order.int_add_comm, bound_9, bound_8);
     let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, apply2_6, apply2_7, bound_7, apply2_8, step_term);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, g, trans);
+    let abstraction: u32 = |ico|::term_lambda(arena, terms, group, trans);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, h1, abstraction);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, h2_2, abstraction_2);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, h1, abstraction_3);
@@ -562,8 +562,8 @@ machine prove_int_add_oo(
     let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_1, one);
     let h5: u32 = |ico|::term_id(arena, terms, integer, apply2_2, bound_0);
     let apply2_3: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_6, bound_5);
-    let g: u32 = |ico|::term_id(arena, terms, integer, apply2_3, bound_4);
-    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, h5, g);
+    let group: u32 = |ico|::term_id(arena, terms, integer, apply2_3, bound_4);
+    let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, h5, group);
     let arrow_2: u32 = |ico|::term_arrow(arena, terms, memo, work, h4, arrow);
     let arrow_3: u32 = |ico|::term_arrow(arena, terms, memo, work, h3, arrow_2);
     let arrow_4: u32 = |ico|::term_arrow(arena, terms, memo, work, h2, arrow_3);
@@ -668,8 +668,8 @@ machine prove_int_add_oo(
     let cong: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_8, abh, bound_6, bound_1);
     let e1112: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, constant_zero_2, apply2_9, apply2_10, cong);
     let e1213: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, constant_zero_2, apply2_10, bound_5, bound_0);
-    let t: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, s0, s1, s2, e01, e12);
-    let t_2: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, s0, s2, s3, t, e23);
+    let target: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, s0, s1, s2, e01, e12);
+    let t_2: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, s0, s2, s3, target, e23);
     let t_3: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, s0, s3, s4, t_2, e34);
     let t_4: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, s0, s4, s5, t_3, e45);
     let t_5: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, s0, s5, s6, t_4, e56);
@@ -682,7 +682,7 @@ machine prove_int_add_oo(
     let t_12: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, s0, s12, s13, t_11, e1213);
     let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, s0, s13, bound_9, t_12, bound_2);
     let abstraction_9: u32 = |ico|::term_lambda(arena, terms, h5_2, trans);
-    let abstraction_10: u32 = |ico|::term_lambda(arena, terms, g, abstraction_9);
+    let abstraction_10: u32 = |ico|::term_lambda(arena, terms, group, abstraction_9);
     let abstraction_11: u32 = |ico|::term_lambda(arena, terms, h3_2, abstraction_10);
     let abstraction_12: u32 = |ico|::term_lambda(arena, terms, h1, abstraction_11);
     let abstraction_13: u32 = |ico|::term_lambda(arena, terms, h1, abstraction_12);

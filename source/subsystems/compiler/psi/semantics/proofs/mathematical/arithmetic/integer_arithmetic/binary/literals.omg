@@ -61,12 +61,12 @@ public machine bin_int_literal(
     transition magnitude == 0 {
         true -> |ico|::term_constant_zero(state, terms, ops.bin_zero),
         false -> {
-            let pos: u32 = bin_pos_literal(state, terms, ops, magnitude);
+            let position: u32 = bin_pos_literal(state, terms, ops, magnitude);
             let ctor: u32 = match negative {
                 true -> ops.bin_neg_ctor,
                 false -> ops.bin_pos_ctor
             };
-            |ico|::term_apply1(state, terms, ctor, pos)
+            |ico|::term_apply1(state, terms, ctor, position)
         }
     }
 }

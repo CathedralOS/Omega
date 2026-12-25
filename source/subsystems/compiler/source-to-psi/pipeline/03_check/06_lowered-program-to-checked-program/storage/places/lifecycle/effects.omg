@@ -185,23 +185,23 @@ machine place_covers_destination(
 machine all_covering_lenders_write_only_step(
     lenders: @[CallLenderArg],
     lender_count: u64,
-    idx: u64,
+    index: u64,
     destination: |cln|::BackingPlace,
     segments: @[|cln|::PathSeg],
     saw_covering: bool8
 ) -> bool8
     requires lender_count <= lenders.length
-    requires idx <= lender_count
-    terminates by lender_count - idx {
-    match idx < lender_count {
+    requires index <= lender_count
+    terminates by lender_count - index {
+    match index < lender_count {
         false -> saw_covering,
         true -> {
-            let l: CallLenderArg = lenders[idx];
-            match place_covers_destination(l.place, destination, segments) {
-                false -> all_covering_lenders_write_only_step(lenders, lender_count, idx + 1u64, destination, segments, saw_covering),
+            let left_bound: CallLenderArg = lenders[index];
+            match place_covers_destination(left_bound.place, destination, segments) {
+                false -> all_covering_lenders_write_only_step(lenders, lender_count, index + 1u64, destination, segments, saw_covering),
                 true ->
-                    match l.access == ACCESS_WRITE_ONLY_BORROW {
-                        true -> all_covering_lenders_write_only_step(lenders, lender_count, idx + 1u64, destination, segments, true),
+                    match left_bound.access == ACCESS_WRITE_ONLY_BORROW {
+                        true -> all_covering_lenders_write_only_step(lenders, lender_count, index + 1u64, destination, segments, true),
                         false -> false
                     }
             }

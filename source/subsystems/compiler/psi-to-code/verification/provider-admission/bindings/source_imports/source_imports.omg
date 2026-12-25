@@ -156,20 +156,20 @@ public data ExpectedReqKey [copy] {
 // =========================================================================
 
 machine cb_site_lt(
-    a: CallbackSiteEntry,
-    b: CallbackSiteEntry
+    left: CallbackSiteEntry,
+    right: CallbackSiteEntry
 ) -> bool8 {
-    transition a.machine_id < b.machine_id {
+    transition left.machine_id < right.machine_id {
         true -> true,
-        false -> (a.machine_id == b.machine_id && a.operation_id < b.operation_id)
+        false -> (left.machine_id == right.machine_id && left.operation_id < right.operation_id)
     }
 }
 
 machine cb_site_eq(
-    a: CallbackSiteEntry,
-    b: CallbackSiteEntry
+    left: CallbackSiteEntry,
+    right: CallbackSiteEntry
 ) -> bool8 {
-    a.machine_id == b.machine_id && a.operation_id == b.operation_id
+    left.machine_id == right.machine_id && left.operation_id == right.operation_id
 }
 
 public machine require_exact_native_declaration_abi(
@@ -196,62 +196,62 @@ public machine require_exact_native_declaration_abi(
 // =========================================================================
 
 machine copy_bounds_loop(
-    src: @[BoundaryInfo],
-    dst: @mutable [BoundaryInfo],
-    i: u64,
-    n: u64
+    source: @[BoundaryInfo],
+    destination: @mutable [BoundaryInfo],
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= source.length && count <= destination.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = src[i];
-            copy_bounds_loop(src, dst, i + 1, n)
+            destination[index] = source[index];
+            copy_bounds_loop(source, destination, index + 1, count)
         },
         false -> {}
     }
 }
 
 machine bounds_is_sorted(
-    arr: @[BoundaryInfo],
-    i: u64,
-    n: u64
+    array: @[BoundaryInfo],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && arr[i].boundary_id < arr[i - 1].boundary_id {
+            match index > 0 && array[index].boundary_id < array[index - 1].boundary_id {
                 true -> false,
-                false -> bounds_is_sorted(arr, i + 1, n)
+                false -> bounds_is_sorted(array, index + 1, count)
             },
         false -> true
     }
 }
 
 machine bounds_is_strictly_sorted(
-    arr: @[BoundaryInfo],
-    i: u64,
-    n: u64
+    array: @[BoundaryInfo],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && arr[i].boundary_id <= arr[i - 1].boundary_id {
+            match index > 0 && array[index].boundary_id <= array[index - 1].boundary_id {
                 true -> false,
-                false -> bounds_is_strictly_sorted(arr, i + 1, n)
+                false -> bounds_is_strictly_sorted(array, index + 1, count)
             },
         false -> true
     }
 }
 
 machine sift_down_bounds(
-    arr: @mutable [BoundaryInfo],
+    array: @mutable [BoundaryInfo],
     heap_len: u64,
     root_index: u64
 )
-    requires heap_len <= arr.length && root_index < heap_len
+    requires heap_len <= array.length && root_index < heap_len
     terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -261,19 +261,19 @@ machine sift_down_bounds(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_len - (tail_count - 1u64);
-                    match arr[right_child].boundary_id > arr[left_child].boundary_id {
+                    match array[right_child].boundary_id > array[left_child].boundary_id {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && arr[largest_child].boundary_id > arr[root_index].boundary_id {
+            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && array[largest_child].boundary_id > array[root_index].boundary_id {
                 true -> {
-                    let tmp: BoundaryInfo = arr[root_index];
-                    arr[root_index] = arr[largest_child];
-                    arr[largest_child] = tmp;
-                    sift_down_bounds(arr, heap_len, largest_child)
+                    let temporary: BoundaryInfo = array[root_index];
+                    array[root_index] = array[largest_child];
+                    array[largest_child] = temporary;
+                    sift_down_bounds(array, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -283,115 +283,115 @@ machine sift_down_bounds(
 }
 
 machine build_bounds_heap(
-    arr: @mutable [BoundaryInfo],
-    n: u64,
+    array: @mutable [BoundaryInfo],
+    count: u64,
     remaining: u64
 )
-    requires n <= arr.length && remaining <= n
+    requires count <= array.length && remaining <= count
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_bounds(arr, n, node_index);
-            build_bounds_heap(arr, n, node_index)
+            sift_down_bounds(array, count, node_index);
+            build_bounds_heap(array, count, node_index)
         },
         false -> {}
     }
 }
 
 machine extract_bounds_heap(
-    arr: @mutable [BoundaryInfo],
+    array: @mutable [BoundaryInfo],
     heap_len: u64
 )
-    requires heap_len <= arr.length
+    requires heap_len <= array.length
     terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_entry: BoundaryInfo = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = top_entry;
-            sift_down_bounds(arr, last_index, 0u64);
-            extract_bounds_heap(arr, last_index)
+            let top_entry: BoundaryInfo = array[0u64];
+            array[0u64] = array[last_index];
+            array[last_index] = top_entry;
+            sift_down_bounds(array, last_index, 0u64);
+            extract_bounds_heap(array, last_index)
         },
         false -> {}
     }
 }
 
 machine sort_bounds_heapsort(
-    arr: @mutable [BoundaryInfo],
-    n: u64
+    array: @mutable [BoundaryInfo],
+    count: u64
 )
-    requires n <= arr.length {
-    match n <= 1u64 {
+    requires count <= array.length {
+    match count <= 1u64 {
         true -> {},
         false -> {
-            build_bounds_heap(arr, n, n / 2u64);
-            extract_bounds_heap(arr, n)
+            build_bounds_heap(array, count, count / 2u64);
+            extract_bounds_heap(array, count)
         }
     }
 }
 
 machine bounds_all_have_identity(
-    arr: @[BoundaryInfo],
-    i: u64,
-    n: u64
+    array: @[BoundaryInfo],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match !arr[i].has_identity {
+            match !array[index].has_identity {
                 true -> false,
-                false -> bounds_all_have_identity(arr, i + 1, n)
+                false -> bounds_all_have_identity(array, index + 1, count)
             },
         false -> true
     }
 }
 
 machine bounds_has_dup(
-    arr: @[BoundaryInfo],
-    i: u64,
-    n: u64
+    array: @[BoundaryInfo],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && arr[i].boundary_id == arr[i - 1].boundary_id {
+            match index > 0 && array[index].boundary_id == array[index - 1].boundary_id {
                 true -> true,
-                false -> bounds_has_dup(arr, i + 1, n)
+                false -> bounds_has_dup(array, index + 1, count)
             },
         false -> false
     }
 }
 
 machine bsearch_bound(
-    arr: @[BoundaryInfo],
+    array: @[BoundaryInfo],
     lo: u64,
     hi: u64,
     bid: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result <= arr.length
+    requires lo <= hi && hi <= array.length
+    ensures result <= array.length
     terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
             match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
                 true ->
-                    match arr[mid].boundary_id == bid {
+                    match array[mid].boundary_id == bid {
                         true -> mid,
                         false ->
-                            match arr[mid].boundary_id < bid {
-                                true -> bsearch_bound(arr, mid + 1, hi, bid),
-                                false -> bsearch_bound(arr, lo, mid, bid)
+                            match array[mid].boundary_id < bid {
+                                true -> bsearch_bound(array, mid + 1, hi, bid),
+                                false -> bsearch_bound(array, lo, mid, bid)
                             }
                     },
-                false -> arr.length
+                false -> array.length
             }
         },
-        false -> arr.length
+        false -> array.length
     }
 }
 
@@ -402,48 +402,48 @@ machine bsearch_bound(
 machine fill_cb_sites_loop(
     cbs: @[CallbackProposal],
     sites: @mutable [CallbackSiteEntry],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 )
-    requires i <= n && n <= cbs.length && n <= sites.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= cbs.length && count <= sites.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            sites[i] = CallbackSiteEntry {
-                machine_id: cbs[i].registrar_machine,
-                operation_id: cbs[i].terminal_operation,
+            sites[index] = CallbackSiteEntry {
+                machine_id: cbs[index].registrar_machine,
+                operation_id: cbs[index].terminal_operation,
                 seen_count: 0,
                 boundary_id: 0
             };
-            fill_cb_sites_loop(cbs, sites, i + 1, n)
+            fill_cb_sites_loop(cbs, sites, index + 1, count)
         },
         false -> {}
     }
 }
 
 machine cb_sites_is_sorted(
-    arr: @[CallbackSiteEntry],
-    i: u64,
-    n: u64
+    array: @[CallbackSiteEntry],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && cb_site_lt(arr[i], arr[i - 1]) {
+            match index > 0 && cb_site_lt(array[index], array[index - 1]) {
                 true -> false,
-                false -> cb_sites_is_sorted(arr, i + 1, n)
+                false -> cb_sites_is_sorted(array, index + 1, count)
             },
         false -> true
     }
 }
 
 machine sift_down_cb_sites(
-    arr: @mutable [CallbackSiteEntry],
+    array: @mutable [CallbackSiteEntry],
     heap_len: u64,
     root_index: u64
 )
-    requires heap_len <= arr.length && root_index < heap_len
+    requires heap_len <= array.length && root_index < heap_len
     terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -453,19 +453,19 @@ machine sift_down_cb_sites(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_len - (tail_count - 1u64);
-                    match cb_site_lt(arr[left_child], arr[right_child]) {
+                    match cb_site_lt(array[left_child], array[right_child]) {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && cb_site_lt(arr[root_index], arr[largest_child]) {
+            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && cb_site_lt(array[root_index], array[largest_child]) {
                 true -> {
-                    let tmp: CallbackSiteEntry = arr[root_index];
-                    arr[root_index] = arr[largest_child];
-                    arr[largest_child] = tmp;
-                    sift_down_cb_sites(arr, heap_len, largest_child)
+                    let temporary: CallbackSiteEntry = array[root_index];
+                    array[root_index] = array[largest_child];
+                    array[largest_child] = temporary;
+                    sift_down_cb_sites(array, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -475,71 +475,71 @@ machine sift_down_cb_sites(
 }
 
 machine build_cb_sites_heap(
-    arr: @mutable [CallbackSiteEntry],
-    n: u64,
+    array: @mutable [CallbackSiteEntry],
+    count: u64,
     remaining: u64
 )
-    requires n <= arr.length && remaining <= n
+    requires count <= array.length && remaining <= count
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_cb_sites(arr, n, node_index);
-            build_cb_sites_heap(arr, n, node_index)
+            sift_down_cb_sites(array, count, node_index);
+            build_cb_sites_heap(array, count, node_index)
         },
         false -> {}
     }
 }
 
 machine extract_cb_sites_heap(
-    arr: @mutable [CallbackSiteEntry],
+    array: @mutable [CallbackSiteEntry],
     heap_len: u64
 )
-    requires heap_len <= arr.length
+    requires heap_len <= array.length
     terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_entry: CallbackSiteEntry = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = top_entry;
-            sift_down_cb_sites(arr, last_index, 0u64);
-            extract_cb_sites_heap(arr, last_index)
+            let top_entry: CallbackSiteEntry = array[0u64];
+            array[0u64] = array[last_index];
+            array[last_index] = top_entry;
+            sift_down_cb_sites(array, last_index, 0u64);
+            extract_cb_sites_heap(array, last_index)
         },
         false -> {}
     }
 }
 
 machine sort_cb_sites_heapsort(
-    arr: @mutable [CallbackSiteEntry],
-    n: u64
+    array: @mutable [CallbackSiteEntry],
+    count: u64
 )
-    requires n <= arr.length {
-    match n <= 1u64 {
+    requires count <= array.length {
+    match count <= 1u64 {
         true -> {},
         false -> {
-            build_cb_sites_heap(arr, n, n / 2u64);
-            extract_cb_sites_heap(arr, n)
+            build_cb_sites_heap(array, count, count / 2u64);
+            extract_cb_sites_heap(array, count)
         }
     }
 }
 
 machine dedup_cb_sites_loop(
-    arr: @mutable [CallbackSiteEntry],
+    array: @mutable [CallbackSiteEntry],
     read: u64,
     write: u64,
-    n: u64
+    count: u64
 ) -> u64
-    requires read <= n && write <= read && n <= arr.length
-    ensures result <= n
-    terminates by n - read {
-    transition read < n {
+    requires read <= count && write <= read && count <= array.length
+    ensures result <= count
+    terminates by count - read {
+    transition read < count {
         true ->
-            match write > 0 && cb_site_eq(arr[read], arr[write - 1]) {
-                true -> dedup_cb_sites_loop(arr, read + 1, write, n),
+            match write > 0 && cb_site_eq(array[read], array[write - 1]) {
+                true -> dedup_cb_sites_loop(array, read + 1, write, count),
                 false -> {
-                    arr[write] = arr[read];
-                    dedup_cb_sites_loop(arr, read + 1, write + 1, n)
+                    array[write] = array[read];
+                    dedup_cb_sites_loop(array, read + 1, write + 1, count)
                 }
             },
         false -> write
@@ -547,31 +547,31 @@ machine dedup_cb_sites_loop(
 }
 
 machine bsearch_cb_site(
-    arr: @[CallbackSiteEntry],
+    array: @[CallbackSiteEntry],
     lo: u64,
     hi: u64,
     target: CallbackSiteEntry
 ) -> u64
-    requires lo <= hi && hi <= arr.length
-    ensures result <= arr.length
+    requires lo <= hi && hi <= array.length
+    ensures result <= array.length
     terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
             match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
                 true ->
-                    match cb_site_eq(arr[mid], target) {
+                    match cb_site_eq(array[mid], target) {
                         true -> mid,
                         false ->
-                            match cb_site_lt(arr[mid], target) {
-                                true -> bsearch_cb_site(arr, mid + 1, hi, target),
-                                false -> bsearch_cb_site(arr, lo, mid, target)
+                            match cb_site_lt(array[mid], target) {
+                                true -> bsearch_cb_site(array, mid + 1, hi, target),
+                                false -> bsearch_cb_site(array, lo, mid, target)
                             }
                     },
-                false -> arr.length
+                false -> array.length
             }
         },
-        false -> arr.length
+        false -> array.length
     }
 }
 
@@ -580,12 +580,12 @@ machine bsearch_cb_site(
 // =========================================================================
 
 machine bsearch_demanded_pos(
-    arr: @[DemandedRow],
+    array: @[DemandedRow],
     lo: u64,
     hi: u64,
     bid: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
+    requires lo <= hi && hi <= array.length
     ensures result <= hi
     terminates by hi - lo {
     transition lo < hi {
@@ -593,9 +593,9 @@ machine bsearch_demanded_pos(
             let mid: u64 = lo + (hi - lo) / 2;
             match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
                 true ->
-                    match arr[mid].boundary_id < bid {
-                        true -> bsearch_demanded_pos(arr, mid + 1, hi, bid),
-                        false -> bsearch_demanded_pos(arr, lo, mid, bid)
+                    match array[mid].boundary_id < bid {
+                        true -> bsearch_demanded_pos(array, mid + 1, hi, bid),
+                        false -> bsearch_demanded_pos(array, lo, mid, bid)
                     },
                 false -> lo
             }
@@ -605,28 +605,28 @@ machine bsearch_demanded_pos(
 }
 
 machine demanded_is_strictly_sorted(
-    arr: @[DemandedRow],
-    i: u64,
-    n: u64
+    array: @[DemandedRow],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0u64 && arr[i].boundary_id <= arr[i - 1u64].boundary_id {
+            match index > 0u64 && array[index].boundary_id <= array[index - 1u64].boundary_id {
                 true -> false,
-                false -> demanded_is_strictly_sorted(arr, i + 1u64, n)
+                false -> demanded_is_strictly_sorted(array, index + 1u64, count)
             },
         false -> true
     }
 }
 
 machine sift_down_demanded(
-    arr: @mutable [DemandedRow],
+    array: @mutable [DemandedRow],
     root_index: u64,
     heap_size: u64
 )
-    requires heap_size <= arr.length && root_index < heap_size
+    requires heap_size <= array.length && root_index < heap_size
     terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -636,19 +636,19 @@ machine sift_down_demanded(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_size - (tail_count - 1u64);
-                    match arr[right_child].boundary_id > arr[left_child].boundary_id {
+                    match array[right_child].boundary_id > array[left_child].boundary_id {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && arr[largest_child].boundary_id > arr[root_index].boundary_id {
+            transition heap_size - largest_child < heap_size - root_index && array[largest_child].boundary_id > array[root_index].boundary_id {
                 true -> {
-                    let saved_root: DemandedRow = arr[root_index];
-                    arr[root_index] = arr[largest_child];
-                    arr[largest_child] = saved_root;
-                    sift_down_demanded(arr, largest_child, heap_size)
+                    let saved_root: DemandedRow = array[root_index];
+                    array[root_index] = array[largest_child];
+                    array[largest_child] = saved_root;
+                    sift_down_demanded(array, largest_child, heap_size)
                 },
                 false -> {}
             }
@@ -658,58 +658,58 @@ machine sift_down_demanded(
 }
 
 machine build_demanded_heap(
-    arr: @mutable [DemandedRow],
+    array: @mutable [DemandedRow],
     heap_size: u64,
     remaining: u64
 )
-    requires heap_size <= arr.length && remaining <= heap_size
+    requires heap_size <= array.length && remaining <= heap_size
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let root_index: u64 = remaining - 1u64;
-            sift_down_demanded(arr, root_index, heap_size);
-            build_demanded_heap(arr, heap_size, root_index)
+            sift_down_demanded(array, root_index, heap_size);
+            build_demanded_heap(array, heap_size, root_index)
         },
         false -> {}
     }
 }
 
 machine drain_demanded_heap(
-    arr: @mutable [DemandedRow],
+    array: @mutable [DemandedRow],
     heap_size: u64
 )
-    requires heap_size <= arr.length
+    requires heap_size <= array.length
     terminates by heap_size {
     transition heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
-            let saved_root: DemandedRow = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = saved_root;
-            sift_down_demanded(arr, 0u64, last_index);
-            drain_demanded_heap(arr, last_index)
+            let saved_root: DemandedRow = array[0u64];
+            array[0u64] = array[last_index];
+            array[last_index] = saved_root;
+            sift_down_demanded(array, 0u64, last_index);
+            drain_demanded_heap(array, last_index)
         },
         false -> {}
     }
 }
 
 machine dedup_demanded_loop(
-    arr: @mutable [DemandedRow],
+    array: @mutable [DemandedRow],
     read: u64,
     write: u64,
-    n: u64
+    count: u64
 ) -> u64
-    requires read <= n && write <= read && n <= arr.length
-    ensures result <= n
-    terminates by n - read {
-    transition read < n {
+    requires read <= count && write <= read && count <= array.length
+    ensures result <= count
+    terminates by count - read {
+    transition read < count {
         true -> {
-            let cur: DemandedRow = arr[read];
-            match write > 0u64 && arr[write - 1u64].boundary_id == cur.boundary_id {
-                true -> dedup_demanded_loop(arr, read + 1u64, write, n),
+            let current: DemandedRow = array[read];
+            match write > 0u64 && array[write - 1u64].boundary_id == current.boundary_id {
+                true -> dedup_demanded_loop(array, read + 1u64, write, count),
                 false -> {
-                    arr[write] = cur;
-                    dedup_demanded_loop(arr, read + 1u64, write + 1u64, n)
+                    array[write] = current;
+                    dedup_demanded_loop(array, read + 1u64, write + 1u64, count)
                 }
             }
         },
@@ -718,60 +718,60 @@ machine dedup_demanded_loop(
 }
 
 machine sort_and_dedup_demanded(
-    arr: @mutable [DemandedRow],
-    n: u64
+    array: @mutable [DemandedRow],
+    count: u64
 ) -> u64
-    requires n <= arr.length
-    ensures result <= n {
-    match n <= 1u64 {
-        true -> n,
+    requires count <= array.length
+    ensures result <= count {
+    match count <= 1u64 {
+        true -> count,
         false ->
-            match demanded_is_strictly_sorted(@arr[..], 1u64, n) {
-                true -> n,
+            match demanded_is_strictly_sorted(@array[..], 1u64, count) {
+                true -> count,
                 false -> {
-                    build_demanded_heap(arr, n, n / 2u64);
-                    drain_demanded_heap(arr, n);
-                    dedup_demanded_loop(arr, 0u64, 0u64, n)
+                    build_demanded_heap(array, count, count / 2u64);
+                    drain_demanded_heap(array, count);
+                    dedup_demanded_loop(array, 0u64, 0u64, count)
                 }
             }
     }
 }
 
 machine push_demanded_buffered(
-    arr: @mutable [DemandedRow],
-    len: @mutable u64,
+    array: @mutable [DemandedRow],
+    byte_length: @mutable u64,
     bid: u64,
     req_id: u64
 ) -> bool8 {
-    let n: u64 = $len;
+    let count: u64 = $byte_length;
     mutable fresh: DemandedRow;
     fresh.boundary_id = bid;
     fresh.requirement_id = req_id;
-    transition n > arr.length {
+    transition count > array.length {
         true -> false,
         false ->
-            match n > 0u64 && arr[n - 1u64].boundary_id == bid {
+            match count > 0u64 && array[count - 1u64].boundary_id == bid {
                 true -> true,
                 false ->
-                    match n < arr.length {
+                    match count < array.length {
                         true -> {
-                            arr[n] = fresh;
-                            $len = n + 1u64;
+                            array[count] = fresh;
+                            $byte_length = count + 1u64;
                             true
                         },
                         false -> {
-                            let compacted: u64 = sort_and_dedup_demanded(arr, n);
-                            let pos: u64 = bsearch_demanded_pos(@arr[..], 0u64, compacted, bid);
-                            match pos < compacted && pos < arr.length && arr[pos].boundary_id == bid {
+                            let compacted: u64 = sort_and_dedup_demanded(array, count);
+                            let position: u64 = bsearch_demanded_pos(@array[..], 0u64, compacted, bid);
+                            match position < compacted && position < array.length && array[position].boundary_id == bid {
                                 true -> {
-                                    $len = compacted;
+                                    $byte_length = compacted;
                                     true
                                 },
                                 false ->
-                                    match compacted < arr.length {
+                                    match compacted < array.length {
                                         true -> {
-                                            arr[compacted] = fresh;
-                                            $len = compacted + 1u64;
+                                            array[compacted] = fresh;
+                                            $byte_length = compacted + 1u64;
                                             true
                                         },
                                         false -> false
@@ -788,28 +788,28 @@ machine push_demanded_buffered(
 // =========================================================================
 
 machine exp_is_sorted(
-    arr: @[ExpectedReqKey],
-    i: u64,
-    n: u64
+    array: @[ExpectedReqKey],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && arr[i].expected_req < arr[i - 1].expected_req {
+            match index > 0 && array[index].expected_req < array[index - 1].expected_req {
                 true -> false,
-                false -> exp_is_sorted(arr, i + 1, n)
+                false -> exp_is_sorted(array, index + 1, count)
             },
         false -> true
     }
 }
 
 machine sift_down_exp(
-    arr: @mutable [ExpectedReqKey],
+    array: @mutable [ExpectedReqKey],
     heap_len: u64,
     root_index: u64
 )
-    requires heap_len <= arr.length && root_index < heap_len
+    requires heap_len <= array.length && root_index < heap_len
     terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -819,19 +819,19 @@ machine sift_down_exp(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_len - (tail_count - 1u64);
-                    match arr[right_child].expected_req > arr[left_child].expected_req {
+                    match array[right_child].expected_req > array[left_child].expected_req {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && arr[largest_child].expected_req > arr[root_index].expected_req {
+            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && array[largest_child].expected_req > array[root_index].expected_req {
                 true -> {
-                    let tmp: ExpectedReqKey = arr[root_index];
-                    arr[root_index] = arr[largest_child];
-                    arr[largest_child] = tmp;
-                    sift_down_exp(arr, heap_len, largest_child)
+                    let temporary: ExpectedReqKey = array[root_index];
+                    array[root_index] = array[largest_child];
+                    array[largest_child] = temporary;
+                    sift_down_exp(array, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -841,62 +841,62 @@ machine sift_down_exp(
 }
 
 machine build_exp_heap(
-    arr: @mutable [ExpectedReqKey],
-    n: u64,
+    array: @mutable [ExpectedReqKey],
+    count: u64,
     remaining: u64
 )
-    requires n <= arr.length && remaining <= n
+    requires count <= array.length && remaining <= count
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_exp(arr, n, node_index);
-            build_exp_heap(arr, n, node_index)
+            sift_down_exp(array, count, node_index);
+            build_exp_heap(array, count, node_index)
         },
         false -> {}
     }
 }
 
 machine extract_exp_heap(
-    arr: @mutable [ExpectedReqKey],
+    array: @mutable [ExpectedReqKey],
     heap_len: u64
 )
-    requires heap_len <= arr.length
+    requires heap_len <= array.length
     terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_entry: ExpectedReqKey = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = top_entry;
-            sift_down_exp(arr, last_index, 0u64);
-            extract_exp_heap(arr, last_index)
+            let top_entry: ExpectedReqKey = array[0u64];
+            array[0u64] = array[last_index];
+            array[last_index] = top_entry;
+            sift_down_exp(array, last_index, 0u64);
+            extract_exp_heap(array, last_index)
         },
         false -> {}
     }
 }
 
 machine sort_exp_heapsort(
-    arr: @mutable [ExpectedReqKey],
-    n: u64
+    array: @mutable [ExpectedReqKey],
+    count: u64
 )
-    requires n <= arr.length {
-    match n <= 1u64 {
+    requires count <= array.length {
+    match count <= 1u64 {
         true -> {},
         false -> {
-            build_exp_heap(arr, n, n / 2u64);
-            extract_exp_heap(arr, n)
+            build_exp_heap(array, count, count / 2u64);
+            extract_exp_heap(array, count)
         }
     }
 }
 
 machine partition_point_exp_lt(
-    arr: @[ExpectedReqKey],
+    array: @[ExpectedReqKey],
     lo: u64,
     hi: u64,
     req: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
+    requires lo <= hi && hi <= array.length
     ensures result <= hi
     terminates by hi - lo {
     transition lo < hi {
@@ -904,9 +904,9 @@ machine partition_point_exp_lt(
             let mid: u64 = lo + (hi - lo) / 2;
             match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
                 true ->
-                    match arr[mid].expected_req < req {
-                        true -> partition_point_exp_lt(arr, mid + 1, hi, req),
-                        false -> partition_point_exp_lt(arr, lo, mid, req)
+                    match array[mid].expected_req < req {
+                        true -> partition_point_exp_lt(array, mid + 1, hi, req),
+                        false -> partition_point_exp_lt(array, lo, mid, req)
                     },
                 false -> lo
             }
@@ -916,12 +916,12 @@ machine partition_point_exp_lt(
 }
 
 machine partition_point_exp_eq(
-    arr: @[ExpectedReqKey],
+    array: @[ExpectedReqKey],
     lo: u64,
     hi: u64,
     req: u64
 ) -> u64
-    requires lo <= hi && hi <= arr.length
+    requires lo <= hi && hi <= array.length
     ensures result <= hi
     terminates by hi - lo {
     transition lo < hi {
@@ -929,9 +929,9 @@ machine partition_point_exp_eq(
             let mid: u64 = lo + (hi - lo) / 2;
             match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
                 true ->
-                    match arr[mid].expected_req == req {
-                        true -> partition_point_exp_eq(arr, mid + 1, hi, req),
-                        false -> partition_point_exp_eq(arr, lo, mid, req)
+                    match array[mid].expected_req == req {
+                        true -> partition_point_exp_eq(array, mid + 1, hi, req),
+                        false -> partition_point_exp_eq(array, lo, mid, req)
                     },
                 false -> lo
             }
@@ -946,16 +946,16 @@ machine partition_point_exp_eq(
 
 machine validate_plan_ops_kinds(
     ops: @[PlanOp],
-    i: u64,
+    index: u64,
     ops_n: u64
 ) -> bool8
-    requires i <= ops_n && ops_n <= ops.length
-    terminates by ops_n - i {
-    transition i < ops_n {
+    requires index <= ops_n && ops_n <= ops.length
+    terminates by ops_n - index {
+    transition index < ops_n {
         true ->
-            match ops[i].kind > OP_EXTERNAL_COMPLETION {
+            match ops[index].kind > OP_EXTERNAL_COMPLETION {
                 true -> false,
-                false -> validate_plan_ops_kinds(ops, i + 1, ops_n)
+                false -> validate_plan_ops_kinds(ops, index + 1, ops_n)
             },
         false -> true
     }
@@ -963,16 +963,16 @@ machine validate_plan_ops_kinds(
 
 machine validate_plan_rows(
     rows: @[SelectedPlanRow],
-    i: u64,
+    index: u64,
     plan_n: u64
 ) -> bool8
-    requires i <= plan_n && plan_n <= rows.length
-    terminates by plan_n - i {
-    transition i < plan_n {
+    requires index <= plan_n && plan_n <= rows.length
+    terminates by plan_n - index {
+    transition index < plan_n {
         true ->
-            match rows[i].selected.requirement == 0u32 {
+            match rows[index].selected.requirement == 0u32 {
                 true -> false,
-                false -> validate_plan_rows(rows, i + 1, plan_n)
+                false -> validate_plan_rows(rows, index + 1, plan_n)
             },
         false -> true
     }
@@ -980,7 +980,7 @@ machine validate_plan_rows(
 
 machine scan_plan_ops_loop(
     ops: @[PlanOp],
-    i: u64,
+    index: u64,
     ops_n: u64,
     bounds: @[BoundaryInfo],
     bounds_n: u64,
@@ -989,29 +989,29 @@ machine scan_plan_ops_loop(
     cb_sites: @mutable [CallbackSiteEntry],
     cb_sites_n: u64
 ) -> u64
-    requires i <= ops_n && ops_n <= ops.length && bounds_n <= bounds.length && cb_sites_n <= cb_sites.length
-    terminates by ops_n - i {
-    transition i < ops_n {
+    requires index <= ops_n && ops_n <= ops.length && bounds_n <= bounds.length && cb_sites_n <= cb_sites.length
+    terminates by ops_n - index {
+    transition index < ops_n {
         true -> {
-            let op: PlanOp = ops[i];
-            match op.kind == OP_OTHER {
-                true -> scan_plan_ops_loop(ops, i + 1, ops_n, bounds, bounds_n, demanded, demanded_len, cb_sites, cb_sites_n),
+            let operation: PlanOp = ops[index];
+            match operation.kind == OP_OTHER {
+                true -> scan_plan_ops_loop(ops, index + 1, ops_n, bounds, bounds_n, demanded, demanded_len, cb_sites, cb_sites_n),
                 false ->
-                    match op.kind != OP_BOUNDARY_CALL && op.kind != OP_EXTERNAL_COMPLETION {
+                    match operation.kind != OP_BOUNDARY_CALL && operation.kind != OP_EXTERNAL_COMPLETION {
                         true -> SI_ERR_INVALID_INPUT,
                         false -> {
-                            let b_idx: u64 = bsearch_bound(bounds, 0, bounds_n, op.boundary_id);
+                            let b_idx: u64 = bsearch_bound(bounds, 0, bounds_n, operation.boundary_id);
                             match b_idx >= bounds_n || b_idx >= bounds.length {
                                 true -> SI_ERR_ABSENT_BOUNDARY,
                                 false ->
-                                    match !push_demanded_buffered(demanded, demanded_len, op.boundary_id, bounds[b_idx].requirement_id) {
+                                    match !push_demanded_buffered(demanded, demanded_len, operation.boundary_id, bounds[b_idx].requirement_id) {
                                         true -> SI_ERR_CAPACITY,
                                         false -> {
-                                            match cb_sites_n > 0 && op.kind == OP_BOUNDARY_CALL {
+                                            match cb_sites_n > 0 && operation.kind == OP_BOUNDARY_CALL {
                                                 true -> {
                                                     let needle: CallbackSiteEntry = CallbackSiteEntry {
-                                                        machine_id: op.machine_id,
-                                                        operation_id: op.site_id,
+                                                        machine_id: operation.machine_id,
+                                                        operation_id: operation.site_id,
                                                         seen_count: 0,
                                                         boundary_id: 0
                                                     };
@@ -1021,7 +1021,7 @@ machine scan_plan_ops_loop(
                                                             let prev_c: u64 = cb_sites[c_idx].seen_count;
                                                             match prev_c == 0 {
                                                                 true -> {
-                                                                    cb_sites[c_idx].boundary_id = op.boundary_id;
+                                                                    cb_sites[c_idx].boundary_id = operation.boundary_id;
                                                                     cb_sites[c_idx].seen_count = 1;
                                                                 },
                                                                 false ->
@@ -1038,7 +1038,7 @@ machine scan_plan_ops_loop(
                                                 },
                                                 false -> {}
                                             };
-                                            scan_plan_ops_loop(ops, i + 1, ops_n, bounds, bounds_n, demanded, demanded_len, cb_sites, cb_sites_n)
+                                            scan_plan_ops_loop(ops, index + 1, ops_n, bounds, bounds_n, demanded, demanded_len, cb_sites, cb_sites_n)
                                         }
                                     }
                             }
@@ -1052,16 +1052,16 @@ machine scan_plan_ops_loop(
 
 machine targets_is_strictly_sorted(
     targets: @[RequirementTarget],
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= targets.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= targets.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && targets[i].source_requirement_id <= targets[i - 1].source_requirement_id {
+            match index > 0 && targets[index].source_requirement_id <= targets[index - 1].source_requirement_id {
                 true -> false,
-                false -> targets_is_strictly_sorted(targets, i + 1, n)
+                false -> targets_is_strictly_sorted(targets, index + 1, count)
             },
         false -> true
     }
@@ -1071,35 +1071,35 @@ machine bsearch_target_for_req(
     targets: @[RequirementTarget],
     lo: u64,
     span: u64,
-    n: u64,
+    count: u64,
     req_id: u64
 ) -> u64
-    requires n <= targets.length && lo <= n && span <= n - lo
-    ensures result <= n
+    requires count <= targets.length && lo <= count && span <= count - lo
+    ensures result <= count
     terminates by span {
     transition span == 0u64 {
-        true -> n,
+        true -> count,
         false -> {
             let half: u64 = span / 2u64;
-            match half < span && half <= n - lo {
-                false -> n,
+            match half < span && half <= count - lo {
+                false -> count,
                 true -> {
                     let mid: u64 = lo + half;
-                    let cur: u64 = targets[mid].source_requirement_id;
-                    match cur == req_id {
+                    let current: u64 = targets[mid].source_requirement_id;
+                    match current == req_id {
                         true -> mid,
                         false ->
-                            match cur < req_id {
+                            match current < req_id {
                                 true -> {
                                     let next_lo: u64 = mid + 1u64;
                                     let step: u64 = half + 1u64;
-                                    let rem: u64 = span - step;
-                                    match next_lo <= n && rem <= n - next_lo {
-                                        true -> bsearch_target_for_req(targets, next_lo, rem, n, req_id),
-                                        false -> n
+                                    let remaining: u64 = span - step;
+                                    match next_lo <= count && remaining <= count - next_lo {
+                                        true -> bsearch_target_for_req(targets, next_lo, remaining, count, req_id),
+                                        false -> count
                                     }
                                 },
-                                false -> bsearch_target_for_req(targets, lo, half, n, req_id)
+                                false -> bsearch_target_for_req(targets, lo, half, count, req_id)
                             }
                     }
                 }
@@ -1110,26 +1110,26 @@ machine bsearch_target_for_req(
 
 machine find_target_for_req(
     targets: @[RequirementTarget],
-    i: u64,
-    n: u64,
+    index: u64,
+    count: u64,
     req_id: u64
 ) -> u64
-    requires i <= n && n <= targets.length
-    ensures result <= n
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= targets.length
+    ensures result <= count
+    terminates by count - index {
+    transition index < count {
         true ->
-            match targets[i].source_requirement_id == req_id {
-                true -> i,
-                false -> find_target_for_req(targets, i + 1, n, req_id)
+            match targets[index].source_requirement_id == req_id {
+                true -> index,
+                false -> find_target_for_req(targets, index + 1, count, req_id)
             },
-        false -> n
+        false -> count
     }
 }
 
 machine build_expected_reqs_loop(
     demanded: @[DemandedRow],
-    i: u64,
+    index: u64,
     demanded_n: u64,
     targets: @[RequirementTarget],
     targets_n: u64,
@@ -1137,32 +1137,32 @@ machine build_expected_reqs_loop(
     exp: @mutable [ExpectedReqKey],
     exp_len: @mutable u64
 ) -> u64
-    requires i <= demanded_n && demanded_n <= demanded.length && targets_n <= targets.length
-    terminates by demanded_n - i {
-    transition i < demanded_n {
+    requires index <= demanded_n && demanded_n <= demanded.length && targets_n <= targets.length
+    terminates by demanded_n - index {
+    transition index < demanded_n {
         true -> {
             let t_idx: u64 = match targets_sorted {
-                true -> bsearch_target_for_req(targets, 0u64, targets_n, targets_n, demanded[i].requirement_id),
-                false -> find_target_for_req(targets, 0, targets_n, demanded[i].requirement_id)
+                true -> bsearch_target_for_req(targets, 0u64, targets_n, targets_n, demanded[index].requirement_id),
+                false -> find_target_for_req(targets, 0, targets_n, demanded[index].requirement_id)
             };
             match t_idx < targets_n && t_idx < targets.length {
                 true -> {
-                    let cur: u64 = $exp_len;
-                    match cur < exp.length {
+                    let current: u64 = $exp_len;
+                    match current < exp.length {
                         true -> {
-                            exp[cur] = ExpectedReqKey {
+                            exp[current] = ExpectedReqKey {
                                 expected_req: targets[t_idx].expected_requirement_id,
-                                demanded_idx: i,
+                                demanded_idx: index,
                                 has_fp: targets[t_idx].has_expected_fingerprint,
                                 expected_fp: targets[t_idx].expected_fingerprint
                             };
-                            $exp_len = cur + 1;
-                            build_expected_reqs_loop(demanded, i + 1, demanded_n, targets, targets_n, targets_sorted, exp, exp_len)
+                            $exp_len = current + 1;
+                            build_expected_reqs_loop(demanded, index + 1, demanded_n, targets, targets_n, targets_sorted, exp, exp_len)
                         },
                         false -> SI_ERR_CAPACITY
                     }
                 },
-                false -> build_expected_reqs_loop(demanded, i + 1, demanded_n, targets, targets_n, targets_sorted, exp, exp_len)
+                false -> build_expected_reqs_loop(demanded, index + 1, demanded_n, targets, targets_n, targets_sorted, exp, exp_len)
             }
         },
         false -> SI_OK
@@ -1171,18 +1171,18 @@ machine build_expected_reqs_loop(
 
 machine apply_plan_row_range(
     exp: @[ExpectedReqKey],
-    j: u64,
+    inner_index: u64,
     end: u64,
     plan_row_idx: u64,
     plan_row: SelectedPlanRow,
     demanded: @mutable [DemandedRow],
     has_ext: @mutable bool8
 ) -> u64
-    requires j <= end && end <= exp.length
-    terminates by end - j {
-    transition j < end {
+    requires inner_index <= end && end <= exp.length
+    terminates by end - inner_index {
+    transition inner_index < end {
         true -> {
-            let key: ExpectedReqKey = exp[j];
+            let key: ExpectedReqKey = exp[inner_index];
             let d_idx: u64 = key.demanded_idx;
             match (!key.has_fp || key.expected_fp == plan_row.plan_fingerprint) && d_idx < demanded.length {
                 true -> {
@@ -1207,9 +1207,9 @@ machine apply_plan_row_range(
                         },
                         false -> {}
                     };
-                    apply_plan_row_range(exp, j + 1, end, plan_row_idx, plan_row, demanded, has_ext)
+                    apply_plan_row_range(exp, inner_index + 1, end, plan_row_idx, plan_row, demanded, has_ext)
                 },
-                false -> apply_plan_row_range(exp, j + 1, end, plan_row_idx, plan_row, demanded, has_ext)
+                false -> apply_plan_row_range(exp, inner_index + 1, end, plan_row_idx, plan_row, demanded, has_ext)
             }
         },
         false -> SI_OK
@@ -1218,24 +1218,24 @@ machine apply_plan_row_range(
 
 machine join_plan_rows_loop(
     plan_rows: @[SelectedPlanRow],
-    i: u64,
+    index: u64,
     plan_n: u64,
     exp: @[ExpectedReqKey],
     exp_n: u64,
     demanded: @mutable [DemandedRow],
     has_ext: @mutable bool8
 ) -> u64
-    requires i <= plan_n && plan_n <= plan_rows.length && exp_n <= exp.length
-    terminates by plan_n - i {
-    transition i < plan_n {
+    requires index <= plan_n && plan_n <= plan_rows.length && exp_n <= exp.length
+    terminates by plan_n - index {
+    transition index < plan_n {
         true -> {
-            let row: SelectedPlanRow = plan_rows[i];
+            let row: SelectedPlanRow = plan_rows[index];
             let start: u64 = partition_point_exp_lt(exp, 0, exp_n, (row.selected.requirement as u64));
             let step_st: u64 = match start < exp_n && start < exp.length && exp[start].expected_req == (row.selected.requirement as u64) {
                 true -> {
                     let end: u64 = partition_point_exp_eq(exp, start, exp_n, (row.selected.requirement as u64));
                     match start <= end && end <= exp_n && end <= exp.length {
-                        true -> apply_plan_row_range(exp, start, end, i, row, demanded, has_ext),
+                        true -> apply_plan_row_range(exp, start, end, index, row, demanded, has_ext),
                         false -> SI_OK
                     }
                 },
@@ -1243,7 +1243,7 @@ machine join_plan_rows_loop(
             };
             match step_st != SI_OK {
                 true -> step_st,
-                false -> join_plan_rows_loop(plan_rows, i + 1, plan_n, exp, exp_n, demanded, has_ext)
+                false -> join_plan_rows_loop(plan_rows, index + 1, plan_n, exp, exp_n, demanded, has_ext)
             }
         },
         false -> SI_OK
@@ -1252,16 +1252,16 @@ machine join_plan_rows_loop(
 
 machine apply_external_range(
     exp: @[ExpectedReqKey],
-    j: u64,
+    inner_index: u64,
     end: u64,
     ext_idx: u64,
     demanded: @mutable [DemandedRow]
 ) -> u64
-    requires j <= end && end <= exp.length
-    terminates by end - j {
-    transition j < end {
+    requires inner_index <= end && end <= exp.length
+    terminates by end - inner_index {
+    transition inner_index < end {
         true -> {
-            let key: ExpectedReqKey = exp[j];
+            let key: ExpectedReqKey = exp[inner_index];
             let d_idx: u64 = key.demanded_idx;
             match d_idx < demanded.length && demanded[d_idx].has_selected_external && (!key.has_fp || key.expected_fp == demanded[d_idx].selected_plan_fp) {
                 true -> {
@@ -1274,9 +1274,9 @@ machine apply_external_range(
                         },
                         false -> {}
                     };
-                    apply_external_range(exp, j + 1, end, ext_idx, demanded)
+                    apply_external_range(exp, inner_index + 1, end, ext_idx, demanded)
                 },
-                false -> apply_external_range(exp, j + 1, end, ext_idx, demanded)
+                false -> apply_external_range(exp, inner_index + 1, end, ext_idx, demanded)
             }
         },
         false -> SI_OK
@@ -1285,23 +1285,23 @@ machine apply_external_range(
 
 machine join_externals_loop(
     exts: @[ExternalRow],
-    i: u64,
+    index: u64,
     ext_n: u64,
     exp: @[ExpectedReqKey],
     exp_n: u64,
     demanded: @mutable [DemandedRow]
 ) -> u64
-    requires i <= ext_n && ext_n <= exts.length && exp_n <= exp.length
-    terminates by ext_n - i {
-    transition i < ext_n {
+    requires index <= ext_n && ext_n <= exts.length && exp_n <= exp.length
+    terminates by ext_n - index {
+    transition index < ext_n {
         true -> {
-            let ext: ExternalRow = exts[i];
+            let ext: ExternalRow = exts[index];
             let start: u64 = partition_point_exp_lt(exp, 0, exp_n, ext.requirement_id);
             let step_st: u64 = match start < exp_n && start < exp.length && exp[start].expected_req == ext.requirement_id {
                 true -> {
                     let end: u64 = partition_point_exp_eq(exp, start, exp_n, ext.requirement_id);
                     match start <= end && end <= exp_n && end <= exp.length {
-                        true -> apply_external_range(exp, start, end, i, demanded),
+                        true -> apply_external_range(exp, start, end, index, demanded),
                         false -> SI_OK
                     }
                 },
@@ -1309,7 +1309,7 @@ machine join_externals_loop(
             };
             match step_st != SI_OK {
                 true -> step_st,
-                false -> join_externals_loop(exts, i + 1, ext_n, exp, exp_n, demanded)
+                false -> join_externals_loop(exts, index + 1, ext_n, exp, exp_n, demanded)
             }
         },
         false -> SI_OK
@@ -1318,28 +1318,28 @@ machine join_externals_loop(
 
 machine join_native_bindings_loop(
     nbs: @[u32],
-    i: u64,
+    index: u64,
     nb_n: u64,
     demanded: @mutable [DemandedRow],
     demanded_n: u64
 ) -> u64
-    requires i <= nb_n && nb_n <= nbs.length && demanded_n <= demanded.length
-    terminates by nb_n - i {
-    transition i < nb_n {
+    requires index <= nb_n && nb_n <= nbs.length && demanded_n <= demanded.length
+    terminates by nb_n - index {
+    transition index < nb_n {
         true -> {
-            let pos: u64 = bsearch_demanded_pos(demanded, 0, demanded_n, (nbs[i] as u64));
-            match pos < demanded_n && pos < demanded.length && demanded[pos].boundary_id == (nbs[i] as u64) {
+            let position: u64 = bsearch_demanded_pos(demanded, 0, demanded_n, (nbs[index] as u64));
+            match position < demanded_n && position < demanded.length && demanded[position].boundary_id == (nbs[index] as u64) {
                 true -> {
-                    let prev_nb: u64 = demanded[pos].native_binding_count;
+                    let prev_nb: u64 = demanded[position].native_binding_count;
                     match prev_nb < 1073741824u64 {
                         true -> {
-                            demanded[pos].native_binding_count = prev_nb + 1;
+                            demanded[position].native_binding_count = prev_nb + 1;
                         },
                         false -> {}
                     };
-                    join_native_bindings_loop(nbs, i + 1, nb_n, demanded, demanded_n)
+                    join_native_bindings_loop(nbs, index + 1, nb_n, demanded, demanded_n)
                 },
-                false -> join_native_bindings_loop(nbs, i + 1, nb_n, demanded, demanded_n)
+                false -> join_native_bindings_loop(nbs, index + 1, nb_n, demanded, demanded_n)
             }
         },
         false -> SI_OK
@@ -1357,26 +1357,26 @@ data CallingSearch [copy] {
 
 machine find_installed_calling_by_abi(
     rows: @[InstalledCallingRow],
-    i: u64,
-    n: u64,
+    index: u64,
+    total_count: u64,
     abi_id: u64,
-    acc: CallingSearch
+    accumulator: CallingSearch
 ) -> CallingSearch
-    requires i <= n && n <= rows.length && acc.count <= i
-    terminates by n - i {
-    transition i < n {
+    requires index <= total_count && total_count <= rows.length && accumulator.count <= index
+    terminates by total_count - index {
+    transition index < total_count {
         true ->
-            match rows[i].abi_id == abi_id {
+            match rows[index].abi_id == abi_id {
                 true -> {
-                    let first: u64 = match acc.count == 0 {
-                        true -> i,
-                        false -> acc.first_idx
+                    let first: u64 = match accumulator.count == 0 {
+                        true -> index,
+                        false -> accumulator.first_idx
                     };
-                    find_installed_calling_by_abi(rows, i + 1, n, abi_id, CallingSearch { count: acc.count + 1, first_idx: first })
+                    find_installed_calling_by_abi(rows, index + 1, total_count, abi_id, CallingSearch { count: accumulator.count + 1, first_idx: first })
                 },
-                false -> find_installed_calling_by_abi(rows, i + 1, n, abi_id, acc)
+                false -> find_installed_calling_by_abi(rows, index + 1, total_count, abi_id, accumulator)
             },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -1462,7 +1462,7 @@ machine authenticate_callback(
 
 machine attach_callbacks_loop(
     callbacks: @[CallbackProposal],
-    i: u64,
+    index: u64,
     cb_n: u64,
     plan_rows: @[SelectedPlanRow],
     plan_n: u64,
@@ -1477,7 +1477,7 @@ machine attach_callbacks_loop(
     demanded: @mutable [DemandedRow],
     demanded_n: u64
 ) -> u64
-    requires i <= cb_n
+    requires index <= cb_n
         && cb_n <= callbacks.length
         && plan_n <= plan_rows.length
         && targets_n <= targets.length
@@ -1485,10 +1485,10 @@ machine attach_callbacks_loop(
         && cb_sites_n <= cb_sites.length
         && bounds_n <= bounds.length
         && demanded_n <= demanded.length
-    terminates by cb_n - i {
-    transition i < cb_n {
+    terminates by cb_n - index {
+    transition index < cb_n {
         true -> {
-            let cb: CallbackProposal = callbacks[i];
+            let cb: CallbackProposal = callbacks[index];
             let needle: CallbackSiteEntry = CallbackSiteEntry {
                 machine_id: cb.registrar_machine,
                 operation_id: cb.terminal_operation,
@@ -1547,7 +1547,7 @@ machine attach_callbacks_loop(
                                             };
                                             attach_callbacks_loop(
                                                 callbacks,
-                                                i + 1,
+                                                index + 1,
                                                 cb_n,
                                                 plan_rows,
                                                 plan_n,
@@ -1580,18 +1580,18 @@ machine attach_callbacks_loop(
 // =========================================================================
 
 machine u64_slice_contains(
-    arr: @[u64],
-    i: u64,
-    n: u64,
-    val: u64
+    array: @[u64],
+    index: u64,
+    count: u64,
+    value: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match arr[i] == val {
+            match array[index] == value {
                 true -> true,
-                false -> u64_slice_contains(arr, i + 1, n, val)
+                false -> u64_slice_contains(array, index + 1, count, value)
             },
         false -> false
     }
@@ -1667,7 +1667,7 @@ machine derive_one(
     clock_count: @mutable u64
 ) -> u64 {
     let index: u64 = bsearch_bound(bounds, 0, bounds.length, demand.boundary_id);
-    let n: u64 = $count;
+    let total_count: u64 = $count;
     transition {
         !demand.has_selected_external -> SI_OK,
         demand.selected_row_idx >= plans.length -> SI_ERR_INVALID_INPUT,
@@ -1678,13 +1678,13 @@ machine derive_one(
             match {
                 abi != SI_OK -> abi,
                 demand.selected_count > 1 -> SI_ERR_MULTIPLE_SELECTED_ROWS,
-                n >= mechanisms.length -> SI_ERR_CAPACITY,
+                total_count >= mechanisms.length -> SI_ERR_CAPACITY,
                 _ -> {
-                    let status: u64 = admit_mechanism(@row, demand, externals, @mutable mechanisms[n]);
+                    let status: u64 = admit_mechanism(@row, demand, externals, @mutable mechanisms[total_count]);
                     match status == SI_OK {
                         false -> status,
                         true -> {
-                            $count = n + 1;
+                            $count = total_count + 1;
                             match row.darwin_clock_row_id != 0 && row.schema_method_matches == 1 {
                                 true -> record_darwin_clock_row(clocks, clock_count, row.darwin_clock_row_id),
                                 false -> SI_OK
@@ -1703,7 +1703,7 @@ machine derive_demanded_loop(
     externals: @[ExternalRow],
     ext_n: u64,
     demanded: @[DemandedRow],
-    i: u64,
+    index: u64,
     demanded_n: u64,
     bounds: @[BoundaryInfo],
     bounds_n: u64,
@@ -1712,13 +1712,13 @@ machine derive_demanded_loop(
     out_darwin_clock_rows: @mutable [u64],
     out_darwin_clock_count: @mutable u64
 ) -> u64
-    requires i <= demanded_n && demanded_n <= demanded.length && bounds_n <= bounds.length && plan_n <= plan_rows.length && ext_n <= externals.length
-    terminates by demanded_n - i {
-    transition i < demanded_n {
+    requires index <= demanded_n && demanded_n <= demanded.length && bounds_n <= bounds.length && plan_n <= plan_rows.length && ext_n <= externals.length
+    terminates by demanded_n - index {
+    transition index < demanded_n {
         false -> SI_OK,
         true -> {
             let status: u64 = derive_one(
-                demanded[i],
+                demanded[index],
                 @plan_rows[..plan_n],
                 @externals[..ext_n],
                 @bounds[..bounds_n],
@@ -1736,7 +1736,7 @@ machine derive_demanded_loop(
                         externals,
                         ext_n,
                         demanded,
-                        i + 1,
+                        index + 1,
                         demanded_n,
                         bounds,
                         bounds_n,

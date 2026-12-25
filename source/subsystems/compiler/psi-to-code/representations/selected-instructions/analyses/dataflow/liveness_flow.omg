@@ -58,36 +58,36 @@ machine find_operand_by_ordinal_loop(
     op_count: u64,
     inst_id: u32,
     ordinal: u16,
-    idx: u64
+    index: u64
 ) -> u64
-    requires op_count <= operands.length && idx <= op_count
+    requires op_count <= operands.length && index <= op_count
     ensures result <= op_count {
-    scan(operands, op_count, inst_id, ordinal, idx, false, op_count)
+    scan(operands, op_count, inst_id, ordinal, index, false, op_count)
 
     machine scan(
         rows: @[ConstraintOperand],
         count: u64,
         target_inst: u32,
         target_ord: u16,
-        i: u64,
+        index: u64,
         found: bool8,
         found_idx: u64
     ) -> u64
-        requires count <= rows.length && i <= count && found_idx <= count
+        requires count <= rows.length && index <= count && found_idx <= count
         ensures result <= count
-        terminates by count - i {
-        transition (i >= count) {
+        terminates by count - index {
+        transition (index >= count) {
             true -> found_idx,
             false -> {
-                let o: ConstraintOperand = rows[i];
-                transition (o.instruction_id == target_inst && o.operand_ordinal == target_ord) {
+                let offset: ConstraintOperand = rows[index];
+                transition (offset.instruction_id == target_inst && offset.operand_ordinal == target_ord) {
                     true -> {
                         transition (found) {
                             true -> count,
-                            false -> scan(rows, count, target_inst, target_ord, i + 1u64, true, i)
+                            false -> scan(rows, count, target_inst, target_ord, index + 1u64, true, index)
                         }
                     },
-                    false -> scan(rows, count, target_inst, target_ord, i + 1u64, found, found_idx)
+                    false -> scan(rows, count, target_inst, target_ord, index + 1u64, found, found_idx)
                 }
             }
         }
@@ -97,7 +97,7 @@ machine find_operand_by_ordinal_loop(
 machine validate_operand_constraints_loop(
     operands: @[ConstraintOperand],
     op_count: u64,
-    idx: u64,
+    index: u64,
     edge_len: u64,
     early_len: u64,
     out_edges: @mutable [|tr|::TiedEdge],
@@ -105,9 +105,9 @@ machine validate_operand_constraints_loop(
     regs_scratch: @mutable [u32],
     comps_scratch: @mutable [|tr|::TiedComponent]
 ) -> u32
-    requires op_count <= operands.length && idx <= op_count && edge_len <= out_edges.length && early_len <= out_early_defs.length
-    terminates by op_count - idx {
-    transition (idx >= op_count) {
+    requires op_count <= operands.length && index <= op_count && edge_len <= out_edges.length && early_len <= out_early_defs.length
+    terminates by op_count - index {
+    transition (index >= op_count) {
         true -> {
             transition |tr|::build_tied_registers(out_edges, edge_len, out_early_defs, early_len, regs_scratch, comps_scratch) {
                 |tr|::TiedTable::ShortScratch -> LIVE_ERR_SHORT_SCRATCH,
@@ -119,29 +119,33 @@ machine validate_operand_constraints_loop(
             }
         },
         false -> {
-            let op: ConstraintOperand = operands[idx];
-            transition (op.access != OP_ACCESS_USE && op.access != OP_ACCESS_DEF) {
+            let operation: ConstraintOperand = operands[index];
+            transition (operation.access != OP_ACCESS_USE && operation.access != OP_ACCESS_DEF) {
                 true -> LIVE_ERR_UNSUPPORTED_USE_DEF,
                 false -> {
-                    transition (op.has_tied_to) {
+                    transition (operation.has_tied_to) {
                         true -> {
-                            let use_idx: u64 = find_operand_by_ordinal_loop(operands, op_count, op.instruction_id, op.tied_to_ordinal, 0u64);
+                            let use_idx: u64 = find_operand_by_ordinal_loop(operands, op_count, operation.instruction_id, operation.tied_to_ordinal, 0u64);
                             transition (use_idx >= op_count) {
                                 true -> LIVE_ERR_UNSUPPORTED_TIED_OPERAND,
                                 false -> {
-                                    let u: ConstraintOperand = operands[use_idx];
-                                    let bad_tie: bool8 = op.access != OP_ACCESS_DEF || u.access != OP_ACCESS_USE || op.operand_ordinal <= u.operand_ordinal
-                                        || op.virtual_register == u.virtual_register || op.class_id != u.class_id || u.has_tied_to;
+                                    let unit_value: ConstraintOperand = operands[use_idx];
+                                    let bad_tie: bool8 = operation.access != OP_ACCESS_DEF || unit_value.access != OP_ACCESS_USE || operation.operand_ordinal <= unit_value.operand_ordinal
+                                        || operation.virtual_register == unit_value.virtual_register || operation.class_id != unit_value.class_id
+                                        || unit_value.has_tied_to;
                                     transition (bad_tie) {
                                         true -> LIVE_ERR_UNSUPPORTED_TIED_OPERAND,
                                         false -> {
-                                            transition edge_len >= out_edges.length || (op.early_clobber && early_len >= out_early_defs.length) {
+                                            transition edge_len >= out_edges.length || (operation.early_clobber && early_len >= out_early_defs.length) {
                                                 true -> LIVE_ERR_SHORT_SCRATCH,
                                                 false -> {
-                                                    out_edges[edge_len] = |tr|::TiedEdge { source: u.virtual_register, definition: op.virtual_register };
-                                                    let next_early: u64 = match op.early_clobber {
+                                                    out_edges[edge_len] = |tr|::TiedEdge {
+                                                        source: unit_value.virtual_register,
+                                                        definition: operation.virtual_register
+                                                    };
+                                                    let next_early: u64 = match operation.early_clobber {
                                                         true -> {
-                                                            out_early_defs[early_len] = op.virtual_register;
+                                                            out_early_defs[early_len] = operation.virtual_register;
                                                             early_len + 1u64
                                                         },
                                                         false -> early_len
@@ -149,7 +153,7 @@ machine validate_operand_constraints_loop(
                                                     validate_operand_constraints_loop(
                                                         operands,
                                                         op_count,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         edge_len + 1u64,
                                                         next_early,
                                                         out_edges,
@@ -168,7 +172,7 @@ machine validate_operand_constraints_loop(
                             validate_operand_constraints_loop(
                                 operands,
                                 op_count,
-                                idx + 1u64,
+                                index + 1u64,
                                 edge_len,
                                 early_len,
                                 out_edges,
@@ -188,49 +192,57 @@ machine check_early_clobber_ties_loop(
     op_count: u64,
     edges: @[|tr|::TiedEdge],
     edge_len: u64,
-    regs: @[u32],
+    registers: @[u32],
     comps: @[|tr|::TiedComponent],
     reg_len: u64,
-    idx: u64
+    index: u64
 ) -> u32
-    requires op_count <= operands.length && edge_len <= edges.length && reg_len <= regs.length && reg_len <= comps.length && idx <= op_count
-    terminates by op_count - idx {
-    transition (idx >= op_count) {
+    requires op_count <= operands.length && edge_len <= edges.length && reg_len <=
+    registers.length && reg_len <= comps.length && index <= op_count
+    terminates by op_count - index {
+    transition (index >= op_count) {
         true -> LIVE_OK,
         false -> {
-            let op: ConstraintOperand = operands[idx];
-            transition (!op.early_clobber) {
-                true -> check_early_clobber_ties_loop(operands, op_count, edges, edge_len, regs, comps, reg_len, idx + 1u64),
+            let operation: ConstraintOperand = operands[index];
+            transition (!operation.early_clobber) {
+                true -> check_early_clobber_ties_loop(operands, op_count, edges, edge_len, registers, comps, reg_len, index + 1u64),
                 false -> {
-                    transition (op.access != OP_ACCESS_DEF) {
+                    transition (operation.access != OP_ACCESS_DEF) {
                         true -> LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER,
                         false -> {
-                            transition (op.has_tied_to) {
+                            transition (operation.has_tied_to) {
                                 true -> {
-                                    let use_idx: u64 = find_operand_by_ordinal_loop(operands, op_count, op.instruction_id, op.tied_to_ordinal, 0u64);
+                                    let use_idx: u64 = find_operand_by_ordinal_loop(
+                                        operands,
+                                        op_count,
+                                        operation.instruction_id,
+                                        operation.tied_to_ordinal,
+                                        0u64
+                                    );
                                     transition (use_idx >= op_count) {
                                         true -> LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER,
                                         false -> {
                                             let ok: bool8 = |tr|::is_only_early_definition_sorted(
                                                 edges,
                                                 edge_len,
-                                                regs,
+                                                registers,
                                                 comps,
                                                 reg_len,
                                                 operands[use_idx].virtual_register,
-                                                op.virtual_register
+                                                operation.virtual_register
                                             );
                                             transition (!ok) {
                                                 true -> LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER,
-                                                false -> check_early_clobber_ties_loop(operands, op_count, edges, edge_len, regs, comps, reg_len, idx + 1u64)
+                                                false ->
+                                                    check_early_clobber_ties_loop(operands, op_count, edges, edge_len, registers, comps, reg_len, index + 1u64)
                                             }
                                         }
                                     }
                                 },
                                 false -> {
-                                    transition (|tr|::tied_contains_sorted(regs, reg_len, op.virtual_register)) {
+                                    transition (|tr|::tied_contains_sorted(registers, reg_len, operation.virtual_register)) {
                                         true -> LIVE_ERR_UNSUPPORTED_EARLY_CLOBBER,
-                                        false -> check_early_clobber_ties_loop(operands, op_count, edges, edge_len, regs, comps, reg_len, idx + 1u64)
+                                        false -> check_early_clobber_ties_loop(operands, op_count, edges, edge_len, registers, comps, reg_len, index + 1u64)
                                     }
                                 }
                             }
@@ -421,16 +433,16 @@ public machine compute_liveness_flow(
     machine check_csr_u32_monotone(
         offsets: @[u32],
         limit: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires limit <= POSITION_LIMIT && limit + 1u64 <= offsets.length && idx <= limit
-        terminates by limit - idx {
-        transition idx < limit {
+        requires limit <= POSITION_LIMIT && limit + 1u64 <= offsets.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
             false -> true,
             true ->
-                match offsets[idx] <= offsets[idx + 1u64] {
+                match offsets[index] <= offsets[index + 1u64] {
                     false -> false,
-                    true -> check_csr_u32_monotone(offsets, limit, idx + 1u64)
+                    true -> check_csr_u32_monotone(offsets, limit, index + 1u64)
                 }
         }
     }
@@ -462,25 +474,25 @@ public machine compute_liveness_flow(
         edge_targets: @[u32],
         edge_sub_offsets: @[u32],
         edge_subs: @[EdgeSubPair],
-        idx: u64
+        index: u64
     ) -> bool8
         requires edge_count <= POSITION_LIMIT
         requires edge_count <= edge_targets.length
         requires edge_count + 1u64 <= edge_sub_offsets.length
-        requires idx <= edge_count
-        terminates by edge_count - idx {
-        transition idx < edge_count {
+        requires index <= edge_count
+        terminates by edge_count - index {
+        transition index < edge_count {
             false -> true,
             true -> {
-                let target: u64 = edge_targets[idx] as u64;
-                let s_start: u64 = edge_sub_offsets[idx] as u64;
-                let s_end: u64 = edge_sub_offsets[idx + 1u64] as u64;
+                let target: u64 = edge_targets[index] as u64;
+                let s_start: u64 = edge_sub_offsets[index] as u64;
+                let s_end: u64 = edge_sub_offsets[index + 1u64] as u64;
                 transition target < block_count && s_start <= s_end && s_end <= edge_subs.length {
                     false -> false,
                     true ->
                         match validate_subs_range(edge_subs, total_bits, s_start, s_end) {
                             false -> false,
-                            true -> validate_csr_edges(block_count, total_bits, edge_count, edge_targets, edge_sub_offsets, edge_subs, idx + 1u64)
+                            true -> validate_csr_edges(block_count, total_bits, edge_count, edge_targets, edge_sub_offsets, edge_subs, index + 1u64)
                         }
                 }
             }
@@ -488,33 +500,33 @@ public machine compute_liveness_flow(
     }
 
     machine zero_u64_slice(
-        buf: @mutable [u64],
+        buffer: @mutable [u64],
         limit: u64,
-        idx: u64
+        index: u64
     )
-        requires limit <= buf.length && idx <= limit
-        terminates by limit - idx {
-        transition idx < limit {
+        requires limit <= buffer.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
             false -> {},
             true -> {
-                buf[idx] = 0u64;
-                zero_u64_slice(buf, limit, idx + 1u64)
+                buffer[index] = 0u64;
+                zero_u64_slice(buffer, limit, index + 1u64)
             }
         }
     }
 
     machine zero_u32_slice(
-        buf: @mutable [u32],
+        buffer: @mutable [u32],
         limit: u64,
-        idx: u64
+        index: u64
     )
-        requires limit <= buf.length && idx <= limit
-        terminates by limit - idx {
-        transition idx < limit {
+        requires limit <= buffer.length && index <= limit
+        terminates by limit - index {
+        transition index < limit {
             false -> {},
             true -> {
-                buf[idx] = 0u32;
-                zero_u32_slice(buf, limit, idx + 1u64)
+                buffer[index] = 0u32;
+                zero_u32_slice(buffer, limit, index + 1u64)
             }
         }
     }
@@ -524,30 +536,30 @@ public machine compute_liveness_flow(
         edge_count: u64,
         block_count: u64,
         pred_offsets: @mutable [u32],
-        idx: u64
+        index: u64
     )
         requires block_count <= POSITION_LIMIT && edge_count <= POSITION_LIMIT
         requires edge_count <= edge_targets.length
         requires block_count + 1u64 <= pred_offsets.length
-        requires idx <= edge_count
-        terminates by edge_count - idx {
-        transition idx < edge_count {
+        requires index <= edge_count
+        terminates by edge_count - index {
+        transition index < edge_count {
             false -> {},
             true -> {
-                let target: u64 = edge_targets[idx] as u64;
+                let target: u64 = edge_targets[index] as u64;
                 match target < block_count && target + 1u64 < pred_offsets.length {
                     true -> {
-                        let cur: u32 = pred_offsets[target + 1u64];
-                        match cur < 4294967295u32 {
+                        let current: u32 = pred_offsets[target + 1u64];
+                        match current < 4294967295u32 {
                             true -> {
-                                pred_offsets[target + 1u64] = cur + 1u32;
+                                pred_offsets[target + 1u64] = current + 1u32;
                             },
                             false -> {}
                         };
                     },
                     false -> {}
                 };
-                count_preds_loop(edge_targets, edge_count, block_count, pred_offsets, idx + 1u64)
+                count_preds_loop(edge_targets, edge_count, block_count, pred_offsets, index + 1u64)
             }
         }
     }
@@ -557,36 +569,36 @@ public machine compute_liveness_flow(
         pred_cursors: @mutable [u32],
         block_count: u64,
         edge_count: u64,
-        idx: u64
+        index: u64
     )
         requires block_count <= POSITION_LIMIT && edge_count <= POSITION_LIMIT
         requires block_count + 1u64 <= pred_offsets.length
         requires block_count <= pred_cursors.length
-        requires idx <= block_count
-        terminates by block_count - idx {
-        transition idx < block_count {
+        requires index <= block_count
+        terminates by block_count - index {
+        transition index < block_count {
             false -> {},
             true -> {
-                let base: u64 = pred_offsets[idx] as u64;
-                let deg: u64 = pred_offsets[idx + 1u64] as u64;
-                pred_cursors[idx] = pred_offsets[idx];
+                let base: u64 = pred_offsets[index] as u64;
+                let deg: u64 = pred_offsets[index + 1u64] as u64;
+                pred_cursors[index] = pred_offsets[index];
                 match base <= edge_count && deg <= edge_count - base {
                     true -> {
                         let sum: u64 = base + deg;
                         match sum <= POSITION_LIMIT {
                             true -> {
-                                pred_offsets[idx + 1u64] = sum as u32;
+                                pred_offsets[index + 1u64] = sum as u32;
                             },
                             false -> {
-                                pred_offsets[idx + 1u64] = edge_count as u32;
+                                pred_offsets[index + 1u64] = edge_count as u32;
                             }
                         };
                     },
                     false -> {
-                        pred_offsets[idx + 1u64] = edge_count as u32;
+                        pred_offsets[index + 1u64] = edge_count as u32;
                     }
                 };
-                prefix_preds_loop(pred_offsets, pred_cursors, block_count, edge_count, idx + 1u64)
+                prefix_preds_loop(pred_offsets, pred_cursors, block_count, edge_count, index + 1u64)
             }
         }
     }
@@ -611,11 +623,11 @@ public machine compute_liveness_flow(
                 let target: u64 = edge_targets[cursor] as u64;
                 match target < block_count {
                     true -> {
-                        let pos: u64 = pred_cursors[target] as u64;
-                        match pos < edge_count && pos < pred_entries.length {
+                        let position: u64 = pred_cursors[target] as u64;
+                        match position < edge_count && position < pred_entries.length {
                             true -> {
-                                pred_entries[pos] = source_block as u32;
-                                pred_cursors[target] = (pos + 1u64) as u32;
+                                pred_entries[position] = source_block as u32;
+                                pred_cursors[target] = (position + 1u64) as u32;
                             },
                             false -> {}
                         };
@@ -663,19 +675,19 @@ public machine compute_liveness_flow(
         block_count: u64,
         pending: @mutable [bool8],
         work_stack: @mutable [u32],
-        idx: u64
+        index: u64
     )
         requires block_count <= POSITION_LIMIT
         requires block_count <= pending.length
         requires block_count <= work_stack.length
-        requires idx <= block_count
-        terminates by block_count - idx {
-        transition idx < block_count {
+        requires index <= block_count
+        terminates by block_count - index {
+        transition index < block_count {
             false -> {},
             true -> {
-                pending[idx] = true;
-                work_stack[idx] = idx as u32;
-                seed_worklist_loop(block_count, pending, work_stack, idx + 1u64)
+                pending[index] = true;
+                work_stack[index] = index as u32;
+                seed_worklist_loop(block_count, pending, work_stack, index + 1u64)
             }
         }
     }
@@ -693,12 +705,12 @@ public machine compute_liveness_flow(
         transition cursor < end_cursor {
             false -> {},
             true -> {
-                let p: u64 = subs[cursor].parameter as u64;
-                let w: u64 = p >> 6u64;
-                let b: u64 = p & 63u64;
-                match w < word_count {
+                let position: u64 = subs[cursor].parameter as u64;
+                let width: u64 = position >> 6u64;
+                let right: u64 = position & 63u64;
+                match width < word_count {
                     true -> {
-                        param_words[w] = param_words[w] | (1u64 << b);
+                        param_words[width] = param_words[width] | (1u64 << right);
                     },
                     false -> {}
                 };
@@ -720,10 +732,10 @@ public machine compute_liveness_flow(
         transition cursor < end_cursor {
             false -> {},
             true -> {
-                let w: u64 = (subs[cursor].parameter as u64) >> 6u64;
-                match w < word_count {
+                let width: u64 = (subs[cursor].parameter as u64) >> 6u64;
+                match width < word_count {
                     true -> {
-                        param_words[w] = 0u64;
+                        param_words[width] = 0u64;
                     },
                     false -> {}
                 };
@@ -737,17 +749,17 @@ public machine compute_liveness_flow(
         target_base: u64,
         word_count: u64,
         exit_words: @mutable [u64],
-        w: u64
+        width: u64
     )
         requires word_count <= MAX_WORDS && word_count <= exit_words.length
         requires target_base <= MAX_BASE && target_base + word_count <= entry_words.length
-        requires w <= word_count
-        terminates by word_count - w {
-        transition w < word_count {
+        requires width <= word_count
+        terminates by word_count - width {
+        transition width < word_count {
             false -> {},
             true -> {
-                exit_words[w] = exit_words[w] | entry_words[target_base + w];
-                or_target_plain_loop(entry_words, target_base, word_count, exit_words, w + 1u64)
+                exit_words[width] = exit_words[width] | entry_words[target_base + width];
+                or_target_plain_loop(entry_words, target_base, word_count, exit_words, width + 1u64)
             }
         }
     }
@@ -758,17 +770,17 @@ public machine compute_liveness_flow(
         word_count: u64,
         param_words: @[u64],
         exit_words: @mutable [u64],
-        w: u64
+        width: u64
     )
         requires word_count <= MAX_WORDS && word_count <= param_words.length && word_count <= exit_words.length
         requires target_base <= MAX_BASE && target_base + word_count <= entry_words.length
-        requires w <= word_count
-        terminates by word_count - w {
-        transition w < word_count {
+        requires width <= word_count
+        terminates by word_count - width {
+        transition width < word_count {
             false -> {},
             true -> {
-                exit_words[w] = exit_words[w] | (entry_words[target_base + w] & (~param_words[w]));
-                or_target_masked_loop(entry_words, target_base, word_count, param_words, exit_words, w + 1u64)
+                exit_words[width] = exit_words[width] | (entry_words[target_base + width] & (~param_words[width]));
+                or_target_masked_loop(entry_words, target_base, word_count, param_words, exit_words, width + 1u64)
             }
         }
     }
@@ -884,7 +896,7 @@ public machine compute_liveness_flow(
         kill_words: @[u64],
         exit_words: @[u64],
         entry_words_out: @mutable [u64],
-        w: u64,
+        width: u64,
         diff: u64
     ) -> u64
         requires word_count <= MAX_WORDS && word_count <= exit_words.length
@@ -892,18 +904,18 @@ public machine compute_liveness_flow(
         requires b_base + word_count <= use_words.length
         requires b_base + word_count <= kill_words.length
         requires b_base + word_count <= entry_words_out.length
-        requires w <= word_count
-        terminates by word_count - w {
-        transition w < word_count {
+        requires width <= word_count
+        terminates by word_count - width {
+        transition width < word_count {
             false -> diff,
             true -> {
-                let idx: u64 = b_base + w;
-                let ex: u64 = exit_words[w];
+                let index: u64 = b_base + width;
+                let ex: u64 = exit_words[width];
 
-                let next_w: u64 = (ex & (~kill_words[idx])) | use_words[idx];
-                let old_w: u64 = entry_words_out[idx];
-                entry_words_out[idx] = next_w;
-                apply_block_transfer_words(b_base, word_count, use_words, kill_words, exit_words, entry_words_out, w + 1u64, diff | (old_w ^ next_w))
+                let next_w: u64 = (ex & (~kill_words[index])) | use_words[index];
+                let old_w: u64 = entry_words_out[index];
+                entry_words_out[index] = next_w;
+                apply_block_transfer_words(b_base, word_count, use_words, kill_words, exit_words, entry_words_out, width + 1u64, diff | (old_w ^ next_w))
             }
         }
     }
@@ -980,16 +992,16 @@ public machine compute_liveness_flow(
             true -> stack_len == 0u64,
             false -> {
                 let popped_len: u64 = stack_len - 1u64;
-                let blk: u64 = work_stack[popped_len] as u64;
-                transition blk < block_count {
+                let block: u64 = work_stack[popped_len] as u64;
+                transition block < block_count {
                     false -> false,
                     true -> {
-                        pending[blk] = false;
-                        let e_start: u64 = edge_offsets[blk] as u64;
-                        let e_end: u64 = edge_offsets[blk + 1u64] as u64;
-                        let b_base: u64 = blk * word_count;
-                        let p_start: u64 = pred_offsets[blk] as u64;
-                        let p_end: u64 = pred_offsets[blk + 1] as u64;
+                        pending[block] = false;
+                        let e_start: u64 = edge_offsets[block] as u64;
+                        let e_end: u64 = edge_offsets[block + 1u64] as u64;
+                        let b_base: u64 = block * word_count;
+                        let p_start: u64 = pred_offsets[block] as u64;
+                        let p_end: u64 = pred_offsets[block + 1] as u64;
                         transition {
                             p_start > p_end || p_end > edge_count -> false,
                             e_start > e_end || e_end > edge_count || e_end >= edge_sub_offsets.length || e_end > edge_targets.length -> false,
@@ -1057,18 +1069,18 @@ public machine compute_liveness_flow(
         valid_words: @[u64],
         b_base: u64,
         word_count: u64,
-        w: u64
+        width: u64
     ) -> bool8
         requires word_count <= MAX_WORDS && word_count <= valid_words.length
         requires b_base <= MAX_BASE && b_base + word_count <= entry_words.length
-        requires w <= word_count
-        terminates by word_count - w {
-        transition w < word_count {
+        requires width <= word_count
+        terminates by word_count - width {
+        transition width < word_count {
             false -> true,
             true ->
-                match (entry_words[b_base + w] & (~valid_words[w])) != 0u64 {
+                match (entry_words[b_base + width] & (~valid_words[width])) != 0u64 {
                     true -> false,
-                    false -> check_block_valid_words(entry_words, valid_words, b_base, word_count, w + 1u64)
+                    false -> check_block_valid_words(entry_words, valid_words, b_base, word_count, width + 1u64)
                 }
         }
     }
@@ -1079,24 +1091,24 @@ public machine compute_liveness_flow(
         pred_offsets: @[u32],
         entry_words: @[u64],
         valid_words: @[u64],
-        blk: u64
+        block: u64
     ) -> u32
         requires block_count <= POSITION_LIMIT && word_count <= MAX_WORDS
         requires block_count + 1u64 <= pred_offsets.length
         requires block_count * word_count <= entry_words.length
         requires word_count <= valid_words.length
-        requires blk <= block_count
-        terminates by block_count - blk {
-        transition blk < block_count {
+        requires block <= block_count
+        terminates by block_count - block {
+        transition block < block_count {
             false -> LIVE_OK,
             true -> {
-                transition pred_offsets[blk] == pred_offsets[blk + 1u64] {
-                    true -> validate_live_in_words(block_count, word_count, pred_offsets, entry_words, valid_words, blk + 1u64),
+                transition pred_offsets[block] == pred_offsets[block + 1u64] {
+                    true -> validate_live_in_words(block_count, word_count, pred_offsets, entry_words, valid_words, block + 1u64),
                     false -> {
-                        let b_base: u64 = blk * word_count;
+                        let b_base: u64 = block * word_count;
                         match check_block_valid_words(entry_words, valid_words, b_base, word_count, 0u64) {
                             false -> LIVE_ERR_FUNCTION_MISMATCH,
-                            true -> validate_live_in_words(block_count, word_count, pred_offsets, entry_words, valid_words, blk + 1u64)
+                            true -> validate_live_in_words(block_count, word_count, pred_offsets, entry_words, valid_words, block + 1u64)
                         }
                     }
                 }

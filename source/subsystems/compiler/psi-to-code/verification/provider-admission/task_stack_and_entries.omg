@@ -95,12 +95,12 @@ public machine align_up_checked(
 }
 
 machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a >= b {
-        true -> a,
-        _ -> b
+    match left >= right {
+        true -> left,
+        _ -> right
     }
 }
 
@@ -120,18 +120,18 @@ machine stack_err(
 
 machine find_frame_from(
     frames: @[FrameSummary],
-    i: u64,
+    index: u64,
     frame_id: u64
 ) -> u64
-    requires i <= frames.length
+    requires index <= frames.length
     ensures result <= frames.length
-    terminates by frames.length - i {
-    transition i < frames.length {
+    terminates by frames.length - index {
+    transition index < frames.length {
         false -> frames.length,
         _ ->
-            match frames[i].frame_id == frame_id {
-                true -> i,
-                _ -> find_frame_from(frames, i + 1u64, frame_id)
+            match frames[index].frame_id == frame_id {
+                true -> index,
+                _ -> find_frame_from(frames, index + 1u64, frame_id)
             }
     }
 }
@@ -149,17 +149,17 @@ machine lookup_frame_index(
 
 machine has_dup_frame_loop(
     frames: @[FrameSummary],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= frames.length
-    terminates by frames.length - i {
-    transition i < frames.length {
+    requires index <= frames.length
+    terminates by frames.length - index {
+    transition index < frames.length {
         false -> false,
         _ -> {
-            let dup: u64 = find_frame_from(frames, i + 1u64, frames[i].frame_id);
+            let dup: u64 = find_frame_from(frames, index + 1u64, frames[index].frame_id);
             match dup < frames.length {
                 true -> true,
-                _ -> has_dup_frame_loop(frames, i + 1u64)
+                _ -> has_dup_frame_loop(frames, index + 1u64)
             }
         }
     }
@@ -171,20 +171,20 @@ machine validate_edges_for_frame(
     caller_may_suspend: bool8,
     start: u64,
     end: u64,
-    j: u64
+    inner_index: u64
 ) -> u8
-    requires start <= end && end <= call_targets.length && j >= start && j <= end
-    terminates by end - j {
-    transition j < end {
+    requires start <= end && end <= call_targets.length && inner_index >= start && inner_index <= end
+    terminates by end - inner_index {
+    transition inner_index < end {
         false -> STACK_OK,
         _ -> {
-            let callee_idx: u64 = lookup_frame_index(frames, call_targets[j]);
+            let callee_idx: u64 = lookup_frame_index(frames, call_targets[inner_index]);
             match callee_idx < frames.length {
                 false -> STACK_MISSING_CALLEE,
                 _ ->
                     match !caller_may_suspend && frames[callee_idx].may_suspend {
                         true -> STACK_NON_SUSP_CALLS_SUSP,
-                        _ -> validate_edges_for_frame(frames, call_targets, caller_may_suspend, start, end, j + 1u64)
+                        _ -> validate_edges_for_frame(frames, call_targets, caller_may_suspend, start, end, inner_index + 1u64)
                     }
             }
         }
@@ -194,37 +194,37 @@ machine validate_edges_for_frame(
 machine validate_all_edges_loop(
     frames: @[FrameSummary],
     call_targets: @[u64],
-    i: u64
+    index: u64
 ) -> u8
-    requires i <= frames.length
-    terminates by frames.length - i {
-    transition i < frames.length {
+    requires index <= frames.length
+    terminates by frames.length - index {
+    transition index < frames.length {
         false -> STACK_OK,
         _ -> {
-            let f: FrameSummary = frames[i];
-            match f.local_bytes == 0u64 {
+            let field_value: FrameSummary = frames[index];
+            match field_value.local_bytes == 0u64 {
                 true -> STACK_ZERO_LOCAL_BYTES,
                 _ ->
-                    match f.alignment == 0u64 || (f.alignment & (f.alignment - 1u64)) != 0u64 {
+                    match field_value.alignment == 0u64 || (field_value.alignment & (field_value.alignment - 1u64)) != 0u64 {
                         true -> STACK_OVERFLOW,
                         _ ->
-                            match f.call_start <= call_targets.length && f.call_count <= call_targets.length - f.call_start {
+                            match field_value.call_start <= call_targets.length && field_value.call_count <= call_targets.length - field_value.call_start {
                                 false -> STACK_MISSING_CALLEE,
                                 _ ->
-                                    match f.call_count == 0u64 {
-                                        true -> validate_all_edges_loop(frames, call_targets, i + 1u64),
+                                    match field_value.call_count == 0u64 {
+                                        true -> validate_all_edges_loop(frames, call_targets, index + 1u64),
                                         false -> {
                                             let rc: u8 = validate_edges_for_frame(
                                                 frames,
                                                 call_targets,
-                                                f.may_suspend,
-                                                f.call_start,
-                                                f.call_start + f.call_count,
-                                                f.call_start
+                                                field_value.may_suspend,
+                                                field_value.call_start,
+                                                field_value.call_start + field_value.call_count,
+                                                field_value.call_start
                                             );
                                             match rc != STACK_OK {
                                                 true -> rc,
-                                                _ -> validate_all_edges_loop(frames, call_targets, i + 1u64)
+                                                _ -> validate_all_edges_loop(frames, call_targets, index + 1u64)
                                             }
                                         }
                                     }
@@ -236,33 +236,33 @@ machine validate_all_edges_loop(
 }
 
 machine clear_u8_slice(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     count: u64,
-    i: u64
+    index: u64
 )
-    requires count <= buf.length && i <= count
-    terminates by count - i {
-    transition i < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         _ -> {
-            buf[i] = 0u8;
-            clear_u8_slice(buf, count, i + 1u64)
+            buffer[index] = 0u8;
+            clear_u8_slice(buffer, count, index + 1u64)
         }
     }
 }
 
 machine clear_u64_slice(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64,
-    i: u64
+    index: u64
 )
-    requires count <= buf.length && i <= count
-    terminates by count - i {
-    transition i < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         _ -> {
-            buf[i] = 0u64;
-            clear_u64_slice(buf, count, i + 1u64)
+            buffer[index] = 0u64;
+            clear_u64_slice(buffer, count, index + 1u64)
         }
     }
 }
@@ -273,22 +273,22 @@ machine mark_callees_reachable(
     visit_state: @mutable [u8],
     start: u64,
     end: u64,
-    j: u64,
+    inner_index: u64,
     changed: bool8
 ) -> bool8
     requires frames.length <= visit_state.length
-    requires start <= end && end <= call_targets.length && j >= start && j <= end
-    terminates by end - j {
-    transition j < end {
+    requires start <= end && end <= call_targets.length && inner_index >= start && inner_index <= end
+    terminates by end - inner_index {
+    transition inner_index < end {
         false -> changed,
         _ -> {
-            let callee_idx: u64 = lookup_frame_index(frames, call_targets[j]);
+            let callee_idx: u64 = lookup_frame_index(frames, call_targets[inner_index]);
             match callee_idx < frames.length && callee_idx < visit_state.length && visit_state[callee_idx] == 0u8 {
                 true -> {
                     visit_state[callee_idx] = 1u8;
-                    mark_callees_reachable(frames, call_targets, visit_state, start, end, j + 1u64, true)
+                    mark_callees_reachable(frames, call_targets, visit_state, start, end, inner_index + 1u64, true)
                 },
-                _ -> mark_callees_reachable(frames, call_targets, visit_state, start, end, j + 1u64, changed)
+                _ -> mark_callees_reachable(frames, call_targets, visit_state, start, end, inner_index + 1u64, changed)
             }
         }
     }
@@ -298,34 +298,34 @@ machine reach_pass_frames(
     frames: @[FrameSummary],
     call_targets: @[u64],
     visit_state: @mutable [u8],
-    i: u64,
+    index: u64,
     changed: bool8
 ) -> bool8
-    requires frames.length <= visit_state.length && i <= frames.length
-    terminates by frames.length - i {
-    transition i < frames.length {
+    requires frames.length <= visit_state.length && index <= frames.length
+    terminates by frames.length - index {
+    transition index < frames.length {
         false -> changed,
         _ -> {
-            match visit_state[i] != 0u8 {
+            match visit_state[index] != 0u8 {
                 true -> {
-                    let f: FrameSummary = frames[i];
-                    match f.call_count > 0u64 && f.call_start <= call_targets.length && f.call_count <= call_targets.length - f.call_start {
+                    let field_value: FrameSummary = frames[index];
+                    match field_value.call_count > 0u64 && field_value.call_start <= call_targets.length && field_value.call_count <= call_targets.length - field_value.call_start {
                         true -> {
                             let next_changed: bool8 = mark_callees_reachable(
                                 frames,
                                 call_targets,
                                 visit_state,
-                                f.call_start,
-                                f.call_start + f.call_count,
-                                f.call_start,
+                                field_value.call_start,
+                                field_value.call_start + field_value.call_count,
+                                field_value.call_start,
                                 changed
                             );
-                            reach_pass_frames(frames, call_targets, visit_state, i + 1u64, next_changed)
+                            reach_pass_frames(frames, call_targets, visit_state, index + 1u64, next_changed)
                         },
-                        _ -> reach_pass_frames(frames, call_targets, visit_state, i + 1u64, changed)
+                        _ -> reach_pass_frames(frames, call_targets, visit_state, index + 1u64, changed)
                     }
                 },
-                _ -> reach_pass_frames(frames, call_targets, visit_state, i + 1u64, changed)
+                _ -> reach_pass_frames(frames, call_targets, visit_state, index + 1u64, changed)
             }
         }
     }
@@ -335,15 +335,15 @@ machine reach_passes(
     frames: @[FrameSummary],
     call_targets: @[u64],
     visit_state: @mutable [u8],
-    rem: u64
+    remaining: u64
 )
     requires frames.length <= visit_state.length
-    terminates by rem {
-    transition rem > 0u64 {
+    terminates by remaining {
+    transition remaining > 0u64 {
         false -> {},
         _ -> {
             match reach_pass_frames(frames, call_targets, visit_state, 0u64, false) {
-                true -> reach_passes(frames, call_targets, visit_state, rem - 1u64),
+                true -> reach_passes(frames, call_targets, visit_state, remaining - 1u64),
                 false -> {}
             }
         }
@@ -359,17 +359,17 @@ machine try_eval_frame_edges(
     local_bytes: u64,
     start: u64,
     end: u64,
-    j: u64,
+    inner_index: u64,
     cur_peak: u64,
     cur_align: u64
 ) -> ComposeStep
     requires frames.length <= memo_bytes.length && frames.length <= memo_align.length
-    requires start <= end && end <= call_targets.length && j >= start && j <= end
-    terminates by end - j {
-    transition j < end {
+    requires start <= end && end <= call_targets.length && inner_index >= start && inner_index <= end
+    terminates by end - inner_index {
+    transition inner_index < end {
         false -> ComposeStep { status: STEP_READY, peak: cur_peak, align: cur_align },
         _ -> {
-            let callee_idx: u64 = lookup_frame_index(frames, call_targets[j]);
+            let callee_idx: u64 = lookup_frame_index(frames, call_targets[inner_index]);
             match callee_idx < frames.length && callee_idx < memo_bytes.length && callee_idx < memo_align.length {
                 false -> ComposeStep { status: STEP_WAIT, peak: 0u64, align: 0u64 },
                 _ ->
@@ -384,7 +384,7 @@ machine try_eval_frame_edges(
                                 local_bytes,
                                 start,
                                 end,
-                                j + 1u64,
+                                inner_index + 1u64,
                                 cur_peak,
                                 cur_align
                             ),
@@ -409,7 +409,7 @@ machine try_eval_frame_edges(
                                                 local_bytes,
                                                 start,
                                                 end,
-                                                j + 1u64,
+                                                inner_index + 1u64,
                                                 next_peak,
                                                 next_align
                                             )
@@ -434,26 +434,26 @@ machine relax_dp_frames(
     memo_bytes: @mutable [u64],
     memo_align: @mutable [u64],
     only_suspending: bool8,
-    i: u64,
+    index: u64,
     changed: bool8
 ) -> RelaxPassOutcome
-    requires frames.length <= memo_bytes.length && frames.length <= memo_align.length && i <= frames.length
-    terminates by frames.length - i {
-    transition i < frames.length {
+    requires frames.length <= memo_bytes.length && frames.length <= memo_align.length && index <= frames.length
+    terminates by frames.length - index {
+    transition index < frames.length {
         false -> RelaxPassOutcome { status: STACK_OK, changed: changed },
         _ ->
-            match memo_align[i] != 0u64 {
-                true -> relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, i + 1u64, changed),
+            match memo_align[index] != 0u64 {
+                true -> relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, index + 1u64, changed),
                 _ -> {
-                    let f: FrameSummary = frames[i];
-                    match f.call_start <= call_targets.length && f.call_count <= call_targets.length - f.call_start {
+                    let field_value: FrameSummary = frames[index];
+                    match field_value.call_start <= call_targets.length && field_value.call_count <= call_targets.length - field_value.call_start {
                         false -> RelaxPassOutcome { status: STACK_MISSING_CALLEE, changed: changed },
                         _ ->
-                            match f.call_count == 0u64 {
+                            match field_value.call_count == 0u64 {
                                 true -> {
-                                    memo_bytes[i] = f.local_bytes;
-                                    memo_align[i] = f.alignment;
-                                    relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, i + 1u64, true)
+                                    memo_bytes[index] = field_value.local_bytes;
+                                    memo_align[index] = field_value.alignment;
+                                    relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, index + 1u64, true)
                                 },
                                 false -> {
                                     let step: ComposeStep = try_eval_frame_edges(
@@ -462,23 +462,23 @@ machine relax_dp_frames(
                                         @memo_bytes[..],
                                         @memo_align[..],
                                         only_suspending,
-                                        f.local_bytes,
-                                        f.call_start,
-                                        f.call_start + f.call_count,
-                                        f.call_start,
-                                        f.local_bytes,
-                                        f.alignment
+                                        field_value.local_bytes,
+                                        field_value.call_start,
+                                        field_value.call_start + field_value.call_count,
+                                        field_value.call_start,
+                                        field_value.local_bytes,
+                                        field_value.alignment
                                     );
                                     match step.status == STEP_OVERFLOW {
                                         true -> RelaxPassOutcome { status: STACK_OVERFLOW, changed: changed },
                                         _ ->
                                             match step.status == STEP_READY {
                                                 true -> {
-                                                    memo_bytes[i] = step.peak;
-                                                    memo_align[i] = step.align;
-                                                    relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, i + 1u64, true)
+                                                    memo_bytes[index] = step.peak;
+                                                    memo_align[index] = step.align;
+                                                    relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, index + 1u64, true)
                                                 },
-                                                _ -> relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, i + 1u64, changed)
+                                                _ -> relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, index + 1u64, changed)
                                             }
                                     }
                                 }
@@ -495,19 +495,19 @@ machine relax_dp_passes(
     memo_bytes: @mutable [u64],
     memo_align: @mutable [u64],
     only_suspending: bool8,
-    rem: u64
+    remaining: u64
 ) -> u8
     requires frames.length <= memo_bytes.length && frames.length <= memo_align.length
-    terminates by rem {
-    transition rem > 0u64 {
+    terminates by remaining {
+    transition remaining > 0u64 {
         false -> STACK_OK,
         _ -> {
-            let res: RelaxPassOutcome = relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, 0u64, false);
-            match res.status != STACK_OK {
-                true -> res.status,
+            let outcome: RelaxPassOutcome = relax_dp_frames(frames, call_targets, memo_bytes, memo_align, only_suspending, 0u64, false);
+            match outcome.status != STACK_OK {
+                true -> outcome.status,
                 _ ->
-                    match res.changed {
-                        true -> relax_dp_passes(frames, call_targets, memo_bytes, memo_align, only_suspending, rem - 1u64),
+                    match outcome.changed {
+                        true -> relax_dp_passes(frames, call_targets, memo_bytes, memo_align, only_suspending, remaining - 1u64),
                         false -> STACK_OK
                     }
             }
@@ -519,16 +519,16 @@ machine check_reachable_cycles(
     visit_state: @[u8],
     memo_align: @[u64],
     count: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires count <= visit_state.length && count <= memo_align.length && i <= count
-    terminates by count - i {
-    transition i < count {
+    requires count <= visit_state.length && count <= memo_align.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> false,
         _ ->
-            match visit_state[i] != 0u8 && memo_align[i] == 0u64 {
+            match visit_state[index] != 0u8 && memo_align[index] == 0u64 {
                 true -> true,
-                _ -> check_reachable_cycles(visit_state, memo_align, count, i + 1u64)
+                _ -> check_reachable_cycles(visit_state, memo_align, count, index + 1u64)
             }
     }
 }
@@ -536,16 +536,16 @@ machine check_reachable_cycles(
 machine all_reachable_loop(
     visit_state: @[u8],
     count: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires count <= visit_state.length && i <= count
-    terminates by count - i {
-    transition i < count {
+    requires count <= visit_state.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         _ ->
-            match visit_state[i] == 0u8 {
+            match visit_state[index] == 0u8 {
                 true -> false,
-                _ -> all_reachable_loop(visit_state, count, i + 1u64)
+                _ -> all_reachable_loop(visit_state, count, index + 1u64)
             }
     }
 }
@@ -557,24 +557,24 @@ machine max_split_exec_edges(
     memo_align: @[u64],
     start: u64,
     end: u64,
-    j: u64,
+    inner_index: u64,
     exec_bytes: u64,
     exec_align: u64
 ) -> ComposeStep
     requires frames.length <= memo_bytes.length && frames.length <= memo_align.length
-    requires start <= end && end <= call_targets.length && j >= start && j <= end
-    terminates by end - j {
-    transition j < end {
+    requires start <= end && end <= call_targets.length && inner_index >= start && inner_index <= end
+    terminates by end - inner_index {
+    transition inner_index < end {
         false -> ComposeStep { status: STEP_READY, peak: exec_bytes, align: exec_align },
         _ -> {
-            let callee_idx: u64 = find_frame_from(frames, 0u64, call_targets[j]);
+            let callee_idx: u64 = find_frame_from(frames, 0u64, call_targets[inner_index]);
             match callee_idx < frames.length && callee_idx < memo_bytes.length && callee_idx < memo_align.length && !frames[callee_idx].may_suspend {
                 true -> {
                     let nb: u64 = max_u64(exec_bytes, memo_bytes[callee_idx]);
                     let na: u64 = max_u64(exec_align, memo_align[callee_idx]);
-                    max_split_exec_edges(frames, call_targets, memo_bytes, memo_align, start, end, j + 1u64, nb, na)
+                    max_split_exec_edges(frames, call_targets, memo_bytes, memo_align, start, end, inner_index + 1u64, nb, na)
                 },
-                _ -> max_split_exec_edges(frames, call_targets, memo_bytes, memo_align, start, end, j + 1u64, exec_bytes, exec_align)
+                _ -> max_split_exec_edges(frames, call_targets, memo_bytes, memo_align, start, end, inner_index + 1u64, exec_bytes, exec_align)
             }
         }
     }
@@ -585,32 +585,32 @@ machine max_split_exec_frames(
     call_targets: @[u64],
     memo_bytes: @[u64],
     memo_align: @[u64],
-    i: u64,
+    index: u64,
     exec_bytes: u64,
     exec_align: u64
 ) -> ComposeStep
-    requires frames.length <= memo_bytes.length && frames.length <= memo_align.length && i <= frames.length
-    terminates by frames.length - i {
-    transition i < frames.length {
+    requires frames.length <= memo_bytes.length && frames.length <= memo_align.length && index <= frames.length
+    terminates by frames.length - index {
+    transition index < frames.length {
         false -> ComposeStep { status: STEP_READY, peak: exec_bytes, align: exec_align },
         _ -> {
-            let f: FrameSummary = frames[i];
-            match f.may_suspend && f.call_start <= call_targets.length && f.call_count <= call_targets.length - f.call_start {
+            let field_value: FrameSummary = frames[index];
+            match field_value.may_suspend && field_value.call_start <= call_targets.length && field_value.call_count <= call_targets.length - field_value.call_start {
                 true -> {
                     let step: ComposeStep = max_split_exec_edges(
                         frames,
                         call_targets,
                         memo_bytes,
                         memo_align,
-                        f.call_start,
-                        f.call_start + f.call_count,
-                        f.call_start,
+                        field_value.call_start,
+                        field_value.call_start + field_value.call_count,
+                        field_value.call_start,
                         exec_bytes,
                         exec_align
                     );
-                    max_split_exec_frames(frames, call_targets, memo_bytes, memo_align, i + 1u64, step.peak, step.align)
+                    max_split_exec_frames(frames, call_targets, memo_bytes, memo_align, index + 1u64, step.peak, step.align)
                 },
-                _ -> max_split_exec_frames(frames, call_targets, memo_bytes, memo_align, i + 1u64, exec_bytes, exec_align)
+                _ -> max_split_exec_frames(frames, call_targets, memo_bytes, memo_align, index + 1u64, exec_bytes, exec_align)
             }
         }
     }
@@ -743,57 +743,59 @@ public machine validate_and_compose_task_stack(
 // deduplication where later entries for the same `(machine, operation)` replace
 // earlier ones.
 machine find_reg_boundary(
-    regs: @[RegSite],
+    registers: @[RegSite],
     machine_id: u64,
     op_id: u64,
     remaining: u64
 ) -> u64
-    requires remaining <= regs.length
-    ensures result <= regs.length
+    requires remaining <=
+    registers.length
+    ensures result <=
+    registers.length
     terminates by remaining {
     transition remaining > 0u64 {
-        false -> regs.length,
+        false -> registers.length,
         _ -> {
-            let idx: u64 = remaining - 1u64;
-            match regs[idx].machine_id == machine_id && regs[idx].op_id == op_id {
-                true -> idx,
-                _ -> find_reg_boundary(regs, machine_id, op_id, idx)
+            let index: u64 = remaining - 1u64;
+            match registers[index].machine_id == machine_id && registers[index].op_id == op_id {
+                true -> index,
+                _ -> find_reg_boundary(registers, machine_id, op_id, index)
             }
         }
     }
 }
 
 machine resolve_assumed_loop(
-    regs: @[RegSite],
+    registers: @[RegSite],
     calls: @[ClosureCall],
     target_op_id: u64,
-    i: u64,
+    index: u64,
     status: u8,
     owner_machine: u64
 ) -> AssumedSiteResult
-    requires i <= calls.length
-    terminates by calls.length - i {
-    transition i < calls.length {
+    requires index <= calls.length
+    terminates by calls.length - index {
+    transition index < calls.length {
         false -> AssumedSiteResult {
                 status: status,
                 owner_machine: owner_machine,
                 owner_op: target_op_id
             },
         _ -> {
-            let c: ClosureCall = calls[i];
-            match c.op_id != target_op_id {
-                true -> resolve_assumed_loop(regs, calls, target_op_id, i + 1u64, status, owner_machine),
+            let count: ClosureCall = calls[index];
+            match count.op_id != target_op_id {
+                true -> resolve_assumed_loop(registers, calls, target_op_id, index + 1u64, status, owner_machine),
                 _ -> {
-                    let r_idx: u64 = find_reg_boundary(regs, c.machine_id, c.op_id, regs.length);
-                    match r_idx < regs.length && regs[r_idx].installer_boundary == c.boundary {
-                        false -> resolve_assumed_loop(regs, calls, target_op_id, i + 1u64, status, owner_machine),
+                    let r_idx: u64 = find_reg_boundary(registers, count.machine_id, count.op_id, registers.length);
+                    match r_idx < registers.length && registers[r_idx].installer_boundary == count.boundary {
+                        false -> resolve_assumed_loop(registers, calls, target_op_id, index + 1u64, status, owner_machine),
                         _ ->
                             match status == ASSUME_ABSENT {
-                                true -> resolve_assumed_loop(regs, calls, target_op_id, i + 1u64, ASSUME_UNIQUE, c.machine_id),
+                                true -> resolve_assumed_loop(registers, calls, target_op_id, index + 1u64, ASSUME_UNIQUE, count.machine_id),
                                 _ ->
-                                    match status == ASSUME_UNIQUE && owner_machine == c.machine_id {
-                                        true -> resolve_assumed_loop(regs, calls, target_op_id, i + 1u64, ASSUME_UNIQUE, owner_machine),
-                                        _ -> resolve_assumed_loop(regs, calls, target_op_id, i + 1u64, ASSUME_AMBIGUOUS, 0u64)
+                                    match status == ASSUME_UNIQUE && owner_machine == count.machine_id {
+                                        true -> resolve_assumed_loop(registers, calls, target_op_id, index + 1u64, ASSUME_UNIQUE, owner_machine),
+                                        _ -> resolve_assumed_loop(registers, calls, target_op_id, index + 1u64, ASSUME_AMBIGUOUS, 0u64)
                                     }
                             }
                     }
@@ -804,33 +806,33 @@ machine resolve_assumed_loop(
 }
 
 public machine resolve_assumed_installation_site(
-    regs: @[RegSite],
+    registers: @[RegSite],
     calls: @[ClosureCall],
     target_op_id: u64
 ) -> AssumedSiteResult {
-    resolve_assumed_loop(regs, calls, target_op_id, 0u64, ASSUME_ABSENT, 0u64)
+    resolve_assumed_loop(registers, calls, target_op_id, 0u64, ASSUME_ABSENT, 0u64)
 }
 
 machine validate_cb_placements_loop(
     placement_count: u64,
     occurrence_placements: @[u64],
     seen: @mutable [u8],
-    i: u64
+    index: u64
 ) -> u8
-    requires placement_count <= seen.length && i <= occurrence_placements.length
-    terminates by occurrence_placements.length - i {
-    transition i < occurrence_placements.length {
+    requires placement_count <= seen.length && index <= occurrence_placements.length
+    terminates by occurrence_placements.length - index {
+    transition index < occurrence_placements.length {
         false -> CB_OK,
         _ -> {
-            let p: u64 = occurrence_placements[i];
-            match p < placement_count && p < seen.length {
+            let position: u64 = occurrence_placements[index];
+            match position < placement_count && position < seen.length {
                 false -> CB_ABSENT_PLACEMENT,
                 _ ->
-                    match seen[p] != 0u8 {
+                    match seen[position] != 0u8 {
                         true -> CB_DUP_PLACEMENT,
                         _ -> {
-                            seen[p] = 1u8;
-                            validate_cb_placements_loop(placement_count, occurrence_placements, seen, i + 1u64)
+                            seen[position] = 1u8;
+                            validate_cb_placements_loop(placement_count, occurrence_placements, seen, index + 1u64)
                         }
                     }
             }

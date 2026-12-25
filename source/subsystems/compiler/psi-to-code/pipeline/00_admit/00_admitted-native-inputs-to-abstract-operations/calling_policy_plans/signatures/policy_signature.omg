@@ -69,18 +69,18 @@ public data PolicyValidationOutcome [copy] {
 
 machine check_demand_step_caps(
     demands: @[|cm|::NativeCallbackDemand],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= demands.length
-    terminates by demands.length - idx {
+    requires index <= demands.length
+    terminates by demands.length - index {
     transition {
-        idx == demands.length -> true,
+        index == demands.length -> true,
         _ -> {
-            let place: |cm|::NativePlaceRef = demands[idx].destination;
+            let place: |cm|::NativePlaceRef = demands[index].destination;
             let steps: |pi|::SliceRange = place.field_path;
             match place.place_kind == |pi|::NATIVE_PLACE_FIELD && (steps.start > steps.end || steps.end - steps.start > |btd|::CALLBACK_FIELD_PATH_CAPACITY) {
                 true -> false,
-                false -> check_demand_step_caps(demands, idx + 1)
+                false -> check_demand_step_caps(demands, index + 1)
             }
         }
     }
@@ -118,67 +118,67 @@ data DispatchLookup [copy] {
 
 machine find_dispatch_semantic_formal(
     native_params: @[NativeParamSpecRow],
-    idx: u64,
+    index: u64,
     dispatch_id: u64
 ) -> DispatchLookup
-    requires idx <= native_params.length
-    terminates by native_params.length - idx {
-    match idx < native_params.length {
+    requires index <= native_params.length
+    terminates by native_params.length - index {
+    match index < native_params.length {
         false -> DispatchLookup { found_semantic: false, formal_ordinal: 0u32 },
         true -> {
-            let g: |bs|::NativeParamGeometryRow = native_params[idx].geom;
-            match g.identity == dispatch_id {
+            let group: |bs|::NativeParamGeometryRow = native_params[index].geom;
+            match group.identity == dispatch_id {
                 true ->
-                    match g.origin_kind == |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL {
-                        true -> DispatchLookup { found_semantic: true, formal_ordinal: g.formal_ordinal },
+                    match group.origin_kind == |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL {
+                        true -> DispatchLookup { found_semantic: true, formal_ordinal: group.formal_ordinal },
                         false -> DispatchLookup { found_semantic: false, formal_ordinal: 0u32 }
                     },
-                false -> find_dispatch_semantic_formal(native_params, idx + 1u64, dispatch_id)
+                false -> find_dispatch_semantic_formal(native_params, index + 1u64, dispatch_id)
             }
         }
     }
 }
 
 machine is_param_omitted_for_dispatch(
-    g: |bs|::NativeParamGeometryRow,
+    group: |bs|::NativeParamGeometryRow,
     has_dispatch: bool8,
     dispatch_ordinal: u32
 ) -> bool8 {
-    has_dispatch && g.origin_kind == |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL && g.formal_ordinal == dispatch_ordinal
+    has_dispatch && group.origin_kind == |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL && group.formal_ordinal == dispatch_ordinal
 }
 
 machine count_passed_native_params(
     native_params: @[NativeParamSpecRow],
-    idx: u64,
+    index: u64,
     has_dispatch: bool8,
     dispatch_ordinal: u32,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires idx <= native_params.length
-    terminates by native_params.length - idx {
-    match idx < native_params.length {
-        false -> acc,
+    requires index <= native_params.length
+    terminates by native_params.length - index {
+    match index < native_params.length {
+        false -> accumulator,
         true ->
-            match is_param_omitted_for_dispatch(native_params[idx].geom, has_dispatch, dispatch_ordinal) {
-                true -> count_passed_native_params(native_params, idx + 1u64, has_dispatch, dispatch_ordinal, acc),
-                false -> count_passed_native_params(native_params, idx + 1u64, has_dispatch, dispatch_ordinal, acc +% 1u64)
+            match is_param_omitted_for_dispatch(native_params[index].geom, has_dispatch, dispatch_ordinal) {
+                true -> count_passed_native_params(native_params, index + 1u64, has_dispatch, dispatch_ordinal, accumulator),
+                false -> count_passed_native_params(native_params, index + 1u64, has_dispatch, dispatch_ordinal, accumulator +% 1u64)
             }
     }
 }
 
 machine copy_geom_rows(
     specs: @[NativeParamSpecRow],
-    idx: u64,
+    index: u64,
     out: @mutable [|bs|::NativeParamGeometryRow]
 )
     requires specs.length <= out.length
-    requires idx <= specs.length
-    terminates by specs.length - idx {
-    match idx < specs.length {
+    requires index <= specs.length
+    terminates by specs.length - index {
+    match index < specs.length {
         false -> {},
         true -> {
-            out[idx] = specs[idx].geom;
-            copy_geom_rows(specs, idx + 1u64, out)
+            out[index] = specs[index].geom;
+            copy_geom_rows(specs, index + 1u64, out)
         }
     }
 }

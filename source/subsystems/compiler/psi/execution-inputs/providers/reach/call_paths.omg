@@ -24,10 +24,10 @@ public data PathEntry [copy] {
 }
 
 public machine callable_eq(
-    a: CallableId,
-    b: CallableId
+    left: CallableId,
+    right: CallableId
 ) -> bool8 {
-    a.is_boundary == b.is_boundary && a.id == b.id
+    left.is_boundary == right.is_boundary && left.id == right.id
 }
 
 public machine path_table_find_slice(
@@ -43,16 +43,16 @@ public machine path_table_find_slice(
         entries: @[PathEntry],
         count: u64,
         node: CallableId,
-        i: u64
+        index: u64
     ) -> u64
-        requires count <= entries.length && i <= count
+        requires count <= entries.length && index <= count
         ensures result <= count
-        terminates by count - i {
-        transition i < count {
+        terminates by count - index {
+        transition index < count {
             true ->
-                match callable_eq(entries[i].node, node) {
-                    true -> i,
-                    false -> scan(entries, count, node, i + 1u64)
+                match callable_eq(entries[index].node, node) {
+                    true -> index,
+                    false -> scan(entries, count, node, index + 1u64)
                 },
             false -> count
         }
@@ -66,19 +66,19 @@ public machine path_table_insert_if_vacant_slice(
     via_kind: u8,
     predecessor: CallableId
 ) -> bool8 {
-    let cur: u64 = $count;
-    match cur <= entries.length {
+    let current: u64 = $count;
+    match current <= entries.length {
         false -> false,
         true -> {
-            let existing: u64 = path_table_find_slice(@entries[..], cur, node);
-            match existing < cur {
+            let existing: u64 = path_table_find_slice(@entries[..], current, node);
+            match existing < current {
                 true -> false,
                 false ->
-                    match cur < entries.length {
+                    match current < entries.length {
                         false -> false,
                         true -> {
-                            entries[cur] = PathEntry { node: node, via_kind: via_kind, predecessor: predecessor };
-                            $count = cur + 1u64;
+                            entries[current] = PathEntry { node: node, via_kind: via_kind, predecessor: predecessor };
+                            $count = current + 1u64;
                             true
                         }
                     }
@@ -125,13 +125,13 @@ public machine complete_paths_slice(
         path_count: @mutable u64,
         queue_items: @mutable [CallableId],
         queue_tail: @mutable u64,
-        e: u64
+        entry: u64
     )
-        requires edge_count <= edges.length && e <= edge_count
-        terminates by edge_count - e {
-        transition e < edge_count {
+        requires edge_count <= edges.length && entry <= edge_count
+        terminates by edge_count - entry {
+        transition entry < edge_count {
             true -> {
-                let edge: CallEdge = edges[e];
+                let edge: CallEdge = edges[entry];
                 match callable_eq(edge.caller, current) {
                     true -> {
                         let inserted: bool8 = path_table_insert_if_vacant_slice(path_entries, path_count, edge.callee, VIA_CALL, current);
@@ -144,7 +144,7 @@ public machine complete_paths_slice(
                     },
                     false -> {}
                 };
-                expand_edges(edges, edge_count, current, path_entries, path_count, queue_items, queue_tail, e + 1u64)
+                expand_edges(edges, edge_count, current, path_entries, path_count, queue_items, queue_tail, entry + 1u64)
             },
             false -> {}
         }
@@ -180,28 +180,28 @@ public machine complete_paths_slice(
 }
 
 machine reverse_callables(
-    buf: @mutable [CallableId],
-    len: u64
+    buffer: @mutable [CallableId],
+    byte_length: u64
 )
-    requires len <= buf.length {
-    match len <= 1u64 {
+    requires byte_length <= buffer.length {
+    match byte_length <= 1u64 {
         true -> {},
-        false -> swap_loop(buf, 0u64, len - 1u64)
+        false -> swap_loop(buffer, 0u64, byte_length - 1u64)
     }
 
     machine swap_loop(
-        buf: @mutable [CallableId],
+        buffer: @mutable [CallableId],
         lo: u64,
         hi: u64
     )
-        requires hi < buf.length
+        requires hi < buffer.length
         terminates by hi {
         transition lo < hi {
             true -> {
-                let tmp: CallableId = buf[lo];
-                buf[lo] = buf[hi];
-                buf[hi] = tmp;
-                swap_loop(buf, lo + 1u64, hi - 1u64)
+                let temporary: CallableId = buffer[lo];
+                buffer[lo] = buffer[hi];
+                buffer[hi] = temporary;
+                swap_loop(buffer, lo + 1u64, hi - 1u64)
             },
             false -> {}
         }
@@ -218,9 +218,9 @@ public machine call_path_slice(
 ) -> u64
     requires path_count <= path_entries.length && root_count <= root_entries.length
     ensures result <= out.length {
-    let len: u64 = walk(path_entries, path_count, root_entries, root_count, false, current, out, 0u64);
-    reverse_callables(out, len);
-    len
+    let byte_length: u64 = walk(path_entries, path_count, root_entries, root_count, false, current, out, 0u64);
+    reverse_callables(out, byte_length);
+    byte_length
 
     machine walk(
         path_entries: @[PathEntry],
@@ -230,30 +230,30 @@ public machine call_path_slice(
         in_roots: bool8,
         cursor: CallableId,
         out: @mutable [CallableId],
-        len: u64
+        byte_length: u64
     ) -> u64
-        requires path_count <= path_entries.length && root_count <= root_entries.length && len <= out.length
+        requires path_count <= path_entries.length && root_count <= root_entries.length && byte_length <= out.length
         ensures result <= out.length
-        terminates by out.length - len {
-        transition len < out.length {
-            false -> len,
+        terminates by out.length - byte_length {
+        transition byte_length < out.length {
+            false -> byte_length,
             true -> {
-                out[len] = cursor;
-                let next_len: u64 = len + 1u64;
+                out[byte_length] = cursor;
+                let next_len: u64 = byte_length + 1u64;
                 let limit: u64 = match in_roots {
                     true -> root_count,
                     false -> path_count
                 };
-                let idx: u64 = match in_roots {
+                let index: u64 = match in_roots {
                     true -> path_table_find_slice(root_entries, root_count, cursor),
                     false -> path_table_find_slice(path_entries, path_count, cursor)
                 };
-                match idx < limit {
+                match index < limit {
                     false -> next_len,
                     true -> {
                         let entry: PathEntry = match in_roots {
-                            true -> root_entries[idx],
-                            false -> path_entries[idx]
+                            true -> root_entries[index],
+                            false -> path_entries[index]
                         };
                         match entry.via_kind == VIA_CALL {
                             true -> walk(path_entries, path_count, root_entries, root_count, in_roots, entry.predecessor, out, next_len),
@@ -311,14 +311,14 @@ public machine dense_path_init_slice(
 
     machine zero_kinds(
         vk: @mutable [u8],
-        i: u64
+        index: u64
     )
-        requires i <= vk.length
-        terminates by vk.length - i {
-        transition i < vk.length {
+        requires index <= vk.length
+        terminates by vk.length - index {
+        transition index < vk.length {
             true -> {
-                vk[i] = VIA_UNVISITED;
-                zero_kinds(vk, i + 1u64)
+                vk[index] = VIA_UNVISITED;
+                zero_kinds(vk, index + 1u64)
             },
             false -> {}
         }
@@ -414,13 +414,13 @@ public machine dense_complete_paths_slice(
         half_cap: u64,
         queue_items: @mutable [CallableId],
         queue_tail: @mutable u64,
-        e: u64
+        entry: u64
     )
-        requires edge_count <= edges.length && via_kind.length == predecessor.length && e <= edge_count
-        terminates by edge_count - e {
-        transition e < edge_count {
+        requires edge_count <= edges.length && via_kind.length == predecessor.length && entry <= edge_count
+        terminates by edge_count - entry {
+        transition entry < edge_count {
             true -> {
-                let edge: CallEdge = edges[e];
+                let edge: CallEdge = edges[entry];
                 match callable_eq(edge.caller, current) {
                     true -> {
                         let inserted: bool8 = dense_path_insert_if_vacant_slice(via_kind, predecessor, populated, half_cap, edge.callee, VIA_CALL, current);
@@ -433,7 +433,7 @@ public machine dense_complete_paths_slice(
                     },
                     false -> {}
                 };
-                expand_edges(edges, edge_count, current, via_kind, predecessor, populated, half_cap, queue_items, queue_tail, e + 1u64)
+                expand_edges(edges, edge_count, current, via_kind, predecessor, populated, half_cap, queue_items, queue_tail, entry + 1u64)
             },
             false -> {}
         }
@@ -489,7 +489,7 @@ public machine dense_complete_paths_csr(
 
     machine expand_span(
         edge_callees: @[CallableId],
-        idx: u64,
+        index: u64,
         end: u64,
         current: CallableId,
         via_kind: @mutable [u8],
@@ -499,11 +499,11 @@ public machine dense_complete_paths_csr(
         queue_items: @mutable [CallableId],
         queue_tail: @mutable u64
     )
-        requires idx <= end && end <= edge_callees.length && via_kind.length == predecessor.length
-        terminates by end - idx {
-        transition idx < end {
+        requires index <= end && end <= edge_callees.length && via_kind.length == predecessor.length
+        terminates by end - index {
+        transition index < end {
             true -> {
-                let callee: CallableId = edge_callees[idx];
+                let callee: CallableId = edge_callees[index];
                 let inserted: bool8 = dense_path_insert_if_vacant_slice(via_kind, predecessor, populated, half_cap, callee, VIA_CALL, current);
                 match inserted {
                     true -> {
@@ -511,7 +511,7 @@ public machine dense_complete_paths_csr(
                     },
                     false -> {}
                 };
-                expand_span(edge_callees, idx + 1u64, end, current, via_kind, predecessor, populated, half_cap, queue_items, queue_tail)
+                expand_span(edge_callees, index + 1u64, end, current, via_kind, predecessor, populated, half_cap, queue_items, queue_tail)
             },
             false -> {}
         }
@@ -584,9 +584,9 @@ public machine dense_call_path_slice(
 ) -> u64
     requires paths_via.length == paths_pred.length && roots_via.length == roots_pred.length
     ensures result <= out.length {
-    let len: u64 = walk(paths_via, paths_pred, roots_via, roots_pred, roots_populated, half_cap, false, current, out, 0u64);
-    reverse_callables(out, len);
-    len
+    let byte_length: u64 = walk(paths_via, paths_pred, roots_via, roots_pred, roots_populated, half_cap, false, current, out, 0u64);
+    reverse_callables(out, byte_length);
+    byte_length
 
     machine walk(
         paths_via: @[u8],
@@ -597,22 +597,22 @@ public machine dense_call_path_slice(
         half_cap: u64,
         in_roots: bool8,
         cursor: CallableId,
-        buf: @mutable [CallableId],
-        len: u64
+        buffer: @mutable [CallableId],
+        byte_length: u64
     ) -> u64
-        requires paths_via.length == paths_pred.length && roots_via.length == roots_pred.length && len <= buf.length
-        ensures result <= buf.length
-        terminates by buf.length - len {
-        transition len < buf.length {
+        requires paths_via.length == paths_pred.length && roots_via.length == roots_pred.length && byte_length <= buffer.length
+        ensures result <= buffer.length
+        terminates by buffer.length - byte_length {
+        transition byte_length < buffer.length {
             true -> {
-                buf[len] = cursor;
-                let next_len: u64 = len + 1u64;
-                let cap: u64 = match in_roots {
+                buffer[byte_length] = cursor;
+                let next_len: u64 = byte_length + 1u64;
+                let capacity: u64 = match in_roots {
                     true -> roots_via.length,
                     false -> paths_via.length
                 };
-                let slot: u64 = dense_callable_slot_with_half(cursor, half_cap, cap);
-                match slot < cap {
+                let slot: u64 = dense_callable_slot_with_half(cursor, half_cap, capacity);
+                match slot < capacity {
                     true -> {
                         let vk: u8 = match in_roots {
                             true -> roots_via[slot],
@@ -623,20 +623,20 @@ public machine dense_call_path_slice(
                             false -> paths_pred[slot]
                         };
                         match vk == VIA_CALL {
-                            true -> walk(paths_via, paths_pred, roots_via, roots_pred, roots_populated, half_cap, in_roots, pred, buf, next_len),
+                            true -> walk(paths_via, paths_pred, roots_via, roots_pred, roots_populated, half_cap, in_roots, pred, buffer, next_len),
                             false ->
                                 match vk == VIA_IMPORT_REQUESTER {
                                     true ->
                                         match roots_populated == 0u64 {
                                             true ->
-                                                match next_len < buf.length {
+                                                match next_len < buffer.length {
                                                     true -> {
-                                                        buf[next_len] = pred;
+                                                        buffer[next_len] = pred;
                                                         next_len + 1u64
                                                     },
                                                     false -> next_len
                                                 },
-                                            false -> walk(paths_via, paths_pred, roots_via, roots_pred, roots_populated, half_cap, true, pred, buf, next_len)
+                                            false -> walk(paths_via, paths_pred, roots_via, roots_pred, roots_populated, half_cap, true, pred, buffer, next_len)
                                         },
                                     false -> next_len
                                 }
@@ -645,7 +645,7 @@ public machine dense_call_path_slice(
                     false -> next_len
                 }
             },
-            false -> len
+            false -> byte_length
         }
     }
 }

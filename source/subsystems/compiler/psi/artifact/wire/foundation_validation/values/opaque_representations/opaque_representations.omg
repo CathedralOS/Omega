@@ -82,54 +82,55 @@ public machine validate_opaque_relations(
 
     machine is_strictly_increasing(
         relations: @[OpaqueRelationSpec],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64
-        requires idx <= relations.length
-        terminates by relations.length - idx {
-        match idx >= relations.length {
+        requires index >= 1u64
+        requires index <= relations.length
+        terminates by relations.length - index {
+        match index >= relations.length {
             true -> true,
             false ->
-                match relations[idx - 1u64].opaque_id < relations[idx].opaque_id {
+                match relations[index - 1u64].opaque_id < relations[index].opaque_id {
                     false -> false,
-                    true -> is_strictly_increasing(relations, idx + 1u64)
+                    true -> is_strictly_increasing(relations, index + 1u64)
                 }
         }
     }
 
     machine walk(
         relations: @[OpaqueRelationSpec],
-        idx: u64
+        index: u64
     ) -> u32
-        requires idx <= relations.length
-        terminates by relations.length - idx {
-        match idx >= relations.length {
+        requires index <= relations.length
+        terminates by relations.length - index {
+        match index >= relations.length {
             true -> ERR_OK,
             false -> {
-                let r: OpaqueRelationSpec = relations[idx];
-                match !r.has_opaque {
+                let range_value: OpaqueRelationSpec = relations[index];
+                match !range_value.has_opaque {
                     true -> ERR_MISSING_OPAQUE,
                     false ->
-                        match !r.has_carrier {
+                        match !range_value.has_carrier {
                             true -> ERR_MISSING_CARRIER,
                             false ->
-                                match r.opaque_id == r.carrier_id || !r.opaque_identity_matches || !r.carrier_identity_matches || !r.identities_nonempty {
+                                match range_value.opaque_id == range_value.carrier_id || !range_value.opaque_identity_matches || !range_value.carrier_identity_matches
+                                        || !range_value.identities_nonempty {
                                     true -> ERR_IDENTITY_SUBSTITUTED,
                                     false -> {
-                                        let valid_tags: bool8 = r.copy_disposition <= DISP_CHECKED_SEMANTIC_COPY && r.opaque_multiplicity <= MULT_LINEAR;
-                                        let checked_copy: bool8 = r.copy_disposition == DISP_CHECKED_SEMANTIC_COPY;
-                                        match !valid_tags || checked_copy != (r.opaque_multiplicity == MULT_UNRESTRICTED) {
+                                        let valid_tags: bool8 = range_value.copy_disposition <= DISP_CHECKED_SEMANTIC_COPY && range_value.opaque_multiplicity <= MULT_LINEAR;
+                                        let checked_copy: bool8 = range_value.copy_disposition == DISP_CHECKED_SEMANTIC_COPY;
+                                        match !valid_tags || checked_copy != (range_value.opaque_multiplicity == MULT_UNRESTRICTED) {
                                             true -> ERR_COPY_DISPOSITION,
                                             false ->
-                                                match !r.same_scalar_restriction || !r.same_shape {
+                                                match !range_value.same_scalar_restriction || !range_value.same_shape {
                                                     true -> ERR_CARRIER_CONTRACT,
                                                     false ->
-                                                        match r.opaque_has_native_layout != r.carrier_has_native_layout {
+                                                        match range_value.opaque_has_native_layout != range_value.carrier_has_native_layout {
                                                             true -> ERR_NATIVE_LAYOUT_LOST,
                                                             false ->
-                                                                match r.opaque_has_native_layout && !r.native_layout_matches {
+                                                                match range_value.opaque_has_native_layout && !range_value.native_layout_matches {
                                                                     true -> ERR_NATIVE_LAYOUT_CHANGED,
-                                                                    false -> walk(relations, idx + 1u64)
+                                                                    false -> walk(relations, index + 1u64)
                                                                 }
                                                         }
                                                 }
@@ -206,11 +207,11 @@ public machine is_inert_carrier(
                 match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < sorted.length {
                     false -> false,
                     true -> {
-                        let cur: u64 = sorted[mid];
-                        match cur == needle {
+                        let current: u64 = sorted[mid];
+                        match current == needle {
                             true -> true,
                             false ->
-                                match cur < needle {
+                                match current < needle {
                                     true -> bsearch_u64(sorted, needle, mid + 1u64, hi),
                                     false -> bsearch_u64(sorted, needle, lo, mid)
                                 }
@@ -234,20 +235,20 @@ public machine same_fields(
     machine walk(
         left: @[FieldCoordSpec],
         right: @[FieldCoordSpec],
-        idx: u64
+        index: u64
     ) -> bool8
         requires left.length == right.length
-        requires idx <= left.length
-        terminates by left.length - idx {
-        match idx >= left.length {
+        requires index <= left.length
+        terminates by left.length - index {
+        match index >= left.length {
             true -> true,
             false -> {
-                let l: FieldCoordSpec = left[idx];
-                let r: FieldCoordSpec = right[idx];
-                match l.decl_identity == r.decl_identity && l.identity == r.identity && l.relevance == r.relevance && l.field_type_hash == r.field_type_hash
-                        && l.storage_hash == r.storage_hash && l.inline_carrier == r.inline_carrier {
+                let left_bound: FieldCoordSpec = left[index];
+                let range_value: FieldCoordSpec = right[index];
+                match left_bound.decl_identity == range_value.decl_identity && left_bound.identity == range_value.identity && left_bound.relevance == range_value.relevance
+                        && left_bound.field_type_hash == range_value.field_type_hash && left_bound.storage_hash == range_value.storage_hash && left_bound.inline_carrier == range_value.inline_carrier {
                     false -> false,
-                    true -> walk(left, right, idx + 1u64)
+                    true -> walk(left, right, index + 1u64)
                 }
             }
         }
@@ -270,17 +271,17 @@ public machine same_repositioned_placements(
     machine find_ordinal(
         fields: @[FieldCoordSpec],
         field_id: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= fields.length
+        requires index <= fields.length
         ensures result <= fields.length
-        terminates by fields.length - idx {
-        match idx >= fields.length {
+        terminates by fields.length - index {
+        match index >= fields.length {
             true -> fields.length,
             false ->
-                match fields[idx].field_id == field_id {
-                    true -> idx,
-                    false -> find_ordinal(fields, field_id, idx + 1u64)
+                match fields[index].field_id == field_id {
+                    true -> index,
+                    false -> find_ordinal(fields, field_id, index + 1u64)
                 }
         }
     }
@@ -290,16 +291,16 @@ public machine same_repositioned_placements(
         right_fields: @[FieldCoordSpec],
         left_placements: @[FieldStoragePlacement],
         right_placements: @[FieldStoragePlacement],
-        idx: u64
+        index: u64
     ) -> bool8
         requires left_placements.length == right_placements.length
-        requires idx <= left_placements.length
-        terminates by left_placements.length - idx {
-        match idx >= left_placements.length {
+        requires index <= left_placements.length
+        terminates by left_placements.length - index {
+        match index >= left_placements.length {
             true -> true,
             false -> {
-                let lp: FieldStoragePlacement = left_placements[idx];
-                let rp: FieldStoragePlacement = right_placements[idx];
+                let lp: FieldStoragePlacement = left_placements[index];
+                let rp: FieldStoragePlacement = right_placements[index];
                 let ord: u64 = find_ordinal(left_fields, lp.field_id, 0u64);
                 match ord >= left_fields.length || ord >= right_fields.length {
                     true -> false,
@@ -307,7 +308,7 @@ public machine same_repositioned_placements(
                         let mapped_id: u64 = right_fields[ord].field_id;
                         match mapped_id == rp.field_id && lp.byte_offset == rp.byte_offset && lp.schema_field_id == rp.schema_field_id && lp.key == rp.key {
                             false -> false,
-                            true -> walk(left_fields, right_fields, left_placements, right_placements, idx + 1u64)
+                            true -> walk(left_fields, right_fields, left_placements, right_placements, index + 1u64)
                         }
                     }
                 }

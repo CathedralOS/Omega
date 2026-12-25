@@ -67,79 +67,79 @@ public data X86PlanInput {
 }
 
 machine sat_add_u16(
-    a: u16,
-    b: u16
+    left: u16,
+    right: u16
 ) -> u16 {
-    transition a <= 65535u16 - b {
-        true -> a + b,
+    transition left <= 65535u16 - right {
+        true -> left + right,
         false -> 65535u16
     }
 }
 
 machine sat_mul_u16(
-    a: u16,
-    b: u16
+    left: u16,
+    right: u16
 ) -> u16 {
-    let p: u64 = (a as u64) * (b as u64);
-    transition p <= 65535u64 {
-        true -> p as u16,
+    let position: u64 = (left as u64) * (right as u64);
+    transition position <= 65535u64 {
+        true -> position as u16,
         false -> 65535u16
     }
 }
 
 machine sat_add_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    transition a <= 4294967295u32 - b {
-        true -> a + b,
+    transition left <= 4294967295u32 - right {
+        true -> left + right,
         false -> 4294967295u32
     }
 }
 
 machine sat_sub_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    transition a >= b {
-        true -> a - b,
+    transition left >= right {
+        true -> left - right,
         false -> 0u32
     }
 }
 
 machine sat_mul_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    let p: u64 = (a as u64) * (b as u64);
-    transition p <= 4294967295u64 {
-        true -> p as u32,
+    let position: u64 = (left as u64) * (right as u64);
+    transition position <= 4294967295u64 {
+        true -> position as u32,
         false -> 4294967295u32
     }
 }
 
 machine div_ceil_2_u32(
-    n: u32
+    count: u32
 ) -> u32 {
-    let n64: u64 = n as u64;
+    let n64: u64 = count as u64;
     ((n64 + 1u64) / 2u64) as u32
 }
 
 machine max_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    match a >= b {
-        true -> a,
-        false -> b
+    match left >= right {
+        true -> left,
+        false -> right
     }
 }
 
 machine u32_to_u16_sat(
-    v: u32
+    value: u32
 ) -> u16 {
-    transition v <= 65535u32 {
-        true -> v as u16,
+    transition value <= 65535u32 {
+        true -> value as u16,
         false -> 65535u16
     }
 }
@@ -196,8 +196,8 @@ public machine unroll_demand_cost(
         true -> sat_mul_u32(demand.reduction.latency, 4u32),
         false -> 4u32
     };
-    let regs: |sc|::RegisterBudget = |sc|::simd_profile_loop_registers(profile, demand.wide);
-    let cycles_q4: u32 = |sc|::register_budget_bottleneck_q4(@regs, recurrence_q4, pressure_q4, gprs, vectors);
+    let registers: |sc|::RegisterBudget = |sc|::simd_profile_loop_registers(profile, demand.wide);
+    let cycles_q4: u32 = |sc|::register_budget_bottleneck_q4(@registers, recurrence_q4, pressure_q4, gprs, vectors);
     UnrollScore { cycles_q4: cycles_q4, instructions: instructions }
 }
 
@@ -211,10 +211,10 @@ public machine unroll_score_twice(
 }
 
 machine unroll_score_lt(
-    a: @UnrollScore,
-    b: @UnrollScore
+    left: @UnrollScore,
+    right: @UnrollScore
 ) -> bool8 {
-    a.cycles_q4 < b.cycles_q4 || (a.cycles_q4 == b.cycles_q4 && a.instructions < b.instructions)
+    left.cycles_q4 < right.cycles_q4 || (left.cycles_q4 == right.cycles_q4 && left.instructions < right.instructions)
 }
 
 data LayoutStepState {

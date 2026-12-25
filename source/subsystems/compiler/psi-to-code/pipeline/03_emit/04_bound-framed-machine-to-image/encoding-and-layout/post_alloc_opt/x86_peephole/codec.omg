@@ -174,9 +174,9 @@ public machine parse_vex_prefix(
 public machine emit_vex_prefix_into(
     vex: VexPrefix,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> u64
-    requires pos <= 12u64 && out.length >= 16u64
+    requires position <= 12u64 && out.length >= 16u64
     ensures result <= 16u64 {
     let r_bit: u8 = match (vex.r & 1u8) == 0u8 {
         true -> 128u8,
@@ -191,10 +191,10 @@ public machine emit_vex_prefix_into(
     let pp_bits: u8 = vex.pp & 3u8;
     match vex.map == 1u8 && vex.w == 0u8 && vex.x == 0u8 && vex.b == 0u8 {
         true -> {
-            out[pos] = 0xc5u8;
-            out[pos + 1u64] = r_bit | vvvv_bits | l_bit | pp_bits;
-            out[pos + 2u64] = vex.opcode;
-            pos + 3u64
+            out[position] = 0xc5u8;
+            out[position + 1u64] = r_bit | vvvv_bits | l_bit | pp_bits;
+            out[position + 2u64] = vex.opcode;
+            position + 3u64
         },
         false -> {
             let x_bit: u8 = match (vex.x & 1u8) == 0u8 {
@@ -209,11 +209,11 @@ public machine emit_vex_prefix_into(
                 true -> 128u8,
                 false -> 0u8
             };
-            out[pos] = 0xc4u8;
-            out[pos + 1u64] = r_bit | x_bit | b_bit | (vex.map & 0x1fu8);
-            out[pos + 2u64] = w_bit | vvvv_bits | l_bit | pp_bits;
-            out[pos + 3u64] = vex.opcode;
-            pos + 4u64
+            out[position] = 0xc4u8;
+            out[position + 1u64] = r_bit | x_bit | b_bit | (vex.map & 0x1fu8);
+            out[position + 2u64] = w_bit | vvvv_bits | l_bit | pp_bits;
+            out[position + 3u64] = vex.opcode;
+            position + 4u64
         }
     }
 }
@@ -284,7 +284,7 @@ public machine parse_mem_addr(
     }
 
     machine finish_mem_addr(
-        buf: @[u8],
+        buffer: @[u8],
         disp_idx: u64,
         reg_low: u8,
         rx: u8,
@@ -296,7 +296,7 @@ public machine parse_mem_addr(
         dl: u8
     ) -> MemAddrResult {
         let dl_u64: u64 = dl as u64;
-        match disp_idx > buf.length || dl_u64 > buf.length - disp_idx {
+        match disp_idx > buffer.length || dl_u64 > buffer.length - disp_idx {
             true -> MemAddrResult {
                     valid: false,
                     reg_low: 0u8,
@@ -304,22 +304,22 @@ public machine parse_mem_addr(
                     end_idx: 0u64
                 },
             false -> {
-                let has_d0: bool8 = dl_u64 >= 1u64 && disp_idx < buf.length;
-                let has_d4: bool8 = dl_u64 >= 4u64 && buf.length >= 4u64 && disp_idx <= buf.length - 4u64;
+                let has_d0: bool8 = dl_u64 >= 1u64 && disp_idx < buffer.length;
+                let has_d4: bool8 = dl_u64 >= 4u64 && buffer.length >= 4u64 && disp_idx <= buffer.length - 4u64;
                 let d0: u8 = match has_d0 {
-                    true -> buf[disp_idx],
+                    true -> buffer[disp_idx],
                     false -> 0u8
                 };
                 let d1: u8 = match has_d4 {
-                    true -> buf[disp_idx + 1u64],
+                    true -> buffer[disp_idx + 1u64],
                     false -> 0u8
                 };
                 let d2: u8 = match has_d4 {
-                    true -> buf[disp_idx + 2u64],
+                    true -> buffer[disp_idx + 2u64],
                     false -> 0u8
                 };
                 let d3: u8 = match has_d4 {
-                    true -> buf[disp_idx + 3u64],
+                    true -> buffer[disp_idx + 3u64],
                     false -> 0u8
                 };
                 MemAddrResult {
@@ -349,45 +349,45 @@ public machine emit_mem_addr_into(
     addr: MemAddr,
     reg_low: u8,
     out: @mutable [u8],
-    pos: u64
+    position: u64
 ) -> u64
-    requires pos <= 10u64 && out.length >= 16u64
+    requires position <= 10u64 && out.length >= 16u64
     ensures result <= 16u64 {
     let mod_hi: u8 = (addr.mod_bits & 3u8) * 64u8;
     let reg_mid: u8 = (reg_low & 7u8) * 8u8;
-    out[pos] = mod_hi | reg_mid | (addr.rm_low & 7u8);
-    let p1: u64 = match addr.has_sib {
+    out[position] = mod_hi | reg_mid | (addr.rm_low & 7u8);
+    let second_param: u64 = match addr.has_sib {
         true -> {
-            out[pos + 1u64] = addr.sib;
-            pos + 2u64
+            out[position + 1u64] = addr.sib;
+            position + 2u64
         },
-        false -> pos + 1u64
+        false -> position + 1u64
     };
     match addr.disp_len == 1u8 {
         true -> {
-            out[p1] = addr.disp0;
-            p1 + 1u64
+            out[second_param] = addr.disp0;
+            second_param + 1u64
         },
         false ->
             match addr.disp_len == 4u8 {
                 true -> {
-                    out[p1] = addr.disp0;
-                    out[p1 + 1u64] = addr.disp1;
-                    out[p1 + 2u64] = addr.disp2;
-                    out[p1 + 3u64] = addr.disp3;
-                    p1 + 4u64
+                    out[second_param] = addr.disp0;
+                    out[second_param + 1u64] = addr.disp1;
+                    out[second_param + 2u64] = addr.disp2;
+                    out[second_param + 3u64] = addr.disp3;
+                    second_param + 4u64
                 },
-                false -> p1
+                false -> second_param
             }
     }
 }
 
 public machine sign_extend_u8_to_i64(
-    b: u8
+    byte: u8
 ) -> i64
     ensures result >= -128i64 && result <= 127i64 {
-    let raw: i64 = b as i64;
-    match b >= 128u8 {
+    let raw: i64 = byte as i64;
+    match byte >= 128u8 {
         true -> raw - 256i64,
         false -> raw
     }
@@ -489,7 +489,7 @@ public machine match_vector_move(
                     match !bo.valid {
                         true -> VectorMoveMatch { kind: VMOVE_NONE, base: 0u8, offset: 0i64, reg: 0u8 },
                         false -> {
-                            let reg: u8 = (parsed.reg_low & 7u8) | ((vp.vex.r & 1u8) * 8u8);
+                            let register: u8 = (parsed.reg_low & 7u8) | ((vp.vex.r & 1u8) * 8u8);
                             let kind: u8 = match vp.vex.opcode == 0x11u8 && vp.vex.l == 0u8 {
                                 true -> VMOVE_STORE_LANE,
                                 false ->
@@ -502,7 +502,7 @@ public machine match_vector_move(
                                             }
                                     }
                             };
-                            VectorMoveMatch { kind: kind, base: bo.base, offset: bo.offset, reg: reg }
+                            VectorMoveMatch { kind: kind, base: bo.base, offset: bo.offset, reg: register }
                         }
                     }
                 }

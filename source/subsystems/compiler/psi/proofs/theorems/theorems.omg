@@ -109,35 +109,35 @@ public data ProofRecursiveEdge [copy] {
 }
 
 public machine theorem_source_is_named(
-    src: TheoremSource
+    source: TheoremSource
 ) -> bool8 {
-    src.kind == THEOREM_SOURCE_NAMED
+    source.kind == THEOREM_SOURCE_NAMED
 }
 
 public machine theorem_source_is_formal(
-    src: TheoremSource
+    source: TheoremSource
 ) -> bool8 {
-    src.kind == THEOREM_SOURCE_FORMAL
+    source.kind == THEOREM_SOURCE_FORMAL
 }
 
 machine check_data_subjects_numbered_step(
     subjects: @[TheoremDataSubject],
     start: u64,
     subject_index: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
     requires start <= subjects.length
-    requires len <= subjects.length - start
-    requires subject_index <= len
-    terminates by len - subject_index {
-    transition subject_index == len {
+    requires byte_length <= subjects.length - start
+    requires subject_index <= byte_length
+    terminates by byte_length - subject_index {
+    transition subject_index == byte_length {
         true -> true,
         false -> {
             let subj: TheoremDataSubject = subjects[start + subject_index];
             let expected_place: u64 = subject_index + 1u64;
             transition subj.place == expected_place {
                 false -> false,
-                true -> check_data_subjects_numbered_step(subjects, start, subject_index + 1u64, len)
+                true -> check_data_subjects_numbered_step(subjects, start, subject_index + 1u64, byte_length)
             }
         }
     }

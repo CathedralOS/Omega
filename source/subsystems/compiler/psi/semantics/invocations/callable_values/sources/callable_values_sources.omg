@@ -117,43 +117,43 @@ machine collect_incoming_loop(
     edges: @[IncomingEdgeSpec],
     expected_contract: u64,
     out_values: @mutable [u64],
-    idx: u64,
+    index: u64,
     out_len: u64
 ) -> IncomingResult
-    requires idx <= edges.length
+    requires index <= edges.length
     requires out_len <= out_values.length
-    terminates by edges.length - idx {
-    match idx >= edges.length {
+    terminates by edges.length - index {
+    match index >= edges.length {
         true ->
             match out_len == 0u64 {
                 true -> IncomingResult { status: ERR_NO_FEASIBLE_INCOMING, count: 0u64 },
                 false -> IncomingResult { status: ERR_OK, count: out_len }
             },
         false -> {
-            let e: IncomingEdgeSpec = edges[idx];
-            match !e.matches_target || !e.feasible {
-                true -> collect_incoming_loop(edges, expected_contract, out_values, idx + 1u64, out_len),
+            let edge: IncomingEdgeSpec = edges[index];
+            match !edge.matches_target || !edge.feasible {
+                true -> collect_incoming_loop(edges, expected_contract, out_values, index + 1u64, out_len),
                 false ->
-                    match e.binding_count == 0u64 {
+                    match edge.binding_count == 0u64 {
                         true -> IncomingResult { status: ERR_MISSING_ACTUAL, count: out_len },
                         false ->
-                            match e.binding_count > 1u64 {
+                            match edge.binding_count > 1u64 {
                                 true -> IncomingResult { status: ERR_AMBIGUOUS_ACTUAL, count: out_len },
                                 false ->
-                                    match !e.actual_is_value {
+                                    match !edge.actual_is_value {
                                         true -> IncomingResult { status: ERR_NON_VALUE_ACTUAL, count: out_len },
                                         false ->
-                                            match e.actual_contract_id != expected_contract {
+                                            match edge.actual_contract_id != expected_contract {
                                                 true -> IncomingResult { status: ERR_CONTRACT_MISMATCH, count: out_len },
                                                 false -> {
                                                     let next_len: u64 = match out_len < out_values.length {
                                                         true -> {
-                                                            out_values[out_len] = e.actual_value_id;
+                                                            out_values[out_len] = edge.actual_value_id;
                                                             out_len + 1u64
                                                         },
                                                         false -> out_len
                                                     };
-                                                    collect_incoming_loop(edges, expected_contract, out_values, idx + 1u64, next_len)
+                                                    collect_incoming_loop(edges, expected_contract, out_values, index + 1u64, next_len)
                                                 }
                                             }
                                     }
@@ -198,16 +198,16 @@ public machine classify_wildcard_storage(
 
 machine inspect_view_origins_loop(
     origins: @[u8],
-    idx: u64,
+    index: u64,
     stays_on_container: bool8,
     redirect_count: u64,
     ceiling_count: u64
 ) -> WildcardDecision
-    requires idx <= origins.length
-    requires redirect_count <= idx
-    requires ceiling_count <= idx
-    terminates by origins.length - idx {
-    match idx >= origins.length {
+    requires index <= origins.length
+    requires redirect_count <= index
+    requires ceiling_count <= index
+    terminates by origins.length - index {
+    match index >= origins.length {
         true ->
             match !stays_on_container && (redirect_count > 0u64 || ceiling_count > 0u64) {
                 true -> WildcardDecision {
@@ -222,13 +222,13 @@ machine inspect_view_origins_loop(
                     }
             },
         false -> {
-            let o: u8 = origins[idx];
-            match o == ORIGIN_STAYS_ON_CONTAINER {
-                true -> inspect_view_origins_loop(origins, idx + 1u64, true, redirect_count, ceiling_count),
+            let offset: u8 = origins[index];
+            match offset == ORIGIN_STAYS_ON_CONTAINER {
+                true -> inspect_view_origins_loop(origins, index + 1u64, true, redirect_count, ceiling_count),
                 false ->
-                    match o == ORIGIN_BACKING_OTHER {
-                        true -> inspect_view_origins_loop(origins, idx + 1u64, stays_on_container, redirect_count + 1u64, ceiling_count),
-                        false -> inspect_view_origins_loop(origins, idx + 1u64, stays_on_container, redirect_count, ceiling_count + 1u64)
+                    match offset == ORIGIN_BACKING_OTHER {
+                        true -> inspect_view_origins_loop(origins, index + 1u64, stays_on_container, redirect_count + 1u64, ceiling_count),
+                        false -> inspect_view_origins_loop(origins, index + 1u64, stays_on_container, redirect_count, ceiling_count + 1u64)
                     }
             }
         }
@@ -352,15 +352,15 @@ public machine validate_result_queries(
 machine check_return_types_loop(
     return_types: @[u64],
     expected: u64,
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= return_types.length
-    terminates by return_types.length - idx {
-    match idx >= return_types.length {
+    requires index <= return_types.length
+    terminates by return_types.length - index {
+    match index >= return_types.length {
         true -> ERR_OK,
         false ->
-            match return_types[idx] == expected {
-                true -> check_return_types_loop(return_types, expected, idx + 1u64),
+            match return_types[index] == expected {
+                true -> check_return_types_loop(return_types, expected, index + 1u64),
                 false -> ERR_RESULT_TYPE_MISMATCH
             }
     }

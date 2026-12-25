@@ -195,33 +195,33 @@ public machine relocation_origin_symbol_handle(
 }
 
 public machine relocation_origin_eq(
-    a: RelocationOrigin,
-    b: RelocationOrigin
+    left: RelocationOrigin,
+    right: RelocationOrigin
 ) -> bool8 {
-    a.kind == b.kind && a.symbol_handle == b.symbol_handle && a.identity == b.identity
+    left.kind == right.kind && left.symbol_handle == right.symbol_handle && left.identity == right.identity
 }
 
 public machine digest32_cmp(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> i8 {
-    walk(a, b, 0u64)
+    walk(left_slice, bytes, 0u64)
 
     machine walk(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        i: u64
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
+        index: u64
     ) -> i8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true ->
-                match a[i] < b[i] {
+                match left_slice[index] < bytes[index] {
                     true -> -1i8,
                     false ->
-                        match a[i] > b[i] {
+                        match left_slice[index] > bytes[index] {
                             true -> 1i8,
-                            false -> walk(a, b, i + 1u64)
+                            false -> walk(left_slice, bytes, index + 1u64)
                         }
                 },
             false -> 0i8
@@ -230,22 +230,22 @@ public machine digest32_cmp(
 }
 
 machine digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    walk(a, b, 0u64)
+    walk(left_slice, bytes, 0u64)
 
     machine walk(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        i: u64
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> walk(a, b, i + 1u64),
+                match left_slice[index] == bytes[index] {
+                    true -> walk(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -254,35 +254,35 @@ machine digest32_eq(
 }
 
 machine copy_digests_is_sorted(
-    dst: @mutable [[u8; 32]],
-    src: @[[u8; 32]],
-    i: u64,
+    destination: @mutable [[u8; 32]],
+    source: @[[u8; 32]],
+    index: u64,
     sorted: bool8
 ) -> bool8
-    requires src.length <= dst.length
-    requires i <= src.length
-    terminates by src.length - i {
-    transition i < src.length {
+    requires source.length <= destination.length
+    requires index <= source.length
+    terminates by source.length - index {
+    transition index < source.length {
         true -> {
-            dst[i] = src[i];
-            let next_sorted: bool8 = match sorted && i > 0u64 {
-                true -> digest32_cmp(@src[i - 1u64], @src[i]) <= 0i8,
+            destination[index] = source[index];
+            let next_sorted: bool8 = match sorted && index > 0u64 {
+                true -> digest32_cmp(@source[index - 1u64], @source[index]) <= 0i8,
                 false -> sorted
             };
-            copy_digests_is_sorted(dst, src, i + 1u64, next_sorted)
+            copy_digests_is_sorted(destination, source, index + 1u64, next_sorted)
         },
         false -> sorted
     }
 }
 
 machine sort_digests(
-    buf: @mutable [[u8; 32]]
+    buffer: @mutable [[u8; 32]]
 ) {
-    transition buf.length <= 1u64 {
+    transition buffer.length <= 1u64 {
         true -> {},
         false -> {
-            build_max_heap(buf, buf.length, buf.length / 2u64);
-            extract_max_heap(buf, buf.length);
+            build_max_heap(buffer, buffer.length, buffer.length / 2u64);
+            extract_max_heap(buffer, buffer.length);
         }
     }
 
@@ -363,33 +363,33 @@ machine sort_digests(
 }
 
 machine digests_equal_and_strictly_increasing(
-    a: @[[u8; 32]],
-    b: @[[u8; 32]]
+    left_slice: @[[u8; 32]],
+    bytes: @[[u8; 32]]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> walk(a, b, 0u64),
+    match left_slice.length == bytes.length {
+        true -> walk(left_slice, bytes, 0u64),
         false -> false
     }
 
     machine walk(
-        a: @[[u8; 32]],
-        b: @[[u8; 32]],
-        i: u64
+        left_slice: @[[u8; 32]],
+        bytes: @[[u8; 32]],
+        index: u64
     ) -> bool8
-        requires i <= a.length
-        requires a.length == b.length
-        terminates by a.length - i {
-        transition i < a.length {
+        requires index <= left_slice.length
+        requires left_slice.length == bytes.length
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             true ->
-                match digest32_eq(@a[i], @b[i]) {
+                match digest32_eq(@left_slice[index], @bytes[index]) {
                     true -> {
-                        let strictly_inc: bool8 = match i > 0u64 {
-                            true -> digest32_cmp(@a[i - 1u64], @a[i]) < 0i8,
+                        let strictly_inc: bool8 = match index > 0u64 {
+                            true -> digest32_cmp(@left_slice[index - 1u64], @left_slice[index]) < 0i8,
                             false -> true
                         };
                         match strictly_inc {
                             false -> false,
-                            true -> walk(a, b, i + 1u64)
+                            true -> walk(left_slice, bytes, index + 1u64)
                         }
                     },
                     false -> false
@@ -400,26 +400,26 @@ machine digests_equal_and_strictly_increasing(
 }
 
 machine u64_slices_eq(
-    a: @[u64],
-    b: @[u64]
+    left_slice: @[u64],
+    bytes: @[u64]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> walk(a, b, 0u64),
+    match left_slice.length == bytes.length {
+        true -> walk(left_slice, bytes, 0u64),
         false -> false
     }
 
     machine walk(
-        a: @[u64],
-        b: @[u64],
-        i: u64
+        left_slice: @[u64],
+        bytes: @[u64],
+        index: u64
     ) -> bool8
-        requires i <= a.length
-        requires a.length == b.length
-        terminates by a.length - i {
-        transition i < a.length {
+        requires index <= left_slice.length
+        requires left_slice.length == bytes.length
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             true ->
-                match a[i] == b[i] {
-                    true -> walk(a, b, i + 1u64),
+                match left_slice[index] == bytes[index] {
+                    true -> walk(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -428,15 +428,15 @@ machine u64_slices_eq(
 }
 
 machine u64s_is_sorted(
-    src: @[u64],
+    source: @[u64],
     item_index: u64
 ) -> bool8
-    requires item_index <= src.length
-    terminates by src.length - item_index {
-    transition src.length > 1u64 && item_index < src.length - 1u64 {
+    requires item_index <= source.length
+    terminates by source.length - item_index {
+    transition source.length > 1u64 && item_index < source.length - 1u64 {
         true ->
-            match src[item_index] <= src[item_index + 1u64] {
-                true -> u64s_is_sorted(src, item_index + 1u64),
+            match source[item_index] <= source[item_index + 1u64] {
+                true -> u64s_is_sorted(source, item_index + 1u64),
                 false -> false
             },
         false -> true
@@ -444,30 +444,30 @@ machine u64s_is_sorted(
 }
 
 machine copy_u64s(
-    dst: @mutable [u64],
-    src: @[u64],
+    destination: @mutable [u64],
+    source: @[u64],
     item_index: u64
 )
-    requires src.length <= dst.length
-    requires item_index <= src.length
-    terminates by src.length - item_index {
-    transition item_index < src.length {
+    requires source.length <= destination.length
+    requires item_index <= source.length
+    terminates by source.length - item_index {
+    transition item_index < source.length {
         true -> {
-            dst[item_index] = src[item_index];
-            copy_u64s(dst, src, item_index + 1u64)
+            destination[item_index] = source[item_index];
+            copy_u64s(destination, source, item_index + 1u64)
         },
         false -> {}
     }
 }
 
 machine sort_u64s(
-    buf: @mutable [u64]
+    buffer: @mutable [u64]
 ) {
-    transition buf.length <= 1u64 {
+    transition buffer.length <= 1u64 {
         true -> {},
         false -> {
-            build_max_heap(buf, buf.length, buf.length / 2u64);
-            extract_max_heap(buf, buf.length);
+            build_max_heap(buffer, buffer.length, buffer.length / 2u64);
+            extract_max_heap(buffer, buffer.length);
         }
     }
 
@@ -775,16 +775,16 @@ public machine emit_import_relocations(
         origin: RelocationOrigin,
         symbols: @[|nm|::SymbolPlanView],
         function_symbols: @[|nm|::FunctionSymbolRow],
-        dst: @mutable [RelocationRecord],
-        i: u64,
+        destination: @mutable [RelocationRecord],
+        index: u64,
         written: u64
     ) -> ImportRelocationsResult
-        requires i <= cbs.length
-        requires written <= dst.length
-        terminates by cbs.length - i {
-        transition i < cbs.length {
+        requires index <= cbs.length
+        requires written <= destination.length
+        terminates by cbs.length - index {
+        transition index < cbs.length {
             true -> {
-                let cb_arg: PlacedCallbackArg = cbs[i];
+                let cb_arg: PlacedCallbackArg = cbs[index];
                 let fn_opt: |cb|::OptU64 = |nm|::find_unique_function_symbol(
                     function_symbols,
                     symbols,
@@ -797,10 +797,10 @@ public machine emit_import_relocations(
                         let cb_sym: u32 = fn_opt.value as u32;
                         match cb_arg.encoding_kind {
                             0u8 ->
-                                match caller_text_offset <= U64_MAX - cb_arg.reloc_offset_a && written < dst.length {
+                                match caller_text_offset <= U64_MAX - cb_arg.reloc_offset_a && written < destination.length {
                                     false -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_OVERFLOW, record_count: written },
                                     true -> {
-                                        dst[written] = RelocationRecord {
+                                        destination[written] = RelocationRecord {
                                             origin: origin,
                                             section: |tm|::SECTION_TEXT,
                                             offset: caller_text_offset + cb_arg.reloc_offset_a,
@@ -809,15 +809,15 @@ public machine emit_import_relocations(
                                             addend: 0i64,
                                             kind: RELOC_KIND_X86_64_RELATIVE32
                                         };
-                                        emit_callbacks(cbs, caller_text_offset, origin, symbols, function_symbols, dst, i + 1u64, written + 1u64)
+                                        emit_callbacks(cbs, caller_text_offset, origin, symbols, function_symbols, destination, index + 1u64, written + 1u64)
                                     }
                                 },
                             1u8 ->
                                 match caller_text_offset <= U64_MAX - cb_arg.reloc_offset_a && caller_text_offset <= U64_MAX - cb_arg.reloc_offset_b
-                                        && written < dst.length && written + 1u64 < dst.length {
+                                        && written < destination.length && written + 1u64 < destination.length {
                                     false -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_OVERFLOW, record_count: written },
                                     true -> {
-                                        dst[written] = RelocationRecord {
+                                        destination[written] = RelocationRecord {
                                             origin: origin,
                                             section: |tm|::SECTION_TEXT,
                                             offset: caller_text_offset + cb_arg.reloc_offset_a,
@@ -826,7 +826,7 @@ public machine emit_import_relocations(
                                             addend: 0i64,
                                             kind: RELOC_KIND_AARCH64_PAGE21
                                         };
-                                        dst[written + 1u64] = RelocationRecord {
+                                        destination[written + 1u64] = RelocationRecord {
                                             origin: origin,
                                             section: |tm|::SECTION_TEXT,
                                             offset: caller_text_offset + cb_arg.reloc_offset_b,
@@ -835,7 +835,7 @@ public machine emit_import_relocations(
                                             addend: 0i64,
                                             kind: RELOC_KIND_AARCH64_PAGE_OFFSET12
                                         };
-                                        emit_callbacks(cbs, caller_text_offset, origin, symbols, function_symbols, dst, i + 1u64, written + 2u64)
+                                        emit_callbacks(cbs, caller_text_offset, origin, symbols, function_symbols, destination, index + 1u64, written + 2u64)
                                     }
                                 },
                             _ -> ImportRelocationsResult { code: IMPORT_RELOC_ERR_MISMATCH, record_count: written }

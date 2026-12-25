@@ -334,19 +334,19 @@ public machine encoded_integer_types_record(
 }
 
 machine copy_integer_entries(
-    dst: @mutable EncodedIntegerTypesTable,
-    src: @[EncodedIntegerEntry],
+    destination: @mutable EncodedIntegerTypesTable,
+    source: @[EncodedIntegerEntry],
     dst_start: u64,
     entry_count: u64,
     entry_index: u64
 )
-    requires dst_start <= INT_MAX_TYPES && entry_count <= INT_MAX_TYPES - dst_start && entry_count <= src.length && entry_index <= entry_count
+    requires dst_start <= INT_MAX_TYPES && entry_count <= INT_MAX_TYPES - dst_start && entry_count <= source.length && entry_index <= entry_count
     reaches none
     terminates by entry_count - entry_index {
     transition entry_index < entry_count {
         true -> {
-            dst.entries[dst_start + entry_index] = src[entry_index];
-            copy_integer_entries(dst, src, dst_start, entry_count, entry_index + 1u64)
+            destination.entries[dst_start + entry_index] = source[entry_index];
+            copy_integer_entries(destination, source, dst_start, entry_count, entry_index + 1u64)
         },
         false -> {}
     }
@@ -446,37 +446,37 @@ machine merge_sorted_entries(
 }
 
 machine merge_fixed_bits(
-    dst: @mutable EncodedIntegerTypesTable,
-    src: @EncodedIntegerTypesTable
+    destination: @mutable EncodedIntegerTypesTable,
+    source: @EncodedIntegerTypesTable
 )
     reaches none {
-    dst.fixed_signed_lo = dst.fixed_signed_lo | src.fixed_signed_lo;
-    dst.fixed_signed_hi = dst.fixed_signed_hi | src.fixed_signed_hi;
-    dst.fixed_unsigned_lo = dst.fixed_unsigned_lo | src.fixed_unsigned_lo;
-    dst.fixed_unsigned_hi = dst.fixed_unsigned_hi | src.fixed_unsigned_hi;
+    destination.fixed_signed_lo = destination.fixed_signed_lo | source.fixed_signed_lo;
+    destination.fixed_signed_hi = destination.fixed_signed_hi | source.fixed_signed_hi;
+    destination.fixed_unsigned_lo = destination.fixed_unsigned_lo | source.fixed_unsigned_lo;
+    destination.fixed_unsigned_hi = destination.fixed_unsigned_hi | source.fixed_unsigned_hi;
 }
 
 machine merge_nonempty_tables(
-    dst: @mutable EncodedIntegerTypesTable,
-    src: @EncodedIntegerTypesTable,
+    destination: @mutable EncodedIntegerTypesTable,
+    source: @EncodedIntegerTypesTable,
     dst_count: u64,
     src_count: u64
 ) -> u8
     requires dst_count > 0u64 && dst_count <= INT_MAX_TYPES && src_count > 0u64 && src_count <= INT_MAX_TYPES
     reaches none {
-    match src_count == 1u64 && contains_fixed_bit(dst, src.entries[0u64].key) {
+    match src_count == 1u64 && contains_fixed_bit(destination, source.entries[0u64].key) {
         true -> |err|::CODEC_OK,
         false ->
-            match int_key_pack(dst.entries[dst_count - 1u64].key) < int_key_pack(src.entries[0u64].key) {
-                true -> append_sorted_entries(dst, src, dst_count, src_count),
-                false -> merge_overlapping_entries(dst, src, dst_count, src_count)
+            match int_key_pack(destination.entries[dst_count - 1u64].key) < int_key_pack(source.entries[0u64].key) {
+                true -> append_sorted_entries(destination, source, dst_count, src_count),
+                false -> merge_overlapping_entries(destination, source, dst_count, src_count)
             }
     }
 }
 
 machine append_sorted_entries(
-    dst: @mutable EncodedIntegerTypesTable,
-    src: @EncodedIntegerTypesTable,
+    destination: @mutable EncodedIntegerTypesTable,
+    source: @EncodedIntegerTypesTable,
     dst_count: u64,
     src_count: u64
 ) -> u8
@@ -484,9 +484,9 @@ machine append_sorted_entries(
     reaches none {
     match src_count <= INT_MAX_TYPES - dst_count {
         true -> {
-            copy_integer_entries(dst, @src.entries[..], dst_count, src_count, 0u64);
-            dst.len = dst_count + src_count;
-            merge_fixed_bits(dst, src);
+            copy_integer_entries(destination, @source.entries[..], dst_count, src_count, 0u64);
+            destination.len = dst_count + src_count;
+            merge_fixed_bits(destination, source);
             |err|::CODEC_OK
         },
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
@@ -494,33 +494,33 @@ machine append_sorted_entries(
 }
 
 machine merge_overlapping_entries(
-    dst: @mutable EncodedIntegerTypesTable,
-    src: @EncodedIntegerTypesTable,
+    destination: @mutable EncodedIntegerTypesTable,
+    source: @EncodedIntegerTypesTable,
     dst_count: u64,
     src_count: u64
 ) -> u8
     requires dst_count <= INT_MAX_TYPES && src_count <= INT_MAX_TYPES
     reaches none {
     mutable merged: [EncodedIntegerEntry; 16];
-    let merge_result: MergeEntriesResult = merge_sorted_entries(dst, dst_count, dst_count, src, src_count, src_count, @mutable merged[..], 0u64);
+    let merge_result: MergeEntriesResult = merge_sorted_entries(destination, dst_count, dst_count, source, src_count, src_count, @mutable merged[..], 0u64);
     match merge_result.status != |err|::CODEC_OK {
         true -> merge_result.status,
         false -> {
-            copy_integer_entries(dst, @merged[..], 0u64, merge_result.merged_count, 0u64);
-            dst.len = merge_result.merged_count;
-            merge_fixed_bits(dst, src);
+            copy_integer_entries(destination, @merged[..], 0u64, merge_result.merged_count, 0u64);
+            destination.len = merge_result.merged_count;
+            merge_fixed_bits(destination, source);
             |err|::CODEC_OK
         }
     }
 }
 
 public machine encoded_integer_types_merge(
-    dst: @mutable EncodedIntegerTypesTable,
-    src: @EncodedIntegerTypesTable
+    destination: @mutable EncodedIntegerTypesTable,
+    source: @EncodedIntegerTypesTable
 ) -> u8
     reaches none {
-    let dst_count: u64 = dst.len;
-    let src_count: u64 = src.len;
+    let dst_count: u64 = destination.len;
+    let src_count: u64 = source.len;
     match dst_count <= INT_MAX_TYPES && src_count <= INT_MAX_TYPES {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         true ->
@@ -529,15 +529,15 @@ public machine encoded_integer_types_merge(
                 false ->
                     match dst_count == 0u64 {
                         true -> {
-                            copy_integer_entries(dst, @src.entries[..], 0u64, src_count, 0u64);
-                            dst.len = src_count;
-                            dst.fixed_signed_lo = src.fixed_signed_lo;
-                            dst.fixed_signed_hi = src.fixed_signed_hi;
-                            dst.fixed_unsigned_lo = src.fixed_unsigned_lo;
-                            dst.fixed_unsigned_hi = src.fixed_unsigned_hi;
+                            copy_integer_entries(destination, @source.entries[..], 0u64, src_count, 0u64);
+                            destination.len = src_count;
+                            destination.fixed_signed_lo = source.fixed_signed_lo;
+                            destination.fixed_signed_hi = source.fixed_signed_hi;
+                            destination.fixed_unsigned_lo = source.fixed_unsigned_lo;
+                            destination.fixed_unsigned_hi = source.fixed_unsigned_hi;
                             |err|::CODEC_OK
                         },
-                        false -> merge_nonempty_tables(dst, src, dst_count, src_count)
+                        false -> merge_nonempty_tables(destination, source, dst_count, src_count)
                     }
             }
     }

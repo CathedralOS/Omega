@@ -70,11 +70,11 @@ public data MachineInvocationCheck [copy] {
 }
 
 machine sat_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a <= 18446744073709551615u64 - b {
-        true -> a + b,
+    match left <= 18446744073709551615u64 - right {
+        true -> left + right,
         false -> 18446744073709551615u64
     }
 }
@@ -82,19 +82,19 @@ machine sat_add_u64(
 machine check_actual_access_loop(
     formals: @[StructuralParamSpec],
     actuals: @[StructuralActualSpec],
-    idx: u64
+    index: u64
 ) -> bool8
     requires formals.length == actuals.length
-    requires idx <= actuals.length
-    terminates by actuals.length - idx {
-    match idx < actuals.length {
+    requires index <= actuals.length
+    terminates by actuals.length - index {
+    match index < actuals.length {
         false -> true,
         true -> {
-            let f: StructuralParamSpec = formals[idx];
-            let a: StructuralActualSpec = actuals[idx];
-            match a.access == f.access && a.has_root_type {
+            let field_value: StructuralParamSpec = formals[index];
+            let left: StructuralActualSpec = actuals[index];
+            match left.access == field_value.access && left.has_root_type {
                 false -> false,
-                true -> check_actual_access_loop(formals, actuals, idx + 1u64)
+                true -> check_actual_access_loop(formals, actuals, index + 1u64)
             }
         }
     }
@@ -136,18 +136,18 @@ public machine machine_invocation_signature_matches(
 
 machine any_writable_formal_holds_ref_loop(
     formals: @[StructuralParamSpec],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= formals.length
-    terminates by formals.length - idx {
-    match idx < formals.length {
+    requires index <= formals.length
+    terminates by formals.length - index {
+    match index < formals.length {
         false -> false,
         true -> {
-            let f: StructuralParamSpec = formals[idx];
-            let writable: bool8 = f.access == ACCESS_MUTABLE_BORROW || f.access == ACCESS_WRITE_ONLY_BORROW;
-            match writable && f.contains_reference {
+            let field_value: StructuralParamSpec = formals[index];
+            let writable: bool8 = field_value.access == ACCESS_MUTABLE_BORROW || field_value.access == ACCESS_WRITE_ONLY_BORROW;
+            match writable && field_value.contains_reference {
                 true -> true,
-                false -> any_writable_formal_holds_ref_loop(formals, idx + 1u64)
+                false -> any_writable_formal_holds_ref_loop(formals, index + 1u64)
             }
         }
     }
@@ -207,22 +207,22 @@ public data PublicInvocationCheck [copy] {
 machine check_public_actuals_loop(
     formals: @[StructuralParamSpec],
     actuals: @[StructuralActualSpec],
-    idx: u64,
+    index: u64,
     invalidates_so_far: bool8
 ) -> PublicInvocationCheck
     requires formals.length == actuals.length
-    requires idx <= actuals.length
-    terminates by actuals.length - idx {
-    match idx < actuals.length {
+    requires index <= actuals.length
+    terminates by actuals.length - index {
+    match index < actuals.length {
         false -> PublicInvocationCheck {
                 ok: true,
                 invalidates_contents: invalidates_so_far,
                 has_structural_result: false
             },
         true -> {
-            let f: StructuralParamSpec = formals[idx];
-            let a: StructuralActualSpec = actuals[idx];
-            match a.access == f.access && a.has_root_type {
+            let field_value: StructuralParamSpec = formals[index];
+            let left: StructuralActualSpec = actuals[index];
+            match left.access == field_value.access && left.has_root_type {
                 false -> PublicInvocationCheck {
                         ok: false,
                         invalidates_contents: false,
@@ -231,9 +231,9 @@ machine check_public_actuals_loop(
                 true -> {
                     let next_inv: bool8 = match invalidates_so_far {
                         true -> true,
-                        false -> a.may_write_indirect_contents
+                        false -> left.may_write_indirect_contents
                     };
-                    check_public_actuals_loop(formals, actuals, idx + 1u64, next_inv)
+                    check_public_actuals_loop(formals, actuals, index + 1u64, next_inv)
                 }
             }
         }
@@ -386,17 +386,17 @@ public machine classify_public_input_origin(
 
 machine all_formals_owned_without_borrows_loop(
     formals: @[StructuralParamSpec],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= formals.length
-    terminates by formals.length - idx {
-    match idx < formals.length {
+    requires index <= formals.length
+    terminates by formals.length - index {
+    match index < formals.length {
         false -> true,
         true -> {
-            let f: StructuralParamSpec = formals[idx];
-            match f.access == ACCESS_OWNED && !f.has_borrowed_leaves {
+            let field_value: StructuralParamSpec = formals[index];
+            match field_value.access == ACCESS_OWNED && !field_value.has_borrowed_leaves {
                 false -> false,
-                true -> all_formals_owned_without_borrows_loop(formals, idx + 1u64)
+                true -> all_formals_owned_without_borrows_loop(formals, index + 1u64)
             }
         }
     }
@@ -436,19 +436,19 @@ machine collect_leaf_origins_loop(
     regions: @[ReferenceRegionSpec],
     leaf_path_id: u32,
     param_count: u64,
-    idx: u64,
+    index: u64,
     total: u64,
     inv_cnt: u64,
     param_cnt: u64,
     inc_cnt: u64
 ) -> LeafOriginCounts
-    requires idx <= regions.length
-    requires total <= idx
-    requires inv_cnt <= idx
-    requires param_cnt <= idx
-    requires inc_cnt <= idx
-    terminates by regions.length - idx {
-    match idx < regions.length {
+    requires index <= regions.length
+    requires total <= index
+    requires inv_cnt <= index
+    requires param_cnt <= index
+    requires inc_cnt <= index
+    terminates by regions.length - index {
+    match index < regions.length {
         false -> LeafOriginCounts {
                 ok: true,
                 total: total,
@@ -457,14 +457,14 @@ machine collect_leaf_origins_loop(
                 incoming_origins: inc_cnt
             },
         true -> {
-            let r: ReferenceRegionSpec = regions[idx];
-            match r.dest_path_id == leaf_path_id {
-                false -> collect_leaf_origins_loop(regions, leaf_path_id, param_count, idx + 1u64, total, inv_cnt, param_cnt, inc_cnt),
+            let register: ReferenceRegionSpec = regions[index];
+            match register.dest_path_id == leaf_path_id {
+                false -> collect_leaf_origins_loop(regions, leaf_path_id, param_count, index + 1u64, total, inv_cnt, param_cnt, inc_cnt),
                 true -> {
-                    match r.origin_kind {
-                        1u8 -> collect_leaf_origins_loop(regions, leaf_path_id, param_count, idx + 1u64, total + 1u64, inv_cnt + 1u64, param_cnt, inc_cnt),
+                    match register.origin_kind {
+                        1u8 -> collect_leaf_origins_loop(regions, leaf_path_id, param_count, index + 1u64, total + 1u64, inv_cnt + 1u64, param_cnt, inc_cnt),
                         0u8 -> {
-                            match (r.argument_index as u64) < param_count {
+                            match (register.argument_index as u64) < param_count {
                                 false -> LeafOriginCounts {
                                         ok: false,
                                         total: 0u64,
@@ -473,15 +473,15 @@ machine collect_leaf_origins_loop(
                                         incoming_origins: 0u64
                                     },
                                 true -> {
-                                    let next_p: u64 = match r.is_incoming_contents {
+                                    let next_p: u64 = match register.is_incoming_contents {
                                         true -> param_cnt,
                                         false -> param_cnt + 1u64
                                     };
-                                    let next_i: u64 = match r.is_incoming_contents {
+                                    let next_i: u64 = match register.is_incoming_contents {
                                         true -> inc_cnt + 1u64,
                                         false -> inc_cnt
                                     };
-                                    collect_leaf_origins_loop(regions, leaf_path_id, param_count, idx + 1u64, total + 1u64, inv_cnt, next_p, next_i)
+                                    collect_leaf_origins_loop(regions, leaf_path_id, param_count, index + 1u64, total + 1u64, inv_cnt, next_p, next_i)
                                 }
                             }
                         },
@@ -504,7 +504,7 @@ machine resolve_public_result_slots_loop(
     regions: @[ReferenceRegionSpec],
     formals: @[StructuralParamSpec],
     slot_kind: u8,
-    idx: u64,
+    index: u64,
     checked_no_borrowed_inputs: bool8,
     no_borrowed_inputs_val: bool8,
     slot_count: u64,
@@ -513,11 +513,11 @@ machine resolve_public_result_slots_loop(
     param_cnt: u64,
     inc_cnt: u64
 ) -> PublicResultSlotSummary
-    requires idx <= leaves.length
-    requires slot_count <= idx
-    requires empty_slots <= idx
-    terminates by leaves.length - idx {
-    match idx < leaves.length {
+    requires index <= leaves.length
+    requires slot_count <= index
+    requires empty_slots <= index
+    terminates by leaves.length - index {
+    match index < leaves.length {
         false ->
             PublicResultSlotSummary {
                 ok: true,
@@ -528,7 +528,7 @@ machine resolve_public_result_slots_loop(
                 incoming_origins: inc_cnt
             },
         true -> {
-            let leaf: PublicResultLeafSpec = leaves[idx];
+            let leaf: PublicResultLeafSpec = leaves[index];
             match select_public_result_leaf_kind(leaf.leaf_kind, slot_kind) {
                 false ->
                     resolve_public_result_slots_loop(
@@ -536,7 +536,7 @@ machine resolve_public_result_slots_loop(
                         regions,
                         formals,
                         slot_kind,
-                        idx + 1u64,
+                        index + 1u64,
                         checked_no_borrowed_inputs,
                         no_borrowed_inputs_val,
                         slot_count,
@@ -565,7 +565,7 @@ machine resolve_public_result_slots_loop(
                                         regions,
                                         formals,
                                         slot_kind,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         checked_no_borrowed_inputs,
                                         no_borrowed_inputs_val,
                                         slot_count + 1u64,
@@ -607,7 +607,7 @@ machine resolve_public_result_slots_loop(
                                                         regions,
                                                         formals,
                                                         slot_kind,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         true,
                                                         true,
                                                         slot_count + 1u64,
@@ -652,16 +652,16 @@ public data WritableSlotsResult [copy] {
 
 machine any_non_value_unknown_loop(
     unknown_kinds: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= unknown_kinds.length
-    terminates by unknown_kinds.length - idx {
-    match idx < unknown_kinds.length {
+    requires index <= unknown_kinds.length
+    terminates by unknown_kinds.length - index {
+    match index < unknown_kinds.length {
         false -> false,
         true -> {
-            match unknown_kinds[idx] != UNKNOWN_KIND_VALUE {
+            match unknown_kinds[index] != UNKNOWN_KIND_VALUE {
                 true -> true,
-                false -> any_non_value_unknown_loop(unknown_kinds, idx + 1u64)
+                false -> any_non_value_unknown_loop(unknown_kinds, index + 1u64)
             }
         }
     }
@@ -670,18 +670,18 @@ machine any_non_value_unknown_loop(
 machine filter_observations_loop(
     observations: @[ObservationSlotSpec],
     has_selected: bool8,
-    idx: u64,
+    index: u64,
     kept: u64,
     out_ids: @mutable [u32]
 ) -> u64
     requires observations.length <= out_ids.length
-    requires idx <= observations.length
-    requires kept <= idx
-    terminates by observations.length - idx {
-    match idx < observations.length {
+    requires index <= observations.length
+    requires kept <= index
+    terminates by observations.length - index {
+    match index < observations.length {
         false -> kept,
         true -> {
-            let obs: ObservationSlotSpec = observations[idx];
+            let obs: ObservationSlotSpec = observations[index];
             let within: bool8 = match has_selected {
                 true -> obs.contained_in_selected,
                 false -> true
@@ -689,9 +689,9 @@ machine filter_observations_loop(
             match obs.has_non_empty_path && within {
                 true -> {
                     out_ids[kept] = obs.slot_id;
-                    filter_observations_loop(observations, has_selected, idx + 1u64, kept + 1u64, out_ids)
+                    filter_observations_loop(observations, has_selected, index + 1u64, kept + 1u64, out_ids)
                 },
-                false -> filter_observations_loop(observations, has_selected, idx + 1u64, kept, out_ids)
+                false -> filter_observations_loop(observations, has_selected, index + 1u64, kept, out_ids)
             }
         }
     }

@@ -75,19 +75,19 @@ machine collect_spans_loop(
             let span: AttributedSpan = spans[index];
             let fn_off: u64 = span.function_offset;
             let sec_off: u64 = span.section_offset;
-            let len: u64 = span.byte_count;
+            let byte_length: u64 = span.byte_count;
             let coord_ok: bool8 = sec_off >= fragment_section_offset && sec_off - fragment_section_offset == fn_off && sec_off <= function_end
-                && len <= function_end - sec_off;
+                && byte_length <= function_end - sec_off;
             match coord_ok {
                 false -> CanonicalRegionsResult { ok: false, count: 0u64 },
                 true ->
-                    match len == 0u64 {
+                    match byte_length == 0u64 {
                         true -> collect_spans_loop(fragment_section_offset, function_end, spans, out_regions, index + 1u64, written),
                         false ->
                             match written < out_regions.length {
                                 false -> CanonicalRegionsResult { ok: false, count: 0u64 },
                                 true -> {
-                                    out_regions[written] = NativeCodeRegion { section_offset: sec_off, length: len };
+                                    out_regions[written] = NativeCodeRegion { section_offset: sec_off, length: byte_length };
                                     collect_spans_loop(fragment_section_offset, function_end, spans, out_regions, index + 1u64, written + 1u64)
                                 }
                             }
@@ -220,11 +220,11 @@ machine coalesce_regions_loop(
         false -> {
             let span: NativeCodeRegion = regions[read_idx];
             let sec_off: u64 = span.section_offset;
-            let len: u64 = span.length;
-            match sec_off <= MAX_U64 - len {
+            let byte_length: u64 = span.length;
+            match sec_off <= MAX_U64 - byte_length {
                 false -> CanonicalRegionsResult { ok: false, count: 0u64 },
                 true -> {
-                    let end: u64 = sec_off + len;
+                    let end: u64 = sec_off + byte_length;
                     match write_idx > 0u64 && sec_off <= previous_end {
                         true -> {
                             let new_end: u64 = match end > previous_end {
@@ -257,17 +257,17 @@ machine coalesce_regions_loop(
 machine regions_sorted_by_offset_loop(
     regions: @[NativeCodeRegion],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= regions.length
-    requires idx >= 1u64 && idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index >= 1u64 && index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match regions[idx - 1u64].section_offset <= regions[idx].section_offset {
+            match regions[index - 1u64].section_offset <= regions[index].section_offset {
                 false -> false,
-                true -> regions_sorted_by_offset_loop(regions, count, idx + 1u64)
+                true -> regions_sorted_by_offset_loop(regions, count, index + 1u64)
             }
     }
 }
@@ -339,8 +339,8 @@ public machine has_entry_instruction(
             match pp == 0u64 {
                 true -> false,
                 false -> {
-                    let r: NativeCodeRegion = regions[pp - 1u64];
-                    r.section_offset <= entry && entry - r.section_offset < r.length
+                    let register: NativeCodeRegion = regions[pp - 1u64];
+                    register.section_offset <= entry && entry - register.section_offset < register.length
                 }
             }
         }
@@ -388,19 +388,19 @@ machine validate_hosted_fixups_loop(
     match index >= fixups.length {
         true -> true,
         false -> {
-            let f: HostedFixup = fixups[index];
-            let off: u64 = f.offset;
-            let import_ok: bool8 = match f.is_import {
+            let field_value: HostedFixup = fixups[index];
+            let byte_offset: u64 = field_value.offset;
+            let import_ok: bool8 = match field_value.is_import {
                 false -> true,
-                true -> f.import_index < import_count
+                true -> field_value.import_index < import_count
             };
-            match import_ok && off >= previous_end && bytes.length >= 4u64 && off <= bytes.length - 4u64 {
+            match import_ok && byte_offset >= previous_end && bytes.length >= 4u64 && byte_offset <= bytes.length - 4u64 {
                 false -> false,
                 true -> {
-                    let word: u32 = read_u32_le(bytes, off);
-                    match is_hosted_fixup_word_admissible(arch, off, f.kind, word) {
+                    let word: u32 = read_u32_le(bytes, byte_offset);
+                    match is_hosted_fixup_word_admissible(arch, byte_offset, field_value.kind, word) {
                         false -> false,
-                        true -> validate_hosted_fixups_loop(arch, bytes, fixups, import_count, index + 1u64, off + 4u64)
+                        true -> validate_hosted_fixups_loop(arch, bytes, fixups, import_count, index + 1u64, byte_offset + 4u64)
                     }
                 }
             }
@@ -428,14 +428,14 @@ machine validate_physical_fixups_loop(
     match index >= fixup_offsets.length {
         true -> true,
         false -> {
-            let off: u64 = fixup_offsets[index];
-            match off >= previous_end && off <= MAX_U64 - 4u64 && bytes.length >= 4u64 && off <= bytes.length - 4u64 {
+            let offset: u64 = fixup_offsets[index];
+            match offset >= previous_end && offset <= MAX_U64 - 4u64 && bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
                 false -> false,
                 true -> {
-                    let word: u32 = read_u32_le(bytes, off);
+                    let word: u32 = read_u32_le(bytes, offset);
                     match word == 0u32 {
                         false -> false,
-                        true -> validate_physical_fixups_loop(bytes, fixup_offsets, index + 1u64, off + 4u64)
+                        true -> validate_physical_fixups_loop(bytes, fixup_offsets, index + 1u64, offset + 4u64)
                     }
                 }
             }
@@ -488,34 +488,34 @@ public data BranchEdge [copy] {
 
 machine clear_bools_loop(
     out: @mutable [bool8],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires idx <= count
+    requires index <= count
     requires count <= out.length
-    terminates by count - idx {
-    match idx < count {
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            out[idx] = false;
-            clear_bools_loop(out, idx + 1u64, count)
+            out[index] = false;
+            clear_bools_loop(out, index + 1u64, count)
         }
     }
 }
 
 machine is_identity_indexed_loop(
     block_ids: @[u64],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires idx <= count
+    requires index <= count
     requires count <= block_ids.length
-    terminates by count - idx {
-    match idx < count {
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match block_ids[idx] == idx {
-                true -> is_identity_indexed_loop(block_ids, idx + 1u64, count),
+            match block_ids[index] == index {
+                true -> is_identity_indexed_loop(block_ids, index + 1u64, count),
                 false -> false
             }
     }
@@ -523,18 +523,18 @@ machine is_identity_indexed_loop(
 
 machine block_ids_strictly_sorted_loop(
     block_ids: @[u64],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
     requires count <= block_ids.length
-    requires idx >= 1u64 && idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index >= 1u64 && index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match block_ids[idx - 1u64] < block_ids[idx] {
+            match block_ids[index - 1u64] < block_ids[index] {
                 false -> false,
-                true -> block_ids_strictly_sorted_loop(block_ids, idx + 1u64, count)
+                true -> block_ids_strictly_sorted_loop(block_ids, index + 1u64, count)
             }
     }
 }
@@ -554,27 +554,27 @@ machine find_block_index_binary(
     block_ids: @[u64],
     target: u64,
     lo: u64,
-    len: u64,
+    byte_length: u64,
     count: u64
 ) -> u64
     requires count <= block_ids.length
     requires lo <= count
-    requires len <= count - lo
-    terminates by len {
-    match len == 0u64 {
+    requires byte_length <= count - lo
+    terminates by byte_length {
+    match byte_length == 0u64 {
         true -> count,
         false -> {
-            let half: u64 = len / 2u64;
-            match half < len && half < count - lo {
+            let half: u64 = byte_length / 2u64;
+            match half < byte_length && half < count - lo {
                 false -> count,
                 true -> {
                     let mid: u64 = lo + half;
-                    let cur: u64 = block_ids[mid];
-                    match cur == target {
+                    let current: u64 = block_ids[mid];
+                    match current == target {
                         true -> mid,
                         false ->
-                            match cur < target {
-                                true -> find_block_index_binary(block_ids, target, mid + 1u64, len - half - 1u64, count),
+                            match current < target {
+                                true -> find_block_index_binary(block_ids, target, mid + 1u64, byte_length - half - 1u64, count),
                                 false -> find_block_index_binary(block_ids, target, lo, half, count)
                             }
                     }
@@ -587,18 +587,18 @@ machine find_block_index_binary(
 machine find_block_index_loop(
     block_ids: @[u64],
     target: u64,
-    idx: u64,
+    index: u64,
     count: u64
 ) -> u64
-    requires idx <= count
+    requires index <= count
     requires count <= block_ids.length
-    terminates by count - idx {
-    match idx < count {
+    terminates by count - index {
+    match index < count {
         false -> count,
         true ->
-            match block_ids[idx] == target {
-                true -> idx,
-                false -> find_block_index_loop(block_ids, target, idx + 1u64, count)
+            match block_ids[index] == target {
+                true -> index,
+                false -> find_block_index_loop(block_ids, target, index + 1u64, count)
             }
     }
 }
@@ -609,38 +609,38 @@ machine mark_loop_headers_loop(
     identity_indexed: bool8,
     sorted_ids: bool8,
     edges: @[BranchEdge],
-    idx: u64,
+    index: u64,
     edge_count: u64,
     headers: @mutable [bool8]
 )
     requires block_count <= block_ids.length
     requires block_count <= headers.length
-    requires idx <= edge_count
+    requires index <= edge_count
     requires edge_count <= edges.length
-    terminates by edge_count - idx {
-    match idx < edge_count {
+    terminates by edge_count - index {
+    match index < edge_count {
         false -> {},
         true -> {
-            let e: BranchEdge = edges[idx];
-            let dst: u64 = match identity_indexed {
+            let edge: BranchEdge = edges[index];
+            let destination: u64 = match identity_indexed {
                 true ->
-                    match e.target_block_id < block_count {
-                        true -> e.target_block_id,
+                    match edge.target_block_id < block_count {
+                        true -> edge.target_block_id,
                         false -> block_count
                     },
                 false ->
                     match sorted_ids {
-                        true -> find_block_index_binary(block_ids, e.target_block_id, 0u64, block_count, block_count),
-                        false -> find_block_index_loop(block_ids, e.target_block_id, 0u64, block_count)
+                        true -> find_block_index_binary(block_ids, edge.target_block_id, 0u64, block_count, block_count),
+                        false -> find_block_index_loop(block_ids, edge.target_block_id, 0u64, block_count)
                     }
             };
-            match dst < block_count && dst > 0u64 && dst <= e.src_index {
+            match destination < block_count && destination > 0u64 && destination <= edge.src_index {
                 true -> {
-                    headers[dst] = true;
+                    headers[destination] = true;
                 },
                 false -> {}
             };
-            mark_loop_headers_loop(block_ids, block_count, identity_indexed, sorted_ids, edges, idx + 1u64, edge_count, headers)
+            mark_loop_headers_loop(block_ids, block_count, identity_indexed, sorted_ids, edges, index + 1u64, edge_count, headers)
         }
     }
 }
@@ -677,24 +677,24 @@ machine clear_elided_fallthrough_loop_headers_loop(
     pred_ends_with_elided_jump: @[bool8],
     pred_elided_jump_target: @[u64],
     headers: @mutable [bool8],
-    idx: u64
+    index: u64
 )
     requires block_ids.length == headers.length
     requires pred_ends_with_elided_jump.length == block_ids.length
     requires pred_elided_jump_target.length == block_ids.length
-    requires idx >= 1u64 && idx <= block_ids.length
-    terminates by block_ids.length - idx {
-    transition idx < block_ids.length {
+    requires index >= 1u64 && index <= block_ids.length
+    terminates by block_ids.length - index {
+    transition index < block_ids.length {
         false -> {},
         true -> {
-            let prev: u64 = idx - 1u64;
-            match headers[idx] && pred_ends_with_elided_jump[prev] && pred_elided_jump_target[prev] == block_ids[idx] {
+            let prev: u64 = index - 1u64;
+            match headers[index] && pred_ends_with_elided_jump[prev] && pred_elided_jump_target[prev] == block_ids[index] {
                 true -> {
-                    headers[idx] = false;
+                    headers[index] = false;
                 },
                 false -> {}
             };
-            clear_elided_fallthrough_loop_headers_loop(block_ids, pred_ends_with_elided_jump, pred_elided_jump_target, headers, idx + 1u64)
+            clear_elided_fallthrough_loop_headers_loop(block_ids, pred_ends_with_elided_jump, pred_elided_jump_target, headers, index + 1u64)
         }
     }
 }

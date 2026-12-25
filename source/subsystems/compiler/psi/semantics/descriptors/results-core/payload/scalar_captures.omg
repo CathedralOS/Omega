@@ -36,17 +36,17 @@ public data CaptureBuildResult [copy] {
 machine find_value_type_loop(
     types: @[ValueTypeEntry],
     value_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= types.length
+    requires index <= types.length
     ensures result <= types.length
-    terminates by types.length - idx {
-    transition (idx == types.length) {
+    terminates by types.length - index {
+    transition (index == types.length) {
         true -> types.length,
         false -> {
-            transition (types[idx].value_id == value_id) {
-                true -> idx,
-                false -> find_value_type_loop(types, value_id, idx + 1u64)
+            transition (types[index].value_id == value_id) {
+                true -> index,
+                false -> find_value_type_loop(types, value_id, index + 1u64)
             }
         }
     }
@@ -56,23 +56,23 @@ machine bind_direct_arrivals_loop(
     types: @[ValueTypeEntry],
     formals: @[ValueTypeEntry],
     actuals: @[u64],
-    idx: u64,
+    index: u64,
     out: @mutable [CapturedOperandRow]
 ) -> CaptureBuildResult
     requires formals.length == actuals.length
-    requires idx <= formals.length
+    requires index <= formals.length
     ensures result.count <= out.length
-    terminates by formals.length - idx {
-    transition (idx == formals.length) {
+    terminates by formals.length - index {
+    transition (index == formals.length) {
         true -> {
-            transition (idx <= out.length) {
-                true -> CaptureBuildResult { error: CAP_OK, count: idx },
+            transition (index <= out.length) {
+                true -> CaptureBuildResult { error: CAP_OK, count: index },
                 false -> CaptureBuildResult { error: CAP_ERR_CAPACITY, count: out.length }
             }
         },
         false -> {
-            let formal: ValueTypeEntry = formals[idx];
-            let actual_id: u64 = actuals[idx];
+            let formal: ValueTypeEntry = formals[index];
+            let actual_id: u64 = actuals[index];
             let tidx: u64 = find_value_type_loop(types, actual_id, 0u64);
             transition (tidx == types.length) {
                 true -> CaptureBuildResult { error: CAP_ERR_MISSING_BINDER, count: 0u64 },
@@ -81,16 +81,16 @@ machine bind_direct_arrivals_loop(
                     transition (actual_ty != formal.scalar_type_tag) {
                         true -> CaptureBuildResult { error: CAP_ERR_TYPE_MISMATCH, count: 0u64 },
                         false -> {
-                            transition (idx >= out.length) {
+                            transition (index >= out.length) {
                                 true -> CaptureBuildResult { error: CAP_ERR_CAPACITY, count: 0u64 },
                                 false -> {
-                                    out[idx] = CapturedOperandRow {
+                                    out[index] = CapturedOperandRow {
                                         formal_id: formal.value_id,
                                         kind: OPERAND_VALUE,
                                         actual_or_location_id: actual_id,
                                         scalar_type_tag: actual_ty
                                     };
-                                    bind_direct_arrivals_loop(types, formals, actuals, idx + 1u64, out)
+                                    bind_direct_arrivals_loop(types, formals, actuals, index + 1u64, out)
                                 }
                             }
                         }

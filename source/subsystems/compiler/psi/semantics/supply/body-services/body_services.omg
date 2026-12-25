@@ -377,18 +377,18 @@ public machine lookup_machine_pos(
 // (mirrors body_services.rs caller->callee predecessor insertion).
 public machine append_predecessor_ascending(
     row: @mutable [u64],
-    len: u64,
+    byte_length: u64,
     caller: u64,
     callee: u64
 ) -> u64 {
-    match caller == callee || len >= row.length {
-        true -> len,
+    match caller == callee || byte_length >= row.length {
+        true -> byte_length,
         false ->
-            match len > 0u64 && row[len - 1u64] == caller {
-                true -> len,
+            match byte_length > 0u64 && row[byte_length - 1u64] == caller {
+                true -> byte_length,
                 false -> {
-                    row[len] = caller;
-                    len + 1u64
+                    row[byte_length] = caller;
+                    byte_length + 1u64
                 }
             }
     }
@@ -881,19 +881,19 @@ machine closed_conformance_loop(
     decl: MachineDecl,
     issuer: u64,
     req_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= conformances.length
-    terminates by conformances.length - idx {
-    match idx == conformances.length {
+    requires index <= conformances.length
+    terminates by conformances.length - index {
+    match index == conformances.length {
         true -> false,
         false -> {
-            let row: ConformanceRow = conformances[idx];
+            let row: ConformanceRow = conformances[index];
             let matched: bool8 = row.public_requirement_identity == req_id && row.requirement_decl == issuer && row.realization_callable_identity == decl.callable_identity
                 && row.realization_machine_id == decl.machine_id;
             match matched {
                 true -> true,
-                false -> closed_conformance_loop(conformances, decl, issuer, req_id, idx + 1u64)
+                false -> closed_conformance_loop(conformances, decl, issuer, req_id, index + 1u64)
             }
         }
     }
@@ -904,20 +904,20 @@ machine provider_candidate_loop(
     machine_id: u64,
     issuer: u64,
     req_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= candidates.length
-    terminates by candidates.length - idx {
-    match idx == candidates.length {
+    requires index <= candidates.length
+    terminates by candidates.length - index {
+    match index == candidates.length {
         true -> false,
         false -> {
-            let cand: ProviderCandidateRow = candidates[idx];
+            let cand: ProviderCandidateRow = candidates[index];
             let direct: bool8 = cand.candidate_machine_id == machine_id && cand.source_requirement_identity == req_id;
             let via_boundary: bool8 = cand.candidate_machine_id == machine_id && cand.has_boundary_decl && ((cand.boundary_source_state == issuer
                 && cand.boundary_source_callable == req_id) || (cand.has_boundary_spec && cand.boundary_spec_template_callable == req_id));
             match direct || via_boundary {
                 true -> true,
-                false -> provider_candidate_loop(candidates, machine_id, issuer, req_id, idx + 1u64)
+                false -> provider_candidate_loop(candidates, machine_id, issuer, req_id, index + 1u64)
             }
         }
     }
@@ -959,16 +959,16 @@ machine excludes_machine_loop(
     routes: @[IssuanceRoute],
     conformances: @[ConformanceRow],
     candidates: @[ProviderCandidateRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= routes.length
-    terminates by routes.length - idx {
-    match idx == routes.length {
+    requires index <= routes.length
+    terminates by routes.length - index {
+    match index == routes.length {
         true -> true,
         false ->
-            match issuer_route_authorizes(decl, routes[idx], conformances, candidates) {
+            match issuer_route_authorizes(decl, routes[index], conformances, candidates) {
                 true -> false,
-                false -> excludes_machine_loop(decl, routes, conformances, candidates, idx + 1u64)
+                false -> excludes_machine_loop(decl, routes, conformances, candidates, index + 1u64)
             }
     }
 }

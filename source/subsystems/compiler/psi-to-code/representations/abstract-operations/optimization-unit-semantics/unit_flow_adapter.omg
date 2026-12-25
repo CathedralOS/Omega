@@ -95,9 +95,9 @@ machine sift_down_machine_ids(
             };
             transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && scratch.sorted_machine_ids[root_index] < scratch.sorted_machine_ids[largest_child] {
                 true -> {
-                    let tmp: u64 = scratch.sorted_machine_ids[root_index];
+                    let temporary: u64 = scratch.sorted_machine_ids[root_index];
                     scratch.sorted_machine_ids[root_index] = scratch.sorted_machine_ids[largest_child];
-                    scratch.sorted_machine_ids[largest_child] = tmp;
+                    scratch.sorted_machine_ids[largest_child] = temporary;
                     sift_down_machine_ids(scratch, heap_len, largest_child)
                 },
                 false -> {}
@@ -300,9 +300,9 @@ machine sift_down_place_declarations(
             };
             transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && scratch.sorted_place_declarations[root_index].place_id < scratch.sorted_place_declarations[largest_child].place_id {
                 true -> {
-                    let tmp: |flow_ops|::StructuralPlaceDeclarationRow = scratch.sorted_place_declarations[root_index];
+                    let temporary: |flow_ops|::StructuralPlaceDeclarationRow = scratch.sorted_place_declarations[root_index];
                     scratch.sorted_place_declarations[root_index] = scratch.sorted_place_declarations[largest_child];
-                    scratch.sorted_place_declarations[largest_child] = tmp;
+                    scratch.sorted_place_declarations[largest_child] = temporary;
                     sift_down_place_declarations(scratch, heap_len, largest_child)
                 },
                 false -> {}
@@ -1080,9 +1080,9 @@ machine sift_down_registered_places(
             };
             transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && output.places[root_index].place_id < output.places[largest_child].place_id {
                 true -> {
-                    let tmp: |flow_ops|::DescriptorPlaceRow = output.places[root_index];
+                    let temporary: |flow_ops|::DescriptorPlaceRow = output.places[root_index];
                     output.places[root_index] = output.places[largest_child];
-                    output.places[largest_child] = tmp;
+                    output.places[largest_child] = temporary;
                     sift_down_registered_places(output, heap_len, largest_child)
                 },
                 false -> {}
@@ -1282,9 +1282,9 @@ machine sift_down_index_literals(
             };
             transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && output.index_literals[root_index].value_id < output.index_literals[largest_child].value_id {
                 true -> {
-                    let tmp: |flow_ops|::UnsignedIndexLiteralRow = output.index_literals[root_index];
+                    let temporary: |flow_ops|::UnsignedIndexLiteralRow = output.index_literals[root_index];
                     output.index_literals[root_index] = output.index_literals[largest_child];
-                    output.index_literals[largest_child] = tmp;
+                    output.index_literals[largest_child] = temporary;
                     sift_down_index_literals(output, heap_len, largest_child)
                 },
                 false -> {}

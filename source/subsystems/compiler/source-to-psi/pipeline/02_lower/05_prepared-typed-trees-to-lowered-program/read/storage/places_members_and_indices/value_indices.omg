@@ -143,15 +143,15 @@ public data ZeroPlanResult [copy] {
 machine any_value_index_loop(
     erased: @[ErasedFieldRow],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= erased.length
-    terminates by erased.length - idx {
-    match idx < count && idx < erased.length {
+    requires index <= erased.length
+    terminates by erased.length - index {
+    match index < count && index < erased.length {
         true ->
-            match erased[idx].value_index {
+            match erased[index].value_index {
                 true -> true,
-                false -> any_value_index_loop(erased, count, idx + 1u64)
+                false -> any_value_index_loop(erased, count, index + 1u64)
             },
         false -> false
     }
@@ -173,15 +173,15 @@ machine collect_indices_loop(
     out_ids: @mutable [u64],
     out_count: @mutable u64,
     status: @mutable u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= erased.length
-    terminates by erased.length - idx {
-    match idx < count && idx < erased.length {
+    requires index <= erased.length
+    terminates by erased.length - index {
+    match index < count && index < erased.length {
         true -> {
-            let row: ErasedFieldRow = erased[idx];
+            let row: ErasedFieldRow = erased[index];
             match row.value_index {
-                false -> collect_indices_loop(erased, count, out_ids, out_count, status, idx + 1u64),
+                false -> collect_indices_loop(erased, count, out_ids, out_count, status, index + 1u64),
                 true ->
                     match row.is_scalar {
                         false -> {
@@ -189,15 +189,15 @@ machine collect_indices_loop(
                             false
                         },
                         true -> {
-                            let cur: u64 = $out_count;
-                            match cur < out_ids.length {
+                            let current: u64 = $out_count;
+                            match current < out_ids.length {
                                 true -> {
-                                    out_ids[cur] = row.field_id;
-                                    $out_count = cur + 1u64;
+                                    out_ids[current] = row.field_id;
+                                    $out_count = current + 1u64;
                                 },
                                 false -> {}
                             };
-                            collect_indices_loop(erased, count, out_ids, out_count, status, idx + 1u64)
+                            collect_indices_loop(erased, count, out_ids, out_count, status, index + 1u64)
                         }
                     }
             }
@@ -237,20 +237,20 @@ machine erased_hits_case_loop(
     count: u64,
     want_case: bool8,
     case_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= erased.length
-    terminates by erased.length - idx {
-    match idx < count && idx < erased.length {
+    requires index <= erased.length
+    terminates by erased.length - index {
+    match index < count && index < erased.length {
         true -> {
-            let row: ErasedFieldRow = erased[idx];
+            let row: ErasedFieldRow = erased[index];
             let matches_case: bool8 = match want_case {
                 true -> row.has_case && row.case_id == case_id,
                 false -> !row.has_case
             };
             match matches_case {
                 true -> true,
-                false -> erased_hits_case_loop(erased, count, want_case, case_id, idx + 1u64)
+                false -> erased_hits_case_loop(erased, count, want_case, case_id, index + 1u64)
             }
         },
         false -> false
@@ -288,14 +288,14 @@ public machine is_nullary_constructor(
 
 machine all_cases_nullary_loop(
     info: @RecordShapeInfo,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= 4u64
-    terminates by 4u64 - idx {
-    match idx < info.case_count && idx < 4u64 {
+    requires index <= 4u64
+    terminates by 4u64 - index {
+    match index < info.case_count && index < 4u64 {
         true ->
-            match is_nullary_constructor(info, true, idx) {
-                true -> all_cases_nullary_loop(info, idx + 1u64),
+            match is_nullary_constructor(info, true, index) {
+                true -> all_cases_nullary_loop(info, index + 1u64),
                 false -> false
             },
         false -> true

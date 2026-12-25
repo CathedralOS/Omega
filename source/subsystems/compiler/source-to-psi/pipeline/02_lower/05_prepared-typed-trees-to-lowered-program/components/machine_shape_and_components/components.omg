@@ -79,25 +79,25 @@ public machine shares_enclosing_map(
 machine find_binder_loop(
     binders: @[u64],
     count: u64,
-    idx: u64,
+    index: u64,
     target: u64
 ) -> u64
-    requires idx <= count && count <= binders.length
+    requires index <= count && count <= binders.length
     ensures result <= count
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> count,
         false ->
-            match binders[idx] == target {
-                true -> idx,
-                false -> find_binder_loop(binders, count, idx + 1u64, target)
+            match binders[index] == target {
+                true -> index,
+                false -> find_binder_loop(binders, count, index + 1u64, target)
             }
     }
 }
 
 machine build_math_scope_range_loop(
     params: @[|sh|::TypeParamRow],
-    cur: u64,
+    current: u64,
     end: u64,
     in_named_law: bool8,
     out_scope: @mutable [RigidScopeEntry],
@@ -105,26 +105,26 @@ machine build_math_scope_range_loop(
     math_binders: @mutable [u64],
     binder_count: u64
 ) -> GenericScopeResult
-    requires cur <= end && end <= params.length
+    requires current <= end && end <= params.length
     requires scope_count <= out_scope.length
     requires binder_count <= math_binders.length
     ensures result.scope_count <= out_scope.length
     ensures result.binder_count <= math_binders.length
-    terminates by end - cur {
-    match cur >= end {
+    terminates by end - current {
+    match current >= end {
         true -> GenericScopeResult {
                 status: |sh|::STATUS_OK,
                 scope_count: scope_count,
                 binder_count: binder_count
             },
         false -> {
-            let p: |sh|::TypeParamRow = params[cur];
-            let is_carrier: bool8 = p.kind == |sh|::PARAM_TYPE || (in_named_law && p.kind == |sh|::PARAM_VALUE && p.is_math_sort);
+            let parameter: |sh|::TypeParamRow = params[current];
+            let is_carrier: bool8 = parameter.kind == |sh|::PARAM_TYPE || (in_named_law && parameter.kind == |sh|::PARAM_VALUE && parameter.is_math_sort);
             match !is_carrier {
-                true -> build_math_scope_range_loop(params, cur + 1u64, end, in_named_law, out_scope, scope_count, math_binders, binder_count),
+                true -> build_math_scope_range_loop(params, current + 1u64, end, in_named_law, out_scope, scope_count, math_binders, binder_count),
                 false -> {
-                    let pos: u64 = find_binder_loop(@math_binders[..], binder_count, 0u64, p.symbol);
-                    match pos < binder_count {
+                    let position: u64 = find_binder_loop(@math_binders[..], binder_count, 0u64, parameter.symbol);
+                    match position < binder_count {
                         true ->
                             match scope_count >= out_scope.length {
                                 true -> GenericScopeResult {
@@ -133,10 +133,10 @@ machine build_math_scope_range_loop(
                                         binder_count: binder_count
                                     },
                                 false -> {
-                                    out_scope[scope_count] = RigidScopeEntry { symbol: p.symbol, rigid_ordinal: pos };
+                                    out_scope[scope_count] = RigidScopeEntry { symbol: parameter.symbol, rigid_ordinal: position };
                                     build_math_scope_range_loop(
                                         params,
-                                        cur + 1u64,
+                                        current + 1u64,
                                         end,
                                         in_named_law,
                                         out_scope,
@@ -154,11 +154,11 @@ machine build_math_scope_range_loop(
                                         binder_count: binder_count
                                     },
                                 false -> {
-                                    math_binders[binder_count] = p.symbol;
-                                    out_scope[scope_count] = RigidScopeEntry { symbol: p.symbol, rigid_ordinal: binder_count };
+                                    math_binders[binder_count] = parameter.symbol;
+                                    out_scope[scope_count] = RigidScopeEntry { symbol: parameter.symbol, rigid_ordinal: binder_count };
                                     build_math_scope_range_loop(
                                         params,
-                                        cur + 1u64,
+                                        current + 1u64,
                                         end,
                                         in_named_law,
                                         out_scope,
@@ -177,26 +177,26 @@ machine build_math_scope_range_loop(
 
 machine build_nonmath_scope_range_loop(
     params: @[|sh|::TypeParamRow],
-    cur: u64,
+    current: u64,
     end: u64,
     out_scope: @mutable [RigidScopeEntry],
     scope_count: u64,
     binder_count: u64
 ) -> GenericScopeResult
-    requires cur <= end && end <= params.length
+    requires current <= end && end <= params.length
     requires scope_count <= out_scope.length
     ensures result.scope_count <= out_scope.length
-    terminates by end - cur {
-    match cur >= end {
+    terminates by end - current {
+    match current >= end {
         true -> GenericScopeResult {
                 status: |sh|::STATUS_OK,
                 scope_count: scope_count,
                 binder_count: binder_count
             },
         false -> {
-            let p: |sh|::TypeParamRow = params[cur];
-            match p.kind != |sh|::PARAM_TYPE {
-                true -> build_nonmath_scope_range_loop(params, cur + 1u64, end, out_scope, scope_count, binder_count),
+            let parameter: |sh|::TypeParamRow = params[current];
+            match parameter.kind != |sh|::PARAM_TYPE {
+                true -> build_nonmath_scope_range_loop(params, current + 1u64, end, out_scope, scope_count, binder_count),
                 false ->
                     match scope_count >= out_scope.length {
                         true -> GenericScopeResult {
@@ -205,8 +205,8 @@ machine build_nonmath_scope_range_loop(
                                 binder_count: binder_count
                             },
                         false -> {
-                            out_scope[scope_count] = RigidScopeEntry { symbol: p.symbol, rigid_ordinal: scope_count };
-                            build_nonmath_scope_range_loop(params, cur + 1u64, end, out_scope, scope_count + 1u64, binder_count)
+                            out_scope[scope_count] = RigidScopeEntry { symbol: parameter.symbol, rigid_ordinal: scope_count };
+                            build_nonmath_scope_range_loop(params, current + 1u64, end, out_scope, scope_count + 1u64, binder_count)
                         }
                     }
             }
@@ -252,7 +252,7 @@ public machine build_generic_scope(
                         true ->
                             match has_enclosing {
                                 true -> {
-                                    let r1: GenericScopeResult = build_math_scope_range_loop(
+                                    let second_value: GenericScopeResult = build_math_scope_range_loop(
                                         params,
                                         enc_start,
                                         enc_start + enc_len,
@@ -262,8 +262,8 @@ public machine build_generic_scope(
                                         math_binders,
                                         initial_binder_count
                                     );
-                                    match r1.status != |sh|::STATUS_OK {
-                                        true -> r1,
+                                    match second_value.status != |sh|::STATUS_OK {
+                                        true -> second_value,
                                         false ->
                                             build_math_scope_range_loop(
                                                 params,
@@ -271,9 +271,9 @@ public machine build_generic_scope(
                                                 own_start + own_len,
                                                 in_named_law,
                                                 out_scope,
-                                                r1.scope_count,
+                                                second_value.scope_count,
                                                 math_binders,
-                                                r1.binder_count
+                                                second_value.binder_count
                                             )
                                     }
                                 },
@@ -292,7 +292,7 @@ public machine build_generic_scope(
                         false ->
                             match has_enclosing {
                                 true -> {
-                                    let r1: GenericScopeResult = build_nonmath_scope_range_loop(
+                                    let high_word: GenericScopeResult = build_nonmath_scope_range_loop(
                                         params,
                                         enc_start,
                                         enc_start + enc_len,
@@ -300,9 +300,9 @@ public machine build_generic_scope(
                                         0u64,
                                         initial_binder_count
                                     );
-                                    match r1.status != |sh|::STATUS_OK {
+                                    match high_word.status != |sh|::STATUS_OK {
                                         true -> GenericScopeResult {
-                                                status: r1.status,
+                                                status: high_word.status,
                                                 scope_count: 0u64,
                                                 binder_count: initial_binder_count
                                             },
@@ -312,7 +312,7 @@ public machine build_generic_scope(
                                                 own_start,
                                                 own_start + own_len,
                                                 out_scope,
-                                                r1.scope_count,
+                                                high_word.scope_count,
                                                 initial_binder_count
                                             );
                                             GenericScopeResult {
@@ -348,7 +348,7 @@ public machine build_generic_scope(
 // targets Vec: validates symbol/state_symbol inline while filtering helpers.
 machine select_private_loop(
     rows: @[MachineComponentRow],
-    idx: u64,
+    index: u64,
     is_witness_scope: bool8,
     out_private: @mutable [u64],
     priv_count: u64,
@@ -356,13 +356,13 @@ machine select_private_loop(
     helper_count: u64,
     any_invalid_target: bool8
 ) -> PrivateContractsResult
-    requires idx <= rows.length
+    requires index <= rows.length
     requires priv_count <= out_private.length
     requires helper_count <= out_helpers.length
     ensures result.private_count <= out_private.length
     ensures result.helper_count <= out_helpers.length
-    terminates by rows.length - idx {
-    match idx >= rows.length {
+    terminates by rows.length - index {
+    match index >= rows.length {
         true ->
             match any_invalid_target {
                 true -> PrivateContractsResult {
@@ -377,14 +377,15 @@ machine select_private_loop(
                     }
             },
         false -> {
-            let row: MachineComponentRow = rows[idx];
+            let row: MachineComponentRow = rows[index];
             match row.is_fixed_boundary {
-                true -> select_private_loop(rows, idx + 1u64, is_witness_scope, out_private, priv_count, out_helpers, helper_count, any_invalid_target),
+                true -> select_private_loop(rows, index + 1u64, is_witness_scope, out_private, priv_count, out_helpers, helper_count, any_invalid_target),
                 false -> {
                     let is_subj: bool8 = row.is_subject || (is_witness_scope && row.is_witness_subject);
                     let skip_non_subj: bool8 = !is_subj && (row.parent_scope_incomplete || !row.parent_owner_complete);
                     match skip_non_subj {
-                        true -> select_private_loop(rows, idx + 1u64, is_witness_scope, out_private, priv_count, out_helpers, helper_count, any_invalid_target),
+                        true ->
+                            select_private_loop(rows, index + 1u64, is_witness_scope, out_private, priv_count, out_helpers, helper_count, any_invalid_target),
                         false ->
                             match !row.contracts_span_valid {
                                 true -> PrivateContractsResult {
@@ -398,7 +399,7 @@ machine select_private_loop(
                                         true ->
                                             select_private_loop(
                                                 rows,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 is_witness_scope,
                                                 out_private,
                                                 priv_count,
@@ -413,7 +414,7 @@ machine select_private_loop(
                                                 true ->
                                                     select_private_loop(
                                                         rows,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         is_witness_scope,
                                                         out_private,
                                                         priv_count,
@@ -443,7 +444,7 @@ machine select_private_loop(
                                                                             out_private[priv_count] = row.machine_id;
                                                                             select_private_loop(
                                                                                 rows,
-                                                                                idx + 1u64,
+                                                                                index + 1u64,
                                                                                 is_witness_scope,
                                                                                 out_private,
                                                                                 priv_count + 1u64,
@@ -456,7 +457,7 @@ machine select_private_loop(
                                                                 false ->
                                                                     select_private_loop(
                                                                         rows,
-                                                                        idx + 1u64,
+                                                                        index + 1u64,
                                                                         is_witness_scope,
                                                                         out_private,
                                                                         priv_count,
@@ -494,34 +495,34 @@ public machine select_private_input_contracts(
 // template/conformance checks.
 machine select_outcomes_loop(
     rows: @[MachineComponentRow],
-    idx: u64,
+    index: u64,
     is_witness_scope: bool8,
     out_outcomes: @mutable [u64],
     count: u64
 ) -> OutcomesResult
-    requires idx <= rows.length
+    requires index <= rows.length
     requires count <= out_outcomes.length
     ensures result.outcome_count <= out_outcomes.length
-    terminates by rows.length - idx {
-    match idx >= rows.length {
+    terminates by rows.length - index {
+    match index >= rows.length {
         true -> OutcomesResult { status: |sh|::STATUS_OK, outcome_count: count },
         false -> {
-            let row: MachineComponentRow = rows[idx];
+            let row: MachineComponentRow = rows[index];
             match row.is_fixed_boundary {
-                true -> select_outcomes_loop(rows, idx + 1u64, is_witness_scope, out_outcomes, count),
+                true -> select_outcomes_loop(rows, index + 1u64, is_witness_scope, out_outcomes, count),
                 false -> {
                     let local_subject: bool8 = row.is_subject || (is_witness_scope && row.is_witness_subject);
                     let dep_helper: bool8 = !local_subject && !row.is_public && row.body_is_present && row.body_complete;
                     let eligible: bool8 = (local_subject || dep_helper) && row.satisfies_count == 0u64 && !row.is_template && !row.has_owned_conformance
                         && (row.is_subject || dep_helper || is_witness_scope);
                     match !eligible {
-                        true -> select_outcomes_loop(rows, idx + 1u64, is_witness_scope, out_outcomes, count),
+                        true -> select_outcomes_loop(rows, index + 1u64, is_witness_scope, out_outcomes, count),
                         false ->
                             match count >= out_outcomes.length {
                                 true -> OutcomesResult { status: |sh|::STATUS_FOREIGN, outcome_count: 0u64 },
                                 false -> {
                                     out_outcomes[count] = row.machine_id;
-                                    select_outcomes_loop(rows, idx + 1u64, is_witness_scope, out_outcomes, count + 1u64)
+                                    select_outcomes_loop(rows, index + 1u64, is_witness_scope, out_outcomes, count + 1u64)
                                 }
                             }
                     }

@@ -339,25 +339,25 @@ machine pack_noltis_plan_u32_loop(
     plan_choice: @[u64],
     out_u32: @mutable [u32],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= plan_has.length && count <= plan_choice.length && count <= out_u32.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= plan_has.length && count <= plan_choice.length && count <= out_u32.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match !plan_has[idx] {
+            match !plan_has[index] {
                 true -> {
-                    out_u32[idx] = |bo|::ORACLE_NO_CHOICE;
-                    pack_noltis_plan_u32_loop(plan_has, plan_choice, out_u32, count, idx + 1u64)
+                    out_u32[index] = |bo|::ORACLE_NO_CHOICE;
+                    pack_noltis_plan_u32_loop(plan_has, plan_choice, out_u32, count, index + 1u64)
                 },
                 false -> {
-                    let ch: u64 = plan_choice[idx];
+                    let ch: u64 = plan_choice[index];
                     match ch < (|bo|::ORACLE_NO_CHOICE as u64) {
                         false -> false,
                         true -> {
-                            out_u32[idx] = ch as u32;
-                            pack_noltis_plan_u32_loop(plan_has, plan_choice, out_u32, count, idx + 1u64)
+                            out_u32[index] = ch as u32;
+                            pack_noltis_plan_u32_loop(plan_has, plan_choice, out_u32, count, index + 1u64)
                         }
                     }
                 }
@@ -401,7 +401,7 @@ machine sum_children_costs_loop(
     skip_has: bool8,
     skip_node: u64,
     offset: u64,
-    acc: i64
+    accumulator: i64
 ) -> i64
     requires costs.length == 32u64 && offset <= children_len
     terminates by children_len - offset {
@@ -411,14 +411,14 @@ machine sum_children_costs_loop(
                 true -> {
                     let child: u64 = child_edges[children_start + offset] as u64;
                     let next_acc: i64 = match (!skip_has || child != skip_node) && child < 32u64 {
-                        true -> sat_add_i64(acc, costs[child]),
-                        false -> acc
+                        true -> sat_add_i64(accumulator, costs[child]),
+                        false -> accumulator
                     };
                     sum_children_costs_loop(child_edges, children_start, children_len, costs, skip_has, skip_node, offset + 1u64, next_acc)
                 },
-                false -> acc
+                false -> accumulator
             },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -621,12 +621,12 @@ machine record_cover(
     requires cover_count.length == 32u64 && covers.length == 1024u64 {
     match node_idx < 32u64 {
         true -> {
-            let cnt: u64 = cover_count[node_idx];
-            match cnt < 32u64 {
+            let count: u64 = cover_count[node_idx];
+            match count < 32u64 {
                 true -> {
-                    let slot: u64 = node_idx * 32u64 + cnt;
+                    let slot: u64 = node_idx * 32u64 + count;
                     covers[slot] = cover_root;
-                    cover_count[node_idx] = cnt + 1u64;
+                    cover_count[node_idx] = count + 1u64;
                 },
                 false -> {}
             };
@@ -965,15 +965,15 @@ machine decide_fixed_nodes_loop(
     terminates by class_count - node_idx {
     transition node_idx < class_count {
         true -> {
-            let cnt: u64 = ws.cover_count[node_idx];
-            match cnt < 2u64 || cnt > 32u64 {
+            let count: u64 = ws.cover_count[node_idx];
+            match count < 2u64 || count > 32u64 {
                 true -> decide_fixed_nodes_loop(class_count, classes, choices, child_edges, ws, ws_covers, out_fixed, node_idx + 1u64),
                 false -> {
                     mutable overlap: i64 = 0i64;
                     mutable separate: i64 = ws.costs[node_idx];
                     let ok: bool8 = eval_node_overlap_covers_loop(
                         node_idx,
-                        cnt,
+                        count,
                         class_count,
                         classes,
                         choices,
@@ -999,31 +999,31 @@ machine decide_fixed_nodes_loop(
 }
 
 machine zero_bool32_loop(
-    buf: @mutable [bool8],
-    idx: u64
+    buffer: @mutable [bool8],
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true -> {
-            buf[idx] = false;
-            zero_bool32_loop(buf, idx + 1u64)
+            buffer[index] = false;
+            zero_bool32_loop(buffer, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine copy_bool32_loop(
-    src: @[bool8],
-    dst: @mutable [bool8],
-    idx: u64
+    source: @[bool8],
+    destination: @mutable [bool8],
+    index: u64
 )
-    requires src.length == 32u64 && dst.length == 32u64 && idx <= 32u64
-    terminates by 32u64 - idx {
-    transition idx < 32u64 {
+    requires source.length == 32u64 && destination.length == 32u64 && index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         true -> {
-            dst[idx] = src[idx];
-            copy_bool32_loop(src, dst, idx + 1u64)
+            destination[index] = source[index];
+            copy_bool32_loop(source, destination, index + 1u64)
         },
         false -> {}
     }
@@ -1553,7 +1553,7 @@ machine reduce_cover_classes_loop(
                             match opt_len != 0u64 {
                                 true -> false,
                                 false -> {
-                                    let p: PricePick = cover_price_class(
+                                    let position: PricePick = cover_price_class(
                                         span,
                                         choices,
                                         child_edges,
@@ -1561,10 +1561,10 @@ machine reduce_cover_classes_loop(
                                         0u64,
                                         PricePick { found: false, cost: 0i64, choice_index: 0u64 }
                                     );
-                                    match !p.found {
+                                    match !position.found {
                                         true -> false,
                                         false -> {
-                                            ws.weight[root_index] = sat_add_i64(ws.weight[root_index], p.cost);
+                                            ws.weight[root_index] = sat_add_i64(ws.weight[root_index], position.cost);
                                             reduce_cover_classes_loop(
                                                 class_count,
                                                 classes,
@@ -1751,11 +1751,11 @@ machine color_neighbors_loop(
     terminates by edge_count - edge_index {
     transition edge_index < edge_count {
         true -> {
-            let e: CoverEdge = edges[edge_index];
-            let has_other: bool8 = e.left == vertex || e.right == vertex;
-            let other: u64 = match e.left == vertex {
-                true -> e.right,
-                false -> e.left
+            let edge: CoverEdge = edges[edge_index];
+            let has_other: bool8 = edge.left == vertex || edge.right == vertex;
+            let other: u64 = match edge.left == vertex {
+                true -> edge.right,
+                false -> edge.left
             };
             let opp_color: u8 = match vertex_color == 1u8 {
                 true -> 2u8,
@@ -1798,10 +1798,10 @@ machine orient_dfs_loop(
         true -> {
             let pop_pos: u64 = $pending_len - 1u64;
             $pending_len = pop_pos;
-            let v: u64 = pending[pop_pos];
-            match v < 32u64 {
+            let value: u64 = pending[pop_pos];
+            match value < 32u64 {
                 true ->
-                    match !color_neighbors_loop(v, side[v], edges, edge_count, side, pending, pending_len, 0u64) {
+                    match !color_neighbors_loop(value, side[value], edges, edge_count, side, pending, pending_len, 0u64) {
                         true -> false,
                         false -> orient_dfs_loop(edges, edge_count, side, pending, pending_len, steps_left - 1u64)
                     },
@@ -1850,10 +1850,10 @@ machine orient_edges_swap_loop(
     terminates by edge_count - edge_index {
     transition edge_index < edge_count {
         true -> {
-            let e: CoverEdge = edges[edge_index];
-            match e.left < 32u64 && side[e.left] == 2u8 {
+            let edge: CoverEdge = edges[edge_index];
+            match edge.left < 32u64 && side[edge.left] == 2u8 {
                 true -> {
-                    edges[edge_index] = CoverEdge { left: e.right, right: e.left };
+                    edges[edge_index] = CoverEdge { left: edge.right, right: edge.left };
                 },
                 false -> {}
             };
@@ -1864,33 +1864,33 @@ machine orient_edges_swap_loop(
 }
 
 machine zero_i64_slice_loop(
-    buf: @mutable [i64],
+    buffer: @mutable [i64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= buf.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            buf[idx] = 0i64;
-            zero_i64_slice_loop(buf, count, idx + 1u64)
+            buffer[index] = 0i64;
+            zero_i64_slice_loop(buffer, count, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine copy_i64_slice_loop(
-    src: @[i64],
-    dst: @mutable [i64],
+    source: @[i64],
+    destination: @mutable [i64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= src.length && count <= dst.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= source.length && count <= destination.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[idx] = src[idx];
-            copy_i64_slice_loop(src, dst, count, idx + 1u64)
+            destination[index] = source[index];
+            copy_i64_slice_loop(source, destination, count, index + 1u64)
         },
         false -> {}
     }
@@ -1899,21 +1899,21 @@ machine copy_i64_slice_loop(
 machine sum_positive_weights_loop(
     weight: @[i64],
     class_count: u64,
-    idx: u64,
-    acc: i64
+    index: u64,
+    accumulator: i64
 ) -> i64
-    requires class_count <= 32u64 && weight.length == 32u64 && idx <= class_count
-    terminates by class_count - idx {
-    transition idx < class_count {
+    requires class_count <= 32u64 && weight.length == 32u64 && index <= class_count
+    terminates by class_count - index {
+    transition index < class_count {
         true -> {
-            let w: i64 = weight[idx];
-            let next_acc: i64 = match w > 0i64 {
-                true -> sat_add_i64(acc, w),
-                false -> acc
+            let width: i64 = weight[index];
+            let next_acc: i64 = match width > 0i64 {
+                true -> sat_add_i64(accumulator, width),
+                false -> accumulator
             };
-            sum_positive_weights_loop(weight, class_count, idx + 1u64, next_acc)
+            sum_positive_weights_loop(weight, class_count, index + 1u64, next_acc)
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -1932,16 +1932,16 @@ machine setup_flow_terminals_loop(
     terminates by class_count - vertex {
     transition vertex < class_count {
         true -> {
-            let w: i64 = match weight[vertex] > 0i64 {
+            let width: i64 = match weight[vertex] > 0i64 {
                 true -> weight[vertex],
                 false -> 0i64
             };
             match left_side[vertex] {
                 true -> {
-                    capacity[source * size + vertex] = w;
+                    capacity[source * size + vertex] = width;
                 },
                 false -> {
-                    capacity[vertex * size + sink] = w;
+                    capacity[vertex * size + sink] = width;
                 }
             };
             setup_flow_terminals_loop(class_count, source, sink, size, weight, left_side, capacity, vertex + 1u64)
@@ -1962,10 +1962,10 @@ machine setup_flow_edges_loop(
     terminates by edge_count - edge_index {
     transition edge_index < edge_count {
         true -> {
-            let e: CoverEdge = edges[edge_index];
-            match e.left < size && e.right < size {
+            let edge: CoverEdge = edges[edge_index];
+            match edge.left < size && edge.right < size {
                 true -> {
-                    capacity[e.left * size + e.right] = infinite;
+                    capacity[edge.left * size + edge.right] = infinite;
                 },
                 false -> {}
             };
@@ -1978,14 +1978,14 @@ machine setup_flow_edges_loop(
 machine reset_bfs_parent_loop(
     parent: @mutable [u64],
     size: u64,
-    idx: u64
+    index: u64
 )
-    requires size <= parent.length && idx <= size
-    terminates by size - idx {
-    transition idx < size {
+    requires size <= parent.length && index <= size
+    terminates by size - index {
+    transition index < size {
         true -> {
-            parent[idx] = NOLTIS_NONE_U64;
-            reset_bfs_parent_loop(parent, size, idx + 1u64)
+            parent[index] = NOLTIS_NONE_U64;
+            reset_bfs_parent_loop(parent, size, index + 1u64)
         },
         false -> {}
     }
@@ -2004,8 +2004,8 @@ machine bfs_relax_neighbors_loop(
     terminates by size - other {
     transition other < size {
         true -> {
-            let pos: u64 = vertex * size + other;
-            match pos < 1156u64 && residual[pos] > 0i64 && parent[other] == NOLTIS_NONE_U64 && $q_tail < 34u64 {
+            let position: u64 = vertex * size + other;
+            match position < 1156u64 && residual[position] > 0i64 && parent[other] == NOLTIS_NONE_U64 && $q_tail < 34u64 {
                 true -> {
                     parent[other] = vertex;
                     queue[$q_tail] = other;
@@ -2061,9 +2061,9 @@ machine bottleneck_along_path_loop(
             let prev: u64 = parent[vertex];
             match prev < size {
                 true -> {
-                    let pos: u64 = prev * size + vertex;
-                    let next_amount: i64 = match pos < 1156u64 && residual[pos] < amount {
-                        true -> residual[pos],
+                    let position: u64 = prev * size + vertex;
+                    let next_amount: i64 = match position < 1156u64 && residual[position] < amount {
+                        true -> residual[position],
                         false -> amount
                     };
                     bottleneck_along_path_loop(prev, source, size, parent, residual, next_amount, steps_left - 1u64)
@@ -2290,8 +2290,8 @@ machine all_edges_covered_loop(
     terminates by edge_count - edge_index {
     transition edge_index < edge_count {
         true -> {
-            let e: CoverEdge = edges[edge_index];
-            match e.left < 32u64 && e.right < 32u64 && (selected[e.left] || selected[e.right]) {
+            let edge: CoverEdge = edges[edge_index];
+            match edge.left < 32u64 && edge.right < 32u64 && (selected[edge.left] || selected[edge.right]) {
                 true -> all_edges_covered_loop(edges, edge_count, selected, edge_index + 1u64),
                 false -> false
             }
@@ -2403,15 +2403,15 @@ machine reconstruct_cover_plan_loop(
 }
 
 machine zero_side_u8_loop(
-    buf: @mutable [u8],
-    idx: u64
+    buffer: @mutable [u8],
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true -> {
-            buf[idx] = 0u8;
-            zero_side_u8_loop(buf, idx + 1u64)
+            buffer[index] = 0u8;
+            zero_side_u8_loop(buffer, index + 1u64)
         },
         false -> {}
     }
@@ -2442,7 +2442,7 @@ public machine cover_certify_bipartite(
             let s_residual: @mutable [i64] = |dyn|::as_mut_slice::<i64>(@mutable bb.residual);
             let s_pending: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bb.pending);
             let s_ovs: @mutable [|bo|::OracleVerifyFrameU32] = |dyn|::as_mut_slice::<|bo|::OracleVerifyFrameU32>(@mutable bb.oracle_verify_stack);
-            let res: CoverOutcome = match s_capacity.length != 1156u64 || s_residual.length != 1156u64 || s_pending.length != 256u64 || s_ovs.length != 128u64 {
+            let outcome: CoverOutcome = match s_capacity.length != 1156u64 || s_residual.length != 1156u64 || s_pending.length != 256u64 || s_ovs.length != 128u64 {
                 true -> CoverOutcome {
                         valid: false,
                         kind: 0u8,
@@ -2454,7 +2454,7 @@ public machine cover_certify_bipartite(
                 false -> cover_certify_bipartite_with_bufs(class_count, classes, choices, child_edges, roots, ws, s_capacity, s_residual, s_pending, s_ovs)
             };
             release_noltisbipbufs(move bb);
-            res
+            outcome
         }
     }
 }
@@ -2677,18 +2677,18 @@ machine sat_add_u64(
 
 machine init_forest_arrays_loop(
     ws: @mutable NoltisCoverWorkspace,
-    idx: u64
+    index: u64
 )
-    requires idx <= 32u64
-    terminates by 32u64 - idx {
-    transition idx < 32u64 {
+    requires index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         true -> {
-            ws.forest_owner[idx] = NOLTIS_NONE_U64;
-            ws.forest_incoming[idx] = 0u64;
-            ws.forest_order[idx] = 0u64;
-            ws.forest_costs[idx] = 0u64;
-            ws.forest_best[idx] = 0u64;
-            init_forest_arrays_loop(ws, idx + 1u64)
+            ws.forest_owner[index] = NOLTIS_NONE_U64;
+            ws.forest_incoming[index] = 0u64;
+            ws.forest_order[index] = 0u64;
+            ws.forest_costs[index] = 0u64;
+            ws.forest_best[index] = 0u64;
+            init_forest_arrays_loop(ws, index + 1u64)
         },
         false -> {}
     }
@@ -2710,10 +2710,10 @@ machine forest_scan_children_loop(
     terminates by children_len - offset {
     transition offset < children_len {
         true -> {
-            let pos: u64 = choice_index_in_bounds(children_start, offset, child_edges.length);
-            match pos < child_edges.length {
+            let position: u64 = choice_index_in_bounds(children_start, offset, child_edges.length);
+            match position < child_edges.length {
                 true -> {
-                    let child: u64 = child_edges[pos] as u64;
+                    let child: u64 = child_edges[position] as u64;
                     match child < class_count && child < 32u64 && forest_incoming[child] < NOLTIS_NONE_U64 {
                         true -> {
                             forest_incoming[child] = forest_incoming[child] + 1u64;
@@ -2768,10 +2768,10 @@ machine forest_scan_choices_loop(
     terminates by clen - offset {
     transition offset < clen {
         true -> {
-            let pos: u64 = choice_index_in_bounds(cstart, offset, choices.length);
-            match pos < choices.length {
+            let position: u64 = choice_index_in_bounds(cstart, offset, choices.length);
+            match position < choices.length {
                 true -> {
-                    let ch: |bo|::OracleChoice = choices[pos];
+                    let ch: |bo|::OracleChoice = choices[position];
                     match !ch.has_bytes {
                         true -> false,
                         false ->
@@ -2881,10 +2881,10 @@ machine forest_dec_children_loop(
     terminates by children_len - offset {
     transition offset < children_len {
         true -> {
-            let pos: u64 = choice_index_in_bounds(children_start, offset, child_edges.length);
-            match pos < child_edges.length {
+            let position: u64 = choice_index_in_bounds(children_start, offset, child_edges.length);
+            match position < child_edges.length {
                 true -> {
-                    let child: u64 = child_edges[pos] as u64;
+                    let child: u64 = child_edges[position] as u64;
                     match child < class_count && child < 32u64 && incoming[child] > 0u64 {
                         true -> {
                             incoming[child] = incoming[child] - 1u64;
@@ -2922,10 +2922,10 @@ machine forest_dec_choices_loop(
     terminates by clen - offset {
     transition offset < clen {
         true -> {
-            let pos: u64 = choice_index_in_bounds(cstart, offset, choices.length);
-            match pos < choices.length {
+            let position: u64 = choice_index_in_bounds(cstart, offset, choices.length);
+            match position < choices.length {
                 true -> {
-                    let ch: |bo|::OracleChoice = choices[pos];
+                    let ch: |bo|::OracleChoice = choices[position];
                     forest_dec_children_loop(child_edges, ch.children_start as u64, ch.children_len as u64, class_count, incoming, order, order_len, 0u64);
                 },
                 false -> {}
@@ -2979,16 +2979,16 @@ machine child_seen_earlier_in_tile(
     children_start: u64,
     limit_offset: u64,
     target_child: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= limit_offset
-    terminates by limit_offset - idx {
-    transition idx < limit_offset {
+    requires index <= limit_offset
+    terminates by limit_offset - index {
+    transition index < limit_offset {
         true -> {
-            let pos: u64 = choice_index_in_bounds(children_start, idx, child_edges.length);
-            match pos < child_edges.length && (child_edges[pos] as u64) == target_child {
+            let position: u64 = choice_index_in_bounds(children_start, index, child_edges.length);
+            match position < child_edges.length && (child_edges[position] as u64) == target_child {
                 true -> true,
-                false -> child_seen_earlier_in_tile(child_edges, children_start, limit_offset, target_child, idx + 1u64)
+                false -> child_seen_earlier_in_tile(child_edges, children_start, limit_offset, target_child, index + 1u64)
             }
         },
         false -> false
@@ -3003,16 +3003,16 @@ machine forest_tile_cost_loop(
     required: @[bool8],
     forest_costs: @[u64],
     offset: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires class_count <= 32u64 && required.length == 32u64 && forest_costs.length == 32u64 && offset <= children_len
     terminates by children_len - offset {
     transition offset < children_len {
         true -> {
-            let pos: u64 = choice_index_in_bounds(children_start, offset, child_edges.length);
-            let next_acc: u64 = match pos < child_edges.length {
+            let position: u64 = choice_index_in_bounds(children_start, offset, child_edges.length);
+            let next_acc: u64 = match position < child_edges.length {
                 true -> {
-                    let child: u64 = child_edges[pos] as u64;
+                    let child: u64 = child_edges[position] as u64;
                     match child < class_count && child < 32u64 && !required[child] && !child_seen_earlier_in_tile(
                             child_edges,
                             children_start,
@@ -3020,15 +3020,15 @@ machine forest_tile_cost_loop(
                             child,
                             0u64
                         ) {
-                        true -> sat_add_u64(acc, forest_costs[child]),
-                        false -> acc
+                        true -> sat_add_u64(accumulator, forest_costs[child]),
+                        false -> accumulator
                     }
                 },
-                false -> acc
+                false -> accumulator
             };
             forest_tile_cost_loop(child_edges, children_start, children_len, class_count, required, forest_costs, offset + 1u64, next_acc)
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -3053,10 +3053,10 @@ machine forest_best_choice_loop(
     terminates by clen - offset {
     transition offset < clen {
         true -> {
-            let pos: u64 = choice_index_in_bounds(cstart, offset, choices.length);
-            match pos < choices.length {
+            let position: u64 = choice_index_in_bounds(cstart, offset, choices.length);
+            match position < choices.length {
                 true -> {
-                    let ch: |bo|::OracleChoice = choices[pos];
+                    let ch: |bo|::OracleChoice = choices[position];
                     let cost: u64 = forest_tile_cost_loop(
                         child_edges,
                         ch.children_start as u64,
@@ -3155,10 +3155,10 @@ machine forest_reconstruct_plan_loop(
                             ws.plan_has[cls] = true;
                             ws.plan_choice[cls] = best_idx;
                             let span: |bo|::OracleClassSpan = classes[cls];
-                            let pos: u64 = choice_index_in_bounds(span.choices_start as u64, best_idx, choices.length);
-                            match best_idx < (span.choices_len as u64) && pos < choices.length {
+                            let position: u64 = choice_index_in_bounds(span.choices_start as u64, best_idx, choices.length);
+                            match best_idx < (span.choices_len as u64) && position < choices.length {
                                 true -> {
-                                    let ch: |bo|::OracleChoice = choices[pos];
+                                    let ch: |bo|::OracleChoice = choices[position];
                                     push_choice_children_u64(child_edges, ch.children_start as u64, ch.children_len as u64, ws_pending, pending_len, 0u64);
                                     forest_reconstruct_plan_loop(class_count, classes, choices, child_edges, ws, ws_pending, pending_len, steps_left - 1u64)
                                 },
@@ -3198,7 +3198,7 @@ public machine cover_certify_forest(
             mutable fb: NoltisForestBufs = move fb_raw;
             let s_pending: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable fb.pending);
             let s_ovs: @mutable [|bo|::OracleVerifyFrameU32] = |dyn|::as_mut_slice::<|bo|::OracleVerifyFrameU32>(@mutable fb.oracle_verify_stack);
-            let res: CoverOutcome = match s_pending.length != 256u64 || s_ovs.length != 128u64 {
+            let outcome: CoverOutcome = match s_pending.length != 256u64 || s_ovs.length != 128u64 {
                 true -> CoverOutcome {
                         valid: false,
                         kind: 0u8,
@@ -3210,7 +3210,7 @@ public machine cover_certify_forest(
                 false -> cover_certify_forest_with_bufs(class_count, classes, choices, child_edges, roots, ws, s_pending, s_ovs)
             };
             release_noltisforestbufs(move fb);
-            res
+            outcome
         }
     }
 }
@@ -3325,31 +3325,31 @@ machine cover_certify_forest_with_bufs(
 // ---------- Unit-weight Koenig matching (mirrors `cover.rs::Cover::matching` 1:1) ----------
 
 machine zero_match_adj_loop(
-    buf: @mutable [bool8],
-    idx: u64
+    buffer: @mutable [bool8],
+    index: u64
 )
-    requires buf.length == 1024u64 && idx <= 1024u64
-    terminates by 1024u64 - idx {
-    transition idx < 1024u64 {
+    requires buffer.length == 1024u64 && index <= 1024u64
+    terminates by 1024u64 - index {
+    transition index < 1024u64 {
         true -> {
-            buf[idx] = false;
-            zero_match_adj_loop(buf, idx + 1u64)
+            buffer[index] = false;
+            zero_match_adj_loop(buffer, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine reset_match_u64_loop(
-    buf: @mutable [u64],
-    val: u64,
-    idx: u64
+    buffer: @mutable [u64],
+    value: u64,
+    index: u64
 )
-    requires buf.length == 32u64 && idx <= 32u64
-    terminates by 32u64 - idx {
-    transition idx < 32u64 {
+    requires buffer.length == 32u64 && index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         true -> {
-            buf[idx] = val;
-            reset_match_u64_loop(buf, val, idx + 1u64)
+            buffer[index] = value;
+            reset_match_u64_loop(buffer, value, index + 1u64)
         },
         false -> {}
     }
@@ -3369,11 +3369,12 @@ machine populate_match_adj_loop(
     terminates by edge_count - edge_idx {
     transition edge_idx < edge_count {
         true -> {
-            let e: CoverEdge = edges[edge_idx];
-            match e.left < vertex_count && e.right < vertex_count && e.left < 32u64 && e.right < 32u64 && weight[e.left] == unit_weight && weight[e.right] == unit_weight {
+            let edge: CoverEdge = edges[edge_idx];
+            match edge.left < vertex_count && edge.right < vertex_count && edge.left < 32u64 && edge.right < 32u64 && weight[edge.left] == unit_weight
+                    && weight[edge.right] == unit_weight {
                 true -> {
-                    match_adj[e.left * 32u64 + e.right] = true;
-                    match_adj[e.right * 32u64 + e.left] = true;
+                    match_adj[edge.left * 32u64 + edge.right] = true;
+                    match_adj[edge.right * 32u64 + edge.left] = true;
                     populate_match_adj_loop(edges, edge_count, vertex_count, unit_weight, weight, match_adj, edge_idx + 1u64)
                 },
                 false -> false
@@ -3394,19 +3395,19 @@ machine scan_free_neighbors_loop(
     match_adj: @[bool8],
     mate: @[u64],
     other: u64,
-    acc: FreeNeighborPick
+    accumulator: FreeNeighborPick
 ) -> FreeNeighborPick
     requires vertex < 32u64 && vertex_count <= 32u64 && match_adj.length == 1024u64 && mate.length == 32u64 && other <= vertex_count
     terminates by vertex_count - other {
     transition other < vertex_count {
         true -> {
             let next_acc: FreeNeighborPick = match match_adj[vertex * 32u64 + other] && mate[other] == NOLTIS_NONE_U64 {
-                true -> FreeNeighborPick { count: sat_add_u64(acc.count, 1u64), neighbor: other },
-                false -> acc
+                true -> FreeNeighborPick { count: sat_add_u64(accumulator.count, 1u64), neighbor: other },
+                false -> accumulator
             };
             scan_free_neighbors_loop(vertex, vertex_count, match_adj, mate, other + 1u64, next_acc)
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -3481,8 +3482,8 @@ machine any_unmatched_edge_loop(
     terminates by edge_count - edge_idx {
     transition edge_idx < edge_count {
         true -> {
-            let e: CoverEdge = edges[edge_idx];
-            match e.left < 32u64 && e.right < 32u64 && mate[e.left] == NOLTIS_NONE_U64 && mate[e.right] == NOLTIS_NONE_U64 {
+            let edge: CoverEdge = edges[edge_idx];
+            match edge.left < 32u64 && edge.right < 32u64 && mate[edge.left] == NOLTIS_NONE_U64 && mate[edge.right] == NOLTIS_NONE_U64 {
                 true -> true,
                 false -> any_unmatched_edge_loop(edges, edge_count, mate, edge_idx + 1u64)
             }
@@ -3737,7 +3738,7 @@ public machine cover_matching_unit(
                 |dyn|::GrowOutcome::Ok { buffer as ma_ok } -> {
                     mutable ma_buf: |dyn|::DynamicBuffer<bool8> = move ma_ok;
                     let s_ma: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable ma_buf);
-                    let res: MatchingResult = match s_ma.length != 1024u64 {
+                    let outcome: MatchingResult = match s_ma.length != 1024u64 {
                         true -> MatchingResult {
                                 valid: false,
                                 has_core: false,
@@ -3747,7 +3748,7 @@ public machine cover_matching_unit(
                         false -> cover_matching_unit_with_bufs(vertex_count, edge_count, unit_weight, ws, s_ma)
                     };
                     |dyn|::release::<bool8>(move ma_buf);
-                    res
+                    outcome
                 }
             }
     }
@@ -3835,12 +3836,12 @@ machine detect_interacting_edges_loop(
     terminates by edge_count - edge_idx {
     transition edge_idx < edge_count {
         true -> {
-            let e: CoverEdge = edges[edge_idx];
-            let hit: bool8 = match e.left < 32u64 && e.right < 32u64 && weight[e.left] > 0i64 && weight[e.right] > 0i64 {
+            let edge: CoverEdge = edges[edge_idx];
+            let hit: bool8 = match edge.left < 32u64 && edge.right < 32u64 && weight[edge.left] > 0i64 && weight[edge.right] > 0i64 {
                 true -> {
-                    let shared: bool8 = seen[e.left] || seen[e.right];
-                    seen[e.left] = true;
-                    seen[e.right] = true;
+                    let shared: bool8 = seen[edge.left] || seen[edge.right];
+                    seen[edge.left] = true;
+                    seen[edge.right] = true;
                     shared
                 },
                 false -> false
@@ -3919,35 +3920,35 @@ data IntrusiveCoverEval [copy] {
 }
 
 machine init_u32_slice_loop(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     limit: u64,
     value: u32,
-    idx: u64
+    index: u64
 )
-    requires limit <= buf.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= buffer.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> {},
         true -> {
-            buf[idx] = value;
-            init_u32_slice_loop(buf, limit, value, idx + 1u64)
+            buffer[index] = value;
+            init_u32_slice_loop(buffer, limit, value, index + 1u64)
         }
     }
 }
 
 machine init_bool_slice_loop(
-    buf: @mutable [bool8],
+    buffer: @mutable [bool8],
     limit: u64,
     value: bool8,
-    idx: u64
+    index: u64
 )
-    requires limit <= buf.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= buffer.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> {},
         true -> {
-            buf[idx] = value;
-            init_bool_slice_loop(buf, limit, value, idx + 1u64)
+            buffer[index] = value;
+            init_bool_slice_loop(buffer, limit, value, index + 1u64)
         }
     }
 }
@@ -3961,20 +3962,20 @@ machine sum_children_costs_unbounded_loop(
     skip_has: bool8,
     skip_node: u64,
     offset: u64,
-    acc: i64
+    accumulator: i64
 ) -> i64
     requires class_count <= costs.length && offset <= children_len
     terminates by children_len - offset {
     transition offset < children_len {
-        false -> acc,
+        false -> accumulator,
         true ->
             match children_start <= child_edges.length && offset < child_edges.length - children_start {
-                false -> acc,
+                false -> accumulator,
                 true -> {
                     let child: u64 = child_edges[children_start + offset] as u64;
                     let next_acc: i64 = match (!skip_has || child != skip_node) && child < class_count {
-                        true -> sat_add_i64(acc, costs[child]),
-                        false -> acc
+                        true -> sat_add_i64(accumulator, costs[child]),
+                        false -> accumulator
                     };
                     sum_children_costs_unbounded_loop(
                         class_count,
@@ -4114,22 +4115,22 @@ machine noltis_dp_unbounded_loop(
 machine push_u32_roots_loop(
     class_count: u64,
     roots: @[u32],
-    idx: u64,
+    index: u64,
     pending_len: u64,
     pending: @mutable [u32]
 ) -> u64
-    requires idx <= roots.length && pending_len <= pending.length
+    requires index <= roots.length && pending_len <= pending.length
     ensures result <= pending.length
-    terminates by roots.length - idx {
-    transition idx < roots.length {
+    terminates by roots.length - index {
+    transition index < roots.length {
         false -> pending_len,
         true -> {
-            let r: u32 = roots[idx];
-            match (r as u64) < class_count && pending_len < pending.length {
+            let range_value: u32 = roots[index];
+            match (range_value as u64) < class_count && pending_len < pending.length {
                 false -> pending.length,
                 true -> {
-                    pending[pending_len] = r;
-                    push_u32_roots_loop(class_count, roots, idx + 1u64, pending_len + 1u64, pending)
+                    pending[pending_len] = range_value;
+                    push_u32_roots_loop(class_count, roots, index + 1u64, pending_len + 1u64, pending)
                 }
             }
         }
@@ -4766,17 +4767,17 @@ machine csr_count_degrees_u32_loop(
     transition edge_idx < edge_count {
         false -> true,
         true -> {
-            let e: CoverEdgeU32 = edges[edge_idx];
-            let l: u64 = e.left as u64;
-            let r: u64 = e.right as u64;
-            match l < vertex_count && r < vertex_count && degrees[l] < COVER_NONE_U32 && degrees[r] < COVER_NONE_U32 {
+            let edge: CoverEdgeU32 = edges[edge_idx];
+            let left_bound: u64 = edge.left as u64;
+            let range_value: u64 = edge.right as u64;
+            match left_bound < vertex_count && range_value < vertex_count && degrees[left_bound] < COVER_NONE_U32 && degrees[range_value] < COVER_NONE_U32 {
                 false -> false,
                 true -> {
-                    degrees[l] = degrees[l] + 1u32;
-                    match degrees[r] < COVER_NONE_U32 {
+                    degrees[left_bound] = degrees[left_bound] + 1u32;
+                    match degrees[range_value] < COVER_NONE_U32 {
                         false -> false,
                         true -> {
-                            degrees[r] = degrees[r] + 1u32;
+                            degrees[range_value] = degrees[range_value] + 1u32;
                             csr_count_degrees_u32_loop(vertex_count, edges, edge_count, degrees, edge_idx + 1u64)
                         }
                     }
@@ -4832,24 +4833,24 @@ machine csr_fill_neighbors_u32_loop(
     transition edge_idx < edge_count {
         false -> true,
         true -> {
-            let e: CoverEdgeU32 = edges[edge_idx];
-            let l: u64 = e.left as u64;
-            let r: u64 = e.right as u64;
-            match l < vertex_count && r < vertex_count {
+            let edge: CoverEdgeU32 = edges[edge_idx];
+            let left_bound: u64 = edge.left as u64;
+            let range_value: u64 = edge.right as u64;
+            match left_bound < vertex_count && range_value < vertex_count {
                 false -> false,
                 true -> {
-                    let pos_l: u64 = cursor[l] as u64;
-                    match pos_l < neighbors.length && cursor[l] < COVER_NONE_U32 {
+                    let pos_l: u64 = cursor[left_bound] as u64;
+                    match pos_l < neighbors.length && cursor[left_bound] < COVER_NONE_U32 {
                         false -> false,
                         true -> {
-                            neighbors[pos_l] = e.right;
-                            cursor[l] = cursor[l] + 1u32;
-                            let pos_r: u64 = cursor[r] as u64;
-                            match pos_r < neighbors.length && cursor[r] < COVER_NONE_U32 {
+                            neighbors[pos_l] = edge.right;
+                            cursor[left_bound] = cursor[left_bound] + 1u32;
+                            let pos_r: u64 = cursor[range_value] as u64;
+                            match pos_r < neighbors.length && cursor[range_value] < COVER_NONE_U32 {
                                 false -> false,
                                 true -> {
-                                    neighbors[pos_r] = e.left;
-                                    cursor[r] = cursor[r] + 1u32;
+                                    neighbors[pos_r] = edge.left;
+                                    cursor[range_value] = cursor[range_value] + 1u32;
                                     csr_fill_neighbors_u32_loop(vertex_count, edges, edge_count, cursor, neighbors, edge_idx + 1u64)
                                 }
                             }
@@ -4887,18 +4888,18 @@ machine build_undirected_csr_u32(
 }
 
 machine init_u8_slice_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     limit: u64,
     value: u8,
-    idx: u64
+    index: u64
 )
-    requires limit <= buf.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= buffer.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> {},
         true -> {
-            buf[idx] = value;
-            init_u8_slice_loop(buf, limit, value, idx + 1u64)
+            buffer[index] = value;
+            init_u8_slice_loop(buffer, limit, value, index + 1u64)
         }
     }
 }
@@ -5052,11 +5053,11 @@ machine orient_edges_u32_swap_loop(
     transition edge_idx < edge_count {
         false -> {},
         true -> {
-            let e: CoverEdgeU32 = edges[edge_idx];
-            let l: u64 = e.left as u64;
-            match l < vertex_count && side_state[l] == 2u8 {
+            let edge: CoverEdgeU32 = edges[edge_idx];
+            let left_bound: u64 = edge.left as u64;
+            match left_bound < vertex_count && side_state[left_bound] == 2u8 {
                 true -> {
-                    edges[edge_idx] = CoverEdgeU32 { left: e.right, right: e.left };
+                    edges[edge_idx] = CoverEdgeU32 { left: edge.right, right: edge.left };
                 },
                 false -> {}
             };
@@ -5131,10 +5132,11 @@ machine validate_unit_bipartite_edges_loop(
     transition edge_idx < edge_count {
         false -> true,
         true -> {
-            let e: CoverEdgeU32 = edges[edge_idx];
-            let l: u64 = e.left as u64;
-            let r: u64 = e.right as u64;
-            match l < vertex_count && r < vertex_count && weight[l] == unit_weight && weight[r] == unit_weight && left_side[l] && !left_side[r] {
+            let edge: CoverEdgeU32 = edges[edge_idx];
+            let left_bound: u64 = edge.left as u64;
+            let range_value: u64 = edge.right as u64;
+            match left_bound < vertex_count && range_value < vertex_count && weight[left_bound] == unit_weight && weight[range_value] == unit_weight
+                    && left_side[left_bound] && !left_side[range_value] {
                 false -> false,
                 true -> validate_unit_bipartite_edges_loop(vertex_count, edges, edge_count, unit_weight, weight, left_side, edge_idx + 1u64)
             }
@@ -5166,24 +5168,24 @@ machine scan_free_neighbors_csr_u32_loop(
     row_pos: u64,
     row_end: u64,
     mate: @[u32],
-    acc: FreeNeighborU32
+    accumulator: FreeNeighborU32
 ) -> FreeNeighborU32
     requires vertex_count <= mate.length && row_pos <= row_end && row_end <= adj_neighbors.length
     terminates by row_end - row_pos {
-    transition row_pos < row_end && acc.count < 2u64 {
-        false -> acc,
+    transition row_pos < row_end && accumulator.count < 2u64 {
+        false -> accumulator,
         true -> {
             let other_u32: u32 = adj_neighbors[row_pos];
             let other: u64 = other_u32 as u64;
             let next_acc: FreeNeighborU32 = match other < vertex_count && mate[other] == COVER_NONE_U32 {
-                false -> acc,
+                false -> accumulator,
                 true ->
-                    match acc.count == 0u64 {
+                    match accumulator.count == 0u64 {
                         true -> FreeNeighborU32 { count: 1u64, neighbor: other_u32 },
                         false ->
-                            match acc.neighbor == other_u32 {
-                                true -> acc,
-                                false -> FreeNeighborU32 { count: 2u64, neighbor: acc.neighbor }
+                            match accumulator.neighbor == other_u32 {
+                                true -> accumulator,
+                                false -> FreeNeighborU32 { count: 2u64, neighbor: accumulator.neighbor }
                             }
                     }
             };
@@ -5245,12 +5247,12 @@ machine peel_matching_leaves_csr_u32_loop(
         false -> {},
         true -> {
             let lp: LeafPairU32 = find_leaf_pair_csr_u32_loop(vertex_count, adj_offsets, adj_neighbors, @mate[..], 0u64);
-            let v: u64 = lp.vertex as u64;
+            let value: u64 = lp.vertex as u64;
             let nb: u64 = lp.neighbor as u64;
-            match lp.found && v < vertex_count && nb < vertex_count {
+            match lp.found && value < vertex_count && nb < vertex_count {
                 false -> {},
                 true -> {
-                    mate[v] = lp.neighbor;
+                    mate[value] = lp.neighbor;
                     mate[nb] = lp.vertex;
                     peel_matching_leaves_csr_u32_loop(vertex_count, adj_offsets, adj_neighbors, mate, steps_left - 1u64)
                 }
@@ -5271,10 +5273,10 @@ machine any_unmatched_edge_u32_loop(
     transition edge_idx < edge_count {
         false -> false,
         true -> {
-            let e: CoverEdgeU32 = edges[edge_idx];
-            let l: u64 = e.left as u64;
-            let r: u64 = e.right as u64;
-            match l < vertex_count && r < vertex_count && mate[l] == COVER_NONE_U32 && mate[r] == COVER_NONE_U32 {
+            let edge: CoverEdgeU32 = edges[edge_idx];
+            let left_bound: u64 = edge.left as u64;
+            let range_value: u64 = edge.right as u64;
+            match left_bound < vertex_count && range_value < vertex_count && mate[left_bound] == COVER_NONE_U32 && mate[range_value] == COVER_NONE_U32 {
                 true -> true,
                 false -> any_unmatched_edge_u32_loop(vertex_count, edges, edge_count, mate, edge_idx + 1u64)
             }
@@ -5601,10 +5603,10 @@ machine all_edges_u32_covered_loop(
     transition edge_idx < edge_count {
         false -> true,
         true -> {
-            let e: CoverEdgeU32 = edges[edge_idx];
-            let l: u64 = e.left as u64;
-            let r: u64 = e.right as u64;
-            match l < vertex_count && r < vertex_count && (selected[l] || selected[r]) {
+            let edge: CoverEdgeU32 = edges[edge_idx];
+            let left_bound: u64 = edge.left as u64;
+            let range_value: u64 = edge.right as u64;
+            match left_bound < vertex_count && range_value < vertex_count && (selected[left_bound] || selected[range_value]) {
                 true -> all_edges_u32_covered_loop(vertex_count, edges, edge_count, selected, edge_idx + 1u64),
                 false -> false
             }

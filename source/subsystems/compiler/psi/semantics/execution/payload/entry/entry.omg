@@ -68,16 +68,16 @@ public machine empty_work_item(
 
 machine has_eligible_domain_loop(
     domains: @[EntryDomainRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= domains.length
-    terminates by domains.length - idx {
-    transition idx < domains.length {
+    requires index <= domains.length
+    terminates by domains.length - index {
+    transition index < domains.length {
         true -> {
-            let d: EntryDomainRow = domains[idx];
-            transition !d.has_content_projection && !d.has_establishment_routes {
+            let depth: EntryDomainRow = domains[index];
+            transition !depth.has_content_projection && !depth.has_establishment_routes {
                 true -> true,
-                false -> has_eligible_domain_loop(domains, idx + 1u64)
+                false -> has_eligible_domain_loop(domains, index + 1u64)
             }
         },
         false -> false
@@ -106,7 +106,7 @@ data QualPair [copy] {
 
 machine record_matching_domains_loop(
     domains: @[EntryDomainRow],
-    idx: u64,
+    index: u64,
     carrier: u64,
     storage_depth: u64,
     root_quals: @mutable [u64],
@@ -114,36 +114,54 @@ machine record_matching_domains_loop(
     proj_quals: @mutable [u64],
     proj_len: u64
 ) -> QualPair
-    requires idx <= domains.length
+    requires index <= domains.length
     requires root_len <= root_quals.length
     requires proj_len <= proj_quals.length
     ensures result.root_len <= root_quals.length
     ensures result.proj_len <= proj_quals.length
-    terminates by domains.length - idx {
-    transition idx < domains.length {
+    terminates by domains.length - index {
+    transition index < domains.length {
         true -> {
-            let d: EntryDomainRow = domains[idx];
-            let eligible: bool8 = d.carrier == carrier && !d.has_content_projection && !d.has_establishment_routes && d.predicate_provable;
+            let depth: EntryDomainRow = domains[index];
+            let eligible: bool8 = depth.carrier == carrier && !depth.has_content_projection && !depth.has_establishment_routes && depth.predicate_provable;
             transition eligible {
-                false -> record_matching_domains_loop(domains, idx + 1u64, carrier, storage_depth, root_quals, root_len, proj_quals, proj_len),
+                false -> record_matching_domains_loop(domains, index + 1u64, carrier, storage_depth, root_quals, root_len, proj_quals, proj_len),
                 true -> {
                     transition storage_depth == 0u64 {
                         true -> {
                             transition root_len < root_quals.length {
                                 true -> {
-                                    root_quals[root_len] = d.domain_id;
-                                    record_matching_domains_loop(domains, idx + 1u64, carrier, storage_depth, root_quals, root_len + 1u64, proj_quals, proj_len)
+                                    root_quals[root_len] = depth.domain_id;
+                                    record_matching_domains_loop(
+                                        domains,
+                                        index + 1u64,
+                                        carrier,
+                                        storage_depth,
+                                        root_quals,
+                                        root_len + 1u64,
+                                        proj_quals,
+                                        proj_len
+                                    )
                                 },
-                                false -> record_matching_domains_loop(domains, idx + 1u64, carrier, storage_depth, root_quals, root_len, proj_quals, proj_len)
+                                false -> record_matching_domains_loop(domains, index + 1u64, carrier, storage_depth, root_quals, root_len, proj_quals, proj_len)
                             }
                         },
                         false -> {
                             transition proj_len < proj_quals.length {
                                 true -> {
-                                    proj_quals[proj_len] = d.domain_id;
-                                    record_matching_domains_loop(domains, idx + 1u64, carrier, storage_depth, root_quals, root_len, proj_quals, proj_len + 1u64)
+                                    proj_quals[proj_len] = depth.domain_id;
+                                    record_matching_domains_loop(
+                                        domains,
+                                        index + 1u64,
+                                        carrier,
+                                        storage_depth,
+                                        root_quals,
+                                        root_len,
+                                        proj_quals,
+                                        proj_len + 1u64
+                                    )
                                 },
-                                false -> record_matching_domains_loop(domains, idx + 1u64, carrier, storage_depth, root_quals, root_len, proj_quals, proj_len)
+                                false -> record_matching_domains_loop(domains, index + 1u64, carrier, storage_depth, root_quals, root_len, proj_quals, proj_len)
                             }
                         }
                     }
@@ -171,19 +189,19 @@ machine push_record_children_loop(
     terminates by end - cursor {
     transition cursor < end {
         true -> {
-            let f: EntryFieldRow = fields[cursor];
-            transition f.is_erased {
+            let field: EntryFieldRow = fields[cursor];
+            transition field.is_erased {
                 true -> push_record_children_loop(fields, cursor + 1u64, end, child_depth, child_storage_depth, remaining, pending, pending_len),
                 false -> {
                     transition pending_len < remaining {
                         false -> pending_len,
                         true -> {
-                            transition f.is_structural {
+                            transition field.is_structural {
                                 true -> {
                                     transition pending_len < pending.length {
                                         true -> {
                                             pending[pending_len] = EntryWorkItem {
-                                                carrier: f.child_type,
+                                                carrier: field.child_type,
                                                 storage_depth: child_storage_depth,
                                                 depth: child_depth
                                             };
@@ -215,7 +233,7 @@ machine push_record_children_loop(
 
 machine push_array_children_loop(
     elem_type: u64,
-    idx: u64,
+    index: u64,
     array_len: u64,
     child_depth: u64,
     child_storage_depth: u64,
@@ -223,11 +241,11 @@ machine push_array_children_loop(
     pending: @mutable [EntryWorkItem],
     pending_len: u64
 ) -> u64
-    requires idx <= array_len
+    requires index <= array_len
     requires pending_len <= pending.length
     ensures result <= pending.length
-    terminates by array_len - idx {
-    transition idx < array_len {
+    terminates by array_len - index {
+    transition index < array_len {
         true -> {
             transition pending_len < remaining {
                 false -> pending_len,
@@ -239,7 +257,16 @@ machine push_array_children_loop(
                                 storage_depth: child_storage_depth,
                                 depth: child_depth
                             };
-                            push_array_children_loop(elem_type, idx + 1u64, array_len, child_depth, child_storage_depth, remaining, pending, pending_len + 1u64)
+                            push_array_children_loop(
+                                elem_type,
+                                index + 1u64,
+                                array_len,
+                                child_depth,
+                                child_storage_depth,
+                                remaining,
+                                pending,
+                                pending_len + 1u64
+                            )
                         },
                         false -> pending_len
                     }
@@ -426,10 +453,10 @@ public machine close_entry_contract(
 }
 
 machine prop_eq_shallow(
-    a: PropNode,
-    b: PropNode
+    left: PropNode,
+    right: PropNode
 ) -> bool8 {
-    a.kind == b.kind && a.atom_id == b.atom_id && a.left_idx == b.left_idx && a.right_idx == b.right_idx
+    left.kind == right.kind && left.atom_id == right.atom_id && left.left_idx == right.left_idx && left.right_idx == right.right_idx
 }
 
 machine premise_proves_goal(
@@ -440,19 +467,19 @@ machine premise_proves_goal(
 ) -> u8
     requires premise_idx < nodes.length
     requires goal_idx < nodes.length {
-    let p: PropNode = nodes[premise_idx];
-    let g: PropNode = nodes[goal_idx];
-    transition prop_eq_shallow(p, g) {
+    let position: PropNode = nodes[premise_idx];
+    let group: PropNode = nodes[goal_idx];
+    transition prop_eq_shallow(position, group) {
         true -> RULE_ASSUMPTION,
         false -> {
             transition depth == 0u64 {
                 true -> RULE_UNPROVED,
                 false -> {
                     // Conjunction elimination on premise (one-step shallow check for binary conj).
-                    transition p.kind == PROP_CONJ2 {
+                    transition position.kind == PROP_CONJ2 {
                         true -> {
-                            let left_ok: bool8 = p.left_idx < nodes.length && prop_eq_shallow(nodes[p.left_idx], g);
-                            let right_ok: bool8 = p.right_idx < nodes.length && prop_eq_shallow(nodes[p.right_idx], g);
+                            let left_ok: bool8 = position.left_idx < nodes.length && prop_eq_shallow(nodes[position.left_idx], group);
+                            let right_ok: bool8 = position.right_idx < nodes.length && prop_eq_shallow(nodes[position.right_idx], group);
                             transition left_ok || right_ok {
                                 true -> RULE_CONJ_ELIM,
                                 false -> RULE_UNPROVED
@@ -469,24 +496,24 @@ machine premise_proves_goal(
 machine search_assumptions_loop(
     nodes: @[PropNode],
     req_indices: @[u64],
-    idx: u64,
+    index: u64,
     goal_idx: u64
 ) -> u8
-    requires idx <= req_indices.length
+    requires index <= req_indices.length
     requires goal_idx < nodes.length
-    terminates by req_indices.length - idx {
-    transition idx < req_indices.length {
+    terminates by req_indices.length - index {
+    transition index < req_indices.length {
         true -> {
-            let ridx: u64 = req_indices[idx];
+            let ridx: u64 = req_indices[index];
             transition ridx < nodes.length {
                 true -> {
-                    let r: u8 = premise_proves_goal(nodes, ridx, goal_idx, 1u64);
-                    transition r != RULE_UNPROVED {
-                        true -> r,
-                        false -> search_assumptions_loop(nodes, req_indices, idx + 1u64, goal_idx)
+                    let range_value: u8 = premise_proves_goal(nodes, ridx, goal_idx, 1u64);
+                    transition range_value != RULE_UNPROVED {
+                        true -> range_value,
+                        false -> search_assumptions_loop(nodes, req_indices, index + 1u64, goal_idx)
                     }
                 },
-                false -> search_assumptions_loop(nodes, req_indices, idx + 1u64, goal_idx)
+                false -> search_assumptions_loop(nodes, req_indices, index + 1u64, goal_idx)
             }
         },
         false -> RULE_UNPROVED
@@ -499,8 +526,8 @@ machine prove_leaf_or_assumption(
     goal_idx: u64
 ) -> u8
     requires goal_idx < nodes.length {
-    let g: PropNode = nodes[goal_idx];
-    transition g.kind == PROP_TRUTH || g.kind == PROP_REFL_EQ {
+    let group: PropNode = nodes[goal_idx];
+    transition group.kind == PROP_TRUTH || group.kind == PROP_REFL_EQ {
         true -> RULE_PRIMITIVE,
         false -> search_assumptions_loop(nodes, req_indices, 0u64, goal_idx)
     }
@@ -518,18 +545,18 @@ public machine prove_propositional_goal(
     transition direct != RULE_UNPROVED {
         true -> direct,
         false -> {
-            let g: PropNode = nodes[goal_idx];
-            transition g.kind == PROP_CONJ2 {
+            let group: PropNode = nodes[goal_idx];
+            transition group.kind == PROP_CONJ2 {
                 true -> {
-                    transition g.left_idx < nodes.length {
+                    transition group.left_idx < nodes.length {
                         false -> RULE_UNPROVED,
                         true -> {
-                            transition g.right_idx < nodes.length {
+                            transition group.right_idx < nodes.length {
                                 false -> RULE_UNPROVED,
                                 true -> {
-                                    let l: u8 = prove_leaf_or_assumption(nodes, req_indices, g.left_idx);
-                                    let r: u8 = prove_leaf_or_assumption(nodes, req_indices, g.right_idx);
-                                    transition l != RULE_UNPROVED && r != RULE_UNPROVED {
+                                    let left_bound: u8 = prove_leaf_or_assumption(nodes, req_indices, group.left_idx);
+                                    let range_value: u8 = prove_leaf_or_assumption(nodes, req_indices, group.right_idx);
+                                    transition left_bound != RULE_UNPROVED && range_value != RULE_UNPROVED {
                                         true -> RULE_CONJ_INTRO,
                                         false -> RULE_UNPROVED
                                     }
@@ -539,10 +566,10 @@ public machine prove_propositional_goal(
                     }
                 },
                 false -> {
-                    transition g.kind == PROP_DISJ2 {
+                    transition group.kind == PROP_DISJ2 {
                         true -> {
-                            let l_ok: bool8 = g.left_idx < nodes.length && prove_leaf_or_assumption(nodes, req_indices, g.left_idx) != RULE_UNPROVED;
-                            let r_ok: bool8 = g.right_idx < nodes.length && prove_leaf_or_assumption(nodes, req_indices, g.right_idx) != RULE_UNPROVED;
+                            let l_ok: bool8 = group.left_idx < nodes.length && prove_leaf_or_assumption(nodes, req_indices, group.left_idx) != RULE_UNPROVED;
+                            let r_ok: bool8 = group.right_idx < nodes.length && prove_leaf_or_assumption(nodes, req_indices, group.right_idx) != RULE_UNPROVED;
                             transition l_ok || r_ok {
                                 true -> RULE_DISJ_INTRO,
                                 false -> RULE_UNPROVED

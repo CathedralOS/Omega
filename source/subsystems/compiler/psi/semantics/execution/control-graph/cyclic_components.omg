@@ -69,15 +69,15 @@ public machine control_cycle_members(
 machine label_clear(
     leaders: @mutable [u64],
     count: u64,
-    i: u64
+    index: u64
 )
-    requires i <= count && count <= leaders.length
-    terminates by count - i {
-    transition i < count {
+    requires index <= count && count <= leaders.length
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            leaders[i] = ACYCLIC;
-            label_clear(leaders, count, i + 1)
+            leaders[index] = ACYCLIC;
+            label_clear(leaders, count, index + 1)
         }
     }
 }
@@ -94,16 +94,16 @@ machine enqueue(
     block: u64,
     marks: @mutable [u8],
     queue: @mutable [u64],
-    i: u64,
+    index: u64,
     end_pos: u64,
     component: Component
 ) -> Component
-    requires count <= marks.length && count <= queue.length && i <= end_pos && end_pos <= incoming.length
-    terminates by end_pos - i {
-    transition i < end_pos {
+    requires count <= marks.length && count <= queue.length && index <= end_pos && end_pos <= incoming.length
+    terminates by end_pos - index {
+    transition index < end_pos {
         false -> component,
         true -> {
-            let pred: u64 = incoming[i];
+            let pred: u64 = incoming[index];
             transition {
                 pred >= count -> Component { size: 0, .. },
                 pred == block ->
@@ -113,7 +113,7 @@ machine enqueue(
                         block,
                         marks,
                         queue,
-                        i + 1,
+                        index + 1,
                         end_pos,
                         Component {
                             size: component.size,
@@ -121,7 +121,7 @@ machine enqueue(
                             self_loop: true
                         }
                     ),
-                marks[pred] != 2 -> enqueue(incoming, count, block, marks, queue, i + 1, end_pos, component),
+                marks[pred] != 2 -> enqueue(incoming, count, block, marks, queue, index + 1, end_pos, component),
                 component.size >= count -> Component { size: 0, .. },
                 _ -> {
                     marks[pred] = 3;
@@ -136,7 +136,7 @@ machine enqueue(
                         block,
                         marks,
                         queue,
-                        i + 1,
+                        index + 1,
                         end_pos,
                         Component {
                             size: component.size + 1,
@@ -188,19 +188,19 @@ machine label_members(
     leaders: @mutable [u64],
     size: u64,
     minimum: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires size <= queue.length && i <= size
-    terminates by size - i {
-    transition i < size {
+    requires size <= queue.length && index <= size
+    terminates by size - index {
+    transition index < size {
         false -> true,
         true -> {
-            let member: u64 = queue[i];
+            let member: u64 = queue[index];
             transition member < leaders.length {
                 false -> false,
                 true -> {
                     leaders[member] = minimum;
-                    label_members(queue, leaders, size, minimum, i + 1)
+                    label_members(queue, leaders, size, minimum, index + 1)
                 }
             }
         }

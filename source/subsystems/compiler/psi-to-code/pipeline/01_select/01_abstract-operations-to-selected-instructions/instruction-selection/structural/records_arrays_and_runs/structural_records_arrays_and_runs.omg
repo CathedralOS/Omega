@@ -20,52 +20,52 @@ public data ReadElementSpec [copy] {
 
 machine clamp_and_merge_sorted_loop(
     sorted_ranges: @[ByteRange],
-    idx: u64,
+    index: u64,
     byte_size: u64,
     out: @mutable [ByteRange],
     out_len: u64
 ) -> u64
-    requires idx <= sorted_ranges.length
+    requires index <= sorted_ranges.length
     requires out_len <= out.length
-    requires out_len <= idx
+    requires out_len <= index
     requires sorted_ranges.length <= out.length
     ensures result <= out.length
-    terminates by sorted_ranges.length - idx {
-    match idx >= sorted_ranges.length {
+    terminates by sorted_ranges.length - index {
+    match index >= sorted_ranges.length {
         true -> out_len,
         false -> {
-            let s: u64 = sorted_ranges[idx].start;
-            let raw_e: u64 = sorted_ranges[idx].end;
-            let e: u64 = match raw_e <= byte_size {
+            let state: u64 = sorted_ranges[index].start;
+            let raw_e: u64 = sorted_ranges[index].end;
+            let entry: u64 = match raw_e <= byte_size {
                 true -> raw_e,
                 false -> byte_size
             };
-            match s < e {
-                false -> clamp_and_merge_sorted_loop(sorted_ranges, idx + 1u64, byte_size, out, out_len),
+            match state < entry {
+                false -> clamp_and_merge_sorted_loop(sorted_ranges, index + 1u64, byte_size, out, out_len),
                 true ->
                     match out_len > 0u64 {
                         true -> {
                             let last_idx: u64 = out_len - 1u64;
                             let prev_end: u64 = out[last_idx].end;
-                            match s <= prev_end {
+                            match state <= prev_end {
                                 true -> {
-                                    match e > prev_end {
+                                    match entry > prev_end {
                                         true -> {
-                                            out[last_idx] = ByteRange { start: out[last_idx].start, end: e };
+                                            out[last_idx] = ByteRange { start: out[last_idx].start, end: entry };
                                         },
                                         false -> {}
                                     };
-                                    clamp_and_merge_sorted_loop(sorted_ranges, idx + 1u64, byte_size, out, out_len)
+                                    clamp_and_merge_sorted_loop(sorted_ranges, index + 1u64, byte_size, out, out_len)
                                 },
                                 false -> {
-                                    out[out_len] = ByteRange { start: s, end: e };
-                                    clamp_and_merge_sorted_loop(sorted_ranges, idx + 1u64, byte_size, out, out_len + 1u64)
+                                    out[out_len] = ByteRange { start: state, end: entry };
+                                    clamp_and_merge_sorted_loop(sorted_ranges, index + 1u64, byte_size, out, out_len + 1u64)
                                 }
                             }
                         },
                         false -> {
-                            out[0u64] = ByteRange { start: s, end: e };
-                            clamp_and_merge_sorted_loop(sorted_ranges, idx + 1u64, byte_size, out, 1u64)
+                            out[0u64] = ByteRange { start: state, end: entry };
+                            clamp_and_merge_sorted_loop(sorted_ranges, index + 1u64, byte_size, out, 1u64)
                         }
                     }
             }
@@ -75,23 +75,23 @@ machine clamp_and_merge_sorted_loop(
 
 machine sorted_ranges_valid_loop(
     sorted_ranges: @[ByteRange],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= sorted_ranges.length
-    terminates by sorted_ranges.length - idx {
-    match idx >= sorted_ranges.length {
+    requires index <= sorted_ranges.length
+    terminates by sorted_ranges.length - index {
+    match index >= sorted_ranges.length {
         true -> true,
         false -> {
-            let cur: ByteRange = sorted_ranges[idx];
-            match cur.start <= cur.end {
+            let current: ByteRange = sorted_ranges[index];
+            match current.start <= current.end {
                 false -> false,
                 true ->
-                    match idx == 0u64 {
-                        true -> sorted_ranges_valid_loop(sorted_ranges, idx + 1u64),
+                    match index == 0u64 {
+                        true -> sorted_ranges_valid_loop(sorted_ranges, index + 1u64),
                         false ->
-                            match sorted_ranges[idx - 1u64].start <= cur.start {
+                            match sorted_ranges[index - 1u64].start <= current.start {
                                 false -> false,
-                                true -> sorted_ranges_valid_loop(sorted_ranges, idx + 1u64)
+                                true -> sorted_ranges_valid_loop(sorted_ranges, index + 1u64)
                             }
                     }
             }
@@ -172,24 +172,24 @@ public machine natural_chunk_width(
 machine merged_ranges_disjoint_sorted_loop(
     merged: @[ByteRange],
     merged_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires merged_len <= merged.length
-    requires idx <= merged_len
-    terminates by merged_len - idx {
-    match idx >= merged_len {
+    requires index <= merged_len
+    terminates by merged_len - index {
+    match index >= merged_len {
         true -> true,
         false -> {
-            let cur: ByteRange = merged[idx];
-            match cur.start < cur.end {
+            let current: ByteRange = merged[index];
+            match current.start < current.end {
                 false -> false,
                 true ->
-                    match idx == 0u64 {
-                        true -> merged_ranges_disjoint_sorted_loop(merged, merged_len, idx + 1u64),
+                    match index == 0u64 {
+                        true -> merged_ranges_disjoint_sorted_loop(merged, merged_len, index + 1u64),
                         false ->
-                            match merged[idx - 1u64].end <= cur.start {
+                            match merged[index - 1u64].end <= current.start {
                                 false -> false,
-                                true -> merged_ranges_disjoint_sorted_loop(merged, merged_len, idx + 1u64)
+                                true -> merged_ranges_disjoint_sorted_loop(merged, merged_len, index + 1u64)
                             }
                     }
             }
@@ -203,25 +203,25 @@ machine count_uncovered_chunks_loop(
     merged: @[ByteRange],
     merged_len: u64,
     cursor: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires offset <= byte_size
     requires byte_size <= 65536u64
     requires merged_len <= merged.length
     requires cursor <= merged_len
-    requires acc <= offset
+    requires accumulator <= offset
     terminates by byte_size - offset {
     match offset < byte_size {
-        false -> acc,
+        false -> accumulator,
         true -> {
-            let rem: u64 = byte_size - offset;
-            let width: u64 = match rem >= 8u64 && (offset % 8u64) == 0u64 {
+            let remaining: u64 = byte_size - offset;
+            let width: u64 = match remaining >= 8u64 && (offset % 8u64) == 0u64 {
                 true -> 8u64,
                 false ->
-                    match rem >= 4u64 && (offset % 4u64) == 0u64 {
+                    match remaining >= 4u64 && (offset % 4u64) == 0u64 {
                         true -> 4u64,
                         false ->
-                            match rem >= 2u64 && (offset % 2u64) == 0u64 {
+                            match remaining >= 2u64 && (offset % 2u64) == 0u64 {
                                 true -> 2u64,
                                 false -> 1u64
                             }
@@ -234,8 +234,8 @@ machine count_uncovered_chunks_loop(
                 false -> false
             };
             let next_acc: u64 = match covered {
-                true -> acc,
-                false -> acc + 1u64
+                true -> accumulator,
+                false -> accumulator + 1u64
             };
             count_uncovered_chunks_loop(byte_size, end, merged, merged_len, next_cursor, next_acc)
         }
@@ -298,19 +298,19 @@ public machine can_pool_byte_literal(
 
 machine match_contiguous_reads_loop(
     reads: @[ReadElementSpec],
-    idx: u64,
+    index: u64,
     seq_id: u64,
     base_offset: u64
 ) -> bool8
-    requires idx <= reads.length
+    requires index <= reads.length
     requires base_offset <= 1073741824u64
     requires reads.length <= 1048576u64
-    terminates by reads.length - idx {
-    match idx >= reads.length {
+    terminates by reads.length - index {
+    match index >= reads.length {
         true -> true,
         false ->
-            match reads[idx].sequence_id == seq_id && reads[idx].byte_offset == base_offset + idx {
-                true -> match_contiguous_reads_loop(reads, idx + 1u64, seq_id, base_offset),
+            match reads[index].sequence_id == seq_id && reads[index].byte_offset == base_offset + index {
+                true -> match_contiguous_reads_loop(reads, index + 1u64, seq_id, base_offset),
                 false -> false
             }
     }
@@ -338,9 +338,9 @@ public machine match_byte_slice_array_alias(
 }
 
 machine is_power_of_two(
-    v: u64
+    value: u64
 ) -> bool8 {
-    v >= 1u64 && (v & (v - 1u64)) == 0u64
+    value >= 1u64 && (value & (value - 1u64)) == 0u64
 }
 
 // Mirrors `record.rs::establish` wrapper-record fragment forwarding guards.

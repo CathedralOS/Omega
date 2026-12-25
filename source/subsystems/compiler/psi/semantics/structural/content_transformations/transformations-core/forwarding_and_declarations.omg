@@ -114,23 +114,23 @@ public data MembershipFact [copy] {
 
 machine membership_ensures_contains_loop(
     facts: @[MembershipFact],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     result_place: u64,
     domain: u64,
     canonical_hash: u64
 ) -> bool8
-    requires len <= facts.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= facts.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> false,
         false -> {
-            let f: MembershipFact = facts[idx];
-            let hit: bool8 = f.root == result_place && f.version == 1u64 && f.domain == domain && f.path_hash == canonical_hash;
+            let field_value: MembershipFact = facts[index];
+            let hit: bool8 = field_value.root == result_place && field_value.version == 1u64 && field_value.domain == domain && field_value.path_hash == canonical_hash;
             transition (hit) {
                 true -> true,
-                false -> membership_ensures_contains_loop(facts, len, idx + 1u64, result_place, domain, canonical_hash)
+                false -> membership_ensures_contains_loop(facts, byte_length, index + 1u64, result_place, domain, canonical_hash)
             }
         }
     }

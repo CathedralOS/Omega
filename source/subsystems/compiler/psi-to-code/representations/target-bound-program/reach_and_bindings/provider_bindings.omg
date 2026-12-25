@@ -37,9 +37,9 @@ data Collected [copy] {
 
 machine opt_u32_eq(
     has_a: bool8,
-    a: u32,
+    left: u32,
     has_b: bool8,
-    b: u32
+    right: u32
 ) -> bool8 {
     transition (has_a != has_b) {
         true -> false,
@@ -47,7 +47,7 @@ machine opt_u32_eq(
             transition (!has_a) {
                 true -> true,
                 false -> {
-                    a == b
+                    left == right
                 }
             }
         }
@@ -55,17 +55,20 @@ machine opt_u32_eq(
 }
 
 machine adapter_lt(
-    a: |pi|::SelectedProviderAdapter,
-    b: |pi|::SelectedProviderAdapter
+    left: |pi|::SelectedProviderAdapter,
+    right: |pi|::SelectedProviderAdapter
 ) -> bool8 {
-    a.requirement_id < b.requirement_id || (a.requirement_id == b.requirement_id && |pi|::compare(@a.provider_plan_digest.bytes, @b.provider_plan_digest.bytes) < 0)
+    left.requirement_id < right.requirement_id || (left.requirement_id == right.requirement_id && |pi|::compare(
+        @left.provider_plan_digest.bytes,
+        @right.provider_plan_digest.bytes
+    ) < 0)
 }
 
 machine adapter_key_eq(
-    a: |pi|::SelectedProviderAdapter,
-    b: |pi|::SelectedProviderAdapter
+    left: |pi|::SelectedProviderAdapter,
+    right: |pi|::SelectedProviderAdapter
 ) -> bool8 {
-    a.requirement_id == b.requirement_id && |pi|::same_plan(a.provider_plan_digest, b.provider_plan_digest)
+    left.requirement_id == right.requirement_id && |pi|::same_plan(left.provider_plan_digest, right.provider_plan_digest)
 }
 
 machine sift_down_adapters(
@@ -155,18 +158,18 @@ machine sort_adapters_heapsort(
 }
 
 machine has_dup_adapter_iter(
-    buf: @[|pi|::SelectedProviderAdapter],
-    len: u64,
-    idx: u64
+    buffer: @[|pi|::SelectedProviderAdapter],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= buf.length && idx >= 1u64 && idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= buffer.length && index >= 1u64 && index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> false,
         false -> {
-            transition (adapter_key_eq(buf[idx - 1u64], buf[idx])) {
+            transition (adapter_key_eq(buffer[index - 1u64], buffer[index])) {
                 true -> true,
-                false -> has_dup_adapter_iter(buf, len, idx + 1u64)
+                false -> has_dup_adapter_iter(buffer, byte_length, index + 1u64)
             }
         }
     }
@@ -174,18 +177,18 @@ machine has_dup_adapter_iter(
 
 machine collect_adapters_iter(
     inputs: @[AdapterPlanRowInput],
-    idx: u64,
+    index: u64,
     out_rows: @mutable [|pi|::SelectedProviderAdapter],
     written: u64
 ) -> Collected
-    requires idx <= inputs.length && written <= out_rows.length
-    terminates by inputs.length - idx {
-    transition (idx >= inputs.length) {
+    requires index <= inputs.length && written <= out_rows.length
+    terminates by inputs.length - index {
+    transition (index >= inputs.length) {
         true -> Collected { status: PB_OK, count: written },
         false -> {
-            let inp: AdapterPlanRowInput = inputs[idx];
+            let inp: AdapterPlanRowInput = inputs[index];
             transition (!inp.is_checked_adapter) {
-                true -> collect_adapters_iter(inputs, idx + 1u64, out_rows, written),
+                true -> collect_adapters_iter(inputs, index + 1u64, out_rows, written),
                 false -> {
                     let pkg_ok: bool8 = opt_u32_eq(inp.has_machine_package, inp.machine_package_id, inp.has_origin_package, inp.origin_package_id);
                     let custody_bad: bool8 = inp.provider_type_id == 0u32 || inp.selected_requirement_id == 0u32 || inp.requirement_id == 0u32
@@ -208,7 +211,7 @@ machine collect_adapters_iter(
                                                 provider_identity_id: inp.provider_type_id,
                                                 machine_identity_id: inp.machine_identity_id
                                             };
-                                            collect_adapters_iter(inputs, idx + 1u64, out_rows, written + 1u64)
+                                            collect_adapters_iter(inputs, index + 1u64, out_rows, written + 1u64)
                                         }
                                     }
                                 }
@@ -254,16 +257,16 @@ public machine retain_selected_provider_adapters(
 machine contains_digest_iter(
     digests: @[|pi|::ProviderPlanDigest],
     target: |pi|::ProviderPlanDigest,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= digests.length
-    terminates by digests.length - idx {
-    transition (idx >= digests.length) {
+    requires index <= digests.length
+    terminates by digests.length - index {
+    transition (index >= digests.length) {
         true -> false,
         false -> {
-            transition (|pi|::same_plan(digests[idx], target)) {
+            transition (|pi|::same_plan(digests[index], target)) {
                 true -> true,
-                false -> contains_digest_iter(digests, target, idx + 1u64)
+                false -> contains_digest_iter(digests, target, index + 1u64)
             }
         }
     }
@@ -271,23 +274,23 @@ machine contains_digest_iter(
 
 machine filter_imports_iter(
     rows: @mutable [|pi|::SelectedProviderAdapter],
-    len: u64,
+    byte_length: u64,
     imported: @[|pi|::ProviderPlanDigest],
     read_idx: u64,
     write_idx: u64
 ) -> u64
-    requires len <= rows.length && read_idx <= len && write_idx <= read_idx
-    terminates by len - read_idx {
-    transition (read_idx >= len) {
+    requires byte_length <= rows.length && read_idx <= byte_length && write_idx <= read_idx
+    terminates by byte_length - read_idx {
+    transition (read_idx >= byte_length) {
         true -> write_idx,
         false -> {
-            let r: |pi|::SelectedProviderAdapter = rows[read_idx];
-            let is_imp: bool8 = contains_digest_iter(imported, r.provider_plan_digest, 0u64);
+            let range_value: |pi|::SelectedProviderAdapter = rows[read_idx];
+            let is_imp: bool8 = contains_digest_iter(imported, range_value.provider_plan_digest, 0u64);
             transition (is_imp) {
-                true -> filter_imports_iter(rows, len, imported, read_idx + 1u64, write_idx),
+                true -> filter_imports_iter(rows, byte_length, imported, read_idx + 1u64, write_idx),
                 false -> {
-                    rows[write_idx] = r;
-                    filter_imports_iter(rows, len, imported, read_idx + 1u64, write_idx + 1u64)
+                    rows[write_idx] = range_value;
+                    filter_imports_iter(rows, byte_length, imported, read_idx + 1u64, write_idx + 1u64)
                 }
             }
         }

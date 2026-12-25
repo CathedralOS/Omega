@@ -253,17 +253,17 @@ machine eval_arguments_loop(
     args: @[CallArgSpec],
     arg_count: u64,
     result_is_unit_or_scalar: bool8,
-    pos: u64,
+    position: u64,
     state: ArgLaneState
 ) -> ArgLaneState
-    requires pos <= args.length
-    terminates by args.length - pos {
-    match (pos < arg_count) && (pos < args.length) && (state.actual_count < 1000u64) && (state.scalar_count < 1000u64) && (state.structural_count < 1000u64)
+    requires position <= args.length
+    terminates by args.length - position {
+    match (position < arg_count) && (position < args.length) && (state.actual_count < 1000u64) && (state.scalar_count < 1000u64) && (state.structural_count < 1000u64)
             && (state.erased_count < 1000u64) && (state.proof_count < 1000u64) && (state.loan_count < 1000u64) && (state.exclusive_loan_count < 1000u64)
             && (state.home_count < 1000u64) {
         false -> state,
         true -> {
-            let arg: CallArgSpec = args[pos];
+            let arg: CallArgSpec = args[position];
             match arg.is_erased {
                 true -> {
                     let next_erased: u64 = match arg.erased_proof_fields > 0u64 {
@@ -293,7 +293,7 @@ machine eval_arguments_loop(
                         exclusive_loan_count: state.exclusive_loan_count,
                         home_count: state.home_count
                     };
-                    eval_arguments_loop(args, arg_count, result_is_unit_or_scalar, pos + 1u64, next_state)
+                    eval_arguments_loop(args, arg_count, result_is_unit_or_scalar, position + 1u64, next_state)
                 },
                 false ->
                     match arg.is_borrow {
@@ -333,7 +333,7 @@ machine eval_arguments_loop(
                                         exclusive_loan_count: next_excl,
                                         home_count: next_homes
                                     };
-                                    eval_arguments_loop(args, arg_count, result_is_unit_or_scalar, pos + 1u64, next_state)
+                                    eval_arguments_loop(args, arg_count, result_is_unit_or_scalar, position + 1u64, next_state)
                                 }
                             },
                         false ->
@@ -350,7 +350,7 @@ machine eval_arguments_loop(
                                         exclusive_loan_count: state.exclusive_loan_count,
                                         home_count: state.home_count + 1u64
                                     };
-                                    eval_arguments_loop(args, arg_count, result_is_unit_or_scalar, pos + 1u64, next_state)
+                                    eval_arguments_loop(args, arg_count, result_is_unit_or_scalar, position + 1u64, next_state)
                                 },
                                 false -> {
                                     let next_state: ArgLaneState = ArgLaneState {
@@ -364,7 +364,7 @@ machine eval_arguments_loop(
                                         exclusive_loan_count: state.exclusive_loan_count,
                                         home_count: state.home_count
                                     };
-                                    eval_arguments_loop(args, arg_count, result_is_unit_or_scalar, pos + 1u64, next_state)
+                                    eval_arguments_loop(args, arg_count, result_is_unit_or_scalar, position + 1u64, next_state)
                                 }
                             }
                     }
@@ -678,17 +678,17 @@ public machine sort_and_dedup_service_tail(
 }
 
 machine zero_callback_offsets_loop(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     limit: u64,
     slot_index: u64
 )
-    requires limit <= buf.length && slot_index <= limit
+    requires limit <= buffer.length && slot_index <= limit
     terminates by limit - slot_index {
     transition slot_index >= limit {
         true -> {},
         false -> {
-            buf[slot_index] = 0u64;
-            zero_callback_offsets_loop(buf, limit, slot_index + 1u64)
+            buffer[slot_index] = 0u64;
+            zero_callback_offsets_loop(buffer, limit, slot_index + 1u64)
         }
     }
 }
@@ -708,10 +708,10 @@ machine count_owner_callbacks_loop(
             let owner_slot: u64 = raw_owners[row_index];
             match owner_slot < owner_count && owner_slot + 1u64 < callback_offsets.length {
                 true -> {
-                    let cur: u64 = callback_offsets[owner_slot + 1u64];
-                    match cur < 18446744073709551615u64 {
+                    let current: u64 = callback_offsets[owner_slot + 1u64];
+                    match current < 18446744073709551615u64 {
                         true -> {
-                            callback_offsets[owner_slot + 1u64] = cur + 1u64;
+                            callback_offsets[owner_slot + 1u64] = current + 1u64;
                         },
                         false -> {}
                     }

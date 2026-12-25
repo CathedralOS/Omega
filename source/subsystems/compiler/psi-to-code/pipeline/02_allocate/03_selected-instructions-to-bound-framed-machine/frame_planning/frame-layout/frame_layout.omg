@@ -107,12 +107,12 @@ data LowPreservationArea [copy] {
 }
 
 public machine is_power_of_two_u64(
-    v: u64
+    value: u64
 ) -> bool8 {
-    match v == 0u64 {
+    match value == 0u64 {
         true -> false,
         false -> {
-            (v & (v - 1u64)) == 0u64
+            (value & (value - 1u64)) == 0u64
         }
     }
 }
@@ -124,11 +124,11 @@ public machine align_up_frame(
     match alignment == 0u64 {
         true -> CheckedU64 { ok: false, value: 0u64 },
         false -> {
-            let rem: u64 = value % alignment;
-            match rem == 0u64 {
+            let remaining: u64 = value % alignment;
+            match remaining == 0u64 {
                 true -> CheckedU64 { ok: true, value: value },
                 false -> {
-                    let add: u64 = alignment - rem;
+                    let add: u64 = alignment - remaining;
                     match value <= 18446744073709551615u64 - add {
                         true -> CheckedU64 { ok: true, value: value + add },
                         false -> CheckedU64 { ok: false, value: 0u64 }
@@ -183,22 +183,22 @@ machine reserved_slot_bytes(
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a < b {
-        true -> a,
-        false -> b
+    match left < right {
+        true -> left,
+        false -> right
     }
 }
 
 machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a > b {
-        true -> a,
-        false -> b
+    match left > right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -393,21 +393,21 @@ data OutgoingScan [copy] {
 }
 
 machine scan_outgoing_args(
-    idx: u64,
+    index: u64,
     count: u64,
     extent: u64,
     contains_call: bool8,
     stack_align: u64,
     outgoing_args: @[OutgoingArgSlotIn]
 ) -> OutgoingScan
-    requires idx <= count
+    requires index <= count
     requires count <= outgoing_args.length
     requires stack_align > 0u64
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> OutgoingScan { status: LAYOUT_OK, extent: extent },
         false -> {
-            let slot: OutgoingArgSlotIn = outgoing_args[idx];
+            let slot: OutgoingArgSlotIn = outgoing_args[index];
             let s_size: u64 = slot.byte_size as u64;
             let s_align: u64 = slot.alignment as u64;
             let res_align: u64 = min_u64(s_align, stack_align);
@@ -431,7 +431,7 @@ machine scan_outgoing_args(
                                             let end_off: u64 = s_off + rv;
                                             let overlaps: bool8 = outgoing_overlaps_earlier(
                                                 0u64,
-                                                idx,
+                                                index,
                                                 slot.slot_id,
                                                 slot.invocation_site,
                                                 s_off,
@@ -442,7 +442,7 @@ machine scan_outgoing_args(
                                             match overlaps {
                                                 true -> OutgoingScan { status: LAYOUT_ERR_NON_CANONICAL, extent: extent },
                                                 false ->
-                                                    scan_outgoing_args(idx + 1u64, count, max_u64(extent, end_off), contains_call, stack_align, outgoing_args)
+                                                    scan_outgoing_args(index + 1u64, count, max_u64(extent, end_off), contains_call, stack_align, outgoing_args)
                                             }
                                         }
                                     }
@@ -457,7 +457,7 @@ machine scan_outgoing_args(
 }
 
 machine outgoing_overlaps_earlier(
-    j: u64,
+    inner_index: u64,
     limit: u64,
     slot_id: u64,
     invocation_site: u64,
@@ -466,13 +466,13 @@ machine outgoing_overlaps_earlier(
     stack_align: u64,
     outgoing_args: @[OutgoingArgSlotIn]
 ) -> bool8
-    requires j <= limit
+    requires inner_index <= limit
     requires limit <= outgoing_args.length
-    terminates by limit - j {
-    match j >= limit {
+    terminates by limit - inner_index {
+    match inner_index >= limit {
         true -> false,
         false -> {
-            let earlier: OutgoingArgSlotIn = outgoing_args[j];
+            let earlier: OutgoingArgSlotIn = outgoing_args[inner_index];
             let dup_id: bool8 = earlier.slot_id == slot_id;
             let same_site_overlap: bool8 = match earlier.invocation_site == invocation_site {
                 true -> {
@@ -494,14 +494,14 @@ machine outgoing_overlaps_earlier(
             };
             match dup_id || same_site_overlap {
                 true -> true,
-                false -> outgoing_overlaps_earlier(j + 1u64, limit, slot_id, invocation_site, s_off, s_end, stack_align, outgoing_args)
+                false -> outgoing_overlaps_earlier(inner_index + 1u64, limit, slot_id, invocation_site, s_off, s_end, stack_align, outgoing_args)
             }
         }
     }
 }
 
 machine callee_save_conflicts_earlier(
-    j: u64,
+    inner_index: u64,
     limit: u64,
     abstract_slot: u16,
     storage_view: u16,
@@ -509,13 +509,13 @@ machine callee_save_conflicts_earlier(
     s_end: u64,
     slots: @[CalleeSaveFrameSlot]
 ) -> bool8
-    requires j <= limit
+    requires inner_index <= limit
     requires limit <= slots.length
-    terminates by limit - j {
-    match j >= limit {
+    terminates by limit - inner_index {
+    match inner_index >= limit {
         true -> false,
         false -> {
-            let earlier: CalleeSaveFrameSlot = slots[j];
+            let earlier: CalleeSaveFrameSlot = slots[inner_index];
             let dup_identity: bool8 = earlier.abstract_slot == abstract_slot || earlier.storage_view == storage_view;
             let e_end: u64 = match earlier.frame_offset_bytes <= 18446744073709551615u64 - earlier.size_bytes {
                 true -> earlier.frame_offset_bytes + earlier.size_bytes,
@@ -524,34 +524,42 @@ machine callee_save_conflicts_earlier(
             let overlaps: bool8 = earlier.frame_offset_bytes < s_end && s_off < e_end;
             match dup_identity || overlaps {
                 true -> true,
-                false -> callee_save_conflicts_earlier(j + 1u64, limit, abstract_slot, storage_view, s_off, s_end, slots)
+                false -> callee_save_conflicts_earlier(inner_index + 1u64, limit, abstract_slot, storage_view, s_off, s_end, slots)
             }
         }
     }
 }
 
 machine validate_callee_save_slots(
-    idx: u64,
+    index: u64,
     count: u64,
     area_bytes: u64,
     slots: @[CalleeSaveFrameSlot]
 ) -> bool8
-    requires idx <= count
+    requires index <= count
     requires count <= slots.length
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> true,
         false -> {
-            let s: CalleeSaveFrameSlot = slots[idx];
-            match s.size_bytes > 0u64 && s.alignment_bytes > 0u64 && is_power_of_two_u64(s.alignment_bytes) && s.frame_offset_bytes <= area_bytes
-                    && s.size_bytes <= area_bytes - s.frame_offset_bytes {
+            let slot: CalleeSaveFrameSlot = slots[index];
+            match slot.size_bytes > 0u64 && slot.alignment_bytes > 0u64 && is_power_of_two_u64(slot.alignment_bytes) && slot.frame_offset_bytes <= area_bytes
+                    && slot.size_bytes <= area_bytes - slot.frame_offset_bytes {
                 false -> false,
                 true -> {
-                    let aligned_ok: bool8 = (s.frame_offset_bytes % s.alignment_bytes) == 0u64;
-                    let s_end: u64 = s.frame_offset_bytes + s.size_bytes;
-                    let conflict: bool8 = callee_save_conflicts_earlier(0u64, idx, s.abstract_slot, s.storage_view, s.frame_offset_bytes, s_end, slots);
+                    let aligned_ok: bool8 = (slot.frame_offset_bytes % slot.alignment_bytes) == 0u64;
+                    let s_end: u64 = slot.frame_offset_bytes + slot.size_bytes;
+                    let conflict: bool8 = callee_save_conflicts_earlier(
+                        0u64,
+                        index,
+                        slot.abstract_slot,
+                        slot.storage_view,
+                        slot.frame_offset_bytes,
+                        s_end,
+                        slots
+                    );
                     match aligned_ok && !conflict {
-                        true -> validate_callee_save_slots(idx + 1u64, count, area_bytes, slots),
+                        true -> validate_callee_save_slots(index + 1u64, count, area_bytes, slots),
                         false -> false
                     }
                 }
@@ -561,19 +569,19 @@ machine validate_callee_save_slots(
 }
 
 machine max_callee_save_alignment(
-    idx: u64,
+    index: u64,
     count: u64,
     cur_max: u64,
     slots: @[CalleeSaveFrameSlot]
 ) -> u64
-    requires idx <= count
+    requires index <= count
     requires count <= slots.length
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> cur_max,
         false -> {
-            let a: u64 = slots[idx].alignment_bytes;
-            max_callee_save_alignment(idx + 1u64, count, max_u64(cur_max, a), slots)
+            let left: u64 = slots[index].alignment_bytes;
+            max_callee_save_alignment(index + 1u64, count, max_u64(cur_max, left), slots)
         }
     }
 }
@@ -639,7 +647,7 @@ data LocalPlaceRes [copy] {
 }
 
 machine place_local_slots(
-    idx: u64,
+    index: u64,
     count: u64,
     extent: u64,
     pad_start: u64,
@@ -648,19 +656,19 @@ machine place_local_slots(
     local_slots: @[LocalSlotIn],
     out_locals: @mutable [PlacedLocalSlot]
 ) -> LocalPlaceRes
-    requires idx <= count
+    requires index <= count
     requires count <= local_slots.length
     requires count <= out_locals.length
     requires pad_start <= pad_end
     requires stack_align > 0u64
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> LocalPlaceRes { status: LAYOUT_OK, extent: extent },
         false -> {
-            let slot: LocalSlotIn = local_slots[idx];
+            let slot: LocalSlotIn = local_slots[index];
             let s_size: u64 = slot.byte_size as u64;
             let s_align: u64 = slot.alignment as u64;
-            let dup: bool8 = local_id_seen_earlier(0u64, idx, slot.slot_id, local_slots);
+            let dup: bool8 = local_id_seen_earlier(0u64, index, slot.slot_id, local_slots);
             match s_size == 0u64 || !is_power_of_two_u64(s_align) || dup {
                 true -> LocalPlaceRes { status: LAYOUT_ERR_NON_CANONICAL, extent: extent },
                 false -> {
@@ -676,13 +684,13 @@ machine place_local_slots(
                             match fits_padding {
                                 true -> {
                                     let pad_offset: u64 = pad_end - res_bytes.value;
-                                    out_locals[idx] = PlacedLocalSlot {
+                                    out_locals[index] = PlacedLocalSlot {
                                         slot_id: slot.slot_id,
                                         frame_offset_bytes: pad_offset,
                                         size_bytes: slot.byte_size,
                                         alignment_bytes: slot.alignment
                                     };
-                                    place_local_slots(idx + 1u64, count, extent, pad_start, pad_offset, stack_align, local_slots, out_locals)
+                                    place_local_slots(index + 1u64, count, extent, pad_start, pad_offset, stack_align, local_slots, out_locals)
                                 },
                                 false -> {
                                     let aligned: CheckedU64 = align_up_frame(extent, eff_align);
@@ -697,14 +705,14 @@ machine place_local_slots(
                                                 true -> aligned.value,
                                                 false -> pad_end
                                             };
-                                            out_locals[idx] = PlacedLocalSlot {
+                                            out_locals[index] = PlacedLocalSlot {
                                                 slot_id: slot.slot_id,
                                                 frame_offset_bytes: aligned.value,
                                                 size_bytes: slot.byte_size,
                                                 alignment_bytes: slot.alignment
                                             };
                                             place_local_slots(
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 count,
                                                 aligned.value + res_bytes.value,
                                                 next_pad_start,
@@ -726,42 +734,42 @@ machine place_local_slots(
 }
 
 machine local_id_seen_earlier(
-    j: u64,
+    inner_index: u64,
     limit: u64,
     slot_id: u64,
     local_slots: @[LocalSlotIn]
 ) -> bool8
-    requires j <= limit
+    requires inner_index <= limit
     requires limit <= local_slots.length
-    terminates by limit - j {
-    match j >= limit {
+    terminates by limit - inner_index {
+    match inner_index >= limit {
         true -> false,
         false -> {
-            match local_slots[j].slot_id == slot_id {
+            match local_slots[inner_index].slot_id == slot_id {
                 true -> true,
-                false -> local_id_seen_earlier(j + 1u64, limit, slot_id, local_slots)
+                false -> local_id_seen_earlier(inner_index + 1u64, limit, slot_id, local_slots)
             }
         }
     }
 }
 
 machine check_stable_loans(
-    idx: u64,
+    index: u64,
     loan_count: u64,
     stable_loans: @[u64],
     placed_locals: @[PlacedLocalSlot],
     local_count: u64
 ) -> bool8
-    requires idx <= loan_count
+    requires index <= loan_count
     requires loan_count <= stable_loans.length
     requires local_count <= placed_locals.length
-    terminates by loan_count - idx {
-    match idx >= loan_count {
+    terminates by loan_count - index {
+    match index >= loan_count {
         true -> true,
         false -> {
-            let loan_id: u64 = stable_loans[idx];
+            let loan_id: u64 = stable_loans[index];
             match placed_contains_id(0u64, local_count, loan_id, placed_locals) {
-                true -> check_stable_loans(idx + 1u64, loan_count, stable_loans, placed_locals, local_count),
+                true -> check_stable_loans(index + 1u64, loan_count, stable_loans, placed_locals, local_count),
                 false -> false
             }
         }
@@ -769,46 +777,46 @@ machine check_stable_loans(
 }
 
 machine placed_contains_id(
-    idx: u64,
+    index: u64,
     count: u64,
     needle: u64,
     placed_locals: @[PlacedLocalSlot]
 ) -> bool8
-    requires idx <= count
+    requires index <= count
     requires count <= placed_locals.length
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> false,
         false -> {
-            match placed_locals[idx].slot_id == needle {
+            match placed_locals[index].slot_id == needle {
                 true -> true,
-                false -> placed_contains_id(idx + 1u64, count, needle, placed_locals)
+                false -> placed_contains_id(index + 1u64, count, needle, placed_locals)
             }
         }
     }
 }
 
 machine can_shift_callee_save_slots(
-    idx: u64,
+    index: u64,
     count: u64,
     base_offset: u64,
     frame_size: u64,
     slots: @[CalleeSaveFrameSlot]
 ) -> bool8
-    requires idx <= count
+    requires index <= count
     requires count <= slots.length
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> true,
         false -> {
-            let s: CalleeSaveFrameSlot = slots[idx];
-            match s.frame_offset_bytes > 18446744073709551615u64 - base_offset {
+            let slot: CalleeSaveFrameSlot = slots[index];
+            match slot.frame_offset_bytes > 18446744073709551615u64 - base_offset {
                 true -> false,
                 false -> {
-                    let shifted: u64 = s.frame_offset_bytes + base_offset;
-                    match shifted > frame_size || s.size_bytes > frame_size - shifted {
+                    let shifted: u64 = slot.frame_offset_bytes + base_offset;
+                    match shifted > frame_size || slot.size_bytes > frame_size - shifted {
                         true -> false,
-                        false -> can_shift_callee_save_slots(idx + 1u64, count, base_offset, frame_size, slots)
+                        false -> can_shift_callee_save_slots(index + 1u64, count, base_offset, frame_size, slots)
                     }
                 }
             }
@@ -817,29 +825,29 @@ machine can_shift_callee_save_slots(
 }
 
 machine shift_callee_save_slots(
-    idx: u64,
+    index: u64,
     count: u64,
     base_offset: u64,
     slots: @mutable [CalleeSaveFrameSlot]
 ) -> bool8
-    requires idx <= count
+    requires index <= count
     requires count <= slots.length
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> true,
         false -> {
-            let s: CalleeSaveFrameSlot = slots[idx];
-            match s.frame_offset_bytes > 18446744073709551615u64 - base_offset {
+            let slot: CalleeSaveFrameSlot = slots[index];
+            match slot.frame_offset_bytes > 18446744073709551615u64 - base_offset {
                 true -> false,
                 false -> {
-                    slots[idx] = CalleeSaveFrameSlot {
-                        abstract_slot: s.abstract_slot,
-                        storage_view: s.storage_view,
-                        frame_offset_bytes: s.frame_offset_bytes + base_offset,
-                        size_bytes: s.size_bytes,
-                        alignment_bytes: s.alignment_bytes
+                    slots[index] = CalleeSaveFrameSlot {
+                        abstract_slot: slot.abstract_slot,
+                        storage_view: slot.storage_view,
+                        frame_offset_bytes: slot.frame_offset_bytes + base_offset,
+                        size_bytes: slot.size_bytes,
+                        alignment_bytes: slot.alignment_bytes
                     };
-                    shift_callee_save_slots(idx + 1u64, count, base_offset, slots)
+                    shift_callee_save_slots(index + 1u64, count, base_offset, slots)
                 }
             }
         }
@@ -847,40 +855,40 @@ machine shift_callee_save_slots(
 }
 
 machine any_local_needs_aligned_activation(
-    idx: u64,
+    index: u64,
     count: u64,
     entry_residue: u64,
     local_slots: @[LocalSlotIn]
 ) -> bool8
-    requires idx <= count
+    requires index <= count
     requires count <= local_slots.length
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> false,
         false -> {
-            let align: u64 = local_slots[idx].alignment as u64;
+            let align: u64 = local_slots[index].alignment as u64;
             match align > 0u64 && (entry_residue % align) != 0u64 {
                 true -> true,
-                false -> any_local_needs_aligned_activation(idx + 1u64, count, entry_residue, local_slots)
+                false -> any_local_needs_aligned_activation(index + 1u64, count, entry_residue, local_slots)
             }
         }
     }
 }
 
 machine all_locals_are_spills(
-    idx: u64,
+    index: u64,
     count: u64,
     local_slots: @[LocalSlotIn]
 ) -> bool8
-    requires idx <= count
+    requires index <= count
     requires count <= local_slots.length
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> true,
         false -> {
-            match !local_slots[idx].is_spill {
+            match !local_slots[index].is_spill {
                 true -> false,
-                false -> all_locals_are_spills(idx + 1u64, count, local_slots)
+                false -> all_locals_are_spills(index + 1u64, count, local_slots)
             }
         }
     }
@@ -893,11 +901,11 @@ machine compute_probe_touches(
     requires granule > 0u64 {
     match committed > granule {
         true -> {
-            let q: u64 = committed / granule;
-            let r: u64 = committed % granule;
-            match r == 0u64 {
-                true -> q,
-                false -> inc_capped_u32_plus_one(q)
+            let quotient: u64 = committed / granule;
+            let range_value: u64 = committed % granule;
+            match range_value == 0u64 {
+                true -> quotient,
+                false -> inc_capped_u32_plus_one(quotient)
             }
         },
         false -> 0u64
@@ -905,30 +913,30 @@ machine compute_probe_touches(
 }
 
 machine inc_capped_u32_plus_one(
-    v: u64
+    value: u64
 ) -> u64 {
-    match v < 4294967295u64 {
-        true -> v + 1u64,
+    match value < 4294967295u64 {
+        true -> value + 1u64,
         false -> 4294967296u64
     }
 }
 
 machine verify_locals_disjoint_and_in_bounds(
-    idx: u64,
+    index: u64,
     count: u64,
     frame_size: u64,
     stack_align: u64,
     placed_locals: @[PlacedLocalSlot]
 ) -> bool8
-    requires idx <= count
+    requires index <= count
     requires count <= placed_locals.length
     requires frame_size <= MAX_FRAME_BYTES
     requires stack_align > 0u64
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - index {
+    match index >= count {
         true -> true,
         false -> {
-            let slot: PlacedLocalSlot = placed_locals[idx];
+            let slot: PlacedLocalSlot = placed_locals[index];
             let s_off: u64 = slot.frame_offset_bytes;
             let res_bytes: CheckedU64 = reserved_slot_bytes(slot.size_bytes as u64, slot.alignment_bytes as u64, stack_align);
             match !res_bytes.ok || s_off > frame_size {
@@ -938,9 +946,9 @@ machine verify_locals_disjoint_and_in_bounds(
                         true -> false,
                         false -> {
                             let s_end: u64 = s_off + res_bytes.value;
-                            match local_overlaps_earlier(0u64, idx, s_off, s_end, stack_align, placed_locals) {
+                            match local_overlaps_earlier(0u64, index, s_off, s_end, stack_align, placed_locals) {
                                 true -> false,
-                                false -> verify_locals_disjoint_and_in_bounds(idx + 1u64, count, frame_size, stack_align, placed_locals)
+                                false -> verify_locals_disjoint_and_in_bounds(index + 1u64, count, frame_size, stack_align, placed_locals)
                             }
                         }
                     }
@@ -951,35 +959,35 @@ machine verify_locals_disjoint_and_in_bounds(
 }
 
 machine local_overlaps_earlier(
-    j: u64,
+    inner_index: u64,
     limit: u64,
     s_off: u64,
     s_end: u64,
     stack_align: u64,
     placed_locals: @[PlacedLocalSlot]
 ) -> bool8
-    requires j <= limit
+    requires inner_index <= limit
     requires limit <= placed_locals.length
     requires stack_align > 0u64
-    terminates by limit - j {
-    match j >= limit {
+    terminates by limit - inner_index {
+    match inner_index >= limit {
         true -> false,
         false -> {
-            let e: PlacedLocalSlot = placed_locals[j];
-            let e_res: CheckedU64 = reserved_slot_bytes(e.size_bytes as u64, e.alignment_bytes as u64, stack_align);
+            let entry: PlacedLocalSlot = placed_locals[inner_index];
+            let e_res: CheckedU64 = reserved_slot_bytes(entry.size_bytes as u64, entry.alignment_bytes as u64, stack_align);
             match !e_res.ok {
                 true -> true,
                 false -> {
                     let e_size: u64 = e_res.value;
-                    let e_end: u64 = match e.frame_offset_bytes <= 18446744073709551615u64 - e_size {
+                    let e_end: u64 = match entry.frame_offset_bytes <= 18446744073709551615u64 - e_size {
                         true -> {
-                            e.frame_offset_bytes + e_size
+                            entry.frame_offset_bytes + e_size
                         },
                         false -> 18446744073709551615u64
                     };
-                    match e.frame_offset_bytes < s_end && s_off < e_end {
+                    match entry.frame_offset_bytes < s_end && s_off < e_end {
                         true -> true,
-                        false -> local_overlaps_earlier(j + 1u64, limit, s_off, s_end, stack_align, placed_locals)
+                        false -> local_overlaps_earlier(inner_index + 1u64, limit, s_off, s_end, stack_align, placed_locals)
                     }
                 }
             }

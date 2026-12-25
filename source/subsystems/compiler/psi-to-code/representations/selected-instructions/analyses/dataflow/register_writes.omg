@@ -72,16 +72,16 @@ public machine zero_traversal_counters(
 
 machine homes_non_decreasing(
     homes: @[HomeAssignment],
-    len: u64,
+    byte_length: u64,
     home_index: u64
 ) -> bool8
-    requires len <= homes.length && home_index >= 1u64 && home_index <= len
-    terminates by len - home_index {
-    match home_index < len {
+    requires byte_length <= homes.length && home_index >= 1u64 && home_index <= byte_length
+    terminates by byte_length - home_index {
+    match home_index < byte_length {
         false -> true,
         true ->
             match homes[home_index - 1u64].virtual_register <= homes[home_index].virtual_register {
-                true -> homes_non_decreasing(homes, len, home_index + 1u64),
+                true -> homes_non_decreasing(homes, byte_length, home_index + 1u64),
                 false -> false
             }
     }
@@ -112,9 +112,9 @@ machine home_heap_sift_down(
             };
             match best_child > root_index && heap_len - best_child < heap_len - root_index && homes[root_index].virtual_register < homes[best_child].virtual_register {
                 true -> {
-                    let tmp: HomeAssignment = homes[root_index];
+                    let temporary: HomeAssignment = homes[root_index];
                     homes[root_index] = homes[best_child];
-                    homes[best_child] = tmp;
+                    homes[best_child] = temporary;
                     home_heap_sift_down(homes, best_child, heap_len)
                 },
                 false -> {}
@@ -125,17 +125,17 @@ machine home_heap_sift_down(
 
 machine home_heap_build(
     homes: @mutable [HomeAssignment],
-    len: u64,
+    byte_length: u64,
     remaining_parents: u64
 )
-    requires len <= homes.length && remaining_parents <= len
+    requires byte_length <= homes.length && remaining_parents <= byte_length
     terminates by remaining_parents {
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
             let parent_index: u64 = remaining_parents - 1u64;
-            home_heap_sift_down(homes, parent_index, len);
-            home_heap_build(homes, len, parent_index)
+            home_heap_sift_down(homes, parent_index, byte_length);
+            home_heap_build(homes, byte_length, parent_index)
         }
     }
 }
@@ -161,17 +161,17 @@ machine home_heap_extract(
 
 machine sort_homes_heapsort(
     homes: @mutable [HomeAssignment],
-    len: u64
+    byte_length: u64
 )
-    requires len <= homes.length {
-    match len <= 1u64 {
+    requires byte_length <= homes.length {
+    match byte_length <= 1u64 {
         true -> {},
         false ->
-            match homes_non_decreasing(@homes[..], len, 1u64) {
+            match homes_non_decreasing(@homes[..], byte_length, 1u64) {
                 true -> {},
                 false -> {
-                    home_heap_build(homes, len, len / 2u64);
-                    home_heap_extract(homes, len);
+                    home_heap_build(homes, byte_length, byte_length / 2u64);
+                    home_heap_extract(homes, byte_length);
                 }
             }
     }
@@ -179,17 +179,17 @@ machine sort_homes_heapsort(
 
 machine has_duplicate_home_loop(
     homes: @[HomeAssignment],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= homes.length && idx >= 1u64 && idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= homes.length && index >= 1u64 && index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> false,
         false -> {
-            transition (homes[idx - 1u64].virtual_register == homes[idx].virtual_register) {
+            transition (homes[index - 1u64].virtual_register == homes[index].virtual_register) {
                 true -> true,
-                false -> has_duplicate_home_loop(homes, len, idx + 1u64)
+                false -> has_duplicate_home_loop(homes, byte_length, index + 1u64)
             }
         }
     }
@@ -197,14 +197,14 @@ machine has_duplicate_home_loop(
 
 public machine build_sorted_home_index(
     homes: @mutable [HomeAssignment],
-    len: u64
+    byte_length: u64
 ) -> u32
-    requires len <= homes.length {
-    transition (len <= 1u64) {
+    requires byte_length <= homes.length {
+    transition (byte_length <= 1u64) {
         true -> RW_OK,
         false -> {
-            sort_homes_heapsort(homes, len);
-            transition (has_duplicate_home_loop(homes, len, 1u64)) {
+            sort_homes_heapsort(homes, byte_length);
+            transition (has_duplicate_home_loop(homes, byte_length, 1u64)) {
                 true -> RW_ERR_DUPLICATE_HOME,
                 false -> RW_OK
             }
@@ -406,9 +406,9 @@ public machine record_callee_saved_unit_sorted(
 
 public machine popcount_u64_loop(
     bits: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires acc <= 64u64
+    requires accumulator <= 64u64
     ensures result <= 64u64 {
     let x1: u64 = (bits & 0x5555555555555555u64) +% ((bits >> 1u64) & 0x5555555555555555u64);
     let x2: u64 = (x1 & 0x3333333333333333u64) +% ((x1 >> 2u64) & 0x3333333333333333u64);
@@ -418,7 +418,7 @@ public machine popcount_u64_loop(
         true -> pop,
         false -> 64u64
     };
-    let total: u64 = acc + clamped_pop;
+    let total: u64 = accumulator + clamped_pop;
     match total <= 64u64 {
         true -> total,
         false -> 64u64
@@ -433,15 +433,15 @@ machine scan_operands_loop(
     views: @[RegisterViewSpec],
     view_count: u64,
     callee_saved_mask: u64,
-    idx: u64,
+    index: u64,
     state: TraversalCounters
 ) -> TraversalCounters
-    requires op_count <= operands.length && home_count <= homes.length && view_count <= views.length && idx <= op_count
-    terminates by op_count - idx {
-    transition (idx >= op_count || state.status != RW_OK) {
+    requires op_count <= operands.length && home_count <= homes.length && view_count <= views.length && index <= op_count
+    terminates by op_count - index {
+    transition (index >= op_count || state.status != RW_OK) {
         true -> state,
         false -> {
-            let op: OperandWriteSpec = operands[idx];
+            let operation: OperandWriteSpec = operands[index];
             let next_ops: |wa|::CheckedU64 = |wa|::checked_add_u64(state.operand_count, 1u64);
             transition (!next_ops.ok) {
                 true ->
@@ -456,7 +456,7 @@ machine scan_operands_loop(
                         modified_units_mask: state.modified_units_mask
                     },
                 false -> {
-                    transition (op.access > ACCESS_USE_DEF) {
+                    transition (operation.access > ACCESS_USE_DEF) {
                         true ->
                             TraversalCounters {
                                 status: RW_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW,
@@ -469,7 +469,7 @@ machine scan_operands_loop(
                                 modified_units_mask: state.modified_units_mask
                             },
                         false -> {
-                            let is_def: bool8 = op.access == ACCESS_DEF || op.access == ACCESS_USE_DEF;
+                            let is_def: bool8 = operation.access == ACCESS_DEF || operation.access == ACCESS_USE_DEF;
                             transition (!is_def) {
                                 true ->
                                     scan_operands_loop(
@@ -480,7 +480,7 @@ machine scan_operands_loop(
                                         views,
                                         view_count,
                                         callee_saved_mask,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         TraversalCounters {
                                             status: RW_OK,
                                             function_count: state.function_count,
@@ -493,7 +493,7 @@ machine scan_operands_loop(
                                         }
                                     ),
                                 false -> {
-                                    let h_idx: u64 = find_home_sorted(homes, home_count, op.virtual_register);
+                                    let h_idx: u64 = find_home_sorted(homes, home_count, operation.virtual_register);
                                     transition (h_idx >= home_count) {
                                         true ->
                                             TraversalCounters {
@@ -509,8 +509,8 @@ machine scan_operands_loop(
                                         false -> {
                                             let home: HomeAssignment = homes[h_idx];
                                             let v_idx: u64 = home.view_id as u64;
-                                            let fixed_bad: bool8 = op.has_fixed_view && op.fixed_view_id != home.view_id;
-                                            transition (home.class_id != op.class_id || fixed_bad || v_idx >= view_count) {
+                                            let fixed_bad: bool8 = operation.has_fixed_view && operation.fixed_view_id != home.view_id;
+                                            transition (home.class_id != operation.class_id || fixed_bad || v_idx >= view_count) {
                                                 true ->
                                                     TraversalCounters {
                                                         status: RW_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW,
@@ -524,7 +524,7 @@ machine scan_operands_loop(
                                                     },
                                                 false -> {
                                                     let view: RegisterViewSpec = views[v_idx];
-                                                    transition (view.view_id != home.view_id || view.class_id != op.class_id) {
+                                                    transition (view.view_id != home.view_id || view.class_id != operation.class_id) {
                                                         true ->
                                                             TraversalCounters {
                                                                 status: RW_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW,
@@ -562,7 +562,7 @@ machine scan_operands_loop(
                                                                         views,
                                                                         view_count,
                                                                         callee_saved_mask,
-                                                                        idx + 1u64,
+                                                                        index + 1u64,
                                                                         TraversalCounters {
                                                                             status: RW_OK,
                                                                             function_count: state.function_count,
@@ -595,15 +595,15 @@ machine scan_implicits_loop(
     implicits: @[ImplicitWriteSpec],
     inst_count: u64,
     callee_saved_mask: u64,
-    idx: u64,
+    index: u64,
     state: TraversalCounters
 ) -> TraversalCounters
-    requires inst_count <= implicits.length && idx <= inst_count
-    terminates by inst_count - idx {
-    transition (idx >= inst_count || state.status != RW_OK) {
+    requires inst_count <= implicits.length && index <= inst_count
+    terminates by inst_count - index {
+    transition (index >= inst_count || state.status != RW_OK) {
         true -> state,
         false -> {
-            let imp: ImplicitWriteSpec = implicits[idx];
+            let imp: ImplicitWriteSpec = implicits[index];
             let def_hits: u64 = imp.implicit_defs_mask & callee_saved_mask;
             let clob_hits: u64 = imp.clobbers_mask & callee_saved_mask;
             let add_writes: u64 = (imp.implicit_def_count as u64) + (imp.clobber_count as u64);
@@ -627,7 +627,7 @@ machine scan_implicits_loop(
                         implicits,
                         inst_count,
                         callee_saved_mask,
-                        idx + 1u64,
+                        index + 1u64,
                         TraversalCounters {
                             status: RW_OK,
                             function_count: state.function_count,

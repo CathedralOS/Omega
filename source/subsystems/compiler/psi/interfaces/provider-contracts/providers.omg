@@ -117,32 +117,32 @@ machine region_args_cmp(
     a_len: u64,
     b_start: u64,
     b_len: u64,
-    idx: u64
+    index: u64
 ) -> i8
     requires a_start <= pool.length
         && a_len <= pool.length - a_start
         && b_start <= pool.length
         && b_len <= pool.length - b_start
-        && idx <= a_len
-        && idx <= b_len
-    terminates by a_len - idx {
-    match idx == a_len && idx == b_len {
+        && index <= a_len
+        && index <= b_len
+    terminates by a_len - index {
+    match index == a_len && index == b_len {
         true -> 0i8,
         false ->
-            match idx == a_len {
+            match index == a_len {
                 true -> -1i8,
                 false ->
-                    match idx == b_len {
+                    match index == b_len {
                         true -> 1i8,
                         false -> {
-                            let va: u32 = pool[a_start + idx];
-                            let vb: u32 = pool[b_start + idx];
+                            let va: u32 = pool[a_start + index];
+                            let vb: u32 = pool[b_start + index];
                             match va < vb {
                                 true -> -1i8,
                                 false ->
                                     match va > vb {
                                         true -> 1i8,
-                                        false -> region_args_cmp(pool, a_start, a_len, b_start, b_len, idx + 1u64)
+                                        false -> region_args_cmp(pool, a_start, a_len, b_start, b_len, index + 1u64)
                                     }
                             }
                         }
@@ -152,13 +152,13 @@ machine region_args_cmp(
 }
 
 machine cmp_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> i8 {
-    match a < b {
+    match left < right {
         true -> -1i8,
         false ->
-            match a > b {
+            match left > right {
                 true -> 1i8,
                 false -> 0i8
             }
@@ -166,36 +166,36 @@ machine cmp_u32(
 }
 
 public machine required_provider_instance_cmp(
-    a: RequiredProviderInstance,
-    b: RequiredProviderInstance,
+    left: RequiredProviderInstance,
+    right: RequiredProviderInstance,
     region_pool: @[u32]
 ) -> i8
-    requires a.receiving_region_args_start <= region_pool.length
-        && a.receiving_region_args_len <= region_pool.length - a.receiving_region_args_start
-        && b.receiving_region_args_start <= region_pool.length
-        && b.receiving_region_args_len <= region_pool.length - b.receiving_region_args_start {
-    let c0: i8 = cmp_u32(a.requirement_identity, b.requirement_identity);
+    requires left.receiving_region_args_start <= region_pool.length
+        && left.receiving_region_args_len <= region_pool.length - left.receiving_region_args_start
+        && right.receiving_region_args_start <= region_pool.length
+        && right.receiving_region_args_len <= region_pool.length - right.receiving_region_args_start {
+    let c0: i8 = cmp_u32(left.requirement_identity, right.requirement_identity);
     match c0 != 0i8 {
         true -> c0,
         false -> {
-            let c1: i8 = cmp_u32(a.candidate_identity, b.candidate_identity);
+            let c1: i8 = cmp_u32(left.candidate_identity, right.candidate_identity);
             match c1 != 0i8 {
                 true -> c1,
                 false -> {
-                    let c2: i8 = cmp_u32(a.declaration_application, b.declaration_application);
+                    let c2: i8 = cmp_u32(left.declaration_application, right.declaration_application);
                     match c2 != 0i8 {
                         true -> c2,
                         false -> {
-                            let c3: i8 = cmp_u32(a.receiving_application, b.receiving_application);
+                            let c3: i8 = cmp_u32(left.receiving_application, right.receiving_application);
                             match c3 != 0i8 {
                                 true -> c3,
                                 false ->
                                     region_args_cmp(
                                         region_pool,
-                                        a.receiving_region_args_start,
-                                        a.receiving_region_args_len,
-                                        b.receiving_region_args_start,
-                                        b.receiving_region_args_len,
+                                        left.receiving_region_args_start,
+                                        left.receiving_region_args_len,
+                                        right.receiving_region_args_start,
+                                        right.receiving_region_args_len,
                                         0u64
                                     )
                             }
@@ -208,12 +208,12 @@ public machine required_provider_instance_cmp(
 }
 
 public machine provider_param_refinement_cmp(
-    a: ProviderParameterRefinement,
-    b: ProviderParameterRefinement
+    left: ProviderParameterRefinement,
+    right: ProviderParameterRefinement
 ) -> i8 {
-    let c0: i8 = cmp_u32(a.boundary_index, b.boundary_index);
+    let c0: i8 = cmp_u32(left.boundary_index, right.boundary_index);
     match c0 != 0i8 {
         true -> c0,
-        false -> cmp_u32(a.candidate_index, b.candidate_index)
+        false -> cmp_u32(left.candidate_index, right.candidate_index)
     }
 }

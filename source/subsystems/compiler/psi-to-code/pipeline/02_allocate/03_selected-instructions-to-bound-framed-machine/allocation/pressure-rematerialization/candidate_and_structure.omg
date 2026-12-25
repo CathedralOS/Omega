@@ -87,11 +87,11 @@ public data WorkUsage [copy] {
 }
 
 public machine sat_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a <= U64_MAX - b {
-        true -> a + b,
+    match left <= U64_MAX - right {
+        true -> left + right,
         false -> U64_MAX
     }
 }
@@ -101,14 +101,14 @@ public machine sat_add_u64(
 machine clear_words_step(
     words: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= words.length && idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires count <= words.length && index <= count
+    terminates by count - index {
+    match index < count {
         true -> {
-            words[idx] = 0u64;
-            clear_words_step(words, count, idx + 1u64)
+            words[index] = 0u64;
+            clear_words_step(words, count, index + 1u64)
         },
         false -> {}
     }
@@ -118,14 +118,14 @@ machine check_dense_ids_step(
     ids: @[u64],
     expected_count: u64,
     seen_words: @mutable [u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= ids.length
-    terminates by ids.length - idx {
-    match idx < ids.length {
+    requires index <= ids.length
+    terminates by ids.length - index {
+    match index < ids.length {
         false -> true,
         true -> {
-            let id: u64 = ids[idx];
+            let id: u64 = ids[index];
             match id >= expected_count {
                 true -> false,
                 false -> {
@@ -135,12 +135,12 @@ machine check_dense_ids_step(
                         false -> false,
                         true -> {
                             let mask: u64 = 1u64 << bit_pos;
-                            let cur: u64 = seen_words[word_idx];
-                            match (cur & mask) != 0u64 {
+                            let current: u64 = seen_words[word_idx];
+                            match (current & mask) != 0u64 {
                                 true -> false,
                                 false -> {
-                                    seen_words[word_idx] = cur | mask;
-                                    check_dense_ids_step(ids, expected_count, seen_words, idx + 1u64)
+                                    seen_words[word_idx] = current | mask;
+                                    check_dense_ids_step(ids, expected_count, seen_words, index + 1u64)
                                 }
                             }
                         }
@@ -179,18 +179,18 @@ public machine validate_dense_instruction_ids(
 // --- Candidate action derivation (`candidate_action.rs`) ---
 
 machine future_use_less(
-    a: FutureUseRow,
-    b: FutureUseRow
+    left: FutureUseRow,
+    right: FutureUseRow
 ) -> bool8 {
-    match a.block_id != b.block_id {
-        true -> a.block_id < b.block_id,
+    match left.block_id != right.block_id {
+        true -> left.block_id < right.block_id,
         false ->
-            match a.point != b.point {
-                true -> a.point < b.point,
+            match left.point != right.point {
+                true -> left.point < right.point,
                 false ->
-                    match a.instruction_id != b.instruction_id {
-                        true -> a.instruction_id < b.instruction_id,
-                        false -> a.operand_slot < b.operand_slot
+                    match left.instruction_id != right.instruction_id {
+                        true -> left.instruction_id < right.instruction_id,
+                        false -> left.operand_slot < right.operand_slot
                     }
             }
     }
@@ -198,26 +198,26 @@ machine future_use_less(
 
 machine check_future_uses_ordered_step(
     uses: @[FutureUseRow],
-    off: u64,
-    len: u64,
+    offset: u64,
+    byte_length: u64,
     step: u64,
     block_id: u64,
     pressure_point: u64
 ) -> bool8
-    requires off <= uses.length && len <= uses.length - off && step <= len
-    terminates by len - step {
-    match step < len {
+    requires offset <= uses.length && byte_length <= uses.length - offset && step <= byte_length
+    terminates by byte_length - step {
+    match step < byte_length {
         false -> true,
         true -> {
-            let cur: FutureUseRow = uses[off + step];
-            let site_ok: bool8 = cur.block_id == block_id && cur.point > pressure_point;
+            let current: FutureUseRow = uses[offset + step];
+            let site_ok: bool8 = current.block_id == block_id && current.point > pressure_point;
             let order_ok: bool8 = match step == 0u64 {
                 true -> true,
-                false -> future_use_less(uses[off + step - 1u64], cur)
+                false -> future_use_less(uses[offset + step - 1u64], current)
             };
             match site_ok && order_ok {
                 false -> false,
-                true -> check_future_uses_ordered_step(uses, off, len, step + 1u64, block_id, pressure_point)
+                true -> check_future_uses_ordered_step(uses, offset, byte_length, step + 1u64, block_id, pressure_point)
             }
         }
     }
@@ -225,17 +225,17 @@ machine check_future_uses_ordered_step(
 
 machine check_future_uses_ordered(
     uses: @[FutureUseRow],
-    off: u64,
-    len: u64,
+    offset: u64,
+    byte_length: u64,
     block_id: u64,
     pressure_point: u64
 ) -> bool8 {
-    match off > uses.length {
+    match offset > uses.length {
         true -> false,
         false ->
-            match len > uses.length - off {
+            match byte_length > uses.length - offset {
                 true -> false,
-                false -> check_future_uses_ordered_step(uses, off, len, 0u64, block_id, pressure_point)
+                false -> check_future_uses_ordered_step(uses, offset, byte_length, 0u64, block_id, pressure_point)
             }
     }
 }
@@ -245,17 +245,17 @@ machine has_prior_def_step(
     victim_vreg: u64,
     defining_instr: u64,
     pressure_point: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= occs.length
-    terminates by occs.length - idx {
-    match idx < occs.length {
+    requires index <= occs.length
+    terminates by occs.length - index {
+    match index < occs.length {
         false -> false,
         true -> {
-            let o: DefOccurrenceRow = occs[idx];
-            match o.vreg == victim_vreg && o.instruction_id == defining_instr && o.is_def && o.point < pressure_point {
+            let offset: DefOccurrenceRow = occs[index];
+            match offset.vreg == victim_vreg && offset.instruction_id == defining_instr && offset.is_def && offset.point < pressure_point {
                 true -> true,
-                false -> has_prior_def_step(occs, victim_vreg, defining_instr, pressure_point, idx + 1u64)
+                false -> has_prior_def_step(occs, victim_vreg, defining_instr, pressure_point, index + 1u64)
             }
         }
     }
@@ -267,27 +267,27 @@ machine count_matching_operands_step(
     operands: @[OperandRow],
     instr_id: u64,
     operand_slot: u64,
-    idx: u64,
+    index: u64,
     found_one: bool8,
     matched_idx: u64
 ) -> u64
-    requires idx <= operands.length
-    terminates by operands.length - idx {
-    match idx < operands.length {
+    requires index <= operands.length
+    terminates by operands.length - index {
+    match index < operands.length {
         false ->
             match found_one {
                 true -> matched_idx,
                 false -> operands.length
             },
         true -> {
-            let op: OperandRow = operands[idx];
-            match op.instruction_id == instr_id && op.operand_slot == operand_slot {
+            let operation: OperandRow = operands[index];
+            match operation.instruction_id == instr_id && operation.operand_slot == operand_slot {
                 true ->
                     match found_one {
                         true -> operands.length,
-                        false -> count_matching_operands_step(operands, instr_id, operand_slot, idx + 1u64, true, idx)
+                        false -> count_matching_operands_step(operands, instr_id, operand_slot, index + 1u64, true, index)
                     },
-                false -> count_matching_operands_step(operands, instr_id, operand_slot, idx + 1u64, found_one, matched_idx)
+                false -> count_matching_operands_step(operands, instr_id, operand_slot, index + 1u64, found_one, matched_idx)
             }
         }
     }
@@ -295,27 +295,27 @@ machine count_matching_operands_step(
 
 machine verify_future_use_operands_step(
     uses: @[FutureUseRow],
-    off: u64,
-    len: u64,
+    offset: u64,
+    byte_length: u64,
     step: u64,
     operands: @[OperandRow],
     victim_vreg: u64,
     victim_class: u64
 ) -> bool8
-    requires off <= uses.length && len <= uses.length - off && step <= len
-    terminates by len - step {
-    match step < len {
+    requires offset <= uses.length && byte_length <= uses.length - offset && step <= byte_length
+    terminates by byte_length - step {
+    match step < byte_length {
         false -> true,
         true -> {
-            let fu: FutureUseRow = uses[off + step];
+            let fu: FutureUseRow = uses[offset + step];
             let m_idx: u64 = count_matching_operands_step(operands, fu.instruction_id, fu.operand_slot, 0u64, false, operands.length);
             match m_idx < operands.length {
                 false -> false,
                 true -> {
-                    let op: OperandRow = operands[m_idx];
-                    match op.vreg == victim_vreg && op.is_use && !op.has_fixed_view && op.reg_class == victim_class {
+                    let operation: OperandRow = operands[m_idx];
+                    match operation.vreg == victim_vreg && operation.is_use && !operation.has_fixed_view && operation.reg_class == victim_class {
                         false -> false,
-                        true -> verify_future_use_operands_step(uses, off, len, step + 1u64, operands, victim_vreg, victim_class)
+                        true -> verify_future_use_operands_step(uses, offset, byte_length, step + 1u64, operands, victim_vreg, victim_class)
                     }
                 }
             }
@@ -325,18 +325,18 @@ machine verify_future_use_operands_step(
 
 machine verify_future_use_operands(
     uses: @[FutureUseRow],
-    off: u64,
-    len: u64,
+    offset: u64,
+    byte_length: u64,
     operands: @[OperandRow],
     victim_vreg: u64,
     victim_class: u64
 ) -> bool8 {
-    match off > uses.length {
+    match offset > uses.length {
         true -> false,
         false ->
-            match len > uses.length - off {
+            match byte_length > uses.length - offset {
                 true -> false,
-                false -> verify_future_use_operands_step(uses, off, len, 0u64, operands, victim_vreg, victim_class)
+                false -> verify_future_use_operands_step(uses, offset, byte_length, 0u64, operands, victim_vreg, victim_class)
             }
     }
 }
@@ -436,14 +436,14 @@ public machine derive_candidate_action(
 
 machine accumulate_work_step(
     stats: @[FunctionWorkStats],
-    idx: u64,
+    index: u64,
     applied: u64,
     rewritten: u64,
     val_steps: u64
 ) -> WorkUsage
-    requires idx <= stats.length
-    terminates by stats.length - idx {
-    match idx < stats.length {
+    requires index <= stats.length
+    terminates by stats.length - index {
+    match index < stats.length {
         false ->
             match applied == 0u64 {
                 true ->
@@ -466,18 +466,20 @@ machine accumulate_work_step(
                     }
             },
         true -> {
-            let s: FunctionWorkStats = stats[idx];
-            let instrs_plus_terms: u64 = sat_add_u64(s.body_instruction_count, s.block_count);
-            let next_val: u64 = sat_add_u64(val_steps, sat_add_u64(s.vreg_count, instrs_plus_terms));
-            let next_applied: u64 = match s.has_action {
-                true -> sat_add_u64(applied, 1u64),
-                false -> applied
-            };
-            let next_rewritten: u64 = match s.has_action {
-                true -> sat_add_u64(rewritten, s.rewritten_uses),
-                false -> rewritten
-            };
-            accumulate_work_step(stats, idx + 1u64, next_applied, next_rewritten, next_val)
+            let state: FunctionWorkStats = stats[index];
+            let instrs_plus_terms: u64 = sat_add_u64(state.body_instruction_count, state.block_count);
+            let next_val: u64 = sat_add_u64(val_steps, sat_add_u64(state.vreg_count, instrs_plus_terms));
+            let next_applied: u64 = match
+            state.has_action {
+                true -> sat_add_u64(applied, 1u64), false -> applied
+            }
+            ;
+            let next_rewritten: u64 = match
+            state.has_action {
+                true -> sat_add_u64(rewritten, state.rewritten_uses), false -> rewritten
+            }
+            ;
+            accumulate_work_step(stats, index + 1u64, next_applied, next_rewritten, next_val)
         }
     }
 }
@@ -487,21 +489,21 @@ public machine compute_work_usage_and_admit(
     max_validation_steps: u64,
     max_commits: u64
 ) -> WorkUsage {
-    let u: WorkUsage = accumulate_work_step(stats, 0u64, 0u64, 0u64, 0u64);
-    match u.status != OUTCOME_ACTION {
-        true -> u,
+    let unit_value: WorkUsage = accumulate_work_step(stats, 0u64, 0u64, 0u64, 0u64);
+    match unit_value.status != OUTCOME_ACTION {
+        true -> unit_value,
         false ->
-            match u.validation_steps > max_validation_steps || u.commits > max_commits {
+            match unit_value.validation_steps > max_validation_steps || unit_value.commits > max_commits {
                 true ->
                     WorkUsage {
                         status: OUTCOME_ERR_BUDGET_EXCEEDED,
-                        rule_evaluations: u.rule_evaluations,
-                        candidates: u.candidates,
-                        validation_steps: u.validation_steps,
-                        commits: u.commits,
-                        iterations: u.iterations
+                        rule_evaluations: unit_value.rule_evaluations,
+                        candidates: unit_value.candidates,
+                        validation_steps: unit_value.validation_steps,
+                        commits: unit_value.commits,
+                        iterations: unit_value.iterations
                     },
-                false -> u
+                false -> unit_value
             }
     }
 }

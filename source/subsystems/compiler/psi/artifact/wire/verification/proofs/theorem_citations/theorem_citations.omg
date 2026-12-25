@@ -711,14 +711,14 @@ public machine validate_theorem_supply_sites_flat(
                         match op_index >= ops.length {
                             true -> STATUS_MISSING_OR_AMBIGUOUS_OP,
                             false -> {
-                                let op: CallOperation = ops[op_index];
-                                let callee_index: u64 = find_flat_machine_index(machines, op.callee_machine_id);
+                                let operation: CallOperation = ops[op_index];
+                                let callee_index: u64 = find_flat_machine_index(machines, operation.callee_machine_id);
                                 match {
-                                    op.has_required_contract -> STATUS_PUBLIC_CONTRACT_CALL,
-                                    !op.is_call -> STATUS_NOT_CALL_OP,
+                                    operation.has_required_contract -> STATUS_PUBLIC_CONTRACT_CALL,
+                                    !operation.is_call -> STATUS_NOT_CALL_OP,
                                     callee_index >= machines.length -> STATUS_MISSING_CALLEE,
-                                    !has_parameter_slice(parameters, op.callee_machine_id, row.proof_position) -> STATUS_MISSING_PROOF_PARAM,
-                                    row.proof_position >= op.actual_count -> STATUS_MISSING_ACTUAL_ARG,
+                                    !has_parameter_slice(parameters, operation.callee_machine_id, row.proof_position) -> STATUS_MISSING_PROOF_PARAM,
+                                    row.proof_position >= operation.actual_count -> STATUS_MISSING_ACTUAL_ARG,
                                     _ -> STATUS_OK
                                 }
                             }
@@ -1108,13 +1108,13 @@ public machine validate_theorem_supply_sites_flat(
         formals: @[ErasedProofFormal],
         citations: @[TheoremCitationRow],
         owner_id: u64,
-        op: CallOperation,
+        operation: CallOperation,
         slots: @[u64],
         callee_count: u64
     ) -> u8
         requires callee_count <= slots.length {
-        let callee_slot: u64 = find_callee(machines, slots, callee_count, op.callee_machine_id);
-        match !op.is_call || callee_slot >= machines.length {
+        let callee_slot: u64 = find_callee(machines, slots, callee_count, operation.callee_machine_id);
+        match !operation.is_call || callee_slot >= machines.length {
             true -> STATUS_OK,
             false -> {
                 let callee_header: FlatMachineHeader = machines[callee_slot];
@@ -1122,10 +1122,10 @@ public machine validate_theorem_supply_sites_flat(
                 let formal_count: u64 = callee_header.formal_count as u64;
                 match {
                     formal_base > formals.length || formal_count > formals.length - formal_base -> STATUS_CAPACITY_EXCEEDED,
-                    op.actual_count != formal_count -> STATUS_TELESCOPE_MISMATCH,
+                    operation.actual_count != formal_count -> STATUS_TELESCOPE_MISMATCH,
                     _ -> {
-                        let start: u64 = cite_start(citations, owner_id, op.op_id);
-                        let end: u64 = cite_end(citations, start, owner_id, op.op_id);
+                        let start: u64 = cite_start(citations, owner_id, operation.op_id);
+                        let end: u64 = cite_end(citations, start, owner_id, operation.op_id);
                         match match_positions(citations, formals, formal_base, formal_count, start, end, 0u64) {
                             true -> STATUS_OK,
                             false -> STATUS_MISSING_PROOF_SOURCE

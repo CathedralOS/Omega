@@ -18,9 +18,9 @@ public data OptExecutionOwnerHome [copy] {
 }
 
 machine is_power_of_two_u16(
-    x: u16
+    first_value: u16
 ) -> bool8 {
-    x != 0u16 && (x & (x - 1u16)) == 0u16
+    first_value != 0u16 && (first_value & (first_value - 1u16)) == 0u16
 }
 
 public machine execution_owner_home_for_target(

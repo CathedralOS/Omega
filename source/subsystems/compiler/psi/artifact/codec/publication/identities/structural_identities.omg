@@ -8,16 +8,16 @@ use publication/providers/target_records.omg;
 machine has_structural_type_id(
     input: @|canon|::CanonicalPublishInput,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= input.structural_type_count, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
-    terminates by input.structural_type_count - idx {
-    transition idx < input.structural_type_count {
+    requires index <= input.structural_type_count, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
+    terminates by input.structural_type_count - index {
+    transition index < input.structural_type_count {
         false -> false,
         _ -> {
-            transition target != 0u64 && input.structural_types[idx].id == target {
+            transition target != 0u64 && input.structural_types[index].id == target {
                 true -> true,
-                _ -> has_structural_type_id(input, target, idx + 1u64)
+                _ -> has_structural_type_id(input, target, index + 1u64)
             }
         }
     }
@@ -26,16 +26,16 @@ machine has_structural_type_id(
 machine has_structural_referent_id(
     input: @|canon|::CanonicalPublishInput,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= input.structural_referent_count, input.structural_referent_count <= |canon|::CANONICAL_MAX_STRUCTURAL_REFERENTS
-    terminates by input.structural_referent_count - idx {
-    transition idx < input.structural_referent_count {
+    requires index <= input.structural_referent_count, input.structural_referent_count <= |canon|::CANONICAL_MAX_STRUCTURAL_REFERENTS
+    terminates by input.structural_referent_count - index {
+    transition index < input.structural_referent_count {
         false -> false,
         _ -> {
-            transition target != 0u64 && input.structural_referents[idx].id == target {
+            transition target != 0u64 && input.structural_referents[index].id == target {
                 true -> true,
-                _ -> has_structural_referent_id(input, target, idx + 1u64)
+                _ -> has_structural_referent_id(input, target, index + 1u64)
             }
         }
     }
@@ -44,17 +44,17 @@ machine has_structural_referent_id(
 machine is_referent_targeted_by_reference(
     input: @|canon|::CanonicalPublishInput,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= input.structural_type_count, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
-    terminates by input.structural_type_count - idx {
-    transition idx < input.structural_type_count {
+    requires index <= input.structural_type_count, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
+    terminates by input.structural_type_count - index {
+    transition index < input.structural_type_count {
         false -> false,
         _ -> {
-            let spec: |canon|::PublishedStructuralTypeSpec = input.structural_types[idx];
+            let spec: |canon|::PublishedStructuralTypeSpec = input.structural_types[index];
             transition spec.shape_tag == 7u8 && spec.target_type == target {
                 true -> true,
-                _ -> is_referent_targeted_by_reference(input, target, idx + 1u64)
+                _ -> is_referent_targeted_by_reference(input, target, index + 1u64)
             }
         }
     }
@@ -81,17 +81,17 @@ machine valid_field_link(
     input: @|canon|::CanonicalPublishInput,
     target: u64,
     inline_bytes: bool8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= input.structural_type_count, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
-    terminates by input.structural_type_count - idx {
-    transition idx < input.structural_type_count {
+    requires index <= input.structural_type_count, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
+    terminates by input.structural_type_count - index {
+    transition index < input.structural_type_count {
         false -> false,
         _ -> {
-            let spec: |canon|::PublishedStructuralTypeSpec = input.structural_types[idx];
+            let spec: |canon|::PublishedStructuralTypeSpec = input.structural_types[index];
             transition {
                 target == 0u64 -> false,
-                spec.id != target -> valid_field_link(input, target, inline_bytes, idx + 1u64),
+                spec.id != target -> valid_field_link(input, target, inline_bytes, index + 1u64),
                 spec.shape_tag != |stype|::TAG_BYTE_SEQUENCE -> !inline_bytes,
                 _ -> |canon|::valid_borrowed_byte_view(spec) && inline_bytes == (spec.target_access == |sfield|::TAG_ACCESS_SHARED_BORROW)
             }
@@ -126,24 +126,24 @@ machine validate_field_slice(
     transition offset == count {
         true -> true,
         _ -> {
-            let idx: u64 = first + offset;
-            let f: |canon|::PublishedStructuralField = input.structural_fields[idx];
-            let ns: u64 = f.name_start;
-            let nl: u64 = f.name_len;
-            let rel_ok: bool8 = f.relevance == |sfield|::TAG_RELEVANCE_RELEVANT || f.relevance == |sfield|::TAG_RELEVANCE_ERASED;
-            transition f.id > prev_id && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns && rel_ok {
+            let index: u64 = first + offset;
+            let field: |canon|::PublishedStructuralField = input.structural_fields[index];
+            let ns: u64 = field.name_start;
+            let nl: u64 = field.name_len;
+            let rel_ok: bool8 = field.relevance == |sfield|::TAG_RELEVANCE_RELEVANT || field.relevance == |sfield|::TAG_RELEVANCE_ERASED;
+            transition field.id > prev_id && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns && rel_ok {
                 false -> false,
                 _ -> {
-                    let type_ok: bool8 = match f.relevance == |sfield|::TAG_RELEVANCE_ERASED {
-                        true -> validate_erased_field(input, scratch, f, idx),
-                        false -> validate_relevant_field(input, owner, f)
+                    let type_ok: bool8 = match field.relevance == |sfield|::TAG_RELEVANCE_ERASED {
+                        true -> validate_erased_field(input, scratch, field, index),
+                        false -> validate_relevant_field(input, owner, field)
                     };
                     let name: @[u8] = @input.name_pool[ns..ns + nl];
                     let name_id: u32 = |identity_table|::intern_identity(scratch, name);
-                    let dup: bool8 = has_duplicate_u32(@scratch.structural_field_id_idx[..], first, idx, name_id);
-                    scratch.structural_field_id_idx[idx] = name_id;
+                    let dup: bool8 = has_duplicate_u32(@scratch.structural_field_id_idx[..], first, index, name_id);
+                    scratch.structural_field_id_idx[index] = name_id;
                     transition type_ok && name_id != 0u32 && !dup {
-                        true -> validate_field_slice(input, scratch, owner, first, count, offset + 1u64, f.id),
+                        true -> validate_field_slice(input, scratch, owner, first, count, offset + 1u64, field.id),
                         _ -> false
                     }
                 }
@@ -155,43 +155,44 @@ machine validate_field_slice(
 machine validate_relevant_field(
     input: @|canon|::CanonicalPublishInput,
     owner: u64,
-    f: |canon|::PublishedStructuralField
+    field: |canon|::PublishedStructuralField
 ) -> bool8
     requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
-    match f.field_type {
-        |sfield|::FieldType::Scalar { value } -> |canon|::valid_scalar_carrier(input, owner, f.inline_carrier, value) && validate_boundary_scalar_type(value),
-        |sfield|::FieldType::Structural { type_id } -> f.inline_carrier == 0u64 && valid_field_link(input, type_id, false, 0u64),
-        |sfield|::FieldType::ByteSequence { carrier } -> shared_byte_field(input, owner, f.inline_carrier, carrier),
+    match field.field_type {
+        |sfield|::FieldType::Scalar { value } ->
+            |canon|::valid_scalar_carrier(input, owner, field.inline_carrier, value) && validate_boundary_scalar_type(value),
+        |sfield|::FieldType::Structural { type_id } -> field.inline_carrier == 0u64 && valid_field_link(input, type_id, false, 0u64),
+        |sfield|::FieldType::ByteSequence { carrier } -> shared_byte_field(input, owner, field.inline_carrier, carrier),
         |sfield|::FieldType::PredicateByteSequence { value } ->
             |sfield|::is_valid_nonempty_predicate_bits(value.predicate_bits) && match value.carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW {
-                true -> shared_byte_field(input, owner, f.inline_carrier, value.carrier) == true,
-                false -> f.inline_carrier == 0
+                true -> shared_byte_field(input, owner, field.inline_carrier, value.carrier) == true,
+                false -> field.inline_carrier == 0
             },
         |sfield|::FieldType::Erased { identity as _ } -> false,
         |sfield|::FieldType::ErasedScalar { identity as _, value as _ } -> false,
-        _ -> f.inline_carrier == 0u64
+        _ -> field.inline_carrier == 0u64
     }
 }
 
 machine validate_erased_field(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
-    f: |canon|::PublishedStructuralField,
-    idx: u64
+    field: |canon|::PublishedStructuralField,
+    index: u64
 ) -> bool8
-    requires idx < |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS, input.name_len <= |canon|::CANONICAL_MAX_NAMES {
-    let ts: u64 = input.structural_field_erased_type_starts[idx];
-    let tl: u64 = input.structural_field_erased_type_lens[idx];
-    let shape_ok: bool8 = match f.field_type {
+    requires index < |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS, input.name_len <= |canon|::CANONICAL_MAX_NAMES {
+    let ts: u64 = input.structural_field_erased_type_starts[index];
+    let tl: u64 = input.structural_field_erased_type_lens[index];
+    let shape_ok: bool8 = match field.field_type {
         |sfield|::FieldType::Erased { identity as _ } -> true,
         |sfield|::FieldType::ErasedScalar { identity as _, value } -> validate_boundary_scalar_type(value),
         _ -> false
     };
-    transition f.inline_carrier == 0u64 && shape_ok && tl > 0u64 && ts <= input.name_len && tl <= input.name_len - ts {
+    transition field.inline_carrier == 0u64 && shape_ok && tl > 0u64 && ts <= input.name_len && tl <= input.name_len - ts {
         false -> false,
         true -> {
             let erased_id: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[ts..ts + tl]);
-            scratch.structural_field_erased_type_id_idx[idx] = erased_id;
+            scratch.structural_field_erased_type_id_idx[index] = erased_id;
             erased_id != 0u32
         }
     }
@@ -211,22 +212,22 @@ machine validate_case_slice(
     transition offset == count {
         true -> true,
         _ -> {
-            let idx: u64 = first + offset;
-            let c: |canon|::PublishedStructuralCase = input.structural_cases[idx];
-            let ns: u64 = c.name_start;
-            let nl: u64 = c.name_len;
-            let ff: u64 = c.first_field;
-            let fc: u64 = c.field_count;
-            transition c.id > prev_id && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns && ff <= input.structural_field_count
+            let index: u64 = first + offset;
+            let third: |canon|::PublishedStructuralCase = input.structural_cases[index];
+            let ns: u64 = third.name_start;
+            let nl: u64 = third.name_len;
+            let ff: u64 = third.first_field;
+            let fc: u64 = third.field_count;
+            transition third.id > prev_id && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns && ff <= input.structural_field_count
                     && fc <= input.structural_field_count - ff {
                 false -> false,
                 _ -> {
                     let name: @[u8] = @input.name_pool[ns..ns + nl];
                     let name_id: u32 = |identity_table|::intern_identity(scratch, name);
-                    let dup: bool8 = has_duplicate_u32(@scratch.structural_case_id_idx[..], first, idx, name_id);
-                    scratch.structural_case_id_idx[idx] = name_id;
+                    let dup: bool8 = has_duplicate_u32(@scratch.structural_case_id_idx[..], first, index, name_id);
+                    scratch.structural_case_id_idx[index] = name_id;
                     transition name_id != 0u32 && !dup && validate_field_slice(input, scratch, owner, ff, fc, 0u64, 0u64) {
-                        true -> validate_case_slice(input, scratch, owner, first, count, offset + 1u64, c.id),
+                        true -> validate_case_slice(input, scratch, owner, first, count, offset + 1u64, third.id),
                         _ -> false
                     }
                 }

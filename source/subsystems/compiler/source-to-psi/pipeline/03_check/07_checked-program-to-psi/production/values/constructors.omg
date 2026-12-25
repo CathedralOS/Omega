@@ -94,15 +94,15 @@ machine append_fields(
     fields: |members|::Roster,
     input: @mutable |codec|::CanonicalPublishInput,
     first: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= fields.count
-    terminates by fields.count - i {
-    let source: u64 = fields.source +| i;
-    let field: u64 = fields.published +| i;
+    requires index <= fields.count
+    terminates by fields.count - index {
+    let source: u64 = fields.source +| index;
+    let field: u64 = fields.published +| index;
     let target: u64 = input.record_field_init_count;
     transition {
-        i == fields.count -> true,
+        index == fields.count -> true,
         slot >= program.insts.length || first >= program.args.length || source >= program.field_count || source >= program.fields.length -> false,
         field >= input.structural_field_count || field >= input.structural_fields.length || target >= input.record_field_inits.length -> false,
         _ -> {
@@ -111,7 +111,7 @@ machine append_fields(
             transition {
                 erased ->
                     match relevance == |field_wire|::TAG_RELEVANCE_ERASED {
-                        true -> append_fields(typed, program, slot, values, places, fields, input, first + 1, i + 1),
+                        true -> append_fields(typed, program, slot, values, places, fields, input, first + 1, index + 1),
                         false -> false
                     },
                 relevance != |field_wire|::TAG_RELEVANCE_RELEVANT -> false,
@@ -128,7 +128,7 @@ machine append_fields(
                             false,
                         !matches_domain(typed, symbol, program.insts[id - 1]) -> false,
                         !append_value(input, key, values[id - 1], |projection|::whole(places[id - 1]), target) -> false,
-                        _ -> append_fields(typed, program, slot, values, places, fields, input, first + 1, i + 1)
+                        _ -> append_fields(typed, program, slot, values, places, fields, input, first + 1, index + 1)
                     }
                 }
             }

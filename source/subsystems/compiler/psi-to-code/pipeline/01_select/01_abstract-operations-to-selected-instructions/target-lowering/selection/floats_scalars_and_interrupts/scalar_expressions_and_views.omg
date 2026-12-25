@@ -436,8 +436,8 @@ public machine insert_known_scalar(
     match value_id >= values.length {
         true -> SEV_ERR_CAPACITY,
         false -> {
-            let cur: KnownScalar = values[value_id];
-            let ck: KnownScalarKind = cur.kind;
+            let current: KnownScalar = values[value_id];
+            let ck: KnownScalarKind = current.kind;
             match ck {
                 KnownScalarKind::Absent -> {
                     values[value_id] = scalar;
@@ -487,8 +487,8 @@ public machine negate_boolean(
     value: KnownScalar,
     psi_op: u64
 ) -> KnownScalarResult {
-    let k: KnownScalarKind = value.kind;
-    match k {
+    let key: KnownScalarKind = value.kind;
+    match key {
         KnownScalarKind::Boolean ->
             KnownScalarResult {
                 err: SEV_ERR_OK,
@@ -510,8 +510,8 @@ public machine negate_boolean(
                         value: empty_known_scalar()
                     },
                 true -> {
-                    let cur: BoolExprNode = bools[value.expr_id];
-                    let ck: BoolExprKind = cur.kind;
+                    let current: BoolExprNode = bools[value.expr_id];
+                    let ck: BoolExprKind = current.kind;
                     match ck {
                         // Double negation elimination: Not(Not(x)) -> x!
                         BoolExprKind::Not ->
@@ -520,7 +520,7 @@ public machine negate_boolean(
                                 value: KnownScalar {
                                     kind: KnownScalarKind::BooleanRuntime,
                                     bool_val: false,
-                                    expr_id: cur.left_id,
+                                    expr_id: current.left_id,
                                     int_signed: false,
                                     int_bits: 0u64,
                                     int_is_address: false,
@@ -660,9 +660,9 @@ public machine equal_boolean(
 }
 
 machine is_known_int(
-    k: KnownScalarKind
+    key: KnownScalarKind
 ) -> bool8 {
-    match k {
+    match key {
         KnownScalarKind::IntegerImmediate -> true,
         KnownScalarKind::IntegerRuntime -> true,
         _ -> false
@@ -670,19 +670,19 @@ machine is_known_int(
 }
 
 machine is_known_int_imm(
-    k: KnownScalarKind
+    key: KnownScalarKind
 ) -> bool8 {
-    match k {
+    match key {
         KnownScalarKind::IntegerImmediate -> true,
         _ -> false
     }
 }
 
 machine int_types_equal(
-    a: KnownScalar,
-    b: KnownScalar
+    left: KnownScalar,
+    right: KnownScalar
 ) -> bool8 {
-    a.int_signed == b.int_signed && a.int_bits == b.int_bits && a.int_is_address == b.int_is_address
+    left.int_signed == right.int_signed && left.int_bits == right.int_bits && left.int_is_address == right.int_is_address
 }
 
 // Compare two mathematical integers represented as (is_negative, magnitude_or_twos_complement):
@@ -717,9 +717,9 @@ machine known_int_to_expr_id(
     arena: @mutable ExprArenaState,
     ints: @mutable [IntExprNode],
     val_id: u64,
-    s: KnownScalar
+    state: KnownScalar
 ) -> u64 {
-    match is_known_int_imm(s.kind) {
+    match is_known_int_imm(state.kind) {
         true ->
             push_int_expr(
                 arena,
@@ -727,17 +727,17 @@ machine known_int_to_expr_id(
                 IntExprNode {
                     kind: IntExprKind::Immediate,
                     source_value: val_id,
-                    imm_bits: s.int_imm_bits,
-                    imm_negative: s.int_imm_negative,
-                    scalar_signed: s.int_signed,
-                    scalar_bits: s.int_bits,
+                    imm_bits: state.int_imm_bits,
+                    imm_negative: state.int_imm_negative,
+                    scalar_signed: state.int_signed,
+                    scalar_bits: state.int_bits,
                     observed_place: 0u64,
                     observed_access: 0u8,
                     observed_path_start: 0u64,
                     observed_path_len: 0u64
                 }
             ),
-        false -> s.expr_id
+        false -> state.expr_id
     }
 }
 
@@ -927,11 +927,11 @@ public machine unsigned_u64_endpoint(
     match value_id >= values.length {
         true -> EndpointResult { err: SEV_ERR_VALUE_TYPE_MISMATCH, int_expr_id: 0u64 },
         false -> {
-            let s: KnownScalar = values[value_id];
-            match !is_known_int(s.kind) || s.int_signed || s.int_bits != 64u64 {
+            let state: KnownScalar = values[value_id];
+            match !is_known_int(state.kind) || state.int_signed || state.int_bits != 64u64 {
                 true -> EndpointResult { err: SEV_ERR_VALUE_TYPE_MISMATCH, int_expr_id: 0u64 },
                 false -> {
-                    let eid: u64 = known_int_to_expr_id(arena, ints, value_id, s);
+                    let eid: u64 = known_int_to_expr_id(arena, ints, value_id, state);
                     match eid == U64_MAX {
                         true -> EndpointResult { err: SEV_ERR_CAPACITY, int_expr_id: 0u64 },
                         false -> EndpointResult { err: SEV_ERR_OK, int_expr_id: eid }
@@ -1005,19 +1005,19 @@ public data StorageBacksViewSpec [copy] {
 machine path_has_referent_loop(
     segs: @[PathSegment],
     start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
     requires start <= segs.length
-    requires len <= segs.length - start
-    requires idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= segs.length - start
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> false,
         false ->
-            match segs[start + idx].kind == PATH_SEG_REFERENT {
+            match segs[start + index].kind == PATH_SEG_REFERENT {
                 true -> true,
-                false -> path_has_referent_loop(segs, start, len, idx + 1u64)
+                false -> path_has_referent_loop(segs, start, byte_length, index + 1u64)
             }
     }
 }
@@ -1033,18 +1033,18 @@ public machine descriptor_projection(
     fn_params: @[|fsi|::ScalarDefEntry],
     runtime_runs: @[|fsi|::RuntimeIndexSelector]
 ) -> DescriptorProjResult {
-    let acc: u8 = spec.source.access;
-    let access_allowed: bool8 = acc == |fsi|::ACCESS_OWNED || acc == |fsi|::ACCESS_SHARED_BORROW || acc == |fsi|::ACCESS_MUTABLE_BORROW || (spec.metadata
-        && acc == ACCESS_WRITE_ONLY_BORROW);
+    let accumulator: u8 = spec.source.access;
+    let access_allowed: bool8 = accumulator == |fsi|::ACCESS_OWNED || accumulator == |fsi|::ACCESS_SHARED_BORROW || accumulator == |fsi|::ACCESS_MUTABLE_BORROW
+        || (spec.metadata && accumulator == ACCESS_WRITE_ONLY_BORROW);
     match !access_allowed || spec.source.path_start > segs.length || spec.source.path_len > segs.length - spec.source.path_start {
         true -> DescriptorProjResult { err: SEV_ERR_UNSUPPORTED_OPERATION, selected_type: 0u64 },
         false -> {
-            let wo_ref: bool8 = acc == ACCESS_WRITE_ONLY_BORROW && path_has_referent_loop(segs, spec.source.path_start, spec.source.path_len, 0u64);
+            let wo_ref: bool8 = accumulator == ACCESS_WRITE_ONLY_BORROW && path_has_referent_loop(segs, spec.source.path_start, spec.source.path_len, 0u64);
             match wo_ref || !spec.root.found {
                 true -> DescriptorProjResult { err: SEV_ERR_UNSUPPORTED_OPERATION, selected_type: 0u64 },
                 false -> {
                     let r_acc: u8 = spec.root.access;
-                    let compat: bool8 = r_acc == acc || r_acc == |fsi|::ACCESS_OWNED || (r_acc == |fsi|::ACCESS_MUTABLE_BORROW && acc == |fsi|::ACCESS_SHARED_BORROW);
+                    let compat: bool8 = r_acc == accumulator || r_acc == |fsi|::ACCESS_OWNED || (r_acc == |fsi|::ACCESS_MUTABLE_BORROW && accumulator == |fsi|::ACCESS_SHARED_BORROW);
                     match !compat || !spec.projection_accessible {
                         true -> DescriptorProjResult { err: SEV_ERR_UNSUPPORTED_OPERATION, selected_type: 0u64 },
                         false ->
@@ -1085,22 +1085,23 @@ machine paths_match_loop(
     segs: @[PathSegment],
     a_start: u64,
     b_start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
     requires a_start <= segs.length
     requires b_start <= segs.length
-    requires len <= segs.length - a_start
-    requires len <= segs.length - b_start
-    requires idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= segs.length - a_start
+    requires byte_length <= segs.length - b_start
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> true,
         false -> {
-            let l: PathSegment = segs[a_start + idx];
-            let r: PathSegment = segs[b_start + idx];
-            match l.kind == r.kind && l.id_or_start == r.id_or_start && (l.kind == PATH_SEG_RUNTIME_INDEX || l.end_val == r.end_val) {
-                true -> paths_match_loop(segs, a_start, b_start, len, idx + 1u64),
+            let left_bound: PathSegment = segs[a_start + index];
+            let range_value: PathSegment = segs[b_start + index];
+            match left_bound.kind == range_value.kind && left_bound.id_or_start == range_value.id_or_start && (left_bound.kind == PATH_SEG_RUNTIME_INDEX
+                    || left_bound.end_val == range_value.end_val) {
+                true -> paths_match_loop(segs, a_start, b_start, byte_length, index + 1u64),
                 false -> false
             }
         }
@@ -1125,21 +1126,21 @@ public machine matches_descriptor(
 
 machine observes_count_loop(
     ops: @[ObservedLenOp],
-    idx: u64,
+    index: u64,
     length_val: u64,
     source: DescriptorArg,
     bytes: bool8,
     segs: @[PathSegment]
 ) -> bool8
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    match idx >= ops.length {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    match index >= ops.length {
         true -> false,
         false -> {
-            let op: ObservedLenOp = ops[idx];
-            match op.is_bytes == bytes && op.result_value == length_val && matches_descriptor(op.observed, source, segs) {
+            let operation: ObservedLenOp = ops[index];
+            match operation.is_bytes == bytes && operation.result_value == length_val && matches_descriptor(operation.observed, source, segs) {
                 true -> true,
-                false -> observes_count_loop(ops, idx + 1u64, length_val, source, bytes, segs)
+                false -> observes_count_loop(ops, index + 1u64, length_val, source, bytes, segs)
             }
         }
     }
@@ -1156,8 +1157,8 @@ public machine observes_count(
     match length_val >= values.length {
         true -> false,
         false -> {
-            let s: KnownScalar = values[length_val];
-            match !is_known_int(s.kind) || s.int_signed || s.int_bits != 64u64 {
+            let state: KnownScalar = values[length_val];
+            match !is_known_int(state.kind) || state.int_signed || state.int_bits != 64u64 {
                 true -> false,
                 false -> observes_count_loop(ops, 0u64, length_val, source, bytes, segs)
             }
@@ -1167,20 +1168,20 @@ public machine observes_count(
 
 machine find_measured_length_loop(
     lengths: @[MeasuredLenEntry],
-    idx: u64,
+    index: u64,
     length_val: u64,
     source: DescriptorArg,
     segs: @[PathSegment]
 ) -> bool8
-    requires idx <= lengths.length
-    terminates by lengths.length - idx {
-    match idx >= lengths.length {
+    requires index <= lengths.length
+    terminates by lengths.length - index {
+    match index >= lengths.length {
         true -> false,
         false -> {
-            let e: MeasuredLenEntry = lengths[idx];
-            match e.value_id == length_val && matches_descriptor(e.observed, source, segs) {
+            let entry: MeasuredLenEntry = lengths[index];
+            match entry.value_id == length_val && matches_descriptor(entry.observed, source, segs) {
                 true -> true,
-                false -> find_measured_length_loop(lengths, idx + 1u64, length_val, source, segs)
+                false -> find_measured_length_loop(lengths, index + 1u64, length_val, source, segs)
             }
         }
     }
@@ -1198,14 +1199,14 @@ public machine observes_measured_length(
     match length_val >= values.length {
         true -> false,
         false -> {
-            let s: KnownScalar = values[length_val];
-            let sk: KnownScalarKind = s.kind;
+            let state: KnownScalar = values[length_val];
+            let sk: KnownScalarKind = state.kind;
             match sk {
                 KnownScalarKind::IntegerRuntime ->
-                    match s.int_signed || s.int_bits != 64u64 || s.expr_id >= ints.length {
+                    match state.int_signed || state.int_bits != 64u64 || state.expr_id >= ints.length {
                         true -> false,
                         false -> {
-                            let node: IntExprNode = ints[s.expr_id];
+                            let node: IntExprNode = ints[state.expr_id];
                             let nk: IntExprKind = node.kind;
                             let obs: DescriptorArg = DescriptorArg {
                                 place_id: node.observed_place,
@@ -1316,16 +1317,16 @@ public data ElementViewEstResult [copy] {
 
 machine all_leaf_offsets_match_loop(
     leaves: @[LeafOffsetCheck],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= leaves.length
-    terminates by leaves.length - idx {
-    match idx >= leaves.length {
+    requires index <= leaves.length
+    terminates by leaves.length - index {
+    match index >= leaves.length {
         true -> true,
         false -> {
-            let lf: LeafOffsetCheck = leaves[idx];
+            let lf: LeafOffsetCheck = leaves[index];
             match lf.actual_found && lf.actual_offset == lf.expected_offset {
-                true -> all_leaf_offsets_match_loop(leaves, idx + 1u64),
+                true -> all_leaf_offsets_match_loop(leaves, index + 1u64),
                 false -> false
             }
         }
@@ -1339,11 +1340,11 @@ machine checked_align_up_u32(
     match align == 0u64 || size > U32_MAX || align > U32_MAX {
         true -> U64_MAX,
         false -> {
-            let rem: u64 = size % align;
-            match rem == 0u64 {
+            let remaining: u64 = size % align;
+            match remaining == 0u64 {
                 true -> size,
                 false -> {
-                    let add: u64 = align - rem;
+                    let add: u64 = align - remaining;
                     match size <= U32_MAX - add {
                         true -> size + add,
                         false -> U64_MAX
@@ -1355,29 +1356,29 @@ machine checked_align_up_u32(
 }
 
 machine checked_mul_u64_loop(
-    a: u64,
-    b: u64,
-    acc: u64
+    left: u64,
+    right: u64,
+    accumulator: u64
 ) -> u64
-    terminates by b {
-    match b == 0u64 {
-        true -> acc,
+    terminates by right {
+    match right == 0u64 {
+        true -> accumulator,
         false -> {
-            let odd: bool8 = (b & 1u64) == 1u64;
-            let overflow_acc: bool8 = odd && acc > U64_MAX - a;
+            let odd: bool8 = (right & 1u64) == 1u64;
+            let overflow_acc: bool8 = odd && accumulator > U64_MAX - left;
             match overflow_acc {
                 true -> U64_MAX,
                 false -> {
                     let next_acc: u64 = match odd {
-                        true -> acc + a,
-                        false -> acc
+                        true -> accumulator + left,
+                        false -> accumulator
                     };
-                    let next_b: u64 = b / 2u64;
+                    let next_b: u64 = right / 2u64;
                     match next_b == 0u64 {
                         true -> next_acc,
                         false ->
-                            match a <= 9223372036854775807u64 {
-                                true -> checked_mul_u64_loop(a + a, next_b, next_acc),
+                            match left <= 9223372036854775807u64 {
+                                true -> checked_mul_u64_loop(left + left, next_b, next_acc),
                                 false -> U64_MAX
                             }
                     }
@@ -1388,12 +1389,12 @@ machine checked_mul_u64_loop(
 }
 
 machine checked_mul_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a == 0u64 || b == 0u64 {
+    match left == 0u64 || right == 0u64 {
         true -> 0u64,
-        false -> checked_mul_u64_loop(a, b, 0u64)
+        false -> checked_mul_u64_loop(left, right, 0u64)
     }
 }
 

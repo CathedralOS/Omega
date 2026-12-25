@@ -150,11 +150,11 @@ machine write_input(
     row: RecordRealization
 ) -> u8 {
     let first: u64 = row.target_start;
-    let len: u64 = row.target_len;
+    let byte_length: u64 = row.target_len;
     transition {
-        len == 0 || first > names.length || len > names.length - first -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        byte_length == 0 || first > names.length || byte_length > names.length - first -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
-            let status: u8 = |wire|::write_string(writer, bytes, @names[first..first + len]);
+            let status: u8 = |wire|::write_string(writer, bytes, @names[first..first + byte_length]);
             transition {
                 status != |codec|::CODEC_OK -> status,
                 |wire|::write_u64(writer, bytes, row.pointer_size) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
@@ -181,16 +181,16 @@ machine write_realization(
     let stored: u64 = row.first_storage;
     let count: u64 = row.field_count;
     let start: u64 = row.first_retired;
-    let len: u64 = row.retired_count;
+    let byte_length: u64 = row.retired_count;
     transition {
         first > fields.length || count > fields.length - first -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         stored > storage.length || count > storage.length - stored -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-        start > retired.length || len > retired.length - start -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        start > retired.length || byte_length > retired.length - start -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         |wire|::write_u16(writer, bytes, |layouts|::TARGET_LAYOUT_ABI_RECORD) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
         _ -> {
             let schema: u8 = write_fields(writer, bytes, @fields[first..first + count], 0);
             let removed: u8 = match schema == |codec|::CODEC_OK {
-                true -> write_retired(writer, bytes, @retired[start..start + len], 0),
+                true -> write_retired(writer, bytes, @retired[start..start + byte_length], 0),
                 false -> schema
             };
             let input: u8 = match removed == |codec|::CODEC_OK {
@@ -222,19 +222,20 @@ machine write_fields(
     transition {
         count != |codec|::CODEC_OK || index == fields.length -> count,
         _ -> {
-            let f: SchemaField = fields[index];
+            let field: SchemaField = fields[index];
             transition {
-                f.record_field == 0 || f.schema_field == 0 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
-                f.kind > |layouts|::SCHEMA_FIELD_KIND_REPEATED || f.layout_source > |layouts|::FIELD_LAYOUT_SOURCE_EXPLICIT -> |codec|::CODEC_ERR_INVALID_TAG,
-                |wire|::write_id(writer, bytes, f.record_field) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
-                |wire|::write_id(writer, bytes, f.schema_field) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
-                |wire|::write_u64(writer, bytes, f.key) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
-                |wire|::write_bool(writer, bytes, f.has_identity) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
-                (f.has_identity && |wire|::write_u64(writer, bytes, f.identity) != |codec|::CODEC_OK) -> |codec|::CODEC_ERR_UNEXPECTED_END,
-                |wire|::write_u64(writer, bytes, f.byte_size) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
-                |wire|::write_u64(writer, bytes, f.byte_alignment) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
-                |wire|::write_u8(writer, bytes, f.kind) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
-                |wire|::write_u8(writer, bytes, f.layout_source) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                field.record_field == 0 || field.schema_field == 0 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+                field.kind > |layouts|::SCHEMA_FIELD_KIND_REPEATED || field.layout_source > |layouts|::FIELD_LAYOUT_SOURCE_EXPLICIT ->
+                    |codec|::CODEC_ERR_INVALID_TAG,
+                |wire|::write_id(writer, bytes, field.record_field) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                |wire|::write_id(writer, bytes, field.schema_field) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                |wire|::write_u64(writer, bytes, field.key) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                |wire|::write_bool(writer, bytes, field.has_identity) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                (field.has_identity && |wire|::write_u64(writer, bytes, field.identity) != |codec|::CODEC_OK) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                |wire|::write_u64(writer, bytes, field.byte_size) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                |wire|::write_u64(writer, bytes, field.byte_alignment) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                |wire|::write_u8(writer, bytes, field.kind) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                |wire|::write_u8(writer, bytes, field.layout_source) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
                 _ -> write_fields(writer, bytes, fields, index + 1)
             }
         }
@@ -278,12 +279,12 @@ machine write_storage(
         _ -> {
             let row: RequiredStorage = storage[index];
             let start: u64 = row.first_fragment;
-            let len: u64 = row.fragment_count;
+            let byte_length: u64 = row.fragment_count;
             transition {
                 row.field == 0 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
-                row.tag == |types|::FIELD_STORAGE_NONE || (row.tag == |types|::FIELD_STORAGE_FRAGMENTED) != (len != 0) ->
+                row.tag == |types|::FIELD_STORAGE_NONE || (row.tag == |types|::FIELD_STORAGE_FRAGMENTED) != (byte_length != 0) ->
                     |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                start > fragments.length || len > fragments.length - start -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                start > fragments.length || byte_length > fragments.length - start -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 |wire|::write_id(writer, bytes, row.field) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
                     let encoded: u8 = |types|::encode_authored_field_storage(
@@ -293,7 +294,7 @@ machine write_storage(
                         row.byte_offset,
                         row.element_stride,
                         row.stored_scalar,
-                        @fragments[start..start + len]
+                        @fragments[start..start + byte_length]
                     );
                     match encoded == |codec|::CODEC_OK {
                         false -> encoded,

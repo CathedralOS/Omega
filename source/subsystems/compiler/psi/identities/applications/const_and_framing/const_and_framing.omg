@@ -14,7 +14,7 @@ public machine const_and_framing_is_canonical_decimal(
 
 public machine const_and_framing_validate_hex_byte_atom(
     bytes: @[u8],
-    pos: u64
+    position: u64
 ) -> |tfp|::HexAtomResult {
-    |tfp|::validate_hex_byte_atom(bytes, pos)
+    |tfp|::validate_hex_byte_atom(bytes, position)
 }

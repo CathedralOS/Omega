@@ -81,12 +81,12 @@ public machine compute_block_domain(
                 end: 0u32
             },
         false -> {
-            let s: PointResult = before_point(first_position);
-            transition (s.status != LR_OK) {
-                true -> BlockPointDomain { status: s.status, block: block, start: 0u32, end: 0u32 },
+            let state: PointResult = before_point(first_position);
+            transition (state.status != LR_OK) {
+                true -> BlockPointDomain { status: state.status, block: block, start: 0u32, end: 0u32 },
                 false -> {
-                    let e: PointResult = after_point(last_position);
-                    transition (e.status != LR_OK || e.point == 4294967295u32) {
+                    let entry: PointResult = after_point(last_position);
+                    transition (entry.status != LR_OK || entry.point == 4294967295u32) {
                         true -> BlockPointDomain {
                                 status: LR_ERR_POINT_OVERFLOW,
                                 block: block,
@@ -96,8 +96,8 @@ public machine compute_block_domain(
                         false -> BlockPointDomain {
                                 status: LR_OK,
                                 block: block,
-                                start: s.point,
-                                end: e.point + 1u32
+                                start: state.point,
+                                end: entry.point + 1u32
                             }
                     }
                 }
@@ -107,54 +107,54 @@ public machine compute_block_domain(
 }
 
 machine max_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    transition (a > b) {
-        true -> a,
-        false -> b
+    transition (left > right) {
+        true -> left,
+        false -> right
     }
 }
 
 public machine append_point(
     fragments: @mutable [LiveRangeFragment],
-    len: u64,
+    byte_length: u64,
     block: u32,
     point: u32
 ) -> AppendResult {
     transition (point == 4294967295u32) {
-        true -> AppendResult { status: LR_ERR_POINT_OVERFLOW, len: len },
+        true -> AppendResult { status: LR_ERR_POINT_OVERFLOW, len: byte_length },
         false -> {
             let end_pt: u32 = point + 1u32;
-            transition (len > 0u64 && len - 1u64 < fragments.length) {
+            transition (byte_length > 0u64 && byte_length - 1u64 < fragments.length) {
                 true -> {
-                    let last: LiveRangeFragment = fragments[len - 1u64];
+                    let last: LiveRangeFragment = fragments[byte_length - 1u64];
                     transition (last.block == block && point >= last.start && point <= last.end) {
                         true -> {
-                            fragments[len - 1u64] = LiveRangeFragment {
+                            fragments[byte_length - 1u64] = LiveRangeFragment {
                                 block: last.block,
                                 start: last.start,
                                 end: max_u32(last.end, end_pt)
                             };
-                            AppendResult { status: LR_OK, len: len }
+                            AppendResult { status: LR_OK, len: byte_length }
                         },
                         false -> {
-                            transition (len >= fragments.length) {
-                                true -> AppendResult { status: LR_ERR_CAPACITY, len: len },
+                            transition (byte_length >= fragments.length) {
+                                true -> AppendResult { status: LR_ERR_CAPACITY, len: byte_length },
                                 false -> {
-                                    fragments[len] = LiveRangeFragment { block: block, start: point, end: end_pt };
-                                    AppendResult { status: LR_OK, len: len + 1u64 }
+                                    fragments[byte_length] = LiveRangeFragment { block: block, start: point, end: end_pt };
+                                    AppendResult { status: LR_OK, len: byte_length + 1u64 }
                                 }
                             }
                         }
                     }
                 },
                 false -> {
-                    transition (len >= fragments.length) {
-                        true -> AppendResult { status: LR_ERR_CAPACITY, len: len },
+                    transition (byte_length >= fragments.length) {
+                        true -> AppendResult { status: LR_ERR_CAPACITY, len: byte_length },
                         false -> {
-                            fragments[len] = LiveRangeFragment { block: block, start: point, end: end_pt };
-                            AppendResult { status: LR_OK, len: len + 1u64 }
+                            fragments[byte_length] = LiveRangeFragment { block: block, start: point, end: end_pt };
+                            AppendResult { status: LR_OK, len: byte_length + 1u64 }
                         }
                     }
                 }
@@ -187,9 +187,9 @@ public machine reverse_fragments_range(
                 transition (lo < right) {
                     false -> {},
                     true -> {
-                        let tmp: LiveRangeFragment = fragments[lo];
+                        let temporary: LiveRangeFragment = fragments[lo];
                         fragments[lo] = fragments[right];
-                        fragments[right] = tmp;
+                        fragments[right] = temporary;
                         reverse_loop(fragments, lo + 1u64, right)
                     }
                 }
@@ -229,18 +229,18 @@ public machine flush_reversed_block_fragments(
     }
 
     machine copy_rev(
-        src: @[RegisterFragmentPair],
+        source: @[RegisterFragmentPair],
         count: u64,
-        dst: @mutable [RegisterFragmentPair],
+        destination: @mutable [RegisterFragmentPair],
         dst_base: u64,
-        i: u64
+        index: u64
     )
-        requires count <= src.length && dst_base <= dst.length && count <= dst.length - dst_base && i <= count
-        terminates by count - i {
-        transition i < count {
+        requires count <= source.length && dst_base <= destination.length && count <= destination.length - dst_base && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                dst[dst_base + i] = src[count - 1u64 - i];
-                copy_rev(src, count, dst, dst_base, i + 1u64)
+                destination[dst_base + index] = source[count - 1u64 - index];
+                copy_rev(source, count, destination, dst_base, index + 1u64)
             },
             false -> {}
         }
@@ -279,16 +279,16 @@ public machine build_register_fragment_csr(
     }
 
     machine zero_u32(
-        buf: @mutable [u32],
-        i: u64,
-        n: u64
+        buffer: @mutable [u32],
+        index: u64,
+        count: u64
     )
-        requires n <= buf.length && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= buffer.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                buf[i] = 0u32;
-                zero_u32(buf, i + 1u64, n)
+                buffer[index] = 0u32;
+                zero_u32(buffer, index + 1u64, count)
             },
             false -> {}
         }
@@ -299,15 +299,15 @@ public machine build_register_fragment_csr(
         pairs: @[RegisterFragmentPair],
         pair_count: u64,
         offsets: @mutable [u32],
-        i: u64
+        index: u64
     ) -> bool8
         requires pair_count <= pairs.length && pair_count <= 4294967295u64
-        requires register_count <= 4294967295u64 && register_count < offsets.length && i <= pair_count
-        terminates by pair_count - i {
-        transition i < pair_count {
+        requires register_count <= 4294967295u64 && register_count < offsets.length && index <= pair_count
+        terminates by pair_count - index {
+        transition index < pair_count {
             false -> true,
             true -> {
-                let slot: u64 = pairs[i].reg_idx as u64;
+                let slot: u64 = pairs[index].reg_idx as u64;
                 transition slot < register_count {
                     false -> false,
                     true -> {
@@ -315,12 +315,12 @@ public machine build_register_fragment_csr(
                         transition target < offsets.length {
                             false -> false,
                             true -> {
-                                let cur: u32 = offsets[target];
-                                transition cur < 4294967295u32 {
+                                let current: u32 = offsets[target];
+                                transition current < 4294967295u32 {
                                     false -> false,
                                     true -> {
-                                        offsets[target] = cur + 1u32;
-                                        count_pass(register_count, pairs, pair_count, offsets, i + 1u64)
+                                        offsets[target] = current + 1u32;
+                                        count_pass(register_count, pairs, pair_count, offsets, index + 1u64)
                                     }
                                 }
                             }
@@ -359,10 +359,10 @@ public machine build_register_fragment_csr(
         let slot: u64 = pair.reg_idx as u64;
         transition slot < register_count {
             true -> {
-                let pos: u64 = write [slot] as u64;
-                transition pos < items.length {
+                let position: u64 = write [slot] as u64;
+                transition position < items.length {
                     true -> {
-                        items[pos] = pair.fragment;
+                        items[position] = pair.fragment;
                         write [slot] = write [slot] +| 1u32;
                     },
                     false -> {}
@@ -378,14 +378,14 @@ public machine build_register_fragment_csr(
         pair_count: u64,
         write: @mutable [u32],
         items: @mutable [LiveRangeFragment],
-        i: u64
+        index: u64
     )
-        requires pair_count <= pairs.length && write.length >= register_count && i <= pair_count
-        terminates by pair_count - i {
-        transition i < pair_count {
+        requires pair_count <= pairs.length && write.length >= register_count && index <= pair_count
+        terminates by pair_count - index {
+        transition index < pair_count {
             true -> {
-                scatter_one(register_count, pairs[i], write, items);
-                scatter_pass(register_count, pairs, pair_count, write, items, i + 1u64)
+                scatter_one(register_count, pairs[index], write, items);
+                scatter_pass(register_count, pairs, pair_count, write, items, index + 1u64)
             },
             false -> {}
         }

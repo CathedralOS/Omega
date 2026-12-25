@@ -636,7 +636,7 @@ machine encode_leb_u32_bytes(
 
     machine step(
         remaining_value: u32,
-        len: u8,
+        length: u8,
         b0: u8,
         b1: u8,
         b2: u8,
@@ -644,10 +644,10 @@ machine encode_leb_u32_bytes(
         b4: u8,
         remaining_bytes: u64
     ) -> LebBytes
-        requires len <= 5u8
+        requires length <= 5u8
         terminates by remaining_bytes {
         transition remaining_bytes == 0u64 {
-            true -> LebBytes { len: len, b0: b0, b1: b1, b2: b2, b3: b3, b4: b4 },
+            true -> LebBytes { len: length, b0: b0, b1: b1, b2: b2, b3: b3, b4: b4 },
             false -> {
                 let low_seven: u8 = (remaining_value & 0x7Fu32) as u8;
                 let shifted: u32 = remaining_value >> 7u32;
@@ -655,29 +655,29 @@ machine encode_leb_u32_bytes(
                     true -> low_seven,
                     false -> low_seven | 0x80u8
                 };
-                let nb0: u8 = match len == 0u8 {
+                let nb0: u8 = match length == 0u8 {
                     true -> encoded,
                     false -> b0
                 };
-                let nb1: u8 = match len == 1u8 {
+                let nb1: u8 = match length == 1u8 {
                     true -> encoded,
                     false -> b1
                 };
-                let nb2: u8 = match len == 2u8 {
+                let nb2: u8 = match length == 2u8 {
                     true -> encoded,
                     false -> b2
                 };
-                let nb3: u8 = match len == 3u8 {
+                let nb3: u8 = match length == 3u8 {
                     true -> encoded,
                     false -> b3
                 };
-                let nb4: u8 = match len == 4u8 {
+                let nb4: u8 = match length == 4u8 {
                     true -> encoded,
                     false -> b4
                 };
-                let next_len: u8 = match len < 5u8 {
-                    true -> len + 1u8,
-                    false -> len
+                let next_len: u8 = match length < 5u8 {
+                    true -> length + 1u8,
+                    false -> length
                 };
                 match shifted == 0u32 {
                     true -> LebBytes { len: next_len, b0: nb0, b1: nb1, b2: nb2, b3: nb3, b4: nb4 },
@@ -755,14 +755,14 @@ public machine data_drop_instruction(
 machine push_op(
     out: @mutable [WasmOp],
     state: EmitStreamResult,
-    op: WasmOp
+    operation: WasmOp
 ) -> EmitStreamResult
     requires state.count <= out.length
     ensures result.count <= out.length {
     match !state.ok || state.count >= out.length {
         true -> EmitStreamResult { ok: false, count: state.count },
         false -> {
-            out[state.count] = op;
+            out[state.count] = operation;
             EmitStreamResult { ok: true, count: state.count + 1u64 }
         }
     }
@@ -949,9 +949,9 @@ public machine build_shared_memory_init_body(
                 let seg_id: u32 = (segment_index & 0xFFFFFFFFu64) as u32;
                 let after_init: EmitStreamResult = match seg.byte_len > 0u32 {
                     true -> {
-                        let a0: EmitStreamResult = push_addr_const(out, state, seg.dest_offset, is_memory64);
-                        let a1: EmitStreamResult = push_op(out, a0, wasm_op_u32(OP_I32_CONST, 0u32));
-                        let a2: EmitStreamResult = push_op(out, a1, wasm_op_u32(OP_I32_CONST, seg.byte_len));
+                        let first_arg: EmitStreamResult = push_addr_const(out, state, seg.dest_offset, is_memory64);
+                        let second_arg: EmitStreamResult = push_op(out, first_arg, wasm_op_u32(OP_I32_CONST, 0u32));
+                        let a2: EmitStreamResult = push_op(out, second_arg, wasm_op_u32(OP_I32_CONST, seg.byte_len));
                         push_op(out, a2, memory_init_instruction(seg_id))
                     },
                     false -> state

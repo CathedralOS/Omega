@@ -25,22 +25,22 @@ public machine copy_pool(
     }
 
     machine copy_bytes(
-        dst: @mutable [u8],
-        src: @[u8],
+        destination: @mutable [u8],
+        source: @[u8],
         index: u64
     )
-        requires index <= src.length && src.length == dst.length
-        terminates by src.length - index {
-        transition src.length >= 8u64 && index <= src.length - 8u64 {
+        requires index <= source.length && source.length == destination.length
+        terminates by source.length - index {
+        transition source.length >= 8u64 && index <= source.length - 8u64 {
             true -> {
-                |byte_obs|::store_u64_le(dst, index, |byte_obs|::load_u64_le(src, index));
-                copy_bytes(dst, src, index + 8u64)
+                |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+                copy_bytes(destination, source, index + 8u64)
             },
             false ->
-                match index < src.length {
+                match index < source.length {
                     true -> {
-                        dst[index] = src[index];
-                        copy_bytes(dst, src, index + 1u64)
+                        destination[index] = source[index];
+                        copy_bytes(destination, source, index + 1u64)
                     },
                     false -> {}
                 }
@@ -70,17 +70,17 @@ public machine append(
     }
 
     machine write(
-        dst: @mutable [u8],
-        src: @[u8],
+        destination: @mutable [u8],
+        source: @[u8],
         base: u64,
         index: u64
     )
-        requires index <= src.length && base <= dst.length && src.length <= dst.length - base
-        terminates by src.length - index {
-        transition index < src.length {
+        requires index <= source.length && base <= destination.length && source.length <= destination.length - base
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[base + index] = src[index];
-                write(dst, src, base, index + 1)
+                destination[base + index] = source[index];
+                write(destination, source, base, index + 1)
             },
             false -> {}
         }

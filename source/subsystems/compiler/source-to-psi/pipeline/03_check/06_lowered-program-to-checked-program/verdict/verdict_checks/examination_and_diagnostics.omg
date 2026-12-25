@@ -25,16 +25,16 @@ machine saturating_add_u64(
 machine u64_asc_is_sorted_loop(
     values: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count && count <= values.length
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count && count <= values.length
+    terminates by count - index {
+    transition index >= count {
         true -> true,
         false ->
-            match idx > 0u64 && values[idx] < values[idx - 1u64] {
+            match index > 0u64 && values[index] < values[index - 1u64] {
                 true -> false,
-                false -> u64_asc_is_sorted_loop(values, count, idx + 1u64)
+                false -> u64_asc_is_sorted_loop(values, count, index + 1u64)
             }
     }
 }
@@ -67,9 +67,9 @@ machine u64_asc_sift_down(
             };
             match best != root && best < heap_len && heap_len - best < heap_len - root {
                 true -> {
-                    let tmp: u64 = values[root];
+                    let temporary: u64 = values[root];
                     values[root] = values[best];
-                    values[best] = tmp;
+                    values[best] = temporary;
                     u64_asc_sift_down(values, best, heap_len)
                 },
                 false -> {}
@@ -81,14 +81,14 @@ machine u64_asc_sift_down(
 
 machine u64_asc_heapify_loop(
     values: @mutable [u64],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= values.length && idx <= count
-    terminates by idx {
-    transition idx > 0u64 {
+    requires count <= values.length && index <= count
+    terminates by index {
+    transition index > 0u64 {
         true -> {
-            let parent: u64 = idx - 1u64;
+            let parent: u64 = index - 1u64;
             u64_asc_sift_down(values, parent, count);
             u64_asc_heapify_loop(values, parent, count)
         },
@@ -105,9 +105,9 @@ machine u64_asc_extract_loop(
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: u64 = values[0u64];
+            let temporary: u64 = values[0u64];
             values[0u64] = values[last];
-            values[last] = tmp;
+            values[last] = temporary;
             u64_asc_sift_down(values, 0u64, last);
             u64_asc_extract_loop(values, last)
         },
@@ -4327,12 +4327,12 @@ machine find_machine_info(
     transition {
         machines.length == 0u64 -> find_machine_info_step(machines, machine_id, 0u64),
         machines[0u64].machine_id == machine_id -> MachineInfoLookup { found: true, info: machines[0u64] },
-        machine_id > 1u64 && machine_id <= machines.length && machines[machine_id - 1u64].machine_id == machine_id
-            && machines[machine_id - 2u64].machine_id < machine_id -> MachineInfoLookup { found: true, info: machines[machine_id - 1u64] },
+        machine_id > 1u64 && machine_id <= machines.length && machines[machine_id - 1u64].machine_id == machine_id && machines[machine_id - 2u64].machine_id < machine_id ->
+            MachineInfoLookup { found: true, info: machines[machine_id - 1u64] },
         _ -> {
-            let pos: u64 = lower_bound(machines, machine_id, 0u64, machines.length);
-            transition pos < machines.length && machines[pos].machine_id == machine_id {
-                true -> MachineInfoLookup { found: true, info: machines[pos] },
+            let position: u64 = lower_bound(machines, machine_id, 0u64, machines.length);
+            transition position < machines.length && machines[position].machine_id == machine_id {
+                true -> MachineInfoLookup { found: true, info: machines[position] },
                 false -> find_machine_info_step(machines, machine_id, 0u64)
             }
         }

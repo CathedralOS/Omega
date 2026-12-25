@@ -42,18 +42,18 @@ public machine issuer_route_authorizes(
 
 machine any_route_authorizes_loop(
     routes: @[IssuerRouteCheck],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= routes.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= routes.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> false,
         false -> {
-            transition (issuer_route_authorizes(routes[idx])) {
+            transition (issuer_route_authorizes(routes[index])) {
                 true -> true,
-                false -> any_route_authorizes_loop(routes, len, idx + 1u64)
+                false -> any_route_authorizes_loop(routes, byte_length, index + 1u64)
             }
         }
     }
@@ -64,10 +64,10 @@ machine any_route_authorizes_loop(
 public machine excludes_machine(
     has_checked_declaration: bool8,
     routes: @[IssuerRouteCheck],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= routes.length {
-    has_checked_declaration && !any_route_authorizes_loop(routes, len, 0u64)
+    requires byte_length <= routes.length {
+    has_checked_declaration && !any_route_authorizes_loop(routes, byte_length, 0u64)
 }
 
 // --- provider_candidates/conservation.rs: formal_places ---
@@ -84,22 +84,22 @@ public data FormalParamRow [copy] {
 
 machine check_param_rows_loop(
     rows: @[FormalParamRow],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> u64
-    requires len <= rows.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= rows.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> 0u64,
         false -> {
-            let r: FormalParamRow = rows[idx];
-            transition (r.boundary_index != idx || r.candidate_index != idx) {
+            let row: FormalParamRow = rows[index];
+            transition (row.boundary_index != index || row.candidate_index != index) {
                 true -> 1u64,
                 false -> {
-                    transition (r.actual_type != r.boundary_type || r.actual_position != r.boundary_position) {
+                    transition (row.actual_type != row.boundary_type || row.actual_position != row.boundary_position) {
                         true -> 2u64,
-                        false -> check_param_rows_loop(rows, len, idx + 1u64)
+                        false -> check_param_rows_loop(rows, byte_length, index + 1u64)
                     }
                 }
             }
@@ -109,19 +109,19 @@ machine check_param_rows_loop(
 
 machine has_dup_place_against_loop(
     rows: @[FormalParamRow],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     target_place: u64
 ) -> bool8
-    requires len <= rows.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= rows.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> false,
         false -> {
-            transition (rows[idx].boundary_place == target_place) {
+            transition (rows[index].boundary_place == target_place) {
                 true -> true,
-                false -> has_dup_place_against_loop(rows, len, idx + 1u64, target_place)
+                false -> has_dup_place_against_loop(rows, byte_length, index + 1u64, target_place)
             }
         }
     }
@@ -129,20 +129,20 @@ machine has_dup_place_against_loop(
 
 machine places_unique_loop(
     rows: @[FormalParamRow],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     result_place: u64
 ) -> bool8
-    requires len <= rows.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= rows.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> true,
         false -> {
-            let p: u64 = rows[idx].boundary_place;
-            transition (p == result_place || has_dup_place_against_loop(rows, len, idx + 1u64, p)) {
+            let position: u64 = rows[index].boundary_place;
+            transition (position == result_place || has_dup_place_against_loop(rows, byte_length, index + 1u64, position)) {
                 true -> false,
-                false -> places_unique_loop(rows, len, idx + 1u64, result_place)
+                false -> places_unique_loop(rows, byte_length, index + 1u64, result_place)
             }
         }
     }
@@ -153,20 +153,20 @@ machine places_unique_loop(
 //   3 = ResultCarrierMismatch, 4 = DuplicateFormalPlace
 public machine validate_formal_places_mapping(
     rows: @[FormalParamRow],
-    len: u64,
+    byte_length: u64,
     result_place: u64,
     boundary_result_type: u64,
     actual_result_type: u64
 ) -> u64
-    requires len <= rows.length {
-    let param_status: u64 = check_param_rows_loop(rows, len, 0u64);
+    requires byte_length <= rows.length {
+    let param_status: u64 = check_param_rows_loop(rows, byte_length, 0u64);
     transition (param_status != 0u64) {
         true -> param_status,
         false -> {
             transition (boundary_result_type != actual_result_type) {
                 true -> 3u64,
                 false -> {
-                    transition (!places_unique_loop(rows, len, 0u64, result_place)) {
+                    transition (!places_unique_loop(rows, byte_length, 0u64, result_place)) {
                         true -> 4u64,
                         false -> 0u64
                     }

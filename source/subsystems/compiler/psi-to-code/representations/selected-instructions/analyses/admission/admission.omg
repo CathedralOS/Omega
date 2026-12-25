@@ -51,26 +51,26 @@ public machine adm_build_early_clobbers_csr(
 // 2. allocator_availability.omg
 public machine adm_binary_search_u16(
     sorted: @[u16],
-    len: u64,
+    length: u64,
     needle: u16
 ) -> bool8 {
-    |avail|::binary_search_u16(sorted, len, needle)
+    |avail|::binary_search_u16(sorted, length, needle)
 }
 
 // 3. fixed_views.omg
 public machine adm_binary_search_u16_slice(
-    buf: @[u16],
+    buffer: @[u16],
     start: u64,
-    len: u64,
+    length: u64,
     needle: u16
 ) -> bool8 {
-    |fv|::binary_search_u16_slice(buf, start, len, needle)
+    |fv|::binary_search_u16_slice(buffer, start, length, needle)
 }
 
 // 4. legality_policies.omg
 public machine adm_build_unit_bitset128(
     units: @[u16],
-    len: u64
+    length: u64
 ) -> |pol|::UnitBitset128 {
-    |pol|::build_unit_bitset128(units, len)
+    |pol|::build_unit_bitset128(units, length)
 }

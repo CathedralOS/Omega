@@ -115,11 +115,11 @@ public machine find_field_qual_row(
                 match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < rows.length {
                     false -> rows.length,
                     true -> {
-                        let cur: u64 = rows[mid].field_id;
-                        match cur == needle {
+                        let current: u64 = rows[mid].field_id;
+                        match current == needle {
                             true -> mid,
                             false ->
-                                match cur < needle {
+                                match current < needle {
                                     true -> bsearch(rows, needle, mid + 1u64, hi),
                                     false -> bsearch(rows, needle, lo, mid)
                                 }
@@ -139,11 +139,11 @@ public machine validate_write(
     actual_qual_set_present: bool8,
     actual_doms: @[u64]
 ) -> u32 {
-    let idx: u64 = find_field_qual_row(sorted_field_rows, field_id);
-    match idx >= sorted_field_rows.length {
+    let index: u64 = find_field_qual_row(sorted_field_rows, field_id);
+    match index >= sorted_field_rows.length {
         true -> ERR_OK,
         false -> {
-            let row: FieldQualRow = sorted_field_rows[idx];
+            let row: FieldQualRow = sorted_field_rows[index];
             match !row.qual_set_present {
                 true -> ERR_ABSENT_QUAL_SET,
                 false ->
@@ -178,16 +178,16 @@ public machine validate_write(
     machine contains_u64(
         haystack: @[u64],
         needle: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= haystack.length
-        terminates by haystack.length - idx {
-        match idx >= haystack.length {
+        requires index <= haystack.length
+        terminates by haystack.length - index {
+        match index >= haystack.length {
             true -> false,
             false ->
-                match haystack[idx] == needle {
+                match haystack[index] == needle {
                     true -> true,
-                    false -> contains_u64(haystack, needle, idx + 1u64)
+                    false -> contains_u64(haystack, needle, index + 1u64)
                 }
         }
     }
@@ -197,18 +197,18 @@ public machine validate_write(
         start: u64,
         count: u64,
         actual: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
         requires start <= pool.length
         requires count <= pool.length - start
-        requires idx <= count
-        terminates by count - idx {
-        match idx >= count {
+        requires index <= count
+        terminates by count - index {
+        match index >= count {
             true -> true,
             false ->
-                match contains_u64(actual, pool[start + idx], 0u64) {
+                match contains_u64(actual, pool[start + index], 0u64) {
                     false -> false,
-                    true -> all_contained(pool, start, count, actual, idx + 1u64)
+                    true -> all_contained(pool, start, count, actual, index + 1u64)
                 }
         }
     }
@@ -230,11 +230,11 @@ public machine validate_primitive_reference_presentation(
                     match sorted_field_rows.length == 0u64 || !has_storage_field {
                         true -> ERR_OK,
                         false -> {
-                            let idx: u64 = find_field_qual_row(sorted_field_rows, storage_field_id);
-                            match idx >= sorted_field_rows.length {
+                            let index: u64 = find_field_qual_row(sorted_field_rows, storage_field_id);
+                            match index >= sorted_field_rows.length {
                                 true -> ERR_OK,
                                 false -> {
-                                    let row: FieldQualRow = sorted_field_rows[idx];
+                                    let row: FieldQualRow = sorted_field_rows[index];
                                     match !row.qual_set_present {
                                         true -> ERR_ABSENT_QUAL_SET,
                                         false ->
@@ -275,16 +275,16 @@ public machine contains_membership_into(
     machine zero_visited(
         visited: @mutable [bool8],
         count: u64,
-        idx: u64
+        index: u64
     )
         requires count <= visited.length
-        requires idx <= count
-        terminates by count - idx {
-        match idx >= count {
+        requires index <= count
+        terminates by count - index {
+        match index >= count {
             true -> {},
             false -> {
-                visited[idx] = false;
-                zero_visited(visited, count, idx + 1u64)
+                visited[index] = false;
+                zero_visited(visited, count, index + 1u64)
             }
         }
     }
@@ -292,17 +292,17 @@ public machine contains_membership_into(
     machine find_node(
         nodes: @[TypeGraphNode],
         type_id: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= nodes.length
+        requires index <= nodes.length
         ensures result <= nodes.length
-        terminates by nodes.length - idx {
-        match idx >= nodes.length {
+        terminates by nodes.length - index {
+        match index >= nodes.length {
             true -> nodes.length,
             false ->
-                match nodes[idx].type_id == type_id {
-                    true -> idx,
-                    false -> find_node(nodes, type_id, idx + 1u64)
+                match nodes[index].type_id == type_id {
+                    true -> index,
+                    false -> find_node(nodes, type_id, index + 1u64)
                 }
         }
     }
@@ -314,22 +314,22 @@ public machine contains_membership_into(
         p_len: u64,
         start: u64,
         count: u64,
-        idx: u64
+        index: u64
     ) -> EdgeScan
         requires p_len <= pending.length
         requires start <= edges.length
         requires count <= edges.length - start
-        requires idx <= count
+        requires index <= count
         ensures result.next_p_len <= pending.length
-        terminates by count - idx {
-        match idx >= count {
+        terminates by count - index {
+        match index >= count {
             true -> EdgeScan { code: ERR_OK, found: false, next_p_len: p_len },
             false -> {
-                let e: TypeFieldEdge = edges[start + idx];
-                match e.is_erased {
-                    true -> scan_edges(edges, sorted_field_rows, pending, p_len, start, count, idx + 1u64),
+                let edge: TypeFieldEdge = edges[start + index];
+                match edge.is_erased {
+                    true -> scan_edges(edges, sorted_field_rows, pending, p_len, start, count, index + 1u64),
                     false -> {
-                        let f_idx: u64 = find_field_qual_row(sorted_field_rows, e.field_id);
+                        let f_idx: u64 = find_field_qual_row(sorted_field_rows, edge.field_id);
                         let field_status: u32 = match f_idx >= sorted_field_rows.length {
                             true -> 0u32,
                             false -> {
@@ -350,14 +350,14 @@ public machine contains_membership_into(
                                 match field_status == 1u32 {
                                     true -> EdgeScan { code: ERR_OK, found: true, next_p_len: p_len },
                                     false ->
-                                        match !e.is_structural {
-                                            true -> scan_edges(edges, sorted_field_rows, pending, p_len, start, count, idx + 1u64),
+                                        match !edge.is_structural {
+                                            true -> scan_edges(edges, sorted_field_rows, pending, p_len, start, count, index + 1u64),
                                             false ->
                                                 match p_len >= pending.length {
                                                     true -> EdgeScan { code: ERR_CAPACITY, found: false, next_p_len: p_len },
                                                     false -> {
-                                                        pending[p_len] = e.child_type_id;
-                                                        scan_edges(edges, sorted_field_rows, pending, p_len + 1u64, start, count, idx + 1u64)
+                                                        pending[p_len] = edge.child_type_id;
+                                                        scan_edges(edges, sorted_field_rows, pending, p_len + 1u64, start, count, index + 1u64)
                                                     }
                                                 }
                                         }

@@ -476,16 +476,16 @@ public machine contains_sorted_path_key(
 
         machine step(
             xs: @[u64],
-            idx: u64
+            index: u64
         ) -> bool8
-            requires idx >= 1u64 && idx <= xs.length
-            terminates by xs.length - idx {
-            match idx < xs.length {
+            requires index >= 1u64 && index <= xs.length
+            terminates by xs.length - index {
+            match index < xs.length {
                 false -> true,
                 true ->
-                    match xs[idx] < xs[idx - 1u64] {
+                    match xs[index] < xs[index - 1u64] {
                         true -> false,
-                        false -> step(xs, idx + 1u64)
+                        false -> step(xs, index + 1u64)
                     }
             }
         }
@@ -599,31 +599,31 @@ machine is_valid_utf8_bytes(
     scan(bytes, 0u64)
 
     machine is_cont(
-        b: u8
+        byte: u8
     ) -> bool8 {
-        (b & 192u8) == 128u8
+        (byte & 192u8) == 128u8
     }
 
     machine scan(
-        s: @[u8],
+        slice: @[u8],
         byte_index: u64
     ) -> bool8
-        requires byte_index <= s.length
-        terminates by s.length - byte_index {
-        match byte_index < s.length {
+        requires byte_index <= slice.length
+        terminates by slice.length - byte_index {
+        match byte_index < slice.length {
             false -> true,
             true -> {
-                let b0: u8 = s[byte_index];
+                let b0: u8 = slice[byte_index];
                 let index1: u64 = byte_index + 1u64;
                 match b0 < 128u8 {
-                    true -> scan(s, index1),
+                    true -> scan(slice, index1),
                     false ->
                         match b0 >= 194u8 && b0 <= 223u8 {
                             true ->
-                                match index1 < s.length {
+                                match index1 < slice.length {
                                     true ->
-                                        match is_cont(s[index1]) {
-                                            true -> scan(s, index1 + 1u64),
+                                        match is_cont(slice[index1]) {
+                                            true -> scan(slice, index1 + 1u64),
                                             false -> false
                                         },
                                     false -> false
@@ -631,16 +631,16 @@ machine is_valid_utf8_bytes(
                             false ->
                                 match b0 >= 224u8 && b0 <= 239u8 {
                                     true ->
-                                        match index1 < s.length {
+                                        match index1 < slice.length {
                                             true -> {
                                                 let index2: u64 = index1 + 1u64;
-                                                match index2 < s.length {
+                                                match index2 < slice.length {
                                                     true -> {
-                                                        let b1: u8 = s[index1];
-                                                        let ok3: bool8 = is_cont(b1) && is_cont(s[index2]) && !(b0 == 224u8 && b1 < 160u8) && !(b0 == 237u8
-                                                            && b1 >= 160u8);
+                                                        let b1: u8 = slice[index1];
+                                                        let ok3: bool8 = is_cont(b1) && is_cont(slice[index2]) && !(b0 == 224u8 && b1 < 160u8)
+                                                            && !(b0 == 237u8 && b1 >= 160u8);
                                                         match ok3 {
-                                                            true -> scan(s, index2 + 1u64),
+                                                            true -> scan(slice, index2 + 1u64),
                                                             false -> false
                                                         }
                                                     },
@@ -652,19 +652,19 @@ machine is_valid_utf8_bytes(
                                     false ->
                                         match b0 >= 240u8 && b0 <= 244u8 {
                                             true ->
-                                                match index1 < s.length {
+                                                match index1 < slice.length {
                                                     true -> {
                                                         let index2: u64 = index1 + 1u64;
-                                                        match index2 < s.length {
+                                                        match index2 < slice.length {
                                                             true -> {
                                                                 let index3: u64 = index2 + 1u64;
-                                                                match index3 < s.length {
+                                                                match index3 < slice.length {
                                                                     true -> {
-                                                                        let b1: u8 = s[index1];
-                                                                        let ok4: bool8 = is_cont(b1) && is_cont(s[index2]) && is_cont(s[index3])
+                                                                        let b1: u8 = slice[index1];
+                                                                        let ok4: bool8 = is_cont(b1) && is_cont(slice[index2]) && is_cont(slice[index3])
                                                                             && !(b0 == 240u8 && b1 < 144u8) && !(b0 == 244u8 && b1 >= 144u8);
                                                                         match ok4 {
-                                                                            true -> scan(s, index3 + 1u64),
+                                                                            true -> scan(slice, index3 + 1u64),
                                                                             false -> false
                                                                         }
                                                                     },

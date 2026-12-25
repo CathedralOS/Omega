@@ -952,12 +952,12 @@ machine type_ident_name_id(
 ) -> u32 {
     let span: |rel|::SyntaxSpan = ident.source_span.span;
     let start: u64 = ident.owned_start as u64;
-    let len: u64 = ident.owned_len as u64;
+    let byte_length: u64 = ident.owned_len as u64;
     transition {
         ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= tables.spellings.length ->
             |symbols|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(@tables.spellings, span.start as u64, span.end as u64)),
-        ident.kind == |ids|::IDENT_KIND_OWNED && start <= tables.type_references.generated_names.owned_len && tables.type_references.generated_names.owned_len <= tables.type_references.generated_names.owned_bytes.length && len <= tables.type_references.generated_names.owned_len - start && start + len <= tables.type_references.generated_names.owned_bytes.length ->
-            |symbols|::lookup_name_id(@resolved.names, @tables.type_references.generated_names.owned_bytes[start..start + len]),
+        ident.kind == |ids|::IDENT_KIND_OWNED && start <= tables.type_references.generated_names.owned_len && tables.type_references.generated_names.owned_len <= tables.type_references.generated_names.owned_bytes.length && byte_length <= tables.type_references.generated_names.owned_len - start && start + byte_length <= tables.type_references.generated_names.owned_bytes.length ->
+            |symbols|::lookup_name_id(@resolved.names, @tables.type_references.generated_names.owned_bytes[start..start + byte_length]),
         _ -> 0u32
     }
 }
@@ -976,9 +976,9 @@ machine constraint_has_backed(
     transition offset >= count || backed_name == 0u32 || c_idx >= tables.type_references.constraints.length {
         true -> false,
         false -> {
-            let c: |references|::DomainConstraint = tables.type_references.constraints[c_idx];
-            let p_start: u64 = c.name.path.start.arena_index as u64;
-            let p_count: u64 = c.name.path.count as u64;
+            let third: |references|::DomainConstraint = tables.type_references.constraints[c_idx];
+            let p_start: u64 = third.name.path.start.arena_index as u64;
+            let p_count: u64 = third.name.path.count as u64;
             let last_idx: u64 = (p_start -| 1u64) +| (p_count -| 1u64);
             let is_backed: bool8 = match p_start > 0u64 && p_count > 0u64 && last_idx < tables.type_references.names.length {
                 true -> type_ident_name_id(tables, resolved, tables.type_references.names[last_idx]) == backed_name,
@@ -1052,18 +1052,18 @@ machine has_attached_domain(
         owner_name: u32,
         owner_scope: u32,
         leaf_name: u32,
-        idx: u64,
+        index: u64,
         limit: u64
     ) -> bool8
-        requires idx <= limit && limit <= resolved.domains.length
-        terminates by limit - idx {
-        transition idx >= limit {
+        requires index <= limit && limit <= resolved.domains.length
+        terminates by limit - index {
+        transition index >= limit {
             true -> false,
             false -> {
-                let item: |symbols|::MembershipDomain = resolved.domains[idx];
+                let item: |symbols|::MembershipDomain = resolved.domains[index];
                 transition item.leaf_name == leaf_name && item.owner_name == owner_name && item.owner_scope == owner_scope {
                     true -> true,
-                    false -> scan(resolved, owner_name, owner_scope, leaf_name, idx + 1u64, limit)
+                    false -> scan(resolved, owner_name, owner_scope, leaf_name, index + 1u64, limit)
                 }
             }
         }
@@ -1077,11 +1077,11 @@ machine type_arg_sibling_field_ord(
     owner: u32,
     arg_handle: |rel|::PageHandle
 ) -> u32 {
-    let idx: u64 = arg_handle.arena_index as u64;
-    transition idx == 0u64 || idx > tables.type_references.nodes.length {
+    let index: u64 = arg_handle.arena_index as u64;
+    transition index == 0u64 || index > tables.type_references.nodes.length {
         true -> 0u32,
         false ->
-            match tables.type_references.nodes[idx - 1u64] {
+            match tables.type_references.nodes[index - 1u64] {
                 |references|::TypeReferenceNode::Named { name } -> {
                     let first: u64 = name.path.start.arena_index as u64;
                     transition name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1u32 && first > 0u64 && first <= tables.type_references.names.length {

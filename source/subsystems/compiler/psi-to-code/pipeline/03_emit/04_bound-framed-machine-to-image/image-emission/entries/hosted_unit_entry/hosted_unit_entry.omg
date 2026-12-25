@@ -126,24 +126,24 @@ machine u64_at(
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> U64Result {
-    match b <= MAX_U64 - a {
-        true -> U64Result { ok: true, value: a + b },
+    match right <= MAX_U64 - left {
+        true -> U64Result { ok: true, value: left + right },
         false -> U64Result { ok: false, value: 0u64 }
     }
 }
 
 machine checked_mul_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> U64Result {
-    match a == 0u64 || b == 0u64 {
+    match left == 0u64 || right == 0u64 {
         true -> U64Result { ok: true, value: 0u64 },
         false ->
-            match a <= 0xffffffffu64 && b <= 0xffffffffu64 {
-                true -> U64Result { ok: true, value: a * b },
+            match left <= 0xffffffffu64 && right <= 0xffffffffu64 {
+                true -> U64Result { ok: true, value: left * right },
                 false -> U64Result { ok: false, value: 0u64 }
             }
     }
@@ -212,11 +212,11 @@ public machine compute_owned_stack_bytes(
                 false -> U64Result { ok: false, value: 0u64 },
                 true -> {
                     let sum: u64 = with_overhead.value;
-                    let rem: u64 = sum & 15u64;
-                    match rem == 0u64 {
+                    let remaining: u64 = sum & 15u64;
+                    match remaining == 0u64 {
                         true -> U64Result { ok: true, value: sum },
                         false -> {
-                            let pad: u64 = 16u64 - rem;
+                            let pad: u64 = 16u64 - remaining;
                             checked_add_u64(sum, pad)
                         }
                     }

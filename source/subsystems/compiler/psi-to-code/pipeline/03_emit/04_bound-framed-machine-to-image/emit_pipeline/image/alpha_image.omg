@@ -5,16 +5,16 @@ use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 
 machine copy_alpha_tape_bytes(
-    dst: @mutable [u8],
-    src: @[u8],
+    destination: @mutable [u8],
+    source: @[u8],
     index: u64
 )
-    requires index <= src.length && src.length <= dst.length
-    terminates by src.length - index {
-    transition index < src.length {
+    requires index <= source.length && source.length <= destination.length
+    terminates by source.length - index {
+    transition index < source.length {
         true -> {
-            dst[index] = src[index];
-            copy_alpha_tape_bytes(dst, src, index + 1u64)
+            destination[index] = source[index];
+            copy_alpha_tape_bytes(destination, source, index + 1u64)
         },
         false -> {}
     }

@@ -178,17 +178,17 @@ data MonoPushResult [copy] {
 
 machine insert_pair_shift_loop(
     out: @mutable [IdPair],
-    idx: u64,
-    pos: u64
+    index: u64,
+    position: u64
 )
-    requires pos <= idx && idx < out.length
-    terminates by idx - pos {
-    match idx == pos {
+    requires position <= index && index < out.length
+    terminates by index - position {
+    match index == position {
         true -> {},
         false -> {
-            let prev: u64 = idx - 1u64;
-            out[idx] = out[prev];
-            insert_pair_shift_loop(out, prev, pos)
+            let prev: u64 = index - 1u64;
+            out[index] = out[prev];
+            insert_pair_shift_loop(out, prev, position)
         }
     }
 }
@@ -197,17 +197,17 @@ machine find_pair_pos_loop(
     pairs: @[IdPair],
     count: u64,
     key: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= count && count <= pairs.length
+    requires index <= count && count <= pairs.length
     ensures result <= count
-    terminates by count - idx {
-    match idx == count {
+    terminates by count - index {
+    match index == count {
         true -> count,
         false ->
-            match pairs[idx].source < key {
-                true -> find_pair_pos_loop(pairs, count, key, idx + 1u64),
-                false -> idx
+            match pairs[index].source < key {
+                true -> find_pair_pos_loop(pairs, count, key, index + 1u64),
+                false -> index
             }
     }
 }
@@ -236,9 +236,9 @@ machine sift_down_pairs(
             };
             match largest_child > root_index && heap_len - largest_child < heap_len - root_index && out[largest_child].source > out[root_index].source {
                 true -> {
-                    let tmp: IdPair = out[root_index];
+                    let temporary: IdPair = out[root_index];
                     out[root_index] = out[largest_child];
-                    out[largest_child] = tmp;
+                    out[largest_child] = temporary;
                     sift_down_pairs(out, heap_len, largest_child)
                 },
                 false -> {}
@@ -301,16 +301,16 @@ machine sort_pairs_heapsort(
 machine has_dup_pair_loop(
     pairs: @[IdPair],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count && count <= pairs.length
-    terminates by count - idx {
-    match count > 1u64 && idx < count - 1u64 {
+    requires index <= count && count <= pairs.length
+    terminates by count - index {
+    match count > 1u64 && index < count - 1u64 {
         false -> false,
         true ->
-            match pairs[idx].source == pairs[idx + 1u64].source {
+            match pairs[index].source == pairs[index + 1u64].source {
                 true -> true,
-                false -> has_dup_pair_loop(pairs, count, idx + 1u64)
+                false -> has_dup_pair_loop(pairs, count, index + 1u64)
             }
     }
 }
@@ -328,33 +328,33 @@ machine lookup_mapped_id_loop(
     pairs: @[IdPair],
     count: u64,
     id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= count && count <= pairs.length
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count && count <= pairs.length
+    terminates by count - index {
+    match index == count {
         true -> id,
         false ->
-            match pairs[idx].source == id {
-                true -> pairs[idx].target,
-                false -> lookup_mapped_id_loop(pairs, count, id, idx + 1u64)
+            match pairs[index].source == id {
+                true -> pairs[index].target,
+                false -> lookup_mapped_id_loop(pairs, count, id, index + 1u64)
             }
     }
 }
 
 machine copy_u64_loop(
-    src: @[u64],
-    dst: @mutable [u64],
+    source: @[u64],
+    destination: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count && count <= src.length && count <= dst.length
-    terminates by count - idx {
-    match idx == count {
+    requires index <= count && count <= source.length && count <= destination.length
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
-            dst[idx] = src[idx];
-            copy_u64_loop(src, dst, count, idx + 1u64)
+            destination[index] = source[index];
+            copy_u64_loop(source, destination, count, index + 1u64)
         }
     }
 }
@@ -400,26 +400,26 @@ public machine normalize_connective(
 machine lookup_lane_prop_loop(
     terms: @[EvidenceTerm],
     term_id: u64,
-    idx: u64,
+    index: u64,
     found: bool8,
     prop_id: u64
 ) -> PropLookupResult
-    requires idx <= terms.length
-    terminates by terms.length - idx {
-    match idx == terms.length {
+    requires index <= terms.length
+    terminates by terms.length - index {
+    match index == terms.length {
         true ->
             match found {
                 true -> PropLookupResult { status: ERR_OK, proposition_id: prop_id },
                 false -> PropLookupResult { status: ERR_EVIDENCE_TERM_ABSENT, proposition_id: 0u64 }
             },
         false ->
-            match terms[idx].id == term_id {
+            match terms[index].id == term_id {
                 true ->
                     match found {
                         true -> PropLookupResult { status: ERR_EVIDENCE_TERM_AMBIGUOUS, proposition_id: 0u64 },
-                        false -> lookup_lane_prop_loop(terms, term_id, idx + 1u64, true, terms[idx].proposition_id)
+                        false -> lookup_lane_prop_loop(terms, term_id, index + 1u64, true, terms[index].proposition_id)
                     },
-                false -> lookup_lane_prop_loop(terms, term_id, idx + 1u64, found, prop_id)
+                false -> lookup_lane_prop_loop(terms, term_id, index + 1u64, found, prop_id)
             }
     }
 }
@@ -434,17 +434,17 @@ public machine lane_proposition(
 machine find_first_term_loop(
     terms: @[EvidenceTerm],
     term_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= terms.length
+    requires index <= terms.length
     ensures result <= terms.length
-    terminates by terms.length - idx {
-    match idx == terms.length {
+    terminates by terms.length - index {
+    match index == terms.length {
         true -> terms.length,
         false ->
-            match terms[idx].id == term_id {
-                true -> idx,
-                false -> find_first_term_loop(terms, term_id, idx + 1u64)
+            match terms[index].id == term_id {
+                true -> index,
+                false -> find_first_term_loop(terms, term_id, index + 1u64)
             }
     }
 }
@@ -452,29 +452,29 @@ machine find_first_term_loop(
 machine find_first_app_loop(
     apps: @[PropApplication],
     app_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= apps.length
+    requires index <= apps.length
     ensures result <= apps.length
-    terminates by apps.length - idx {
-    match idx == apps.length {
+    terminates by apps.length - index {
+    match index == apps.length {
         true -> apps.length,
         false ->
-            match apps[idx].id == app_id {
-                true -> idx,
-                false -> find_first_app_loop(apps, app_id, idx + 1u64)
+            match apps[index].id == app_id {
+                true -> index,
+                false -> find_first_app_loop(apps, app_id, index + 1u64)
             }
     }
 }
 
 machine bounded_index(
     start: u64,
-    off: u64,
+    offset: u64,
     limit: u64
 ) -> u64
     ensures result <= limit {
-    transition start <= limit && off < limit - start {
-        true -> start + off,
+    transition start <= limit && offset < limit - start {
+        true -> start + offset,
         false -> limit
     }
 }
@@ -483,24 +483,24 @@ machine subjects_equal_loop(
     subjects: @[EvidenceSubject],
     left_start: u64,
     right_start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> bool8
-    requires off <= len
-    terminates by len - off {
-    match off == len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> true,
         false -> {
-            let li: u64 = bounded_index(left_start, off, subjects.length);
-            let ri: u64 = bounded_index(right_start, off, subjects.length);
+            let li: u64 = bounded_index(left_start, offset, subjects.length);
+            let ri: u64 = bounded_index(right_start, offset, subjects.length);
             match li < subjects.length && ri < subjects.length {
                 false -> false,
                 true -> {
-                    let l: EvidenceSubject = subjects[li];
-                    let r: EvidenceSubject = subjects[ri];
-                    match l.kind == r.kind && l.position == r.position && l.tag_hash == r.tag_hash {
+                    let left_bound: EvidenceSubject = subjects[li];
+                    let range_value: EvidenceSubject = subjects[ri];
+                    match left_bound.kind == range_value.kind && left_bound.position == range_value.position && left_bound.tag_hash == range_value.tag_hash {
                         false -> false,
-                        true -> subjects_equal_loop(subjects, left_start, right_start, len, off + 1u64)
+                        true -> subjects_equal_loop(subjects, left_start, right_start, byte_length, offset + 1u64)
                     }
                 }
             }
@@ -514,26 +514,26 @@ machine check_meaning_subjects_loop(
     subj_start: u64,
     left_arg_start: u64,
     right_arg_start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> SameMeaningResult
-    requires off <= len
-    terminates by len - off {
-    match off == len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> SameMeaningResult { status: ERR_OK, same: true },
         false -> {
-            let si: u64 = bounded_index(subj_start, off, subjects.length);
+            let si: u64 = bounded_index(subj_start, offset, subjects.length);
             match si < subjects.length {
                 false -> SameMeaningResult { status: ERR_EVIDENCE_SUBJECT_POSITION, same: false },
                 true -> {
-                    let s: EvidenceSubject = subjects[si];
-                    match s.position == off {
+                    let state: EvidenceSubject = subjects[si];
+                    match state.position == offset {
                         false -> SameMeaningResult { status: ERR_EVIDENCE_SUBJECT_POSITION, same: false },
                         true ->
-                            match s.kind == SUBJECT_CLOSED {
+                            match state.kind == SUBJECT_CLOSED {
                                 true -> {
-                                    let lai: u64 = bounded_index(left_arg_start, off, app_args.length);
-                                    let rai: u64 = bounded_index(right_arg_start, off, app_args.length);
+                                    let lai: u64 = bounded_index(left_arg_start, offset, app_args.length);
+                                    let rai: u64 = bounded_index(right_arg_start, offset, app_args.length);
                                     match lai < app_args.length && rai < app_args.length {
                                         false -> SameMeaningResult { status: ERR_EVIDENCE_SUBJECT_POSITION, same: false },
                                         true ->
@@ -546,15 +546,24 @@ machine check_meaning_subjects_loop(
                                                         subj_start,
                                                         left_arg_start,
                                                         right_arg_start,
-                                                        len,
-                                                        off + 1u64
+                                                        byte_length,
+                                                        offset + 1u64
                                                     )
                                             }
                                     }
                                 },
                                 false ->
-                                    match s.kind == SUBJECT_POSITIONAL {
-                                        true -> check_meaning_subjects_loop(subjects, app_args, subj_start, left_arg_start, right_arg_start, len, off + 1u64),
+                                    match state.kind == SUBJECT_POSITIONAL {
+                                        true ->
+                                            check_meaning_subjects_loop(
+                                                subjects,
+                                                app_args,
+                                                subj_start,
+                                                left_arg_start,
+                                                right_arg_start,
+                                                byte_length,
+                                                offset + 1u64
+                                            ),
                                         false -> SameMeaningResult { status: ERR_EVIDENCE_SUBJECT_UNKNOWN, same: false }
                                     }
                             }
@@ -627,10 +636,10 @@ machine insert_atom_pair(
 ) -> PairBuildResult
     requires count <= out.length
     ensures result.count <= out.length {
-    let pos: u64 = find_pair_pos_loop(out, count, source, 0u64);
-    match pos < count && out[pos].source == source {
+    let position: u64 = find_pair_pos_loop(out, count, source, 0u64);
+    match position < count && out[position].source == source {
         true ->
-            match out[pos].target == target {
+            match out[position].target == target {
                 true -> PairBuildResult { status: ERR_OK, count: count },
                 false -> PairBuildResult { status: ERR_EVIDENCE_AMBIGUOUS, count: count }
             },
@@ -638,8 +647,8 @@ machine insert_atom_pair(
             match count < out.length {
                 false -> PairBuildResult { status: ERR_BUFFER_OVERFLOW, count: count },
                 true -> {
-                    insert_pair_shift_loop(out, count, pos);
-                    out[pos] = IdPair { source: source, target: target };
+                    insert_pair_shift_loop(out, count, position);
+                    out[position] = IdPair { source: source, target: target };
                     PairBuildResult { status: ERR_OK, count: count + 1u64 }
                 }
             }
@@ -761,8 +770,8 @@ machine build_evidence_source_loop(
     match s_idx == lanes.length {
         true -> PairBuildResult { status: ERR_OK, count: atom_count },
         false -> {
-            let src: EvidenceLane = lanes[s_idx];
-            match src.owner_kind == sel_owner_kind && src.owner_id == sel_owner_id {
+            let source: EvidenceLane = lanes[s_idx];
+            match source.owner_kind == sel_owner_kind && source.owner_id == sel_owner_id {
                 false ->
                     build_evidence_source_loop(
                         terms,
@@ -779,21 +788,21 @@ machine build_evidence_source_loop(
                         atom_count
                     ),
                 true -> {
-                    let res: PairBuildResult = match_evidence_target_loop(
+                    let outcome: PairBuildResult = match_evidence_target_loop(
                         terms,
                         apps,
                         subjects,
                         app_args,
                         lanes,
-                        src,
+                        source,
                         req_owner_kind,
                         req_owner_id,
                         0u64,
                         out_atoms,
                         atom_count
                     );
-                    match res.status != ERR_OK {
-                        true -> res,
+                    match outcome.status != ERR_OK {
+                        true -> outcome,
                         false ->
                             build_evidence_source_loop(
                                 terms,
@@ -807,7 +816,7 @@ machine build_evidence_source_loop(
                                 sel_owner_id,
                                 s_idx + 1u64,
                                 out_atoms,
-                                res.count
+                                outcome.count
                             )
                     }
                 }
@@ -838,18 +847,18 @@ public machine build_evidence_correspondence(
 // =========================================================================
 
 machine slices_u64_equal_loop(
-    a: @[u64],
-    b: @[u64],
-    idx: u64
+    left_slice: @[u64],
+    bytes: @[u64],
+    index: u64
 ) -> bool8
-    requires idx <= a.length && a.length == b.length
-    terminates by a.length - idx {
-    match idx == a.length {
+    requires index <= left_slice.length && left_slice.length == bytes.length
+    terminates by left_slice.length - index {
+    match index == left_slice.length {
         true -> true,
         false ->
-            match a[idx] == b[idx] {
+            match left_slice[index] == bytes[index] {
                 false -> false,
-                true -> slices_u64_equal_loop(a, b, idx + 1u64)
+                true -> slices_u64_equal_loop(left_slice, bytes, index + 1u64)
             }
     }
 }
@@ -875,20 +884,20 @@ machine result_shapes_compatible(
 machine push_scalar_formals_loop(
     sel: @[ScalarFormal],
     req: @[ScalarFormal],
-    idx: u64,
+    index: u64,
     out: @mutable [IdPair],
     count: u64,
     strictly_inc: bool8
 ) -> MonoPushResult
-    requires idx <= sel.length && sel.length == req.length && count <= out.length
+    requires index <= sel.length && sel.length == req.length && count <= out.length
     ensures result.count <= out.length
-    terminates by sel.length - idx {
-    match idx == sel.length {
+    terminates by sel.length - index {
+    match index == sel.length {
         true -> MonoPushResult { status: ERR_OK, count: count, strictly_inc: strictly_inc },
         false -> {
-            let s: ScalarFormal = sel[idx];
-            let t: ScalarFormal = req[idx];
-            match s.scalar_type == t.scalar_type {
+            let state: ScalarFormal = sel[index];
+            let tag: ScalarFormal = req[index];
+            match state.scalar_type == tag.scalar_type {
                 false -> MonoPushResult {
                         status: ERR_SCALAR_FORMAL_MISMATCH,
                         count: count,
@@ -903,11 +912,11 @@ machine push_scalar_formals_loop(
                             },
                         true -> {
                             let next_inc: bool8 = match count > 0u64 {
-                                true -> strictly_inc && out[count - 1u64].source < s.id,
+                                true -> strictly_inc && out[count - 1u64].source < state.id,
                                 false -> strictly_inc
                             };
-                            out[count] = IdPair { source: s.id, target: t.id };
-                            push_scalar_formals_loop(sel, req, idx + 1u64, out, count + 1u64, next_inc)
+                            out[count] = IdPair { source: state.id, target: tag.id };
+                            push_scalar_formals_loop(sel, req, index + 1u64, out, count + 1u64, next_inc)
                         }
                     }
             }
@@ -918,20 +927,20 @@ machine push_scalar_formals_loop(
 machine push_structural_formals_loop(
     sel: @[StructuralFormal],
     req: @[StructuralFormal],
-    idx: u64,
+    index: u64,
     out: @mutable [IdPair],
     count: u64,
     strictly_inc: bool8
 ) -> MonoPushResult
-    requires idx <= sel.length && sel.length == req.length && count <= out.length
+    requires index <= sel.length && sel.length == req.length && count <= out.length
     ensures result.count <= out.length
-    terminates by sel.length - idx {
-    match idx == sel.length {
+    terminates by sel.length - index {
+    match index == sel.length {
         true -> MonoPushResult { status: ERR_OK, count: count, strictly_inc: strictly_inc },
         false -> {
-            let s: StructuralFormal = sel[idx];
-            let t: StructuralFormal = req[idx];
-            let ok: bool8 = s.position == t.position && s.structural_type == t.structural_type && s.access == t.access && s.multiplicity == t.multiplicity;
+            let text: StructuralFormal = sel[index];
+            let tag: StructuralFormal = req[index];
+            let ok: bool8 = text.position == tag.position && text.structural_type == tag.structural_type && text.access == tag.access && text.multiplicity == tag.multiplicity;
             match ok {
                 false -> MonoPushResult {
                         status: ERR_STRUCTURAL_FORMAL_MISMATCH,
@@ -947,11 +956,11 @@ machine push_structural_formals_loop(
                             },
                         true -> {
                             let next_inc: bool8 = match count > 0u64 {
-                                true -> strictly_inc && out[count - 1u64].source < s.place,
+                                true -> strictly_inc && out[count - 1u64].source < text.place,
                                 false -> strictly_inc
                             };
-                            out[count] = IdPair { source: s.place, target: t.place };
-                            push_structural_formals_loop(sel, req, idx + 1u64, out, count + 1u64, next_inc)
+                            out[count] = IdPair { source: text.place, target: tag.place };
+                            push_structural_formals_loop(sel, req, index + 1u64, out, count + 1u64, next_inc)
                         }
                     }
             }
@@ -967,15 +976,15 @@ machine insert_unique_result_pair(
 ) -> PairBuildResult
     requires count <= out.length
     ensures result.count <= out.length {
-    let pos: u64 = find_pair_pos_loop(out, count, source, 0u64);
-    match pos < count && out[pos].source == source {
+    let position: u64 = find_pair_pos_loop(out, count, source, 0u64);
+    match position < count && out[position].source == source {
         true -> PairBuildResult { status: ERR_RESULT_ALIAS_OR_TYPE, count: count },
         false ->
             match count < out.length {
                 false -> PairBuildResult { status: ERR_BUFFER_OVERFLOW, count: count },
                 true -> {
-                    insert_pair_shift_loop(out, count, pos);
-                    out[pos] = IdPair { source: source, target: target };
+                    insert_pair_shift_loop(out, count, position);
+                    out[position] = IdPair { source: source, target: target };
                     PairBuildResult { status: ERR_OK, count: count + 1u64 }
                 }
             }
@@ -1022,31 +1031,39 @@ public machine build_refinement_substitutions(
                         place_count: 0u64
                     },
                 true -> {
-                    let v1: MonoPushResult = push_scalar_formals_loop(sel_scalars, req_scalars, 0u64, out_values, 0u64, true);
-                    match v1.status != ERR_OK {
-                        true -> SubstBuildResult { status: v1.status, value_count: 0u64, place_count: 0u64 },
+                    let second_value: MonoPushResult = push_scalar_formals_loop(sel_scalars, req_scalars, 0u64, out_values, 0u64, true);
+                    match second_value.status != ERR_OK {
+                        true -> SubstBuildResult {
+                                status: second_value.status,
+                                value_count: 0u64,
+                                place_count: 0u64
+                            },
                         false -> {
-                            let v2: MonoPushResult = push_scalar_formals_loop(
+                            let third_value: MonoPushResult = push_scalar_formals_loop(
                                 sel_erased_scalars,
                                 req_erased_scalars,
                                 0u64,
                                 out_values,
-                                v1.count,
-                                v1.strictly_inc
+                                second_value.count,
+                                second_value.strictly_inc
                             );
-                            match v2.status != ERR_OK {
-                                true -> SubstBuildResult { status: v2.status, value_count: 0u64, place_count: 0u64 },
+                            match third_value.status != ERR_OK {
+                                true -> SubstBuildResult {
+                                        status: third_value.status,
+                                        value_count: 0u64,
+                                        place_count: 0u64
+                                    },
                                 false -> {
-                                    let val_dup: bool8 = match v2.strictly_inc {
+                                    let val_dup: bool8 = match third_value.strictly_inc {
                                         true -> false,
                                         false -> {
-                                            match v2.count > 1u64 {
+                                            match third_value.count > 1u64 {
                                                 true -> {
-                                                    sort_pairs_heapsort(out_values, v2.count);
+                                                    sort_pairs_heapsort(out_values, third_value.count);
                                                 },
                                                 false -> {}
                                             };
-                                            has_dup_pair_loop(out_values, v2.count, 0u64)
+                                            has_dup_pair_loop(out_values, third_value.count, 0u64)
                                         }
                                     };
                                     match val_dup {
@@ -1056,7 +1073,7 @@ public machine build_refinement_substitutions(
                                                 place_count: 0u64
                                             },
                                         false -> {
-                                            let p1: MonoPushResult = push_structural_formals_loop(
+                                            let second_param: MonoPushResult = push_structural_formals_loop(
                                                 sel_structurals,
                                                 req_structurals,
                                                 0u64,
@@ -1064,19 +1081,23 @@ public machine build_refinement_substitutions(
                                                 0u64,
                                                 true
                                             );
-                                            match p1.status != ERR_OK {
-                                                true -> SubstBuildResult { status: p1.status, value_count: 0u64, place_count: 0u64 },
+                                            match second_param.status != ERR_OK {
+                                                true -> SubstBuildResult {
+                                                        status: second_param.status,
+                                                        value_count: 0u64,
+                                                        place_count: 0u64
+                                                    },
                                                 false -> {
-                                                    let place_dup: bool8 = match p1.strictly_inc {
+                                                    let place_dup: bool8 = match second_param.strictly_inc {
                                                         true -> false,
                                                         false -> {
-                                                            match p1.count > 1u64 {
+                                                            match second_param.count > 1u64 {
                                                                 true -> {
-                                                                    sort_pairs_heapsort(out_places, p1.count);
+                                                                    sort_pairs_heapsort(out_places, second_param.count);
                                                                 },
                                                                 false -> {}
                                                             };
-                                                            has_dup_pair_loop(out_places, p1.count, 0u64)
+                                                            has_dup_pair_loop(out_places, second_param.count, 0u64)
                                                         }
                                                     };
                                                     match place_dup {
@@ -1091,14 +1112,14 @@ public machine build_refinement_substitutions(
                                                                 true -> {
                                                                     let ins: PairBuildResult = insert_unique_result_pair(
                                                                         out_values,
-                                                                        v2.count,
+                                                                        third_value.count,
                                                                         sel_result.id_or_place,
                                                                         req_result.id_or_place
                                                                     );
                                                                     SubstBuildResult {
                                                                         status: ins.status,
                                                                         value_count: ins.count,
-                                                                        place_count: p1.count
+                                                                        place_count: second_param.count
                                                                     }
                                                                 },
                                                                 false ->
@@ -1106,18 +1127,22 @@ public machine build_refinement_substitutions(
                                                                         true -> {
                                                                             let ins: PairBuildResult = insert_unique_result_pair(
                                                                                 out_places,
-                                                                                p1.count,
+                                                                                second_param.count,
                                                                                 sel_result.id_or_place,
                                                                                 req_result.id_or_place
                                                                             );
                                                                             SubstBuildResult {
                                                                                 status: ins.status,
-                                                                                value_count: v2.count,
+                                                                                value_count: third_value.count,
                                                                                 place_count: ins.count
                                                                             }
                                                                         },
                                                                         false ->
-                                                                            SubstBuildResult { status: ERR_OK, value_count: v2.count, place_count: p1.count }
+                                                                            SubstBuildResult {
+                                                                                status: ERR_OK,
+                                                                                value_count: third_value.count,
+                                                                                place_count: second_param.count
+                                                                            }
                                                                     }
                                                             }
                                                     }
@@ -1140,24 +1165,24 @@ public machine build_refinement_substitutions(
 // =========================================================================
 
 machine goal_key_lt(
-    a: GoalKey,
-    b: GoalKey
+    left: GoalKey,
+    right: GoalKey
 ) -> bool8 {
-    match a.kind != b.kind {
-        true -> a.kind < b.kind,
+    match left.kind != right.kind {
+        true -> left.kind < right.kind,
         false ->
-            match a.guard_or_cause != b.guard_or_cause {
-                true -> a.guard_or_cause < b.guard_or_cause,
-                false -> a.position < b.position
+            match left.guard_or_cause != right.guard_or_cause {
+                true -> left.guard_or_cause < right.guard_or_cause,
+                false -> left.position < right.position
             }
     }
 }
 
 machine goal_key_eq(
-    a: GoalKey,
-    b: GoalKey
+    left: GoalKey,
+    right: GoalKey
 ) -> bool8 {
-    a.kind == b.kind && a.guard_or_cause == b.guard_or_cause && a.position == b.position
+    left.kind == right.kind && left.guard_or_cause == right.guard_or_cause && left.position == right.position
 }
 
 machine sift_down_goals(
@@ -1184,9 +1209,9 @@ machine sift_down_goals(
             };
             match largest_child > root_index && heap_len - largest_child < heap_len - root_index && goal_key_lt(out[root_index], out[largest_child]) {
                 true -> {
-                    let tmp: GoalKey = out[root_index];
+                    let temporary: GoalKey = out[root_index];
                     out[root_index] = out[largest_child];
-                    out[largest_child] = tmp;
+                    out[largest_child] = temporary;
                     sift_down_goals(out, heap_len, largest_child)
                 },
                 false -> {}
@@ -1249,16 +1274,16 @@ machine sort_goals_heapsort(
 machine has_dup_goal_loop(
     goals: @[GoalKey],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count && count <= goals.length
-    terminates by count - idx {
-    match count > 1u64 && idx < count - 1u64 {
+    requires index <= count && count <= goals.length
+    terminates by count - index {
+    match count > 1u64 && index < count - 1u64 {
         false -> false,
         true ->
-            match goal_key_eq(goals[idx], goals[idx + 1u64]) {
+            match goal_key_eq(goals[index], goals[index + 1u64]) {
                 true -> true,
-                false -> has_dup_goal_loop(goals, count, idx + 1u64)
+                false -> has_dup_goal_loop(goals, count, index + 1u64)
             }
     }
 }
@@ -1266,14 +1291,14 @@ machine has_dup_goal_loop(
 machine append_guarded_goals_loop(
     guards: @[u64],
     positions: @[u64],
-    idx: u64,
+    index: u64,
     out: @mutable [GoalKey],
     count: u64
 ) -> PairBuildResult
-    requires idx <= guards.length && guards.length == positions.length && count <= out.length
+    requires index <= guards.length && guards.length == positions.length && count <= out.length
     ensures result.count <= out.length
-    terminates by guards.length - idx {
-    match idx == guards.length {
+    terminates by guards.length - index {
+    match index == guards.length {
         true -> PairBuildResult { status: ERR_OK, count: count },
         false ->
             match count < out.length {
@@ -1281,10 +1306,10 @@ machine append_guarded_goals_loop(
                 true -> {
                     out[count] = GoalKey {
                         kind: GOAL_GUARDED_OUTPUT,
-                        guard_or_cause: guards[idx],
-                        position: positions[idx]
+                        guard_or_cause: guards[index],
+                        position: positions[index]
                     };
-                    append_guarded_goals_loop(guards, positions, idx + 1u64, out, count + 1u64)
+                    append_guarded_goals_loop(guards, positions, index + 1u64, out, count + 1u64)
                 }
             }
     }
@@ -1293,14 +1318,14 @@ machine append_guarded_goals_loop(
 machine append_crash_goals_loop(
     causes: @[u64],
     cause_count: u64,
-    idx: u64,
+    index: u64,
     out: @mutable [GoalKey],
     count: u64
 ) -> PairBuildResult
-    requires idx <= cause_count && cause_count <= causes.length && count <= out.length
+    requires index <= cause_count && cause_count <= causes.length && count <= out.length
     ensures result.count <= out.length
-    terminates by cause_count - idx {
-    match idx == cause_count {
+    terminates by cause_count - index {
+    match index == cause_count {
         true -> PairBuildResult { status: ERR_OK, count: count },
         false ->
             match count < out.length {
@@ -1308,10 +1333,10 @@ machine append_crash_goals_loop(
                 true -> {
                     out[count] = GoalKey {
                         kind: GOAL_CRASH,
-                        guard_or_cause: causes[idx],
+                        guard_or_cause: causes[index],
                         position: 0u64
                     };
-                    append_crash_goals_loop(causes, cause_count, idx + 1u64, out, count + 1u64)
+                    append_crash_goals_loop(causes, cause_count, index + 1u64, out, count + 1u64)
                 }
             }
     }
@@ -1375,12 +1400,12 @@ public machine collect_refinement_goal_keys(
 // =========================================================================
 
 machine lane_key_lt(
-    a: EvidenceLane,
-    b: EvidenceLane
+    left: EvidenceLane,
+    right: EvidenceLane
 ) -> bool8 {
-    match a.lane_kind != b.lane_kind {
-        true -> a.lane_kind < b.lane_kind,
-        false -> a.position < b.position
+    match left.lane_kind != right.lane_kind {
+        true -> left.lane_kind < right.lane_kind,
+        false -> left.position < right.position
     }
 }
 
@@ -1408,9 +1433,9 @@ machine sift_down_lanes(
             };
             match largest_child > root_index && heap_len - largest_child < heap_len - root_index && lane_key_lt(out[root_index], out[largest_child]) {
                 true -> {
-                    let tmp: EvidenceLane = out[root_index];
+                    let temporary: EvidenceLane = out[root_index];
                     out[root_index] = out[largest_child];
-                    out[largest_child] = tmp;
+                    out[largest_child] = temporary;
                     sift_down_lanes(out, heap_len, largest_child)
                 },
                 false -> {}
@@ -1474,25 +1499,25 @@ machine collect_runtime_lanes_loop(
     lanes: @[EvidenceLane],
     runtime_owner_kind: u64,
     contract_id: u64,
-    idx: u64,
+    index: u64,
     out: @mutable [EvidenceLane],
     count: u64
 ) -> PairBuildResult
-    requires idx <= lanes.length && count <= out.length
+    requires index <= lanes.length && count <= out.length
     ensures result.count <= out.length
-    terminates by lanes.length - idx {
-    match idx == lanes.length {
+    terminates by lanes.length - index {
+    match index == lanes.length {
         true -> PairBuildResult { status: ERR_OK, count: count },
         false -> {
-            let lane: EvidenceLane = lanes[idx];
+            let lane: EvidenceLane = lanes[index];
             match lane.owner_kind == runtime_owner_kind && lane.owner_id == contract_id {
-                false -> collect_runtime_lanes_loop(lanes, runtime_owner_kind, contract_id, idx + 1u64, out, count),
+                false -> collect_runtime_lanes_loop(lanes, runtime_owner_kind, contract_id, index + 1u64, out, count),
                 true ->
                     match count < out.length {
                         false -> PairBuildResult { status: ERR_BUFFER_OVERFLOW, count: count },
                         true -> {
                             out[count] = lane;
-                            collect_runtime_lanes_loop(lanes, runtime_owner_kind, contract_id, idx + 1u64, out, count + 1u64)
+                            collect_runtime_lanes_loop(lanes, runtime_owner_kind, contract_id, index + 1u64, out, count + 1u64)
                         }
                     }
             }
@@ -1503,22 +1528,22 @@ machine collect_runtime_lanes_loop(
 machine check_roster_subjects_loop(
     subjects: @[EvidenceSubject],
     start: u64,
-    len: u64,
-    off: u64
+    byte_length: u64,
+    offset: u64
 ) -> bool8
-    requires off <= len
-    terminates by len - off {
-    match off == len {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> true,
         false -> {
-            let si: u64 = bounded_index(start, off, subjects.length);
+            let si: u64 = bounded_index(start, offset, subjects.length);
             match si < subjects.length {
                 false -> false,
                 true -> {
-                    let s: EvidenceSubject = subjects[si];
-                    match s.position == off && (s.kind == SUBJECT_CLOSED || s.kind == SUBJECT_POSITIONAL) {
+                    let state: EvidenceSubject = subjects[si];
+                    match state.position == offset && (state.kind == SUBJECT_CLOSED || state.kind == SUBJECT_POSITIONAL) {
                         false -> false,
-                        true -> check_roster_subjects_loop(subjects, start, len, off + 1u64)
+                        true -> check_roster_subjects_loop(subjects, start, byte_length, offset + 1u64)
                     }
                 }
             }
@@ -1530,21 +1555,21 @@ machine match_unique_decl_loop(
     decls: @[PropDeclaration],
     id: u64,
     body_hash: u64,
-    idx: u64,
+    index: u64,
     found: bool8
 ) -> bool8
-    requires idx <= decls.length
-    terminates by decls.length - idx {
-    match idx == decls.length {
+    requires index <= decls.length
+    terminates by decls.length - index {
+    match index == decls.length {
         true -> found,
         false -> {
-            let d: PropDeclaration = decls[idx];
-            match d.id == id {
-                false -> match_unique_decl_loop(decls, id, body_hash, idx + 1u64, found),
+            let declaration: PropDeclaration = decls[index];
+            match declaration.id == id {
+                false -> match_unique_decl_loop(decls, id, body_hash, index + 1u64, found),
                 true ->
-                    match found || d.body_hash != body_hash {
+                    match found || declaration.body_hash != body_hash {
                         true -> false,
-                        false -> match_unique_decl_loop(decls, id, body_hash, idx + 1u64, true)
+                        false -> match_unique_decl_loop(decls, id, body_hash, index + 1u64, true)
                     }
             }
         }
@@ -1554,23 +1579,23 @@ machine match_unique_decl_loop(
 machine match_unique_app_loop(
     apps: @[PropApplication],
     exp: ExpectedEvidenceLane,
-    idx: u64,
+    index: u64,
     found: bool8
 ) -> bool8
-    requires idx <= apps.length
-    terminates by apps.length - idx {
-    match idx == apps.length {
+    requires index <= apps.length
+    terminates by apps.length - index {
+    match index == apps.length {
         true -> found,
         false -> {
-            let a: PropApplication = apps[idx];
-            match a.id == exp.app_id {
-                false -> match_unique_app_loop(apps, exp, idx + 1u64, found),
+            let left: PropApplication = apps[index];
+            match left.id == exp.app_id {
+                false -> match_unique_app_loop(apps, exp, index + 1u64, found),
                 true -> {
-                    let same: bool8 = a.declaration_id == exp.app_declaration_id && a.binder_hash == exp.app_binder_hash && a.has_interface == exp.app_has_interface
-                        && a.interface_hash == exp.app_interface_hash && a.arg_len == exp.app_arg_len;
+                    let same: bool8 = left.declaration_id == exp.app_declaration_id && left.binder_hash == exp.app_binder_hash && left.has_interface == exp.app_has_interface
+                        && left.interface_hash == exp.app_interface_hash && left.arg_len == exp.app_arg_len;
                     match found || !same {
                         true -> false,
-                        false -> match_unique_app_loop(apps, exp, idx + 1u64, true)
+                        false -> match_unique_app_loop(apps, exp, index + 1u64, true)
                     }
                 }
             }
@@ -1581,22 +1606,22 @@ machine match_unique_app_loop(
 machine match_unique_term_loop(
     terms: @[EvidenceTerm],
     exp: ExpectedEvidenceLane,
-    idx: u64,
+    index: u64,
     found: bool8
 ) -> bool8
-    requires idx <= terms.length
-    terminates by terms.length - idx {
-    match idx == terms.length {
+    requires index <= terms.length
+    terminates by terms.length - index {
+    match index == terms.length {
         true -> found,
         false -> {
-            let t: EvidenceTerm = terms[idx];
-            match t.id == exp.term_id {
-                false -> match_unique_term_loop(terms, exp, idx + 1u64, found),
+            let term: EvidenceTerm = terms[index];
+            match term.id == exp.term_id {
+                false -> match_unique_term_loop(terms, exp, index + 1u64, found),
                 true -> {
-                    let same: bool8 = t.interface_hash == exp.term_interface_hash && t.proposition_id == exp.term_proposition_id;
+                    let same: bool8 = term.interface_hash == exp.term_interface_hash && term.proposition_id == exp.term_proposition_id;
                     match found || !same {
                         true -> false,
-                        false -> match_unique_term_loop(terms, exp, idx + 1u64, true)
+                        false -> match_unique_term_loop(terms, exp, index + 1u64, true)
                     }
                 }
             }
@@ -1611,18 +1636,18 @@ machine check_roster_lanes_loop(
     apps: @[PropApplication],
     terms: @[EvidenceTerm],
     subjects: @[EvidenceSubject],
-    idx: u64,
+    index: u64,
     has_prev: bool8,
     prev_kind: u64,
     prev_pos: u64
 ) -> u64
-    requires idx <= expected.length && expected.length <= actual.length
-    terminates by expected.length - idx {
-    match idx == expected.length {
+    requires index <= expected.length && expected.length <= actual.length
+    terminates by expected.length - index {
+    match index == expected.length {
         true -> ERR_OK,
         false -> {
-            let exp: ExpectedEvidenceLane = expected[idx];
-            let act: EvidenceLane = actual[idx];
+            let exp: ExpectedEvidenceLane = expected[index];
+            let act: EvidenceLane = actual[index];
             let order_ok: bool8 = match has_prev {
                 false -> exp.position == 0u64,
                 true ->
@@ -1661,7 +1686,7 @@ machine check_roster_lanes_loop(
                                                         apps,
                                                         terms,
                                                         subjects,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         true,
                                                         exp.lane_kind,
                                                         exp.position
@@ -2078,14 +2103,14 @@ public machine refinement_table_header_new(
 
 machine zero_u32_refinement_slots(
     slots: @mutable [u32],
-    i: u64
+    index: u64
 )
-    requires i <= slots.length
-    terminates by slots.length - i {
-    transition i < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         true -> {
-            slots[i] = 0u32;
-            zero_u32_refinement_slots(slots, i + 1u64)
+            slots[index] = 0u32;
+            zero_u32_refinement_slots(slots, index + 1u64)
         },
         false -> {}
     }

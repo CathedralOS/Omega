@@ -97,20 +97,20 @@ public machine blank_origin_attachment(
 
 machine flag_at(
     flags: @[bool8],
-    idx: u64
+    index: u64
 ) -> bool8 {
-    match idx < flags.length {
-        true -> flags[idx],
+    match index < flags.length {
+        true -> flags[index],
         false -> false
     }
 }
 
 machine flag_at_conservative(
     flags: @[bool8],
-    idx: u64
+    index: u64
 ) -> bool8 {
-    match idx < flags.length {
-        true -> flags[idx],
+    match index < flags.length {
+        true -> flags[index],
         false -> true
     }
 }
@@ -308,17 +308,17 @@ public machine compute_entry_pre_escape_indices(
 
     machine init_loop(
         out: @mutable [u64],
-        len: u64,
+        byte_length: u64,
         default_val: u64,
-        idx: u64
+        index: u64
     )
-        requires len <= out.length && idx <= len
-        terminates by len - idx {
-        transition (idx < len) {
+        requires byte_length <= out.length && index <= byte_length
+        terminates by byte_length - index {
+        transition (index < byte_length) {
             false -> done(),
             true -> {
-                out[idx] = default_val;
-                init_loop(out, len, default_val, idx + 1u64)
+                out[index] = default_val;
+                init_loop(out, byte_length, default_val, index + 1u64)
             }
         }
 
@@ -392,8 +392,9 @@ machine slot_has_overlapping_read(
     transition (scan_index < slot_reads.length) {
         false -> false,
         true -> {
-            let r: ReadByteRange = slot_reads[scan_index];
-            match r.slot_index == slot_index && r.start_offset < r.end_offset && start_off < end_off && r.start_offset < end_off && start_off < r.end_offset {
+            let range_value: ReadByteRange = slot_reads[scan_index];
+            match range_value.slot_index == slot_index && range_value.start_offset < range_value.end_offset && start_off < end_off && range_value.start_offset < end_off
+                    && start_off < range_value.end_offset {
                 true -> true,
                 false -> slot_has_overlapping_read(slot_reads, slot_index, start_off, end_off, scan_index + 1u64)
             }
@@ -867,13 +868,13 @@ public machine record_origin_attachment(
     match slot < attachments.length {
         false -> {},
         true -> {
-            let cur: OriginAttachment = attachments[slot];
-            match cur.kind == ORIGIN_ATTACH_NONE {
+            let current: OriginAttachment = attachments[slot];
+            match current.kind == ORIGIN_ATTACH_NONE {
                 true -> {
                     attachments[slot] = OriginAttachment { kind: ORIGIN_ATTACH_SINGLE, only_vreg: vreg_id };
                 },
                 false ->
-                    match cur.kind == ORIGIN_ATTACH_SINGLE && cur.only_vreg != vreg_id {
+                    match current.kind == ORIGIN_ATTACH_SINGLE && current.only_vreg != vreg_id {
                         true -> {
                             attachments[slot] = OriginAttachment { kind: ORIGIN_ATTACH_MULTIPLE, only_vreg: 0u32 };
                         },
@@ -894,14 +895,14 @@ public machine has_other_live_origin_fast(
     match slot < attachments.length {
         false -> true,
         true -> {
-            let cur: OriginAttachment = attachments[slot];
-            match cur.kind == ORIGIN_ATTACH_NONE {
+            let current: OriginAttachment = attachments[slot];
+            match current.kind == ORIGIN_ATTACH_NONE {
                 true -> false,
                 false ->
-                    match cur.kind == ORIGIN_ATTACH_SINGLE {
+                    match current.kind == ORIGIN_ATTACH_SINGLE {
                         true -> {
-                            let only_slot: u64 = cur.only_vreg as u64;
-                            cur.only_vreg != def_vreg && (only_slot >= live_uses.length || live_uses[only_slot] > 0u32)
+                            let only_slot: u64 = current.only_vreg as u64;
+                            current.only_vreg != def_vreg && (only_slot >= live_uses.length || live_uses[only_slot] > 0u32)
                         },
                         false -> true
                     }

@@ -124,19 +124,19 @@ public machine sym_key(
 }
 
 public machine sym_key_eq(
-    a: SymbolKey,
-    b: SymbolKey
+    left: SymbolKey,
+    right: SymbolKey
 ) -> bool8 {
-    a.arena_index == b.arena_index && a.generation == b.generation
+    left.arena_index == right.arena_index && left.generation == right.generation
 }
 
 public machine sym_key_lt(
-    a: SymbolKey,
-    b: SymbolKey
+    left: SymbolKey,
+    right: SymbolKey
 ) -> bool8 {
-    match a.arena_index < b.arena_index {
+    match left.arena_index < right.arena_index {
         true -> true,
-        false -> a.arena_index == b.arena_index && a.generation < b.generation
+        false -> left.arena_index == right.arena_index && left.generation < right.generation
     }
 }
 
@@ -263,18 +263,18 @@ machine fail_construction(
 }
 
 machine copy_fields_loop(
-    src: @[PackageFieldEntry],
-    dst: @mutable [PackageFieldEntry],
-    idx: u64,
+    source: @[PackageFieldEntry],
+    destination: @mutable [PackageFieldEntry],
+    index: u64,
     limit: u64
 )
-    requires limit <= src.length && limit <= dst.length && idx <= limit
-    terminates by limit - idx {
-    transition idx < limit {
+    requires limit <= source.length && limit <= destination.length && index <= limit
+    terminates by limit - index {
+    transition index < limit {
         false -> {},
         true -> {
-            dst[idx] = src[idx];
-            copy_fields_loop(src, dst, idx + 1u64, limit)
+            destination[index] = source[index];
+            copy_fields_loop(source, destination, index + 1u64, limit)
         }
     }
 }
@@ -282,19 +282,19 @@ machine copy_fields_loop(
 machine fields_sorted_loop(
     rows: @[PackageFieldEntry],
     count: u64,
-    pos: u64
+    position: u64
 ) -> bool8
-    requires count <= rows.length && pos <= count
-    terminates by count - pos {
-    transition pos < count {
+    requires count <= rows.length && position <= count
+    terminates by count - position {
+    transition position < count {
         false -> true,
         true ->
-            match pos == 0u64 {
+            match position == 0u64 {
                 true -> fields_sorted_loop(rows, count, 1u64),
                 false ->
-                    match sym_key_lt(rows[pos].symbol, rows[pos - 1u64].symbol) {
+                    match sym_key_lt(rows[position].symbol, rows[position - 1u64].symbol) {
                         true -> false,
-                        false -> fields_sorted_loop(rows, count, pos + 1u64)
+                        false -> fields_sorted_loop(rows, count, position + 1u64)
                     }
             }
     }
@@ -346,9 +346,9 @@ machine field_heapify_loop(
     transition remaining > 0u64 {
         false -> {},
         true -> {
-            let idx: u64 = remaining - 1u64;
-            field_sift_down(rows, idx, count);
-            field_heapify_loop(rows, idx, count)
+            let index: u64 = remaining - 1u64;
+            field_sift_down(rows, index, count);
+            field_heapify_loop(rows, index, count)
         }
     }
 }
@@ -363,9 +363,9 @@ machine field_extract_loop(
         false -> {},
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: PackageFieldEntry = rows[0u64];
+            let temporary: PackageFieldEntry = rows[0u64];
             rows[0u64] = rows[last];
-            rows[last] = tmp;
+            rows[last] = temporary;
             field_sift_down(rows, 0u64, last);
             field_extract_loop(rows, last)
         }
@@ -373,26 +373,26 @@ machine field_extract_loop(
 }
 
 machine sort_fields_loop(
-    src: @[PackageFieldEntry],
-    dst: @mutable [PackageFieldEntry],
-    idx: u64,
+    source: @[PackageFieldEntry],
+    destination: @mutable [PackageFieldEntry],
+    index: u64,
     count: u64
 ) -> bool8
-    requires dst.length > 0u64
-    requires idx <= src.length {
-    let n_src: u64 = match count <= src.length {
+    requires destination.length > 0u64
+    requires index <= source.length {
+    let n_src: u64 = match count <= source.length {
         true -> count,
-        false -> src.length
+        false -> source.length
     };
-    let n: u64 = match n_src <= dst.length {
+    let total_count: u64 = match n_src <= destination.length {
         true -> n_src,
-        false -> dst.length
+        false -> destination.length
     };
-    copy_fields_loop(src, dst, 0u64, n);
-    match n > 1u64 && !fields_sorted_loop(@dst[..], n, 1u64) {
+    copy_fields_loop(source, destination, 0u64, total_count);
+    match total_count > 1u64 && !fields_sorted_loop(@destination[..], total_count, 1u64) {
         true -> {
-            field_heapify_loop(dst, n / 2u64, n);
-            field_extract_loop(dst, n);
+            field_heapify_loop(destination, total_count / 2u64, total_count);
+            field_extract_loop(destination, total_count);
             true
         },
         false -> true
@@ -401,16 +401,16 @@ machine sort_fields_loop(
 
 machine has_duplicate_fields_loop(
     rows: @[PackageFieldEntry],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match rows.length > 1u64 && idx < rows.length - 1u64 && count > 1u64 && idx < count - 1u64 {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match rows.length > 1u64 && index < rows.length - 1u64 && count > 1u64 && index < count - 1u64 {
         true ->
-            match sym_key_eq(rows[idx].symbol, rows[idx + 1u64].symbol) {
+            match sym_key_eq(rows[index].symbol, rows[index + 1u64].symbol) {
                 true -> true,
-                false -> has_duplicate_fields_loop(rows, idx + 1u64, count)
+                false -> has_duplicate_fields_loop(rows, index + 1u64, count)
             },
         false -> false
     }
@@ -466,20 +466,20 @@ machine package_fields_bsearch(
 machine check_type_refs_valid_loop(
     refs: @[u64],
     count: u64,
-    idx: u64,
+    index: u64,
     table: @[TypeRefInfo]
 ) -> bool8
-    requires idx <= refs.length
-    terminates by refs.length - idx {
-    match idx < count && idx < refs.length {
+    requires index <= refs.length
+    terminates by refs.length - index {
+    match index < count && index < refs.length {
         true -> {
-            let tr: u64 = refs[idx];
+            let tr: u64 = refs[index];
             let ok: bool8 = match tr < table.length {
                 true -> table[tr].valid && table[tr].normalized_identity != 0u64,
                 false -> false
             };
             match ok {
-                true -> check_type_refs_valid_loop(refs, count, idx + 1u64, table),
+                true -> check_type_refs_valid_loop(refs, count, index + 1u64, table),
                 false -> false
             }
         },
@@ -490,21 +490,21 @@ machine check_type_refs_valid_loop(
 machine any_unsized_witness_loop(
     refs: @[u64],
     count: u64,
-    idx: u64,
+    index: u64,
     table: @[TypeRefInfo]
 ) -> bool8
-    requires idx <= refs.length
-    terminates by refs.length - idx {
-    match idx < count && idx < refs.length {
+    requires index <= refs.length
+    terminates by refs.length - index {
+    match index < count && index < refs.length {
         true -> {
-            let tr: u64 = refs[idx];
+            let tr: u64 = refs[index];
             let unsized: bool8 = match tr < table.length {
                 true -> table[tr].is_unsized_witness,
                 false -> false
             };
             match unsized {
                 true -> true,
-                false -> any_unsized_witness_loop(refs, count, idx + 1u64, table)
+                false -> any_unsized_witness_loop(refs, count, index + 1u64, table)
             }
         },
         false -> false
@@ -514,26 +514,26 @@ machine any_unsized_witness_loop(
 machine check_members_loop(
     members: @[DataMemberEntry],
     member_count: u64,
-    idx: u64,
+    index: u64,
     sorted: @[PackageFieldEntry],
     sorted_count: u64,
     table: @[TypeRefInfo]
 ) -> u64
-    requires idx <= members.length
-    terminates by members.length - idx {
-    match idx < member_count && idx < members.length {
+    requires index <= members.length
+    terminates by members.length - index {
+    match index < member_count && index < members.length {
         true -> {
-            let m: DataMemberEntry = members[idx];
-            match m.is_field {
+            let mask: DataMemberEntry = members[index];
+            match mask.is_field {
                 false -> err_requires_record(),
                 true -> {
-                    let found_plus1: u64 = package_fields_get(sorted, sorted_count, m.symbol);
+                    let found_plus1: u64 = package_fields_get(sorted, sorted_count, mask.symbol);
                     match found_plus1 == 0u64 {
                         true -> err_foreign_field(),
                         false -> {
                             let concrete_ref: u64 = found_plus1 - 1u64;
-                            let field_valid: bool8 = match m.type_ref < table.length {
-                                true -> table[m.type_ref].valid,
+                            let field_valid: bool8 = match mask.type_ref < table.length {
+                                true -> table[mask.type_ref].valid,
                                 false -> false
                             };
                             let concrete_valid: bool8 = match concrete_ref < table.length {
@@ -544,8 +544,8 @@ machine check_members_loop(
                                 false -> err_stale_field_type(),
                                 true -> {
                                     let concrete_id: u64 = table[concrete_ref].normalized_identity;
-                                    match m.expected_identity != 0u64 && m.expected_identity == concrete_id {
-                                        true -> check_members_loop(members, member_count, idx + 1u64, sorted, sorted_count, table),
+                                    match mask.expected_identity != 0u64 && mask.expected_identity == concrete_id {
+                                        true -> check_members_loop(members, member_count, index + 1u64, sorted, sorted_count, table),
                                         false -> err_substitution_mismatch()
                                     }
                                 }
@@ -759,14 +759,14 @@ machine witness_insert_slot(
 
 machine shift_witness_right_loop(
     rows: @mutable [WitnessRow],
-    idx: u64,
+    index: u64,
     slot: u64
 ) -> bool8
-    terminates by idx {
-    match idx > slot && idx < rows.length {
+    terminates by index {
+    match index > slot && index < rows.length {
         true -> {
-            let prev: u64 = idx - 1u64;
-            rows[idx] = rows[prev];
+            let prev: u64 = index - 1u64;
+            rows[index] = rows[prev];
             shift_witness_right_loop(rows, prev, slot)
         },
         false -> true
@@ -778,26 +778,26 @@ machine match_witness_binder_loop(
     witness_rows: @[u64],
     binder_count: u64,
     witness_count: u64,
-    idx: u64,
+    index: u64,
     actual_referent: u64,
     public_referent: u64,
     interned: @[WitnessRow],
     interned_count: u64
 ) -> bool8
-    requires idx <= binders.length
-    terminates by binders.length - idx {
-    match idx < binder_count && idx < witness_count && idx < binders.length && idx < witness_rows.length {
+    requires index <= binders.length
+    terminates by binders.length - index {
+    match index < binder_count && index < witness_count && index < binders.length && index < witness_rows.length {
         true -> {
-            let chosen: u64 = witness_rows[idx];
+            let chosen: u64 = witness_rows[index];
             let matched: bool8 = match chosen == actual_referent {
                 true -> {
-                    let pos_plus1: u64 = witness_index(interned, interned_count, binders[idx]);
+                    let pos_plus1: u64 = witness_index(interned, interned_count, binders[index]);
                     match pos_plus1 == 0u64 {
                         true -> false,
                         false -> {
-                            let pos: u64 = pos_plus1 - 1u64;
-                            match pos < interned.length {
-                                true -> interned[pos].record_row == public_referent,
+                            let position: u64 = pos_plus1 - 1u64;
+                            match position < interned.length {
+                                true -> interned[position].record_row == public_referent,
                                 false -> false
                             }
                         }
@@ -813,7 +813,7 @@ machine match_witness_binder_loop(
                         witness_rows,
                         binder_count,
                         witness_count,
-                        idx + 1u64,
+                        index + 1u64,
                         actual_referent,
                         public_referent,
                         interned,
@@ -844,15 +844,15 @@ machine array_or_ref_agrees_loop(
             match (visited_mask & bit) != 0u64 {
                 true -> false,
                 false -> {
-                    let a: RecordRefInfo = records[actual_row];
-                    let p: RecordRefInfo = records[public_row];
-                    match a.is_array && p.is_array {
+                    let left: RecordRefInfo = records[actual_row];
+                    let position: RecordRefInfo = records[public_row];
+                    match left.is_array && position.is_array {
                         true ->
-                            match a.array_len == p.array_len {
+                            match left.array_len == position.array_len {
                                 true ->
                                     array_or_ref_agrees_loop(
-                                        a.element_row,
-                                        p.element_row,
+                                        left.element_row,
+                                        position.element_row,
                                         records,
                                         input,
                                         interned,
@@ -863,7 +863,7 @@ machine array_or_ref_agrees_loop(
                                 false -> false
                             },
                         false ->
-                            match a.is_reference && p.is_reference && a.access == p.access {
+                            match left.is_reference && position.is_reference && left.access == position.access {
                                 true ->
                                     match_witness_binder_loop(
                                         @input.binders[..],
@@ -871,8 +871,8 @@ machine array_or_ref_agrees_loop(
                                         input.binder_count,
                                         input.witness_count,
                                         0u64,
-                                        a.referent,
-                                        p.referent,
+                                        left.referent,
+                                        position.referent,
                                         interned,
                                         interned_count
                                     ),
@@ -926,16 +926,16 @@ public machine package_field_storage_agrees(
 machine sym_in_list_loop(
     list: @[SymbolKey],
     count: u64,
-    idx: u64,
+    index: u64,
     target: SymbolKey
 ) -> bool8
-    requires idx <= list.length
-    terminates by list.length - idx {
-    match idx < count && idx < list.length {
+    requires index <= list.length
+    terminates by list.length - index {
+    match index < count && index < list.length {
         true ->
-            match sym_key_eq(list[idx], target) {
+            match sym_key_eq(list[index], target) {
                 true -> true,
-                false -> sym_in_list_loop(list, count, idx + 1u64, target)
+                false -> sym_in_list_loop(list, count, index + 1u64, target)
             },
         false -> false
     }
@@ -973,9 +973,9 @@ public machine intern_package_witness(
     let existing_plus1: u64 = witness_index(@interned[..], $interned_count, info.symbol);
     match existing_plus1 != 0u64 {
         true -> {
-            let idx: u64 = existing_plus1 - 1u64;
-            let row: u64 = match idx < interned.length {
-                true -> interned[idx].record_row,
+            let index: u64 = existing_plus1 - 1u64;
+            let row: u64 = match index < interned.length {
+                true -> interned[index].record_row,
                 false -> 0u64
             };
             WitnessInternResult { status: status_ok(), found: true, record_row: row }
@@ -1028,7 +1028,7 @@ machine retain_schema_loop(
     data_symbol: SymbolKey,
     params: @[WitnessSymbolInfo],
     param_count: u64,
-    idx: u64,
+    index: u64,
     owner_package_params: @[SymbolKey],
     owner_param_count: u64,
     opened_witnesses: @[SymbolKey],
@@ -1038,17 +1038,17 @@ machine retain_schema_loop(
     next_record_row: @mutable u64,
     out_witnesses: @mutable [u64]
 ) -> u64
-    requires idx <= params.length
-    terminates by params.length - idx {
-    match idx < param_count && idx < params.length && idx < out_witnesses.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    match index < param_count && index < params.length && index < out_witnesses.length {
         true -> {
-            let p: WitnessSymbolInfo = params[idx];
+            let position: WitnessSymbolInfo = params[index];
             // Check symbol validity and parent BEFORE named-type-reference lookup.
-            match p.valid && sym_key_eq(p.parent, data_symbol) && p.has_named_type_ref {
+            match position.valid && sym_key_eq(position.parent, data_symbol) && position.has_named_type_ref {
                 false -> err_schema_lost_witness(),
                 true -> {
-                    let res: WitnessInternResult = intern_package_witness(
-                        @p,
+                    let outcome: WitnessInternResult = intern_package_witness(
+                        @position,
                         owner_package_params,
                         owner_param_count,
                         opened_witnesses,
@@ -1057,18 +1057,18 @@ machine retain_schema_loop(
                         interned_count,
                         next_record_row
                     );
-                    match res.status != status_ok() {
-                        true -> res.status,
+                    match outcome.status != status_ok() {
+                        true -> outcome.status,
                         false ->
-                            match res.found {
+                            match outcome.found {
                                 false -> err_schema_lost_witness(),
                                 true -> {
-                                    out_witnesses[idx] = res.record_row;
+                                    out_witnesses[index] = outcome.record_row;
                                     retain_schema_loop(
                                         data_symbol,
                                         params,
                                         param_count,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         owner_package_params,
                                         owner_param_count,
                                         opened_witnesses,
@@ -1206,9 +1206,9 @@ public machine visited_handle_slice_empty(
 }
 
 machine sym_slice_is_pow2_ge_32(
-    n: u64
+    count: u64
 ) -> bool8 {
-    n >= 32u64 && (n & (n - 1u64)) == 0u64
+    count >= 32u64 && (count & (count - 1u64)) == 0u64
 }
 
 machine sym_slice_target_slots(
@@ -1222,22 +1222,22 @@ machine sym_slice_target_slots(
     }
 
     machine grow(
-        cap: u64,
+        capacity: u64,
         needed: u64,
         limit: u64
     ) -> u64
-        requires cap > 0u64 && cap <= limit
+        requires capacity > 0u64 && capacity <= limit
         ensures result <= limit
-        terminates by limit - cap {
-        transition cap / 2u64 >= needed {
-            true -> cap,
+        terminates by limit - capacity {
+        transition capacity / 2u64 >= needed {
+            true -> capacity,
             false -> {
-                let remaining_cap: u64 = limit - cap;
-                transition cap > remaining_cap {
+                let remaining_cap: u64 = limit - capacity;
+                transition capacity > remaining_cap {
                     true -> 0u64,
                     false -> {
-                        let next_cap: u64 = limit - (remaining_cap - cap);
-                        transition next_cap > 0u64 && next_cap <= limit && limit - next_cap < limit - cap {
+                        let next_cap: u64 = limit - (remaining_cap - capacity);
+                        transition next_cap > 0u64 && next_cap <= limit && limit - next_cap < limit - capacity {
                             true -> grow(next_cap, needed, limit),
                             false -> 0u64
                         }
@@ -1267,15 +1267,15 @@ machine symbol_key_hash_slot_mask(
 machine zero_u32_slots(
     slots: @mutable [u32],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= slots.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= slots.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            slots[idx] = 0u32;
-            zero_u32_slots(slots, count, idx + 1u64)
+            slots[index] = 0u32;
+            zero_u32_slots(slots, count, index + 1u64)
         }
     }
 }
@@ -1284,17 +1284,17 @@ machine req_slice_linear_find(
     entries: @[RequirementTableEntry],
     entry_count: u64,
     requirement_key: SymbolKey,
-    idx: u64
+    index: u64
 ) -> u64
-    requires entry_count <= entries.length && idx <= entry_count
+    requires entry_count <= entries.length && index <= entry_count
     ensures result <= entry_count
-    terminates by entry_count - idx {
-    transition idx < entry_count {
+    terminates by entry_count - index {
+    transition index < entry_count {
         false -> entry_count,
         true ->
-            match symbol_key_same(entries[idx].requirement_key, requirement_key) {
-                true -> idx,
-                false -> req_slice_linear_find(entries, entry_count, requirement_key, idx + 1u64)
+            match symbol_key_same(entries[index].requirement_key, requirement_key) {
+                true -> index,
+                false -> req_slice_linear_find(entries, entry_count, requirement_key, index + 1u64)
             }
     }
 }
@@ -1393,19 +1393,19 @@ machine req_slice_rebuild_slots(
     entry_count: u64,
     slots: @mutable [u32],
     active_slots: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires entry_count <= entries.length && entry_count < 4294967295u64
     requires active_slots > 0u64 && active_slots <= slots.length && (active_slots & (active_slots - 1u64)) == 0u64
-    requires idx <= entry_count
-    terminates by entry_count - idx {
-    transition idx < entry_count {
+    requires index <= entry_count
+    terminates by entry_count - index {
+    transition index < entry_count {
         false -> true,
         true -> {
-            let start_pos: u64 = symbol_key_hash_slot_mask(entries[idx].requirement_key, active_slots);
-            match req_slice_place_slot(slots, active_slots, idx, start_pos, 0u64) {
+            let start_pos: u64 = symbol_key_hash_slot_mask(entries[index].requirement_key, active_slots);
+            match req_slice_place_slot(slots, active_slots, index, start_pos, 0u64) {
                 false -> false,
-                true -> req_slice_rebuild_slots(entries, entry_count, slots, active_slots, idx + 1u64)
+                true -> req_slice_rebuild_slots(entries, entry_count, slots, active_slots, index + 1u64)
             }
         }
     }
@@ -1538,16 +1538,16 @@ machine visited_slice_linear_contains(
     entries: @[SymbolKey],
     entry_count: u64,
     handle_key: SymbolKey,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires entry_count <= entries.length && idx <= entry_count
-    terminates by entry_count - idx {
-    transition idx < entry_count {
+    requires entry_count <= entries.length && index <= entry_count
+    terminates by entry_count - index {
+    transition index < entry_count {
         false -> false,
         true ->
-            match symbol_key_same(entries[idx], handle_key) {
+            match symbol_key_same(entries[index], handle_key) {
                 true -> true,
-                false -> visited_slice_linear_contains(entries, entry_count, handle_key, idx + 1u64)
+                false -> visited_slice_linear_contains(entries, entry_count, handle_key, index + 1u64)
             }
     }
 }
@@ -1618,19 +1618,19 @@ machine visited_slice_rebuild_slots(
     entry_count: u64,
     slots: @mutable [u32],
     active_slots: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires entry_count <= entries.length && entry_count < 4294967295u64
     requires active_slots > 0u64 && active_slots <= slots.length && (active_slots & (active_slots - 1u64)) == 0u64
-    requires idx <= entry_count
-    terminates by entry_count - idx {
-    transition idx < entry_count {
+    requires index <= entry_count
+    terminates by entry_count - index {
+    transition index < entry_count {
         false -> true,
         true -> {
-            let start_pos: u64 = symbol_key_hash_slot_mask(entries[idx], active_slots);
-            match req_slice_place_slot(slots, active_slots, idx, start_pos, 0u64) {
+            let start_pos: u64 = symbol_key_hash_slot_mask(entries[index], active_slots);
+            match req_slice_place_slot(slots, active_slots, index, start_pos, 0u64) {
                 false -> false,
-                true -> visited_slice_rebuild_slots(entries, entry_count, slots, active_slots, idx + 1u64)
+                true -> visited_slice_rebuild_slots(entries, entry_count, slots, active_slots, index + 1u64)
             }
         }
     }

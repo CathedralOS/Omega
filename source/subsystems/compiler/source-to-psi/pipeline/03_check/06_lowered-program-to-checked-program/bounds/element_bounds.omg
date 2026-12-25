@@ -30,8 +30,8 @@ machine array_element_interval_at(
         true -> |cverdict|::Interval { .. },
         false -> {
             let inst: |lpir|::LoweredInst = program.insts[slot];
-            let blk: |lpir|::LoweredBlock = program.blocks[blk_slot];
-            let start: u64 = blk.inst_start as u64;
+            let block: |lpir|::LoweredBlock = program.blocks[blk_slot];
+            let start: u64 = block.inst_start as u64;
             match inst.op == |lpir|::OP_ARRAY_INIT {
                 true -> read_array_init_elem(program, inst, elem_idx, verdict),
                 false ->
@@ -67,11 +67,11 @@ machine array_element_interval_at(
         program: @|lpir|::LoweredProgram,
         val_id: u32
     ) -> u32 {
-        let s: u64 = (val_id as u64) -| 1u64;
-        transition val_id == 0u32 || s >= program.insts.length {
+        let state: u64 = (val_id as u64) -| 1u64;
+        transition val_id == 0u32 || state >= program.insts.length {
             true -> 0u32,
             false -> {
-                let row: |lpir|::LoweredInst = program.insts[s];
+                let row: |lpir|::LoweredInst = program.insts[state];
                 match {
                     row.op == |lpir|::OP_LOAD_LOCAL -> row.arg_a,
                     row.op == |lpir|::OP_BORROW && row.arg_a > 0u32 && ((row.arg_a - 1u32) as u64) < program.insts.length && program.insts[(row.arg_a - 1u32) as u64].op == |lpir|::OP_LOAD_LOCAL ->
@@ -263,16 +263,16 @@ machine apply_domain_element_bounds(
         elem_idx: u64,
         index: u64,
         limit: u64,
-        acc: |cverdict|::Interval
+        accumulator: |cverdict|::Interval
     ) -> |cverdict|::Interval
         requires index <= limit && limit <= |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS
         terminates by limit - index {
         transition index >= limit {
-            true -> acc,
+            true -> accumulator,
             false -> {
                 let row: |lpir|::DomainElementBound = program.domain_element_bounds[index];
                 let next_acc: |cverdict|::Interval = match row.domain_symbol == dom_sym && row.element_index == elem_idx {
-                    false -> acc,
+                    false -> accumulator,
                     true -> {
                         let lo: i128 = match row.lower {
                             true ->
@@ -291,12 +291,12 @@ machine apply_domain_element_bounds(
                             false -> 170141183460469231731687303715884105727i128
                         };
                         let bound_iv: |cverdict|::Interval = |cverdict|::Interval { known: lo <= hi, minimum: lo, maximum: hi };
-                        match acc.known && bound_iv.known {
-                            true -> |scalar_facts|::intersect_intervals(acc, bound_iv),
+                        match accumulator.known && bound_iv.known {
+                            true -> |scalar_facts|::intersect_intervals(accumulator, bound_iv),
                             false ->
                                 match bound_iv.known {
                                     true -> bound_iv,
-                                    false -> acc
+                                    false -> accumulator
                                 }
                         }
                     }

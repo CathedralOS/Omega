@@ -34,7 +34,7 @@ public machine derive(
     intern_slots: @mutable [|syntax|::Slot],
     intern_count: @mutable u64,
     terms: @mutable [|tw|::TermNode],
-    len: u32,
+    byte_length: u32,
     levels: @mutable [|lv|::LevelNode],
     level_len: @mutable u32,
     visits: @mutable [|lv|::LevelVisit],
@@ -59,7 +59,7 @@ public machine derive(
         intern_slots,
         intern_count,
         terms,
-        len,
+        byte_length,
         levels,
         level_len,
         visits,
@@ -81,7 +81,7 @@ public machine derive(
         intern_slots: @mutable [|syntax|::Slot],
         intern_count: @mutable u64,
         terms: @mutable [|tw|::TermNode],
-        len: u32,
+        byte_length: u32,
         levels: @mutable [|lv|::LevelNode],
         level_len: @mutable u32,
         visits: @mutable [|lv|::LevelVisit],
@@ -103,7 +103,7 @@ public machine derive(
             intern_slots,
             intern_count,
             terms,
-            len,
+            byte_length,
             levels,
             level_len,
             visits,
@@ -324,15 +324,15 @@ machine lift(
     work: @mutable [|tw|::RemapFrame],
     steps: u64
 ) -> u32 {
-    let len: u64 = arena.term_count;
+    let length: u64 = arena.term_count;
     transition {
         arena.status != |tw|::KERNEL_OK -> 0,
-        len > 4294967295u64 -> {
+        length > 4294967295u64 -> {
             arena.status = |tw|::KERNEL_ERR_ARENA_FULL;
             0
         },
         _ -> {
-            let lifted: |tw|::TermOpResult = |tw|::shift(@|tw|::NO_SUMMARIES[..], terms, len as u32, term, 0, 1, slots, work, steps);
+            let lifted: |tw|::TermOpResult = |tw|::shift(@|tw|::NO_SUMMARIES[..], terms, length as u32, term, 0, 1, slots, work, steps);
             arena.status = lifted.status;
             arena.term_count = lifted.next_len as u64;
             lifted.handle

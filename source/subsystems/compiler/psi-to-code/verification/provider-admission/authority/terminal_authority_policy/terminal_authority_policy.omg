@@ -209,46 +209,46 @@ machine classify_compiler_intrinsic(
 machine validate_explicit_row(
     row: PolicyRow
 ) -> u64 {
-    let m: MechanismIdentity = row.mechanism;
-    match m.kind == MECH_COMPILER_INTRINSIC {
+    let mask: MechanismIdentity = row.mechanism;
+    match mask.kind == MECH_COMPILER_INTRINSIC {
         true -> ERR_COMPILER_INTRINSIC_RESERVED,
         false ->
-            match m.kind == MECH_NORMALIZED_FOREIGN {
+            match mask.kind == MECH_NORMALIZED_FOREIGN {
                 true ->
-                    match m.impl_contract_nonzero != 1 {
+                    match mask.impl_contract_nonzero != 1 {
                         true -> ERR_EMPTY_IMPL_CONTRACT,
                         false ->
-                            match m.arg_contract_kind != FOREIGN_ARG_ADMITTED_PLAN && m.arg_contract_kind != FOREIGN_ARG_CHECKED {
+                            match mask.arg_contract_kind != FOREIGN_ARG_ADMITTED_PLAN && mask.arg_contract_kind != FOREIGN_ARG_CHECKED {
                                 true -> ERR_EMPTY_CHECKED_FOREIGN_ARG,
                                 false ->
-                                    match m.arg_contract_kind == FOREIGN_ARG_CHECKED && m.arg_contract_nonzero != 1 {
+                                    match mask.arg_contract_kind == FOREIGN_ARG_CHECKED && mask.arg_contract_nonzero != 1 {
                                         true -> ERR_EMPTY_CHECKED_FOREIGN_ARG,
                                         false -> POLICY_OK
                                     }
                             }
                     },
                 false ->
-                    match m.kind == MECH_TABLE {
+                    match mask.kind == MECH_TABLE {
                         true ->
-                            match m.impl_contract_nonzero != 1 || m.authority_commitment_nonzero != 1 {
+                            match mask.impl_contract_nonzero != 1 || mask.authority_commitment_nonzero != 1 {
                                 true -> ERR_EMPTY_IMPL_CONTRACT,
                                 false -> POLICY_OK
                             },
                         false ->
-                            match m.kind == MECH_SYSCALL {
+                            match mask.kind == MECH_SYSCALL {
                                 true ->
-                                    match m.target != TARGET_LINUX_X64 && m.target != TARGET_LINUX_ARM64 && m.target != TARGET_LINUX_RISCV64 {
+                                    match mask.target != TARGET_LINUX_X64 && mask.target != TARGET_LINUX_ARM64 && mask.target != TARGET_LINUX_RISCV64 {
                                         true -> ERR_UNSUPPORTED_SYSCALL_TARGET,
                                         false ->
-                                            match m.arg_contract_nonzero != 1 {
+                                            match mask.arg_contract_nonzero != 1 {
                                                 true -> ERR_EMPTY_CHECKED_SYSCALL_ARG,
                                                 false -> POLICY_OK
                                             }
                                     },
                                 false ->
-                                    match m.kind == MECH_CHECKED_PHYSICAL {
+                                    match mask.kind == MECH_CHECKED_PHYSICAL {
                                         true ->
-                                            match m.physical_op != PHYSICAL_PORT_WRITE {
+                                            match mask.physical_op != PHYSICAL_PORT_WRITE {
                                                 true -> ERR_EMPTY_IMPL_CONTRACT,
                                                 false ->
                                                     match (row.disposition_mask & AUTH_PORT_IO) == 0 {
@@ -266,17 +266,17 @@ machine validate_explicit_row(
 
 machine validate_rows_loop(
     rows: @[PolicyRow],
-    n: u64,
-    i: u64
+    count: u64,
+    index: u64
 ) -> u64
-    requires n <= rows.length && i <= n
-    terminates by n - i {
-    transition i < n {
+    requires count <= rows.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let rc: u64 = validate_explicit_row(rows[i]);
+            let rc: u64 = validate_explicit_row(rows[index]);
             match rc != POLICY_OK {
                 true -> rc,
-                false -> validate_rows_loop(rows, n, i + 1)
+                false -> validate_rows_loop(rows, count, index + 1)
             }
         },
         false -> POLICY_OK
@@ -285,15 +285,15 @@ machine validate_rows_loop(
 
 machine is_sorted_by_key(
     rows: @[PolicyRow],
-    n: u64,
-    i: u64
+    count: u64,
+    index: u64
 ) -> bool8
-    requires n <= rows.length && i <= n
-    terminates by n - i {
-    transition n > 0 && i < n - 1 {
+    requires count <= rows.length && index <= count
+    terminates by count - index {
+    transition count > 0 && index < count - 1 {
         true ->
-            match rows[i].mechanism.canonical_key <= rows[i + 1].mechanism.canonical_key {
-                true -> is_sorted_by_key(rows, n, i + 1),
+            match rows[index].mechanism.canonical_key <= rows[index + 1].mechanism.canonical_key {
+                true -> is_sorted_by_key(rows, count, index + 1),
                 false -> false
             },
         false -> true
@@ -324,9 +324,9 @@ machine sift_down_rows(
             };
             match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && rows[largest_child].mechanism.canonical_key > rows[root_index].mechanism.canonical_key {
                 true -> {
-                    let tmp: PolicyRow = rows[root_index];
+                    let temporary: PolicyRow = rows[root_index];
                     rows[root_index] = rows[largest_child];
-                    rows[largest_child] = tmp;
+                    rows[largest_child] = temporary;
                     sift_down_rows(rows, heap_len, largest_child)
                 },
                 false -> {}
@@ -338,16 +338,16 @@ machine sift_down_rows(
 
 machine build_rows_heap(
     rows: @mutable [PolicyRow],
-    n: u64,
+    count: u64,
     remaining: u64
 )
-    requires n <= rows.length && remaining <= n
+    requires count <= rows.length && remaining <= count
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_rows(rows, n, node_index);
-            build_rows_heap(rows, n, node_index)
+            sift_down_rows(rows, count, node_index);
+            build_rows_heap(rows, count, node_index)
         },
         false -> {}
     }
@@ -374,47 +374,47 @@ machine extract_rows_heap(
 
 machine sort_rows_heapsort(
     rows: @mutable [PolicyRow],
-    n: u64
+    count: u64
 )
-    requires n <= rows.length {
-    match n <= 1u64 {
+    requires count <= rows.length {
+    match count <= 1u64 {
         true -> {},
         false -> {
-            build_rows_heap(rows, n, n / 2u64);
-            extract_rows_heap(rows, n)
+            build_rows_heap(rows, count, count / 2u64);
+            extract_rows_heap(rows, count)
         }
     }
 }
 
 machine has_duplicate_key(
     rows: @[PolicyRow],
-    n: u64,
-    i: u64
+    count: u64,
+    index: u64
 ) -> bool8
-    requires n <= rows.length && i <= n
-    terminates by n - i {
-    transition n > 0 && i < n - 1 {
+    requires count <= rows.length && index <= count
+    terminates by count - index {
+    transition count > 0 && index < count - 1 {
         true ->
-            match rows[i].mechanism.canonical_key == rows[i + 1].mechanism.canonical_key {
+            match rows[index].mechanism.canonical_key == rows[index + 1].mechanism.canonical_key {
                 true -> true,
-                false -> has_duplicate_key(rows, n, i + 1)
+                false -> has_duplicate_key(rows, count, index + 1)
             },
         false -> false
     }
 }
 
 machine copy_rows_loop(
-    src: @[PolicyRow],
-    dst: @mutable [PolicyRow],
-    n: u64,
-    i: u64
+    source: @[PolicyRow],
+    destination: @mutable [PolicyRow],
+    count: u64,
+    index: u64
 )
-    requires n <= src.length && n <= dst.length && i <= n
-    terminates by n - i {
-    transition i < n {
+    requires count <= source.length && count <= destination.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[i] = src[i];
-            copy_rows_loop(src, dst, n, i + 1)
+            destination[index] = source[index];
+            copy_rows_loop(source, destination, count, index + 1)
         },
         false -> {}
     }
@@ -422,18 +422,18 @@ machine copy_rows_loop(
 
 machine compute_commitment_loop(
     rows: @[PolicyRow],
-    n: u64,
-    i: u64,
-    acc: u64
+    count: u64,
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires n <= rows.length && i <= n
-    terminates by n - i {
-    transition i < n {
+    requires count <= rows.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let next_acc: u64 = acc ^ rows[i].mechanism.canonical_key ^ rows[i].disposition_mask;
-            compute_commitment_loop(rows, n, i + 1, next_acc)
+            let next_acc: u64 = accumulator ^ rows[index].mechanism.canonical_key ^ rows[index].disposition_mask;
+            compute_commitment_loop(rows, count, index + 1, next_acc)
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -460,12 +460,12 @@ public machine terminal_authority_policy_with_rows_into(
                 row_count: 0
             },
         false -> {
-            let n: u64 = count;
-            let rc: u64 = validate_rows_loop(input_rows, n, 0);
+            let total_count: u64 = count;
+            let rc: u64 = validate_rows_loop(input_rows, total_count, 0);
             match rc != POLICY_OK {
                 true -> TerminalAuthorityPolicyHeader { status: rc, version: 0, commitment_hash: 0, row_count: 0 },
                 false ->
-                    match n == 0 {
+                    match total_count == 0 {
                         true ->
                             TerminalAuthorityPolicyHeader {
                                 status: POLICY_OK,
@@ -474,16 +474,16 @@ public machine terminal_authority_policy_with_rows_into(
                                 row_count: 0
                             },
                         false -> {
-                            copy_rows_loop(input_rows, out_rows, n, 0);
-                            match n > 1 {
+                            copy_rows_loop(input_rows, out_rows, total_count, 0);
+                            match total_count > 1 {
                                 true ->
-                                    match !is_sorted_by_key(@out_rows[..], n, 0) {
-                                        true -> sort_rows_heapsort(out_rows, n),
+                                    match !is_sorted_by_key(@out_rows[..], total_count, 0) {
+                                        true -> sort_rows_heapsort(out_rows, total_count),
                                         false -> {}
                                     },
                                 false -> {}
                             };
-                            match n > 1 && has_duplicate_key(@out_rows[..], n, 0) {
+                            match total_count > 1 && has_duplicate_key(@out_rows[..], total_count, 0) {
                                 true -> TerminalAuthorityPolicyHeader {
                                         status: ERR_DUPLICATE_MECHANISM,
                                         version: 0,
@@ -491,12 +491,17 @@ public machine terminal_authority_policy_with_rows_into(
                                         row_count: 0
                                     },
                                 false -> {
-                                    let commitment: u64 = compute_commitment_loop(@out_rows[..], n, 0, TERMINAL_AUTHORITY_POLICY_VERSION ^ n);
+                                    let commitment: u64 = compute_commitment_loop(
+                                        @out_rows[..],
+                                        total_count,
+                                        0,
+                                        TERMINAL_AUTHORITY_POLICY_VERSION ^ total_count
+                                    );
                                     TerminalAuthorityPolicyHeader {
                                         status: POLICY_OK,
                                         version: TERMINAL_AUTHORITY_POLICY_VERSION,
                                         commitment_hash: commitment,
-                                        row_count: n
+                                        row_count: total_count
                                     }
                                 }
                             }
@@ -521,11 +526,11 @@ machine binary_search_policy_row(
             let mid: u64 = lo + (hi - lo) / 2;
             match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
                 true -> {
-                    let cur: u64 = rows[mid].mechanism.canonical_key;
-                    match cur == key {
+                    let current: u64 = rows[mid].mechanism.canonical_key;
+                    match current == key {
                         true -> mid,
                         false ->
-                            match cur < key {
+                            match current < key {
                                 true -> binary_search_policy_row(rows, mid + 1, hi, key),
                                 false -> binary_search_policy_row(rows, lo, mid, key)
                             }
@@ -542,15 +547,15 @@ public machine classify_mechanism_verified_slice(
     policy_status: u64,
     policy_rows: @[PolicyRow],
     row_count: u64,
-    m: MechanismIdentity
+    mask: MechanismIdentity
 ) -> ClassificationResult {
     match policy_status != POLICY_OK {
         true -> ClassificationResult { status: policy_status, disposition_mask: AUTH_NONE },
         false ->
-            match m.kind == MECH_COMPILER_INTRINSIC {
-                true -> classify_compiler_intrinsic(m),
+            match mask.kind == MECH_COMPILER_INTRINSIC {
+                true -> classify_compiler_intrinsic(mask),
                 false ->
-                    match m.kind < MECH_NORMALIZED_FOREIGN || m.kind > MECH_CHECKED_PHYSICAL {
+                    match mask.kind < MECH_NORMALIZED_FOREIGN || mask.kind > MECH_CHECKED_PHYSICAL {
                         true -> ClassificationResult { status: ERR_UNCLASSIFIED, disposition_mask: AUTH_NONE },
                         false ->
                             match row_count > policy_rows.length {
@@ -559,12 +564,12 @@ public machine classify_mechanism_verified_slice(
                                         disposition_mask: AUTH_NONE
                                     },
                                 false -> {
-                                    let n: u64 = row_count;
-                                    let idx: u64 = binary_search_policy_row(policy_rows, 0, n, m.canonical_key);
-                                    match idx < n && policy_rows[idx].mechanism.kind == m.kind {
+                                    let count: u64 = row_count;
+                                    let index: u64 = binary_search_policy_row(policy_rows, 0, count, mask.canonical_key);
+                                    match index < count && policy_rows[index].mechanism.kind == mask.kind {
                                         true -> ClassificationResult {
                                                 status: POLICY_OK,
-                                                disposition_mask: policy_rows[idx].disposition_mask
+                                                disposition_mask: policy_rows[index].disposition_mask
                                             },
                                         false -> ClassificationResult { status: ERR_UNCLASSIFIED, disposition_mask: AUTH_NONE }
                                     }
@@ -579,15 +584,15 @@ public machine classify_mechanism_slice(
     policy_status: u64,
     policy_rows: @[PolicyRow],
     row_count: u64,
-    m: MechanismIdentity
+    mask: MechanismIdentity
 ) -> ClassificationResult {
     match policy_status != POLICY_OK {
         true -> ClassificationResult { status: policy_status, disposition_mask: AUTH_NONE },
         false ->
-            match m.kind == MECH_COMPILER_INTRINSIC {
-                true -> classify_mechanism_verified_slice(policy_status, policy_rows, row_count, m),
+            match mask.kind == MECH_COMPILER_INTRINSIC {
+                true -> classify_mechanism_verified_slice(policy_status, policy_rows, row_count, mask),
                 false ->
-                    match m.kind < MECH_NORMALIZED_FOREIGN || m.kind > MECH_CHECKED_PHYSICAL {
+                    match mask.kind < MECH_NORMALIZED_FOREIGN || mask.kind > MECH_CHECKED_PHYSICAL {
                         true -> ClassificationResult { status: ERR_UNCLASSIFIED, disposition_mask: AUTH_NONE },
                         false ->
                             match row_count > policy_rows.length {
@@ -599,7 +604,7 @@ public machine classify_mechanism_slice(
                                     match (row_count > 1 && (!is_sorted_by_key(policy_rows, row_count, 0) || has_duplicate_key(policy_rows, row_count, 0)))
                                             || validate_rows_loop(policy_rows, row_count, 0) != POLICY_OK {
                                         true -> ClassificationResult { status: ERR_INVALID_POLICY, disposition_mask: AUTH_NONE },
-                                        false -> classify_mechanism_verified_slice(policy_status, policy_rows, row_count, m)
+                                        false -> classify_mechanism_verified_slice(policy_status, policy_rows, row_count, mask)
                                     }
                             }
                     }
@@ -617,24 +622,24 @@ machine merge_reviewed_loop(
     base_count: u64,
     incoming: @[PolicyRow],
     incoming_count: u64,
-    idx: u64,
-    buf: @mutable [PolicyRow],
+    index: u64,
+    buffer: @mutable [PolicyRow],
     cur_count: u64
 ) -> MergeReviewedResult
-    requires base_count <= base_rows.length && incoming_count <= incoming.length && idx <= incoming_count && cur_count <= buf.length
-    ensures result.count <= buf.length
-    terminates by incoming_count - idx {
-    transition idx < incoming_count {
+    requires base_count <= base_rows.length && incoming_count <= incoming.length && index <= incoming_count && cur_count <= buffer.length
+    ensures result.count <= buffer.length
+    terminates by incoming_count - index {
+    transition index < incoming_count {
         true -> {
-            let row: PolicyRow = incoming[idx];
+            let row: PolicyRow = incoming[index];
             let base_idx: u64 = binary_search_policy_row(base_rows, 0, base_count, row.mechanism.canonical_key);
             match base_idx < base_count {
-                true -> merge_reviewed_loop(base_rows, base_count, incoming, incoming_count, idx + 1, buf, cur_count),
+                true -> merge_reviewed_loop(base_rows, base_count, incoming, incoming_count, index + 1, buffer, cur_count),
                 false ->
-                    match cur_count < buf.length {
+                    match cur_count < buffer.length {
                         true -> {
-                            buf[cur_count] = row;
-                            merge_reviewed_loop(base_rows, base_count, incoming, incoming_count, idx + 1, buf, cur_count + 1)
+                            buffer[cur_count] = row;
+                            merge_reviewed_loop(base_rows, base_count, incoming, incoming_count, index + 1, buffer, cur_count + 1)
                         },
                         false -> MergeReviewedResult { ok: false, count: cur_count }
                     }
@@ -770,35 +775,35 @@ public data ReviewedOrderEntry [copy] {
 }
 
 machine rev_order_gt(
-    a: ReviewedOrderEntry,
-    b: ReviewedOrderEntry
+    left: ReviewedOrderEntry,
+    right: ReviewedOrderEntry
 ) -> bool8 {
-    a.canonical_key > b.canonical_key || (a.canonical_key == b.canonical_key && a.source_index > b.source_index)
+    left.canonical_key > right.canonical_key || (left.canonical_key == right.canonical_key && left.source_index > right.source_index)
 }
 
 machine rev_order_is_sorted(
-    arr: @[ReviewedOrderEntry],
-    i: u64,
-    n: u64
+    array: @[ReviewedOrderEntry],
+    index: u64,
+    count: u64
 ) -> bool8
-    requires i <= n && n <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match i > 0 && rev_order_gt(arr[i - 1], arr[i]) {
+            match index > 0 && rev_order_gt(array[index - 1], array[index]) {
                 true -> false,
-                false -> rev_order_is_sorted(arr, i + 1, n)
+                false -> rev_order_is_sorted(array, index + 1, count)
             },
         false -> true
     }
 }
 
 machine sift_down_rev_order(
-    arr: @mutable [ReviewedOrderEntry],
+    array: @mutable [ReviewedOrderEntry],
     heap_len: u64,
     root_index: u64
 )
-    requires heap_len <= arr.length && root_index < heap_len
+    requires heap_len <= array.length && root_index < heap_len
     terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
@@ -808,19 +813,19 @@ machine sift_down_rev_order(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_len - (tail_count - 1u64);
-                    match rev_order_gt(arr[right_child], arr[left_child]) {
+                    match rev_order_gt(array[right_child], array[left_child]) {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && rev_order_gt(arr[largest_child], arr[root_index]) {
+            match largest_child < heap_len && heap_len - largest_child < heap_len - root_index && rev_order_gt(array[largest_child], array[root_index]) {
                 true -> {
-                    let tmp: ReviewedOrderEntry = arr[root_index];
-                    arr[root_index] = arr[largest_child];
-                    arr[largest_child] = tmp;
-                    sift_down_rev_order(arr, heap_len, largest_child)
+                    let temporary: ReviewedOrderEntry = array[root_index];
+                    array[root_index] = array[largest_child];
+                    array[largest_child] = temporary;
+                    sift_down_rev_order(array, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -830,51 +835,51 @@ machine sift_down_rev_order(
 }
 
 machine build_rev_order_heap(
-    arr: @mutable [ReviewedOrderEntry],
-    n: u64,
+    array: @mutable [ReviewedOrderEntry],
+    count: u64,
     remaining: u64
 )
-    requires n <= arr.length && remaining <= n
+    requires count <= array.length && remaining <= count
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_rev_order(arr, n, node_index);
-            build_rev_order_heap(arr, n, node_index)
+            sift_down_rev_order(array, count, node_index);
+            build_rev_order_heap(array, count, node_index)
         },
         false -> {}
     }
 }
 
 machine extract_rev_order_heap(
-    arr: @mutable [ReviewedOrderEntry],
+    array: @mutable [ReviewedOrderEntry],
     heap_len: u64
 )
-    requires heap_len <= arr.length
+    requires heap_len <= array.length
     terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_row: ReviewedOrderEntry = arr[0u64];
-            arr[0u64] = arr[last_index];
-            arr[last_index] = top_row;
-            sift_down_rev_order(arr, last_index, 0u64);
-            extract_rev_order_heap(arr, last_index)
+            let top_row: ReviewedOrderEntry = array[0u64];
+            array[0u64] = array[last_index];
+            array[last_index] = top_row;
+            sift_down_rev_order(array, last_index, 0u64);
+            extract_rev_order_heap(array, last_index)
         },
         false -> {}
     }
 }
 
 machine sort_rev_order_heapsort(
-    arr: @mutable [ReviewedOrderEntry],
-    n: u64
+    array: @mutable [ReviewedOrderEntry],
+    count: u64
 )
-    requires n <= arr.length {
-    match n <= 1u64 {
+    requires count <= array.length {
+    match count <= 1u64 {
         true -> {},
         false -> {
-            build_rev_order_heap(arr, n, n / 2u64);
-            extract_rev_order_heap(arr, n)
+            build_rev_order_heap(array, count, count / 2u64);
+            extract_rev_order_heap(array, count)
         }
     }
 }
@@ -884,22 +889,26 @@ machine collect_non_base_reviewed(
     base_count: u64,
     reviewed: @[PolicyRow],
     reviewed_count: u64,
-    i: u64,
+    index: u64,
     order_scratch: @mutable [ReviewedOrderEntry],
     out_i: u64
 ) -> u64
-    requires base_count <= base_rows.length && i <= reviewed_count && reviewed_count <= reviewed.length && out_i <= i && reviewed_count <= order_scratch.length
+    requires base_count <= base_rows.length
+        && index <= reviewed_count
+        && reviewed_count <= reviewed.length
+        && out_i <= index
+        && reviewed_count <= order_scratch.length
     ensures result <= reviewed_count && result <= order_scratch.length
-    terminates by reviewed_count - i {
-    transition i < reviewed_count {
+    terminates by reviewed_count - index {
+    transition index < reviewed_count {
         true -> {
-            let key: u64 = reviewed[i].mechanism.canonical_key;
+            let key: u64 = reviewed[index].mechanism.canonical_key;
             let base_idx: u64 = binary_search_policy_row(base_rows, 0, base_count, key);
             match base_idx < base_count {
-                true -> collect_non_base_reviewed(base_rows, base_count, reviewed, reviewed_count, i + 1, order_scratch, out_i),
+                true -> collect_non_base_reviewed(base_rows, base_count, reviewed, reviewed_count, index + 1, order_scratch, out_i),
                 false -> {
-                    order_scratch[out_i] = ReviewedOrderEntry { canonical_key: key, source_index: i };
-                    collect_non_base_reviewed(base_rows, base_count, reviewed, reviewed_count, i + 1, order_scratch, out_i + 1)
+                    order_scratch[out_i] = ReviewedOrderEntry { canonical_key: key, source_index: index };
+                    collect_non_base_reviewed(base_rows, base_count, reviewed, reviewed_count, index + 1, order_scratch, out_i + 1)
                 }
             }
         },
@@ -908,22 +917,22 @@ machine collect_non_base_reviewed(
 }
 
 machine compact_first_seen_order(
-    arr: @mutable [ReviewedOrderEntry],
-    n: u64,
-    i: u64,
+    array: @mutable [ReviewedOrderEntry],
+    count: u64,
+    index: u64,
     write_i: u64
 ) -> u64
-    requires i <= n && n <= arr.length && write_i <= i
-    ensures result <= n && result <= arr.length
-    terminates by n - i {
-    transition i < n {
+    requires index <= count && count <= array.length && write_i <= index
+    ensures result <= count && result <= array.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let entry: ReviewedOrderEntry = arr[i];
-            match write_i > 0 && arr[write_i - 1].canonical_key == entry.canonical_key {
-                true -> compact_first_seen_order(arr, n, i + 1, write_i),
+            let entry: ReviewedOrderEntry = array[index];
+            match write_i > 0 && array[write_i - 1].canonical_key == entry.canonical_key {
+                true -> compact_first_seen_order(array, count, index + 1, write_i),
                 false -> {
-                    arr[write_i] = entry;
-                    compact_first_seen_order(arr, n, i + 1, write_i + 1)
+                    array[write_i] = entry;
+                    compact_first_seen_order(array, count, index + 1, write_i + 1)
                 }
             }
         },
@@ -1221,7 +1230,7 @@ public machine settled_time_host_cohort(
 }
 
 public machine is_reviewed_darwin_clock_import(
-    m: MechanismIdentity,
+    mask: MechanismIdentity,
     schema_trait_id: u64,
     owner_trait_id: u64,
     method_tag: u64
@@ -1229,18 +1238,18 @@ public machine is_reviewed_darwin_clock_import(
     match schema_trait_id != DARWIN_CLOCK_TRAIT_ID || owner_trait_id != DARWIN_CLOCK_TRAIT_ID {
         true -> false,
         false ->
-            match m.kind != MECH_NORMALIZED_FOREIGN || m.arg_contract_kind != FOREIGN_ARG_ADMITTED_PLAN {
+            match mask.kind != MECH_NORMALIZED_FOREIGN || mask.arg_contract_kind != FOREIGN_ARG_ADMITTED_PLAN {
                 true -> false,
                 false ->
-                    match m.target == TARGET_MACOS_ARM64 {
+                    match mask.target == TARGET_MACOS_ARM64 {
                         true ->
-                            (method_tag == DARWIN_CLOCK_NS_METHOD && m.locator_digest == DARWIN_LOCATOR_ARM64_CLOCK_NS) || (method_tag == DARWIN_MACH_ABS_TIME_METHOD
-                                && m.locator_digest == DARWIN_LOCATOR_ARM64_MACH_ABS),
+                            (method_tag == DARWIN_CLOCK_NS_METHOD && mask.locator_digest == DARWIN_LOCATOR_ARM64_CLOCK_NS) || (method_tag == DARWIN_MACH_ABS_TIME_METHOD
+                                && mask.locator_digest == DARWIN_LOCATOR_ARM64_MACH_ABS),
                         false ->
-                            match m.target == TARGET_MACOS_X64 {
+                            match mask.target == TARGET_MACOS_X64 {
                                 true ->
-                                    (method_tag == DARWIN_CLOCK_NS_METHOD && m.locator_digest == DARWIN_LOCATOR_X64_CLOCK_NS) || (method_tag == DARWIN_MACH_ABS_TIME_METHOD
-                                        && m.locator_digest == DARWIN_LOCATOR_X64_MACH_ABS),
+                                    (method_tag == DARWIN_CLOCK_NS_METHOD && mask.locator_digest == DARWIN_LOCATOR_X64_CLOCK_NS) || (method_tag == DARWIN_MACH_ABS_TIME_METHOD
+                                        && mask.locator_digest == DARWIN_LOCATOR_X64_MACH_ABS),
                                 false -> false
                             }
                     }

@@ -1312,17 +1312,17 @@ machine settlement_allows_scalar_arguments_loop(
         settlements: @[SettlementRealizationEntry],
         settlement_count: u64,
         boundary_id: u32,
-        cur: u64
+        current: u64
     ) -> bool8
-        requires cur <= settlement_count && settlement_count <= settlements.length
-        terminates by settlement_count - cur {
-        match cur == settlement_count {
+        requires current <= settlement_count && settlement_count <= settlements.length
+        terminates by settlement_count - current {
+        match current == settlement_count {
             true -> false,
             false -> {
-                let candidate: SettlementRealizationEntry = settlements[cur];
+                let candidate: SettlementRealizationEntry = settlements[current];
                 match candidate.boundary_id == boundary_id {
                     true -> realization_allows_scalar_boundary_arguments(candidate.realization_family, candidate.builtin_kind),
-                    false -> scan(settlements, settlement_count, boundary_id, cur + 1u64)
+                    false -> scan(settlements, settlement_count, boundary_id, current + 1u64)
                 }
             }
         }

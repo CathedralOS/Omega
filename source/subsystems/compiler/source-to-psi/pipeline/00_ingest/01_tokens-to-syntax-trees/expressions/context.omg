@@ -16,61 +16,61 @@ public const CTX_GROUPED_LOGICAL_PROOF_FACT: u8 = 9u8;
 public const CTX_COUNT: u8 = 10u8;
 
 public machine ctx_allows_struct_literal(
-    ctx: u8
+    context: u8
 ) -> bool8 {
-    ctx == CTX_DEFAULT || ctx == CTX_GROUPED_PROOF_FACT || ctx == CTX_GROUPED_LOGICAL_PROOF_FACT || ctx == CTX_LOGICAL_VALUE
+    context == CTX_DEFAULT || context == CTX_GROUPED_PROOF_FACT || context == CTX_GROUPED_LOGICAL_PROOF_FACT || context == CTX_LOGICAL_VALUE
 }
 
 public machine ctx_allows_membership(
-    ctx: u8
+    context: u8
 ) -> bool8 {
-    ctx != CTX_NO_STRUCT_LITERAL_OR_MEMBERSHIP && ctx != CTX_PROOF_FACT && ctx != CTX_LOGICAL_PROOF_FACT
+    context != CTX_NO_STRUCT_LITERAL_OR_MEMBERSHIP && context != CTX_PROOF_FACT && context != CTX_LOGICAL_PROOF_FACT
 }
 
 public machine ctx_allows_type_expression(
-    ctx: u8
+    context: u8
 ) -> bool8 {
-    ctx == CTX_PROOF_FACT || ctx == CTX_GROUPED_PROOF_FACT || ctx == CTX_LOGICAL_PROOF_FACT || ctx == CTX_GROUPED_LOGICAL_PROOF_FACT || ctx == CTX_TYPE_EXPR_NO_STRUCT_LITERAL
-        || ctx == CTX_LOGICAL_TYPE_EXPR_NO_STRUCT_LITERAL
+    context == CTX_PROOF_FACT || context == CTX_GROUPED_PROOF_FACT || context == CTX_LOGICAL_PROOF_FACT || context == CTX_GROUPED_LOGICAL_PROOF_FACT
+        || context == CTX_TYPE_EXPR_NO_STRUCT_LITERAL || context == CTX_LOGICAL_TYPE_EXPR_NO_STRUCT_LITERAL
 }
 
 public machine ctx_boolean(
-    ctx: u8
+    context: u8
 ) -> u8 {
-    match ctx {
+    match context {
         0u8 -> CTX_GROUPED_PROOF_FACT,
         1u8 -> CTX_TYPE_EXPR_NO_STRUCT_LITERAL,
         3u8 -> CTX_PROOF_FACT,
         8u8 -> CTX_GROUPED_LOGICAL_PROOF_FACT,
-        _ -> ctx
+        _ -> context
     }
 }
 
 public machine ctx_allows_logical_subject(
-    ctx: u8
+    context: u8
 ) -> bool8 {
-    ctx == CTX_LOGICAL_PROOF_FACT || ctx == CTX_GROUPED_LOGICAL_PROOF_FACT || ctx == CTX_LOGICAL_TYPE_EXPR_NO_STRUCT_LITERAL || ctx == CTX_LOGICAL_VALUE
+    context == CTX_LOGICAL_PROOF_FACT || context == CTX_GROUPED_LOGICAL_PROOF_FACT || context == CTX_LOGICAL_TYPE_EXPR_NO_STRUCT_LITERAL || context == CTX_LOGICAL_VALUE
 }
 
 public machine ctx_value(
-    ctx: u8
+    context: u8
 ) -> u8 {
-    match ctx_allows_logical_subject(ctx) {
+    match ctx_allows_logical_subject(context) {
         true -> CTX_LOGICAL_VALUE,
         _ -> CTX_DEFAULT
     }
 }
 
 public machine ctx_grouped(
-    ctx: u8
+    context: u8
 ) -> u8 {
-    match ctx == CTX_LOGICAL_VALUE {
+    match context == CTX_LOGICAL_VALUE {
         true -> CTX_LOGICAL_VALUE,
         _ ->
-            match ctx_allows_logical_subject(ctx) {
+            match ctx_allows_logical_subject(context) {
                 true -> CTX_GROUPED_LOGICAL_PROOF_FACT,
                 _ ->
-                    match ctx_allows_type_expression(ctx) {
+                    match ctx_allows_type_expression(context) {
                         true -> CTX_GROUPED_PROOF_FACT,
                         _ -> CTX_DEFAULT
                     }

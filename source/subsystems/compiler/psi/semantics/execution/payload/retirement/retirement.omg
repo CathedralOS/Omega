@@ -54,32 +54,32 @@ machine binary_search_u64_loop(
 machine is_sorted_u64_loop(
     values: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= values.length
-    requires idx <= count {
-    let _unused_idx: u64 = idx;
+    requires index <= count {
+    let _unused_idx: u64 = index;
     |slice_ordering|::u64_prefix_is_nondecreasing(values, count)
 }
 
 machine advance_to_ge_loop(
     values: @[u64],
     count: u64,
-    pos: u64,
+    position: u64,
     target: u64
 ) -> u64
     requires count <= values.length
-    requires pos <= count
+    requires position <= count
     ensures result <= count
-    terminates by count - pos {
-    transition pos < count {
+    terminates by count - position {
+    transition position < count {
         true -> {
-            transition values[pos] < target {
-                true -> advance_to_ge_loop(values, count, pos + 1u64, target),
-                false -> pos
+            transition values[position] < target {
+                true -> advance_to_ge_loop(values, count, position + 1u64, target),
+                false -> position
             }
         },
-        false -> pos
+        false -> position
     }
 }
 
@@ -88,16 +88,16 @@ machine contains_unsorted_loop(
     ret_len: u64,
     rebound: @[u64],
     reb_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires ret_len <= retained.length
     requires reb_len <= rebound.length
-    requires idx <= reb_len
-    terminates by reb_len - idx {
-    transition idx < reb_len {
+    requires index <= reb_len
+    terminates by reb_len - index {
+    transition index < reb_len {
         true -> {
-            transition binary_search_u64_loop(retained, ret_len, rebound[idx], 0u64, ret_len) {
-                true -> contains_unsorted_loop(retained, ret_len, rebound, reb_len, idx + 1u64),
+            transition binary_search_u64_loop(retained, ret_len, rebound[index], 0u64, ret_len) {
+                true -> contains_unsorted_loop(retained, ret_len, rebound, reb_len, index + 1u64),
                 false -> false
             }
         },
@@ -279,19 +279,19 @@ machine merge_sorted_loop(
 }
 
 machine copy_u64_loop(
-    src: @[u64],
+    source: @[u64],
     count: u64,
-    idx: u64,
-    dst: @mutable [u64]
+    index: u64,
+    destination: @mutable [u64]
 )
-    requires count <= src.length
-    requires count <= dst.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= source.length
+    requires count <= destination.length
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[idx] = src[idx];
-            copy_u64_loop(src, count, idx + 1u64, dst)
+            destination[index] = source[index];
+            copy_u64_loop(source, count, index + 1u64, destination)
         },
         false -> {}
     }
@@ -352,13 +352,13 @@ machine retain_common_loop(
     terminates by ret_len - read_idx {
     transition read_idx < ret_len {
         true -> {
-            let v: u64 = retained[read_idx];
-            let next_pos: u64 = advance_to_ge_loop(incoming, inc_len, inc_pos, v);
+            let value: u64 = retained[read_idx];
+            let next_pos: u64 = advance_to_ge_loop(incoming, inc_len, inc_pos, value);
             transition next_pos < inc_len {
                 true -> {
-                    transition incoming[next_pos] == v {
+                    transition incoming[next_pos] == value {
                         true -> {
-                            retained[write_idx] = v;
+                            retained[write_idx] = value;
                             retain_common_loop(retained, ret_len, read_idx + 1u64, write_idx + 1u64, incoming, inc_len, next_pos)
                         },
                         false -> retain_common_loop(retained, ret_len, read_idx + 1u64, write_idx, incoming, inc_len, next_pos)
@@ -410,14 +410,14 @@ machine retain_captured_loop(
     terminates by inc_len - read_idx {
     transition read_idx < inc_len {
         true -> {
-            let v: u64 = incoming[read_idx];
-            let nl: u64 = advance_to_ge_loop(local, local_len, lpos, v);
-            let nc: u64 = advance_to_ge_loop(common, common_len, cpos, v);
-            let in_local: bool8 = nl < local_len && local[nl] == v;
-            let in_common: bool8 = nc < common_len && common[nc] == v;
+            let value: u64 = incoming[read_idx];
+            let nl: u64 = advance_to_ge_loop(local, local_len, lpos, value);
+            let nc: u64 = advance_to_ge_loop(common, common_len, cpos, value);
+            let in_local: bool8 = nl < local_len && local[nl] == value;
+            let in_common: bool8 = nc < common_len && common[nc] == value;
             transition in_local || in_common {
                 true -> {
-                    incoming[write_idx] = v;
+                    incoming[write_idx] = value;
                     retain_captured_loop(incoming, inc_len, read_idx + 1u64, write_idx + 1u64, local, local_len, nl, common, common_len, nc)
                 },
                 false -> retain_captured_loop(incoming, inc_len, read_idx + 1u64, write_idx, local, local_len, nl, common, common_len, nc)
@@ -453,19 +453,19 @@ public machine retain_captured_premises(
 machine retain_non_overlapping_obs_loop(
     obs_overlaps: @[bool8],
     obs_count: u64,
-    idx: u64,
+    index: u64,
     kept: u64
 ) -> u64
     requires obs_count <= obs_overlaps.length
-    requires idx <= obs_count
-    requires kept <= idx
+    requires index <= obs_count
+    requires kept <= index
     ensures result <= obs_count
-    terminates by obs_count - idx {
-    transition idx < obs_count {
+    terminates by obs_count - index {
+    transition index < obs_count {
         true -> {
-            transition obs_overlaps[idx] {
-                true -> retain_non_overlapping_obs_loop(obs_overlaps, obs_count, idx + 1u64, kept),
-                false -> retain_non_overlapping_obs_loop(obs_overlaps, obs_count, idx + 1u64, kept + 1u64)
+            transition obs_overlaps[index] {
+                true -> retain_non_overlapping_obs_loop(obs_overlaps, obs_count, index + 1u64, kept),
+                false -> retain_non_overlapping_obs_loop(obs_overlaps, obs_count, index + 1u64, kept + 1u64)
             }
         },
         false -> kept
@@ -488,10 +488,10 @@ machine retain_quals_loop(
     terminates by qual_len - read_idx {
     transition read_idx < qual_len {
         true -> {
-            let d: u64 = quals[read_idx];
-            transition binary_search_u64_loop(content_independent, ci_len, d, 0u64, ci_len) {
+            let depth: u64 = quals[read_idx];
+            transition binary_search_u64_loop(content_independent, ci_len, depth, 0u64, ci_len) {
                 true -> {
-                    quals[write_idx] = d;
+                    quals[write_idx] = depth;
                     retain_quals_loop(quals, qual_len, read_idx + 1u64, write_idx + 1u64, content_independent, ci_len)
                 },
                 false -> retain_quals_loop(quals, qual_len, read_idx + 1u64, write_idx, content_independent, ci_len)
@@ -627,21 +627,21 @@ public machine classify_scalar_observation(
 
 machine last_referent_loop(
     steps: @[u8],
-    idx: u64,
+    index: u64,
     found: bool8,
     last_pos: u64
 ) -> u64
-    requires idx <= steps.length
-    terminates by steps.length - idx {
-    transition idx < steps.length {
+    requires index <= steps.length
+    terminates by steps.length - index {
+    transition index < steps.length {
         true -> {
-            let step: u8 = steps[idx];
+            let step: u8 = steps[index];
             transition step > STEP_ELEMENT {
                 true -> 18446744073709551615u64,
                 false -> {
                     transition step == STEP_REFERENT {
-                        true -> last_referent_loop(steps, idx + 1u64, true, idx),
-                        false -> last_referent_loop(steps, idx + 1u64, found, last_pos)
+                        true -> last_referent_loop(steps, index + 1u64, true, index),
+                        false -> last_referent_loop(steps, index + 1u64, found, last_pos)
                     }
                 }
             }

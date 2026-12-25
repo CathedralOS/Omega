@@ -100,26 +100,26 @@ public data ProgramAdmissionOutcome [copy] {
 machine imports_contain(
     imports: @[u32],
     boundary_id: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= imports.length
-    terminates by imports.length - idx {
-    transition idx < imports.length {
+    requires index <= imports.length
+    terminates by imports.length - index {
+    transition index < imports.length {
         true ->
-            match imports[idx] == boundary_id {
+            match imports[index] == boundary_id {
                 true -> true,
-                false -> imports_contain(imports, boundary_id, idx + 1u64)
+                false -> imports_contain(imports, boundary_id, index + 1u64)
             },
         false -> false
     }
 }
 
 machine shapes_equal(
-    acc: ProgramAdmissionOutcome,
+    accumulator: ProgramAdmissionOutcome,
     call: BuildCallSite
 ) -> bool8 {
-    acc.shape_type_id == call.shape_type_id && acc.shape_exited_case == call.shape_exited_case && acc.shape_status_field == call.shape_status_field
-        && acc.shape_failed_case == call.shape_failed_case && acc.shape_abnormal_case == call.shape_abnormal_case && acc.shape_timeout_case == call.shape_timeout_case
+    accumulator.shape_type_id == call.shape_type_id && accumulator.shape_exited_case == call.shape_exited_case && accumulator.shape_status_field == call.shape_status_field
+        && accumulator.shape_failed_case == call.shape_failed_case && accumulator.shape_abnormal_case == call.shape_abnormal_case && accumulator.shape_timeout_case == call.shape_timeout_case
 }
 
 machine empty_admission(
@@ -143,19 +143,19 @@ machine scan_admission_calls(
     calls: @[BuildCallSite],
     imports: @[u32],
     allow_launch: bool8,
-    idx: u64,
-    acc: ProgramAdmissionOutcome
+    index: u64,
+    accumulator: ProgramAdmissionOutcome
 ) -> ProgramAdmissionOutcome
-    requires idx <= calls.length
-    terminates by calls.length - idx {
-    transition idx < calls.length {
+    requires index <= calls.length
+    terminates by calls.length - index {
+    transition index < calls.length {
         true -> {
-            let call: BuildCallSite = calls[idx];
+            let call: BuildCallSite = calls[index];
             match !imports_contain(imports, call.boundary_id, 0u64) {
-                true -> scan_admission_calls(calls, imports, allow_launch, idx + 1u64, acc),
+                true -> scan_admission_calls(calls, imports, allow_launch, index + 1u64, accumulator),
                 false ->
                     match call.action {
-                        0u8 -> scan_admission_calls(calls, imports, allow_launch, idx + 1u64, acc),
+                        0u8 -> scan_admission_calls(calls, imports, allow_launch, index + 1u64, accumulator),
                         1u8 ->
                             match !allow_launch {
                                 true -> empty_admission(ADMIT_ERR_NO_PERMISSION),
@@ -169,13 +169,13 @@ machine scan_admission_calls(
                                                     match call.shape_status != |pr|::RESULT_SHAPE_OK {
                                                         true -> empty_admission(ADMIT_ERR_INVALID_RESULT_SHAPE),
                                                         false ->
-                                                            match acc.has_result_shape && !shapes_equal(acc, call) {
+                                                            match accumulator.has_result_shape && !shapes_equal(accumulator, call) {
                                                                 true -> empty_admission(ADMIT_ERR_INCONSISTENT_RESULT_SHAPE),
                                                                 false -> {
                                                                     let next: ProgramAdmissionOutcome = ProgramAdmissionOutcome {
                                                                         status: ADMIT_OK,
                                                                         reaches_launch: true,
-                                                                        delegates_programs: acc.delegates_programs,
+                                                                        delegates_programs: accumulator.delegates_programs,
                                                                         has_result_shape: true,
                                                                         shape_type_id: call.shape_type_id,
                                                                         shape_exited_case: call.shape_exited_case,
@@ -184,7 +184,7 @@ machine scan_admission_calls(
                                                                         shape_abnormal_case: call.shape_abnormal_case,
                                                                         shape_timeout_case: call.shape_timeout_case
                                                                     };
-                                                                    scan_admission_calls(calls, imports, allow_launch, idx + 1u64, next)
+                                                                    scan_admission_calls(calls, imports, allow_launch, index + 1u64, next)
                                                                 }
                                                             }
                                                     }
@@ -194,45 +194,45 @@ machine scan_admission_calls(
                         2u8 -> {
                             let next: ProgramAdmissionOutcome = ProgramAdmissionOutcome {
                                 status: ADMIT_OK,
-                                reaches_launch: acc.reaches_launch,
+                                reaches_launch: accumulator.reaches_launch,
                                 delegates_programs: true,
-                                has_result_shape: acc.has_result_shape,
-                                shape_type_id: acc.shape_type_id,
-                                shape_exited_case: acc.shape_exited_case,
-                                shape_status_field: acc.shape_status_field,
-                                shape_failed_case: acc.shape_failed_case,
-                                shape_abnormal_case: acc.shape_abnormal_case,
-                                shape_timeout_case: acc.shape_timeout_case
+                                has_result_shape: accumulator.has_result_shape,
+                                shape_type_id: accumulator.shape_type_id,
+                                shape_exited_case: accumulator.shape_exited_case,
+                                shape_status_field: accumulator.shape_status_field,
+                                shape_failed_case: accumulator.shape_failed_case,
+                                shape_abnormal_case: accumulator.shape_abnormal_case,
+                                shape_timeout_case: accumulator.shape_timeout_case
                             };
-                            scan_admission_calls(calls, imports, allow_launch, idx + 1u64, next)
+                            scan_admission_calls(calls, imports, allow_launch, index + 1u64, next)
                         },
                         _ -> empty_admission(ADMIT_ERR_INVALID_RESULT)
                     }
             }
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
 machine check_grant_files(
     grants: @[ProgramGrantSummary],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= grants.length
-    terminates by grants.length - idx {
-    transition idx < grants.length {
+    requires index <= grants.length
+    terminates by grants.length - index {
+    transition index < grants.length {
         true -> {
-            let g: ProgramGrantSummary = grants[idx];
-            match g.has_forwarded_files {
+            let group: ProgramGrantSummary = grants[index];
+            match group.has_forwarded_files {
                 true ->
-                    match g.has_forwarded_output && !g.forwarded_output_live {
+                    match group.has_forwarded_output && !group.forwarded_output_live {
                         true -> ADMIT_ERR_STALE_OUTPUT_SINK,
-                        false -> check_grant_files(grants, idx + 1u64)
+                        false -> check_grant_files(grants, index + 1u64)
                     },
                 false ->
-                    match !g.filesystem_admits_files {
+                    match !group.filesystem_admits_files {
                         true -> ADMIT_ERR_FILESYSTEM_REFUSED,
-                        false -> check_grant_files(grants, idx + 1u64)
+                        false -> check_grant_files(grants, index + 1u64)
                     }
             }
         },
@@ -324,16 +324,16 @@ public machine installation_uses_files(
 
     machine walk(
         gs: @[ProgramGrantSummary],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= gs.length
-        terminates by gs.length - idx {
-        transition idx < gs.length {
+        requires index <= gs.length
+        terminates by gs.length - index {
+        transition index < gs.length {
             true -> {
-                let g: ProgramGrantSummary = gs[idx];
-                match !g.has_forwarded_files && (g.readable_count > 0u32 || g.writable_count > 0u32) {
+                let group: ProgramGrantSummary = gs[index];
+                match !group.has_forwarded_files && (group.readable_count > 0u32 || group.writable_count > 0u32) {
                     true -> true,
-                    false -> walk(gs, idx + 1u64)
+                    false -> walk(gs, index + 1u64)
                 }
             },
             false -> false
@@ -369,17 +369,17 @@ public machine record_launch_idempotent(
 
     machine contains_u64(
         xs: @[u64],
-        n: u64,
+        count: u64,
         needle: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= n && n <= xs.length
-        terminates by n - idx {
-        transition idx < n {
+        requires index <= count && count <= xs.length
+        terminates by count - index {
+        transition index < count {
             true ->
-                match xs[idx] == needle {
+                match xs[index] == needle {
                     true -> true,
-                    false -> contains_u64(xs, n, needle, idx + 1u64)
+                    false -> contains_u64(xs, count, needle, index + 1u64)
                 },
             false -> false
         }
@@ -408,15 +408,15 @@ public data DelegateGrantsOutcome [copy] {
 machine find_parent_grant(
     grants: @[ProgramGrantSummary],
     path_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= grants.length
-    terminates by grants.length - idx {
-    transition idx < grants.length {
+    requires index <= grants.length
+    terminates by grants.length - index {
+    transition index < grants.length {
         true ->
-            match grants[idx].path_id == path_id {
-                true -> idx,
-                false -> find_parent_grant(grants, path_id, idx + 1u64)
+            match grants[index].path_id == path_id {
+                true -> index,
+                false -> find_parent_grant(grants, path_id, index + 1u64)
             },
         false -> grants.length
     }
@@ -424,17 +424,17 @@ machine find_parent_grant(
 
 machine child_has_path(
     children: @[DelegatedGrantRow],
-    n: u64,
+    count: u64,
     child_path_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= n && n <= children.length
-    terminates by n - idx {
-    transition idx < n {
+    requires index <= count && count <= children.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match children[idx].child_path_id == child_path_id {
+            match children[index].child_path_id == child_path_id {
                 true -> true,
-                false -> child_has_path(children, n, child_path_id, idx + 1u64)
+                false -> child_has_path(children, count, child_path_id, index + 1u64)
             },
         false -> false
     }
@@ -442,17 +442,17 @@ machine child_has_path(
 
 machine req_has_remapped_path(
     reqs: @[DelegatePathRequest],
-    n: u64,
+    count: u64,
     child_path_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= n && n <= reqs.length
-    terminates by n - idx {
-    transition idx < n {
+    requires index <= count && count <= reqs.length
+    terminates by count - index {
+    transition index < count {
         true ->
-            match reqs[idx].remapped_path_id == child_path_id {
+            match reqs[index].remapped_path_id == child_path_id {
                 true -> true,
-                false -> req_has_remapped_path(reqs, n, child_path_id, idx + 1u64)
+                false -> req_has_remapped_path(reqs, count, child_path_id, index + 1u64)
             },
         false -> false
     }
@@ -482,13 +482,13 @@ public machine delegate_program_grants(
     machine validate_reqs(
         parents: @[ProgramGrantSummary],
         reqs: @[DelegatePathRequest],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= reqs.length
-        terminates by reqs.length - idx {
-        transition idx < reqs.length {
+        requires index <= reqs.length
+        terminates by reqs.length - index {
+        transition index < reqs.length {
             true -> {
-                let req: DelegatePathRequest = reqs[idx];
+                let req: DelegatePathRequest = reqs[index];
                 match !req.logical_path_valid {
                     true -> DELEGATE_ERR_INVALID_PATH,
                     false -> {
@@ -503,9 +503,9 @@ public machine delegate_program_grants(
                                         match needs_new_forward && !req.filesystem_forward_ok {
                                             true -> DELEGATE_ERR_FILE_FORWARD_FAILED,
                                             false ->
-                                                match req_has_remapped_path(reqs, idx, req.remapped_path_id, 0u64) {
+                                                match req_has_remapped_path(reqs, index, req.remapped_path_id, 0u64) {
                                                     true -> DELEGATE_ERR_DUPLICATE_CHILD_PATH,
-                                                    false -> validate_reqs(parents, reqs, idx + 1u64)
+                                                    false -> validate_reqs(parents, reqs, index + 1u64)
                                                 }
                                         }
                                     }
@@ -522,14 +522,14 @@ public machine delegate_program_grants(
     machine walk(
         parents: @[ProgramGrantSummary],
         reqs: @[DelegatePathRequest],
-        dst: @mutable [DelegatedGrantRow],
-        idx: u64
+        destination: @mutable [DelegatedGrantRow],
+        index: u64
     ) -> DelegateGrantsOutcome
-        requires idx <= reqs.length && reqs.length <= dst.length
-        terminates by reqs.length - idx {
-        transition idx < reqs.length {
+        requires index <= reqs.length && reqs.length <= destination.length
+        terminates by reqs.length - index {
+        transition index < reqs.length {
             true -> {
-                let req: DelegatePathRequest = reqs[idx];
+                let req: DelegatePathRequest = reqs[index];
                 match !req.logical_path_valid {
                     true -> DelegateGrantsOutcome { status: DELEGATE_ERR_INVALID_PATH, count: 0u64 },
                     false -> {
@@ -544,7 +544,7 @@ public machine delegate_program_grants(
                                         match needs_new_forward && !req.filesystem_forward_ok {
                                             true -> DelegateGrantsOutcome { status: DELEGATE_ERR_FILE_FORWARD_FAILED, count: 0u64 },
                                             false ->
-                                                match child_has_path(@dst[..], idx, req.remapped_path_id, 0u64) {
+                                                match child_has_path(@destination[..], index, req.remapped_path_id, 0u64) {
                                                     true -> DelegateGrantsOutcome { status: DELEGATE_ERR_DUPLICATE_CHILD_PATH, count: 0u64 },
                                                     false -> {
                                                         let mode: u8 = match pg.has_forwarded_files {
@@ -555,12 +555,12 @@ public machine delegate_program_grants(
                                                                     false -> FORWARD_NONE
                                                                 }
                                                         };
-                                                        dst[idx] = DelegatedGrantRow {
+                                                        destination[index] = DelegatedGrantRow {
                                                             child_path_id: req.remapped_path_id,
                                                             parent_index: pidx,
                                                             forward_mode: mode
                                                         };
-                                                        walk(parents, reqs, dst, idx + 1u64)
+                                                        walk(parents, reqs, destination, index + 1u64)
                                                     }
                                                 }
                                         }

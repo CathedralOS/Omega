@@ -69,17 +69,17 @@ public data ActivationClaimShapeResult [copy] {
 machine find_activation_type_loop(
     types: @[ActivationTypeDecl],
     type_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= types.length
+    requires index <= types.length
     ensures result <= types.length
-    terminates by types.length - idx {
-    transition (idx == types.length) {
+    terminates by types.length - index {
+    transition (index == types.length) {
         true -> types.length,
         false -> {
-            transition (types[idx].type_id == type_id) {
-                true -> idx,
-                false -> find_activation_type_loop(types, type_id, idx + 1u64)
+            transition (types[index].type_id == type_id) {
+                true -> index,
+                false -> find_activation_type_loop(types, type_id, index + 1u64)
             }
         }
     }
@@ -87,24 +87,24 @@ machine find_activation_type_loop(
 
 public machine activation_claim_shape(
     types: @[ActivationTypeDecl],
-    op: EstablishClaimOp
+    operation: EstablishClaimOp
 ) -> ActivationClaimShapeResult {
-    transition (!op.is_establish_claim) {
+    transition (!operation.is_establish_claim) {
         true -> ActivationClaimShapeResult {
                 error: ACT_ERR_NOT_ESTABLISH,
                 claim_type: 0u64,
                 claim_field: 0u64
             },
         false -> {
-            transition (!op.has_structural_result || op.result_multiplicity != MULT_AFFINE || op.qual_count != 0u64 || op.proj_qual_count != 0u64
-                    || op.estab_qual_count != 0u64) {
+            transition (!operation.has_structural_result || operation.result_multiplicity != MULT_AFFINE || operation.qual_count != 0u64 || operation.proj_qual_count != 0u64
+                    || operation.estab_qual_count != 0u64) {
                 true -> ActivationClaimShapeResult {
                         error: ACT_ERR_RESULT_CUSTODY,
                         claim_type: 0u64,
                         claim_field: 0u64
                     },
                 false -> {
-                    let bidx: u64 = find_activation_type_loop(types, op.backing_type, 0u64);
+                    let bidx: u64 = find_activation_type_loop(types, operation.backing_type, 0u64);
                     transition (bidx == types.length) {
                         true -> ActivationClaimShapeResult {
                                 error: ACT_ERR_BACKING_MISSING,
@@ -114,14 +114,14 @@ public machine activation_claim_shape(
                         false -> {
                             let backing: ActivationTypeDecl = types[bidx];
                             transition (backing.owns_linear_claim || !backing.no_code_affine_cleanup || backing.descriptor_cleanup || backing.has_quotient_carrier
-                                    || backing.has_scalar_restriction || backing.shape_kind != SHAPE_BOUNDED_OWNED_BYTES || backing.capacity != op.bound) {
+                                    || backing.has_scalar_restriction || backing.shape_kind != SHAPE_BOUNDED_OWNED_BYTES || backing.capacity != operation.bound) {
                                 true -> ActivationClaimShapeResult {
                                         error: ACT_ERR_BACKING_SHAPE,
                                         claim_type: 0u64,
                                         claim_field: 0u64
                                     },
                                 false -> {
-                                    let aidx: u64 = find_activation_type_loop(types, op.result_type, 0u64);
+                                    let aidx: u64 = find_activation_type_loop(types, operation.result_type, 0u64);
                                     transition (aidx == types.length) {
                                         true -> ActivationClaimShapeResult {
                                                 error: ACT_ERR_ATTEMPT_MISSING,
@@ -130,9 +130,10 @@ public machine activation_claim_shape(
                                             },
                                         false -> {
                                             let attempt: ActivationTypeDecl = types[aidx];
-                                            transition (attempt.shape_kind != SHAPE_SUM_TWO_CASES || attempt.case0_id != op.established_case || attempt.case1_id != op.rejected_case
-                                                    || op.established_case == op.rejected_case || attempt.case1_field_count != 0u64 || attempt.owns_linear_claim
-                                                    || attempt.has_quotient_carrier || attempt.case0_field_count != 1u64 || !attempt.case0_field_is_structural) {
+                                            transition (attempt.shape_kind != SHAPE_SUM_TWO_CASES || attempt.case0_id != operation.established_case
+                                                    || attempt.case1_id != operation.rejected_case || operation.established_case == operation.rejected_case
+                                                    || attempt.case1_field_count != 0u64 || attempt.owns_linear_claim || attempt.has_quotient_carrier
+                                                    || attempt.case0_field_count != 1u64 || !attempt.case0_field_is_structural) {
                                                 true -> ActivationClaimShapeResult {
                                                         error: ACT_ERR_ATTEMPT_SHAPE,
                                                         claim_type: 0u64,
@@ -158,8 +159,8 @@ public machine activation_claim_shape(
                                                                         claim_field: 0u64
                                                                     },
                                                                 false -> {
-                                                                    transition (op.claim_binding_count != 1u64 || op.binding_path_len != 2u64
-                                                                            || op.binding_case_id != op.established_case || op.binding_field_identity != attempt.case0_field_identity) {
+                                                                    transition (operation.claim_binding_count != 1u64 || operation.binding_path_len != 2u64
+                                                                            || operation.binding_case_id != operation.established_case || operation.binding_field_identity != attempt.case0_field_identity) {
                                                                         true ->
                                                                             ActivationClaimShapeResult {
                                                                                 error: ACT_ERR_BINDING_SHAPE,

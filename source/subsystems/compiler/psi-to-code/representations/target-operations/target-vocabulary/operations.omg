@@ -182,10 +182,10 @@ public machine runtime_index_matches_target(
 }
 
 public machine value_shape_eq(
-    a: ValueShape,
-    b: ValueShape
+    left: ValueShape,
+    right: ValueShape
 ) -> bool8 {
-    a.byte_size == b.byte_size && a.alignment == b.alignment
+    left.byte_size == right.byte_size && left.alignment == right.alignment
 }
 
 // Mirrors `TargetStructuralHomeLayout::checked_shape` with early variant-mismatch exit.

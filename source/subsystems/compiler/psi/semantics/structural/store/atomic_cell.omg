@@ -48,23 +48,23 @@ machine cell_is_supported(
 
 machine find_unique_cell_type_step(
     types: @[AtomicCellTypeRow],
-    idx: u64,
-    len: u64,
+    entry_index: u64,
+    byte_length: u64,
     target: u32,
     found_count: u64,
     first_idx: u64
 ) -> CellTypeLookup
-    requires idx <= len
-    requires len <= types.length
-    terminates by len - idx {
-    transition idx == len {
+    requires entry_index <= byte_length
+    requires byte_length <= types.length
+    terminates by byte_length - entry_index {
+    transition entry_index == byte_length {
         true -> CellTypeLookup { unique: found_count == 1u64, index: first_idx },
         false -> {
-            transition types[idx].type_id != target {
-                true -> find_unique_cell_type_step(types, idx + 1u64, len, target, found_count, first_idx),
+            transition types[entry_index].type_id != target {
+                true -> find_unique_cell_type_step(types, entry_index + 1u64, byte_length, target, found_count, first_idx),
                 false -> {
                     transition found_count == 0u64 {
-                        true -> find_unique_cell_type_step(types, idx + 1u64, len, target, 1u64, idx),
+                        true -> find_unique_cell_type_step(types, entry_index + 1u64, byte_length, target, 1u64, entry_index),
                         false -> CellTypeLookup { unique: false, index: 0u64 }
                     }
                 }
@@ -75,20 +75,20 @@ machine find_unique_cell_type_step(
 
 machine find_field_step(
     fields: @[AtomicCellFieldRow],
-    idx: u64,
+    index: u64,
     end: u64,
     field_id: u32
 ) -> u64
-    requires idx <= end
+    requires index <= end
     requires end <= fields.length
-    terminates by end - idx {
-    transition idx == end {
+    terminates by end - index {
+    transition index == end {
         true -> fields.length,
         false -> {
-            let f: AtomicCellFieldRow = fields[idx];
-            transition !f.is_erased && f.field_id == field_id {
-                true -> idx,
-                false -> find_field_step(fields, idx + 1u64, end, field_id)
+            let field: AtomicCellFieldRow = fields[index];
+            transition !field.is_erased && field.field_id == field_id {
+                true -> index,
+                false -> find_field_step(fields, index + 1u64, end, field_id)
             }
         }
     }
@@ -100,19 +100,19 @@ machine walk_atomic_cell_step(
     fields: @[AtomicCellFieldRow],
     cur_type_id: u32,
     path: @[u32],
-    idx: u64,
+    entry_index: u64,
     path_len: u64
 ) -> AtomicCellResolution
     requires types_len <= types.length
-    requires idx <= path_len
+    requires entry_index <= path_len
     requires path_len <= path.length
-    terminates by path_len - idx {
+    terminates by path_len - entry_index {
     let lu: CellTypeLookup = find_unique_cell_type_step(types, 0u64, types_len, cur_type_id, 0u64, 0u64);
     transition lu.unique && lu.index < types_len {
         false -> AtomicCellResolution { found: false, bit_width: 0u8, is_signed: false },
         true -> {
             let decl: AtomicCellTypeRow = types[lu.index];
-            transition idx == path_len {
+            transition entry_index == path_len {
                 true -> {
                     transition decl.shape == CELL_SHAPE_ATOMIC && cell_is_supported(decl.cell_bit_width, decl.cell_is_address) {
                         true -> AtomicCellResolution {
@@ -134,34 +134,34 @@ machine walk_atomic_cell_step(
                                         false -> AtomicCellResolution { found: false, bit_width: 0u8, is_signed: false },
                                         true -> {
                                             let end: u64 = decl.fields_start + decl.fields_len;
-                                            let fpos: u64 = find_field_step(fields, decl.fields_start, end, path[idx]);
+                                            let fpos: u64 = find_field_step(fields, decl.fields_start, end, path[entry_index]);
                                             transition fpos < fields.length {
                                                 false -> AtomicCellResolution { found: false, bit_width: 0u8, is_signed: false },
                                                 true -> {
-                                                    let f: AtomicCellFieldRow = fields[fpos];
-                                                    let is_last: bool8 = idx + 1u64 == path_len;
-                                                    transition is_last && f.kind == CELL_FIELD_ATOMIC {
+                                                    let field: AtomicCellFieldRow = fields[fpos];
+                                                    let is_last: bool8 = entry_index + 1u64 == path_len;
+                                                    transition is_last && field.kind == CELL_FIELD_ATOMIC {
                                                         true -> {
-                                                            transition cell_is_supported(f.cell_bit_width, f.cell_is_address) {
+                                                            transition cell_is_supported(field.cell_bit_width, field.cell_is_address) {
                                                                 true ->
                                                                     AtomicCellResolution {
                                                                         found: true,
-                                                                        bit_width: f.cell_bit_width,
-                                                                        is_signed: f.cell_is_signed
+                                                                        bit_width: field.cell_bit_width,
+                                                                        is_signed: field.cell_is_signed
                                                                     },
                                                                 false -> AtomicCellResolution { found: false, bit_width: 0u8, is_signed: false }
                                                             }
                                                         },
                                                         false -> {
-                                                            transition f.kind == CELL_FIELD_STRUCTURAL {
+                                                            transition field.kind == CELL_FIELD_STRUCTURAL {
                                                                 true ->
                                                                     walk_atomic_cell_step(
                                                                         types,
                                                                         types_len,
                                                                         fields,
-                                                                        f.structural_type_id,
+                                                                        field.structural_type_id,
                                                                         path,
-                                                                        idx + 1u64,
+                                                                        entry_index + 1u64,
                                                                         path_len
                                                                     ),
                                                                 false -> AtomicCellResolution { found: false, bit_width: 0u8, is_signed: false }

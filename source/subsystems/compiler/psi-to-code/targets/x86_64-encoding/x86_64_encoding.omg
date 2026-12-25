@@ -41,9 +41,9 @@ public machine x86_encode_packed_instruction(
 
 // 4. packed_types.omg
 public machine x86_insn_none(
-    op: u16
+    operation: u16
 ) -> |pt|::PackedInstruction {
-    |pt|::insn_none(op)
+    |pt|::insn_none(operation)
 }
 
 // 5. port_write.omg

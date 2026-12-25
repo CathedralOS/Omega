@@ -87,17 +87,17 @@ public machine view_access_compatible(
 
 machine find_type_step(
     types: @[TypeRow],
-    idx: u64,
+    index: u64,
     type_id: u32
 ) -> u64
-    requires idx <= types.length
-    terminates by types.length - idx {
-    transition idx == types.length {
+    requires index <= types.length
+    terminates by types.length - index {
+    transition index == types.length {
         true -> types.length,
         false -> {
-            transition types[idx].type_id == type_id {
-                true -> idx,
-                false -> find_type_step(types, idx + 1u64, type_id)
+            transition types[index].type_id == type_id {
+                true -> index,
+                false -> find_type_step(types, index + 1u64, type_id)
             }
         }
     }
@@ -105,19 +105,19 @@ machine find_type_step(
 
 machine find_field_by_id_step(
     fields: @[FieldRow],
-    idx: u64,
+    index: u64,
     end: u64,
     field_id: u64
 ) -> u64
-    requires idx <= end
+    requires index <= end
     requires end <= fields.length
-    terminates by end - idx {
-    transition idx == end {
+    terminates by end - index {
+    transition index == end {
         true -> fields.length,
         false -> {
-            transition (fields[idx].field_id as u64) == field_id {
-                true -> idx,
-                false -> find_field_by_id_step(fields, idx + 1u64, end, field_id)
+            transition (fields[index].field_id as u64) == field_id {
+                true -> index,
+                false -> find_field_by_id_step(fields, index + 1u64, end, field_id)
             }
         }
     }
@@ -125,17 +125,17 @@ machine find_field_by_id_step(
 
 machine find_unique_field_step(
     fields: @[FieldRow],
-    idx: u64,
+    index: u64,
     end: u64,
     decl_identity: u32,
     relevance: u8,
     seen: u64,
     first_idx: u64
 ) -> u64
-    requires idx <= end
+    requires index <= end
     requires end <= fields.length
-    terminates by end - idx {
-    transition idx == end {
+    terminates by end - index {
+    transition index == end {
         true -> {
             transition seen == 1u64 {
                 true -> first_idx,
@@ -143,12 +143,12 @@ machine find_unique_field_step(
             }
         },
         false -> {
-            let f: FieldRow = fields[idx];
-            transition f.decl_identity == decl_identity && f.relevance == relevance {
-                false -> find_unique_field_step(fields, idx + 1u64, end, decl_identity, relevance, seen, first_idx),
+            let field: FieldRow = fields[index];
+            transition field.decl_identity == decl_identity && field.relevance == relevance {
+                false -> find_unique_field_step(fields, index + 1u64, end, decl_identity, relevance, seen, first_idx),
                 true -> {
                     transition seen == 0u64 {
-                        true -> find_unique_field_step(fields, idx + 1u64, end, decl_identity, relevance, 1u64, idx),
+                        true -> find_unique_field_step(fields, index + 1u64, end, decl_identity, relevance, 1u64, index),
                         false -> fields.length
                     }
                 }
@@ -159,19 +159,19 @@ machine find_unique_field_step(
 
 machine find_case_by_id_step(
     cases: @[CaseRow],
-    idx: u64,
+    index: u64,
     end: u64,
     case_id: u64
 ) -> u64
-    requires idx <= end
+    requires index <= end
     requires end <= cases.length
-    terminates by end - idx {
-    transition idx == end {
+    terminates by end - index {
+    transition index == end {
         true -> cases.length,
         false -> {
-            transition (cases[idx].case_id as u64) == case_id {
-                true -> idx,
-                false -> find_case_by_id_step(cases, idx + 1u64, end, case_id)
+            transition (cases[index].case_id as u64) == case_id {
+                true -> index,
+                false -> find_case_by_id_step(cases, index + 1u64, end, case_id)
             }
         }
     }
@@ -179,16 +179,16 @@ machine find_case_by_id_step(
 
 machine find_unique_case_step(
     cases: @[CaseRow],
-    idx: u64,
+    index: u64,
     end: u64,
     decl_identity: u32,
     seen: u64,
     first_idx: u64
 ) -> u64
-    requires idx <= end
+    requires index <= end
     requires end <= cases.length
-    terminates by end - idx {
-    transition idx == end {
+    terminates by end - index {
+    transition index == end {
         true -> {
             transition seen == 1u64 {
                 true -> first_idx,
@@ -196,11 +196,11 @@ machine find_unique_case_step(
             }
         },
         false -> {
-            transition cases[idx].decl_identity == decl_identity {
-                false -> find_unique_case_step(cases, idx + 1u64, end, decl_identity, seen, first_idx),
+            transition cases[index].decl_identity == decl_identity {
+                false -> find_unique_case_step(cases, index + 1u64, end, decl_identity, seen, first_idx),
                 true -> {
                     transition seen == 0u64 {
-                        true -> find_unique_case_step(cases, idx + 1u64, end, decl_identity, 1u64, idx),
+                        true -> find_unique_case_step(cases, index + 1u64, end, decl_identity, 1u64, index),
                         false -> cases.length
                     }
                 }
@@ -222,19 +222,19 @@ machine select_u64(
 
 machine copy_tail_step(
     path: @[ProjStep],
-    pos: u64,
-    len: u64,
+    position: u64,
+    byte_length: u64,
     out: @mutable [ProjStep]
 ) -> TranslateResult
-    requires pos <= len
-    requires len <= path.length
-    requires len <= out.length
-    terminates by len - pos {
-    transition pos == len {
-        true -> TranslateResult { ok: true, written: len },
+    requires position <= byte_length
+    requires byte_length <= path.length
+    requires byte_length <= out.length
+    terminates by byte_length - position {
+    transition position == byte_length {
+        true -> TranslateResult { ok: true, written: byte_length },
         false -> {
-            out[pos] = path[pos];
-            copy_tail_step(path, pos + 1u64, len, out)
+            out[position] = path[position];
+            copy_tail_step(path, position + 1u64, byte_length, out)
         }
     }
 }
@@ -490,19 +490,19 @@ machine walk_step(
     right_pf_start: u64,
     right_pf_len: u64,
     path: @[ProjStep],
-    pos: u64,
-    len: u64,
+    position: u64,
+    byte_length: u64,
     out: @mutable [ProjStep]
 ) -> TranslateResult
-    requires pos <= len
-    requires len <= path.length
-    requires len <= out.length
-    terminates by len - pos {
-    transition pos == len {
-        true -> TranslateResult { ok: true, written: len },
+    requires position <= byte_length
+    requires byte_length <= path.length
+    requires byte_length <= out.length
+    terminates by byte_length - position {
+    transition position == byte_length {
+        true -> TranslateResult { ok: true, written: byte_length },
         false -> {
             transition source == destination && !has_payload {
-                true -> copy_tail_step(path, pos, len, out),
+                true -> copy_tail_step(path, position, byte_length, out),
                 false -> {
                     let adv: ProjStepAdvance = translate_proj_step(
                         types,
@@ -515,15 +515,15 @@ machine walk_step(
                         left_pf_len,
                         right_pf_start,
                         right_pf_len,
-                        path[pos],
-                        pos + 1u64 == len
+                        path[position],
+                        position + 1u64 == byte_length
                     );
                     transition !adv.ok {
                         true -> TranslateResult { ok: false, written: 0u64 },
                         false -> {
-                            out[pos] = adv.out_step;
+                            out[position] = adv.out_step;
                             transition adv.stop {
-                                true -> TranslateResult { ok: true, written: len },
+                                true -> TranslateResult { ok: true, written: byte_length },
                                 false ->
                                     walk_step(
                                         types,
@@ -537,8 +537,8 @@ machine walk_step(
                                         adv.right_pf_start,
                                         adv.right_pf_len,
                                         path,
-                                        pos + 1u64,
-                                        len,
+                                        position + 1u64,
+                                        byte_length,
                                         out
                                     )
                             }
@@ -558,17 +558,17 @@ public machine translate_projection(
     source: u32,
     destination: u32,
     path: @[ProjStep],
-    len: u64,
+    byte_length: u64,
     out: @mutable [ProjStep]
 ) -> TranslateResult
-    requires len <= path.length
-    requires len <= out.length {
-    transition len == 0u64 {
+    requires byte_length <= path.length
+    requires byte_length <= out.length {
+    transition byte_length == 0u64 {
         true -> TranslateResult { ok: true, written: 0u64 },
         false -> {
             transition source == destination {
-                true -> copy_tail_step(path, 0u64, len, out),
-                false -> walk_step(types, fields, cases, source, destination, false, 0u64, 0u64, 0u64, 0u64, path, 0u64, len, out)
+                true -> copy_tail_step(path, 0u64, byte_length, out),
+                false -> walk_step(types, fields, cases, source, destination, false, 0u64, 0u64, 0u64, 0u64, path, 0u64, byte_length, out)
             }
         }
     }

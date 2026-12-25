@@ -22,16 +22,16 @@ public data ExternalProviderSummary [copy] {
 
 // Mirrors `ExternalProviderConformance::validate`.
 public machine validate_external_provider(
-    p: ExternalProviderSummary
+    position: ExternalProviderSummary
 ) -> bool8 {
-    let binding_ok: bool8 = p.binding_kind == BINDING_COMPILER_INTRINSIC || p.binding_kind == BINDING_DIRECT_SYMBOL;
-    let sealed_ok: bool8 = !p.has_sealed_intrinsic || (!p.has_numeric_intrinsic && p.binding_kind == BINDING_COMPILER_INTRINSIC);
-    let numeric_schema_ok: bool8 = !p.has_numeric_intrinsic || p.has_requirement_schema;
-    let schema_ok: bool8 = !p.has_requirement_schema || p.schema_ids_present;
-    let target_and_num_ok: bool8 = !p.target_empty && (!p.has_numeric_intrinsic || p.numeric_signature_valid);
-    let decl_ok: bool8 = p.declaration_ids_present && !p.contract_is_zero;
-    let spec_ok: bool8 = !p.has_specialization || p.specialization_valid;
-    let prov_ok: bool8 = !p.has_provider || p.provider_ids_present;
+    let binding_ok: bool8 = position.binding_kind == BINDING_COMPILER_INTRINSIC || position.binding_kind == BINDING_DIRECT_SYMBOL;
+    let sealed_ok: bool8 = !position.has_sealed_intrinsic || (!position.has_numeric_intrinsic && position.binding_kind == BINDING_COMPILER_INTRINSIC);
+    let numeric_schema_ok: bool8 = !position.has_numeric_intrinsic || position.has_requirement_schema;
+    let schema_ok: bool8 = !position.has_requirement_schema || position.schema_ids_present;
+    let target_and_num_ok: bool8 = !position.target_empty && (!position.has_numeric_intrinsic || position.numeric_signature_valid);
+    let decl_ok: bool8 = position.declaration_ids_present && !position.contract_is_zero;
+    let spec_ok: bool8 = !position.has_specialization || position.specialization_valid;
+    let prov_ok: bool8 = !position.has_provider || position.provider_ids_present;
     binding_ok && sealed_ok && numeric_schema_ok && schema_ok && target_and_num_ok && decl_ok && spec_ok && prov_ok
 }
 
@@ -58,21 +58,21 @@ public data NumericBoundaryCheck [copy] {
 
 // Mirrors `validate_numeric_intrinsic_signature`.
 public machine validate_numeric_intrinsic(
-    c: NumericBoundaryCheck
+    count: NumericBoundaryCheck
 ) -> bool8 {
-    match !c.has_numeric_intrinsic {
+    match !count.has_numeric_intrinsic {
         true -> true,
         false -> {
-            let sig_ok: bool8 = c.signature_supported && c.is_callable_role && c.is_normal_return && !c.has_attachment && c.structural_param_count == 0u64
-                && c.scalar_param_count == c.expected_operand_count && c.all_scalar_params_match;
-            let res_ok: bool8 = match c.expected_result_kind == NUM_RES_PRIMITIVE {
-                true -> c.result_is_scalar && c.result_scalar_matches_primitive,
+            let sig_ok: bool8 = count.signature_supported && count.is_callable_role && count.is_normal_return && !count.has_attachment && count.structural_param_count == 0u64
+                && count.scalar_param_count == count.expected_operand_count && count.all_scalar_params_match;
+            let res_ok: bool8 = match count.expected_result_kind == NUM_RES_PRIMITIVE {
+                true -> count.result_is_scalar && count.result_scalar_matches_primitive,
                 false ->
-                    match c.expected_result_kind == NUM_RES_BOOLEAN {
-                        true -> c.result_is_scalar && c.result_scalar_is_bool,
+                    match count.expected_result_kind == NUM_RES_BOOLEAN {
+                        true -> count.result_is_scalar && count.result_scalar_is_bool,
                         false ->
-                            match c.expected_result_kind == NUM_RES_FLOAT_CLASS {
-                                true -> !c.result_is_scalar && c.result_structural_is_float_class,
+                            match count.expected_result_kind == NUM_RES_FLOAT_CLASS {
+                                true -> !count.result_is_scalar && count.result_structural_is_float_class,
                                 false -> false
                             }
                     }

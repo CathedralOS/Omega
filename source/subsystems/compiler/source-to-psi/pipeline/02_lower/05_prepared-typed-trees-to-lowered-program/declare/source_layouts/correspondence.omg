@@ -146,18 +146,18 @@ public machine lookup_structural_type(
 
 machine has_dup_field_spec_loop(
     specs: @[SourceFieldSpec],
-    cur: u64,
+    current: u64,
     end: u64
 ) -> bool8
-    requires cur <= end
+    requires current <= end
     requires end <= specs.length
-    terminates by end - cur {
-    match end <= 1u64 || cur >= end - 1u64 {
+    terminates by end - current {
+    match end <= 1u64 || current >= end - 1u64 {
         true -> false,
         false ->
-            match specs[cur].field_id == specs[cur + 1u64].field_id {
+            match specs[current].field_id == specs[current + 1u64].field_id {
                 true -> true,
-                false -> has_dup_field_spec_loop(specs, cur + 1u64, end)
+                false -> has_dup_field_spec_loop(specs, current + 1u64, end)
             }
     }
 }
@@ -202,38 +202,38 @@ machine publish_fields_loop(
     src_specs: @[SourceFieldSpec],
     s_start: u64,
     s_end: u64,
-    len: u64,
-    pos: u64
+    byte_length: u64,
+    position: u64
 ) -> u64
-    requires pos <= len
+    requires position <= byte_length
     requires m_start <= mod_fields.length
-    requires len <= mod_fields.length - m_start
+    requires byte_length <= mod_fields.length - m_start
     requires s_start <= s_end
     requires s_end <= src_specs.length
-    terminates by len - pos {
-    match pos >= len {
+    terminates by byte_length - position {
+    match position >= byte_length {
         true -> STATUS_OK,
         false -> {
-            let cur: StructuralFieldRow = mod_fields[m_start + pos];
-            match cur.declaration_identity != 0u64 {
+            let current: StructuralFieldRow = mod_fields[m_start + position];
+            match current.declaration_identity != 0u64 {
                 true -> STATUS_MALFORMED,
                 false -> {
-                    let idx: u64 = match s_start < s_end && s_end - s_start == 1u64 {
+                    let index: u64 = match s_start < s_end && s_end - s_start == 1u64 {
                         true ->
-                            match src_specs[s_start].field_id == cur.field_id {
+                            match src_specs[s_start].field_id == current.field_id {
                                 true -> s_start,
                                 false -> NOT_FOUND
                             },
-                        false -> bsearch_field_spec_loop(src_specs, s_end, s_start, s_end - s_start, cur.field_id)
+                        false -> bsearch_field_spec_loop(src_specs, s_end, s_start, s_end - s_start, current.field_id)
                     };
-                    match idx < src_specs.length {
+                    match index < src_specs.length {
                         false -> STATUS_MALFORMED,
                         true -> {
-                            mod_fields[m_start + pos] = StructuralFieldRow {
-                                field_id: cur.field_id,
-                                declaration_identity: src_specs[idx].declaration_identity
+                            mod_fields[m_start + position] = StructuralFieldRow {
+                                field_id: current.field_id,
+                                declaration_identity: src_specs[index].declaration_identity
                             };
-                            publish_fields_loop(mod_fields, m_start, src_specs, s_start, s_end, len, pos + 1u64)
+                            publish_fields_loop(mod_fields, m_start, src_specs, s_start, s_end, byte_length, position + 1u64)
                         }
                     }
                 }
@@ -247,13 +247,13 @@ machine publish_records_loop(
     src_fields: @[SourceFieldSpec],
     mod_types: @mutable [StructuralTypeRow],
     mod_fields: @mutable [StructuralFieldRow],
-    pos: u64,
+    cursor_position: u64,
     dense_hits: u64
 ) -> PublishDeclResult
-    requires pos <= records.length
-    requires dense_hits <= pos
-    terminates by records.length - pos {
-    match pos >= records.length {
+    requires cursor_position <= records.length
+    requires dense_hits <= cursor_position
+    terminates by records.length - cursor_position {
+    match cursor_position >= records.length {
         true -> PublishDeclResult {
                 status: STATUS_OK,
                 published_records: records.length,
@@ -261,40 +261,41 @@ machine publish_records_loop(
                 skipped_empty: false
             },
         false -> {
-            let src: SourceRecordSpec = records[pos];
-            let found: StructuralLookup = lookup_structural_type(mod_types, src.record_id);
+            let source: SourceRecordSpec = records[cursor_position];
+            let found: StructuralLookup = lookup_structural_type(mod_types, source.record_id);
             match found.position < mod_types.length {
                 false -> PublishDeclResult {
                         status: STATUS_MALFORMED,
-                        published_records: pos,
+                        published_records: cursor_position,
                         dense_hits: dense_hits,
                         skipped_empty: false
                     },
                 true -> {
                     let row: StructuralTypeRow = mod_types[found.position];
-                    match row.declaration_identity != 0u64 || row.case_count != src.case_count || row.field_len != src.field_len {
+                    match row.declaration_identity != 0u64 || row.case_count != source.case_count || row.field_len != source.field_len {
                         true -> PublishDeclResult {
                                 status: STATUS_MALFORMED,
-                                published_records: pos,
+                                published_records: cursor_position,
                                 dense_hits: dense_hits,
                                 skipped_empty: false
                             },
                         false ->
-                            match row.field_start <= mod_fields.length && row.field_len <= mod_fields.length - row.field_start && src.field_start <= src_fields.length
-                                    && src.field_len <= src_fields.length - src.field_start {
-                                false -> PublishDeclResult {
+                            match row.field_start <= mod_fields.length && row.field_len <= mod_fields.length - row.field_start && source.field_start <= src_fields.length
+                                    && source.field_len <= src_fields.length - source.field_start {
+                                false ->
+                                    PublishDeclResult {
                                         status: STATUS_MALFORMED,
-                                        published_records: pos,
+                                        published_records: cursor_position,
                                         dense_hits: dense_hits,
                                         skipped_empty: false
                                     },
                                 true -> {
-                                    let s_end: u64 = src.field_start + src.field_len;
-                                    match has_dup_field_spec_loop(src_fields, src.field_start, s_end) {
+                                    let s_end: u64 = source.field_start + source.field_len;
+                                    match has_dup_field_spec_loop(src_fields, source.field_start, s_end) {
                                         true ->
                                             PublishDeclResult {
                                                 status: STATUS_MALFORMED,
-                                                published_records: pos,
+                                                published_records: cursor_position,
                                                 dense_hits: dense_hits,
                                                 skipped_empty: false
                                             },
@@ -303,7 +304,7 @@ machine publish_records_loop(
                                                 mod_fields,
                                                 row.field_start,
                                                 src_fields,
-                                                src.field_start,
+                                                source.field_start,
                                                 s_end,
                                                 row.field_len,
                                                 0u64
@@ -312,14 +313,14 @@ machine publish_records_loop(
                                                 true ->
                                                     PublishDeclResult {
                                                         status: f_status,
-                                                        published_records: pos,
+                                                        published_records: cursor_position,
                                                         dense_hits: dense_hits,
                                                         skipped_empty: false
                                                     },
                                                 false -> {
                                                     mod_types[found.position] = StructuralTypeRow {
                                                         record_id: row.record_id,
-                                                        declaration_identity: src.declaration_identity,
+                                                        declaration_identity: source.declaration_identity,
                                                         case_count: row.case_count,
                                                         field_start: row.field_start,
                                                         field_len: row.field_len
@@ -328,7 +329,7 @@ machine publish_records_loop(
                                                         true -> dense_hits + 1u64,
                                                         false -> dense_hits
                                                     };
-                                                    publish_records_loop(records, src_fields, mod_types, mod_fields, pos + 1u64, next_hits)
+                                                    publish_records_loop(records, src_fields, mod_types, mod_fields, cursor_position + 1u64, next_hits)
                                                 }
                                             }
                                         }

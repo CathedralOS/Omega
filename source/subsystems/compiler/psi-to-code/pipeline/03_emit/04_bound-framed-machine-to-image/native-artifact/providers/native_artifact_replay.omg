@@ -202,25 +202,25 @@ data MachineLookupResult [copy] {
 // ---------------------------------------------------------------------------
 
 public machine terminal_psi_id_eq(
-    a: TerminalPsiId,
-    b: TerminalPsiId
+    left: TerminalPsiId,
+    right: TerminalPsiId
 ) -> bool8 {
-    a.vocabulary_marker == b.vocabulary_marker && |pi|::bytes32_eq(a.program_fingerprint, b.program_fingerprint)
+    left.vocabulary_marker == right.vocabulary_marker && |pi|::bytes32_eq(left.program_fingerprint, right.program_fingerprint)
 }
 
 public machine target_descriptor_eq(
-    a: |hbsi|::TargetIdentityDescriptor,
-    b: |hbsi|::TargetIdentityDescriptor
+    left: |hbsi|::TargetIdentityDescriptor,
+    right: |hbsi|::TargetIdentityDescriptor
 ) -> bool8 {
-    a.architecture == b.architecture && a.object_format == b.object_format && a.pointer_size == b.pointer_size && a.pointer_alignment == b.pointer_alignment
+    left.architecture == right.architecture && left.object_format == right.object_format && left.pointer_size == right.pointer_size && left.pointer_alignment == right.pointer_alignment
 }
 
 machine encode_u64_le(
     enc: @mutable |de|::DomainDigestEncoder,
-    val: u64
+    value: u64
 ) {
-    let b: [u8; 8] = |cb|::u64_to_le_bytes(val);
-    |de|::dde_raw(enc, @b[..]);
+    let bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
+    |de|::dde_raw(enc, @bytes[..]);
 }
 
 machine encode_span_string(
@@ -238,44 +238,44 @@ machine encode_span_string(
 }
 
 machine cmp_bytes_loop(
-    a: @[u8],
-    b: @[u8],
-    idx: u64,
+    left_slice: @[u8],
+    bytes: @[u8],
+    index: u64,
     min_len: u64
 ) -> u8
-    requires min_len <= a.length && min_len <= b.length && idx <= min_len
-    terminates by min_len - idx {
-    match idx >= min_len {
+    requires min_len <= left_slice.length && min_len <= bytes.length && index <= min_len
+    terminates by min_len - index {
+    match index >= min_len {
         true ->
-            match a.length < b.length {
+            match left_slice.length < bytes.length {
                 true -> CMP_LT,
                 false ->
-                    match a.length > b.length {
+                    match left_slice.length > bytes.length {
                         true -> CMP_GT,
                         false -> CMP_EQ
                     }
             },
         false ->
-            match a[idx] < b[idx] {
+            match left_slice[index] < bytes[index] {
                 true -> CMP_LT,
                 false ->
-                    match a[idx] > b[idx] {
+                    match left_slice[index] > bytes[index] {
                         true -> CMP_GT,
-                        false -> cmp_bytes_loop(a, b, idx + 1u64, min_len)
+                        false -> cmp_bytes_loop(left_slice, bytes, index + 1u64, min_len)
                     }
             }
     }
 }
 
 machine cmp_bytes(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> u8 {
-    let min_len: u64 = match a.length < b.length {
-        true -> a.length,
-        false -> b.length
+    let min_len: u64 = match left_slice.length < bytes.length {
+        true -> left_slice.length,
+        false -> bytes.length
     };
-    cmp_bytes_loop(a, b, 0u64, min_len)
+    cmp_bytes_loop(left_slice, bytes, 0u64, min_len)
 }
 
 machine cmp_pool_spans(
@@ -298,18 +298,18 @@ machine cmp_pool_spans(
 
 machine machines_strictly_sorted_loop(
     machines: @[TerminalMachineAbiRecord],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= machines.length
-    terminates by machines.length - idx {
-    match idx < machines.length {
+    requires index <= machines.length
+    terminates by machines.length - index {
+    match index < machines.length {
         false -> true,
         true -> {
-            let next_idx: u64 = idx + 1u64;
+            let next_idx: u64 = index + 1u64;
             match next_idx < machines.length {
                 false -> true,
                 true ->
-                    match machines[idx].machine_id < machines[next_idx].machine_id {
+                    match machines[index].machine_id < machines[next_idx].machine_id {
                         false -> false,
                         true -> machines_strictly_sorted_loop(machines, next_idx)
                     }
@@ -366,25 +366,25 @@ machine find_machine_sorted(
 machine find_machine_unique_linear_loop(
     machines: @[TerminalMachineAbiRecord],
     target_id: u64,
-    idx: u64,
+    entry_index: u64,
     found_count: u64,
     found_index: u64
 ) -> MachineLookupResult
-    requires idx <= machines.length
-    terminates by machines.length - idx {
-    match idx >= machines.length {
+    requires entry_index <= machines.length
+    terminates by machines.length - entry_index {
+    match entry_index >= machines.length {
         true ->
             match found_count == 1u64 {
                 true -> MachineLookupResult { found: true, index: found_index },
                 false -> MachineLookupResult { found: false, index: 0u64 }
             },
         false ->
-            match machines[idx].machine_id == target_id {
-                false -> find_machine_unique_linear_loop(machines, target_id, idx + 1u64, found_count, found_index),
+            match machines[entry_index].machine_id == target_id {
+                false -> find_machine_unique_linear_loop(machines, target_id, entry_index + 1u64, found_count, found_index),
                 true ->
                     match found_count >= 1u64 {
                         true -> MachineLookupResult { found: false, index: 0u64 },
-                        false -> find_machine_unique_linear_loop(machines, target_id, idx + 1u64, 1u64, idx)
+                        false -> find_machine_unique_linear_loop(machines, target_id, entry_index + 1u64, 1u64, entry_index)
                     }
             }
     }
@@ -427,14 +427,14 @@ machine validate_mixed_structural_scalar_loop(
     retained_scalars: @[|abi_val|::ScalarParamRow],
     declared_structurals: @[|abi_val|::StructuralParamRow],
     retained_structurals: @[|abi_val|::StructuralParamRow],
-    idx: u64
+    entry_index: u64
 ) -> u64
-    requires idx <= functions.length
-    terminates by functions.length - idx {
-    match idx >= functions.length {
+    requires entry_index <= functions.length
+    terminates by functions.length - entry_index {
+    match entry_index >= functions.length {
         true -> NAR_OK,
         false -> {
-            let func_rec: ObjectFunctionAbiRecord = functions[idx];
+            let func_rec: ObjectFunctionAbiRecord = functions[entry_index];
             match func_rec.has_mixed_abi {
                 false ->
                     validate_mixed_structural_scalar_loop(
@@ -445,7 +445,7 @@ machine validate_mixed_structural_scalar_loop(
                         retained_scalars,
                         declared_structurals,
                         retained_structurals,
-                        idx + 1u64
+                        entry_index + 1u64
                     ),
                 true -> {
                     let lookup: MachineLookupResult = match strictly_sorted {
@@ -467,7 +467,7 @@ machine validate_mixed_structural_scalar_loop(
                                         retained_scalars,
                                         declared_structurals,
                                         retained_structurals,
-                                        idx + 1u64
+                                        entry_index + 1u64
                                     )
                             }
                         }
@@ -511,20 +511,20 @@ public machine scope_requires_boundary_coverage(
 }
 
 machine demand_rows_eq_loop(
-    a: @[BoundaryCoverageDemandRow],
-    b: @[BoundaryCoverageDemandRow],
-    idx: u64
+    left_slice: @[BoundaryCoverageDemandRow],
+    bytes: @[BoundaryCoverageDemandRow],
+    index: u64
 ) -> bool8
-    requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx {
-    match idx >= a.length {
+    requires left_slice.length == bytes.length && index <= left_slice.length
+    terminates by left_slice.length - index {
+    match index >= left_slice.length {
         true -> true,
         false -> {
-            let ra: BoundaryCoverageDemandRow = a[idx];
-            let rb: BoundaryCoverageDemandRow = b[idx];
+            let ra: BoundaryCoverageDemandRow = left_slice[index];
+            let rb: BoundaryCoverageDemandRow = bytes[index];
             match ra.machine_id == rb.machine_id && ra.operation_id == rb.operation_id && ra.requirement_hash == rb.requirement_hash {
                 false -> false,
-                true -> demand_rows_eq_loop(a, b, idx + 1u64)
+                true -> demand_rows_eq_loop(left_slice, bytes, index + 1u64)
             }
         }
     }
@@ -533,17 +533,17 @@ machine demand_rows_eq_loop(
 machine count_op_matches_loop(
     module_operation_ids: @[u64],
     target_op: u64,
-    idx: u64,
+    index: u64,
     count: u64
 ) -> u64
-    requires idx <= module_operation_ids.length
-    terminates by module_operation_ids.length - idx {
-    match idx >= module_operation_ids.length || count >= 2u64 {
+    requires index <= module_operation_ids.length
+    terminates by module_operation_ids.length - index {
+    match index >= module_operation_ids.length || count >= 2u64 {
         true -> count,
         false ->
-            match module_operation_ids[idx] == target_op {
-                true -> count_op_matches_loop(module_operation_ids, target_op, idx + 1u64, count + 1u64),
-                false -> count_op_matches_loop(module_operation_ids, target_op, idx + 1u64, count)
+            match module_operation_ids[index] == target_op {
+                true -> count_op_matches_loop(module_operation_ids, target_op, index + 1u64, count + 1u64),
+                false -> count_op_matches_loop(module_operation_ids, target_op, index + 1u64, count)
             }
     }
 }
@@ -551,17 +551,17 @@ machine count_op_matches_loop(
 machine validate_coverage_references_loop(
     references: @[BoundaryCoverageReferenceRow],
     module_operation_ids: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= references.length
-    terminates by references.length - idx {
-    match idx >= references.length {
+    requires index <= references.length
+    terminates by references.length - index {
+    match index >= references.length {
         true -> true,
         false -> {
-            let target_op: u64 = references[idx].terminal_operation;
+            let target_op: u64 = references[index].terminal_operation;
             match count_op_matches_loop(module_operation_ids, target_op, 0u64, 0u64) == 1u64 {
                 false -> false,
-                true -> validate_coverage_references_loop(references, module_operation_ids, idx + 1u64)
+                true -> validate_coverage_references_loop(references, module_operation_ids, index + 1u64)
             }
         }
     }
@@ -603,19 +603,19 @@ public machine validate_boundary_application_coverage(
 machine encode_coverage_references_loop(
     enc: @mutable |de|::DomainDigestEncoder,
     references: @[BoundaryCoverageReferenceRow],
-    idx: u64
+    index: u64
 )
-    requires idx <= references.length
-    terminates by references.length - idx {
-    match idx >= references.length {
+    requires index <= references.length
+    terminates by references.length - index {
+    match index >= references.length {
         true -> {},
         false -> {
-            let r: BoundaryCoverageReferenceRow = references[idx];
-            encode_u64_le(enc, r.terminal.vocabulary_marker);
-            |de|::dde_raw(enc, @r.terminal.program_fingerprint[..]);
-            encode_u64_le(enc, r.terminal_operation);
-            |de|::dde_raw(enc, @r.coverage_digest[..]);
-            encode_coverage_references_loop(enc, references, idx + 1u64)
+            let row: BoundaryCoverageReferenceRow = references[index];
+            encode_u64_le(enc, row.terminal.vocabulary_marker);
+            |de|::dde_raw(enc, @row.terminal.program_fingerprint[..]);
+            encode_u64_le(enc, row.terminal_operation);
+            |de|::dde_raw(enc, @row.coverage_digest[..]);
+            encode_coverage_references_loop(enc, references, index + 1u64)
         }
     }
 }
@@ -624,18 +624,18 @@ machine encode_opaque_operands_loop(
     enc: @mutable |de|::DomainDigestEncoder,
     operands: @[OpaqueApplicationOperandRow],
     text_pool: @[u8],
-    idx: u64
+    index: u64
 )
-    requires idx <= operands.length
-    terminates by operands.length - idx {
-    match idx >= operands.length {
+    requires index <= operands.length
+    terminates by operands.length - index {
+    match index >= operands.length {
         true -> {},
         false -> {
-            let op: OpaqueApplicationOperandRow = operands[idx];
-            encode_u64_le(enc, op.ordinal);
-            |de|::dde_byte(enc, op.kind);
-            encode_span_string(enc, text_pool, op.identity);
-            encode_opaque_operands_loop(enc, operands, text_pool, idx + 1u64)
+            let operation: OpaqueApplicationOperandRow = operands[index];
+            encode_u64_le(enc, operation.ordinal);
+            |de|::dde_byte(enc, operation.kind);
+            encode_span_string(enc, text_pool, operation.identity);
+            encode_opaque_operands_loop(enc, operands, text_pool, index + 1u64)
         }
     }
 }
@@ -660,14 +660,14 @@ machine encode_opaque_applications_loop(
     applications: @[OpaqueApplicationRow],
     operands: @[OpaqueApplicationOperandRow],
     text_pool: @[u8],
-    idx: u64
+    index: u64
 )
-    requires idx <= applications.length
-    terminates by applications.length - idx {
-    match idx >= applications.length {
+    requires index <= applications.length
+    terminates by applications.length - index {
+    match index >= applications.length {
         true -> {},
         false -> {
-            let app: OpaqueApplicationRow = applications[idx];
+            let app: OpaqueApplicationRow = applications[index];
             encode_u64_le(enc, app.requirement_identity_id);
             encode_span_string(enc, text_pool, app.abi_requirement_identity);
             encode_span_string(enc, text_pool, app.abi_declaring_application);
@@ -675,7 +675,7 @@ machine encode_opaque_applications_loop(
             encode_u64_le(enc, app.shape_root);
             encode_u64_le(enc, app.application_report_fingerprint);
             |de|::dde_raw(enc, @app.selected_application_commitment[..]);
-            encode_opaque_applications_loop(enc, applications, operands, text_pool, idx + 1u64)
+            encode_opaque_applications_loop(enc, applications, operands, text_pool, index + 1u64)
         }
     }
 }
@@ -690,50 +690,8 @@ public machine boundary_application_coverage_identity(
     text_pool: @[u8]
 ) -> [u8; 32] {
     let domain: [u8; 44] = [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        46u8,
-        110u8,
-        97u8,
-        116u8,
-        105u8,
-        118u8,
-        101u8,
-        45u8,
-        97u8,
-        114u8,
-        116u8,
-        105u8,
-        102u8,
-        97u8,
-        99u8,
-        116u8,
-        46u8,
-        100u8,
-        50u8,
-        57u8,
-        45u8,
-        99u8,
-        117u8,
-        115u8,
-        116u8,
-        111u8,
-        100u8,
-        121u8,
-        46u8,
-        98u8,
-        108u8,
-        97u8,
-        107u8,
-        101u8,
-        51u8,
-        46u8,
-        118u8,
-        51u8,
-        0u8
+        111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 110u8, 97u8, 116u8, 105u8, 118u8, 101u8, 45u8, 97u8, 114u8, 116u8, 105u8, 102u8, 97u8, 99u8, 116u8, 46u8, 100u8,
+        50u8, 57u8, 45u8, 99u8, 117u8, 115u8, 116u8, 111u8, 100u8, 121u8, 46u8, 98u8, 108u8, 97u8, 107u8, 101u8, 51u8, 46u8, 118u8, 51u8, 0u8
     ];
     |de|::dde_init(enc, @domain[..]);
     |de|::dde_len(enc, references.length);
@@ -750,16 +708,16 @@ public machine boundary_application_coverage_identity(
 machine encode_commitments_loop(
     enc: @mutable |de|::DomainDigestEncoder,
     commitments: @[[u8; 32]],
-    idx: u64
+    index: u64
 )
-    requires idx <= commitments.length
-    terminates by commitments.length - idx {
-    match idx >= commitments.length {
+    requires index <= commitments.length
+    terminates by commitments.length - index {
+    match index >= commitments.length {
         true -> {},
         false -> {
-            let c: [u8; 32] = commitments[idx];
-            |de|::dde_raw(enc, @c[..]);
-            encode_commitments_loop(enc, commitments, idx + 1u64)
+            let count: [u8; 32] = commitments[index];
+            |de|::dde_raw(enc, @count[..]);
+            encode_commitments_loop(enc, commitments, index + 1u64)
         }
     }
 }
@@ -771,45 +729,8 @@ public machine native_supply_identity(
     calling_commitments: @[[u8; 32]]
 ) -> [u8; 32] {
     let domain: [u8; 39] = [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        46u8,
-        110u8,
-        97u8,
-        116u8,
-        105u8,
-        118u8,
-        101u8,
-        45u8,
-        97u8,
-        114u8,
-        116u8,
-        105u8,
-        102u8,
-        97u8,
-        99u8,
-        116u8,
-        46u8,
-        110u8,
-        97u8,
-        116u8,
-        105u8,
-        118u8,
-        101u8,
-        45u8,
-        115u8,
-        117u8,
-        112u8,
-        112u8,
-        108u8,
-        121u8,
-        46u8,
-        118u8,
-        49u8,
-        0u8
+        111u8, 109u8, 101u8, 103u8, 97u8, 46u8, 110u8, 97u8, 116u8, 105u8, 118u8, 101u8, 45u8, 97u8, 114u8, 116u8, 105u8, 102u8, 97u8, 99u8, 116u8, 46u8, 110u8,
+        97u8, 116u8, 105u8, 118u8, 101u8, 45u8, 115u8, 117u8, 112u8, 112u8, 108u8, 121u8, 46u8, 118u8, 49u8, 0u8
     ];
     |de|::dde_init(enc, @domain[..]);
     |de|::dde_raw(enc, @bindings_identity_digest[..]);
@@ -825,16 +746,16 @@ public machine native_supply_identity(
 machine u64_slice_contains_loop(
     values: @[u64],
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= values.length
-    terminates by values.length - idx {
-    match idx >= values.length {
+    requires index <= values.length
+    terminates by values.length - index {
+    match index >= values.length {
         true -> false,
         false ->
-            match values[idx] == target {
+            match values[index] == target {
                 true -> true,
-                false -> u64_slice_contains_loop(values, target, idx + 1u64)
+                false -> u64_slice_contains_loop(values, target, index + 1u64)
             }
     }
 }
@@ -843,21 +764,21 @@ machine validate_fma_loop(
     machines: @[MachineFmaFlagRow],
     has_scope: bool8,
     scope_machines: @[u64],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= machines.length
-    terminates by machines.length - idx {
-    match idx >= machines.length {
+    requires index <= machines.length
+    terminates by machines.length - index {
+    match index >= machines.length {
         true -> NAR_OK,
         false -> {
-            let row: MachineFmaFlagRow = machines[idx];
+            let row: MachineFmaFlagRow = machines[index];
             let in_scope: bool8 = match has_scope {
                 false -> true,
                 true -> u64_slice_contains_loop(scope_machines, row.machine_id, 0u64)
             };
             match in_scope && row.has_nearest_ieee_fma {
                 true -> NAR_ERR_UNSUPPORTED_IEEE_FMA,
-                false -> validate_fma_loop(machines, has_scope, scope_machines, idx + 1u64)
+                false -> validate_fma_loop(machines, has_scope, scope_machines, index + 1u64)
             }
         }
     }
@@ -913,19 +834,19 @@ machine closed_rows_disagree_loop(
     text_pool: @[u8],
     requirement: |aid|::ByteSliceSpan,
     selected: |aid|::ByteSliceSpan,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= closed_rows.length
-    terminates by closed_rows.length - idx {
-    match idx >= closed_rows.length {
+    requires index <= closed_rows.length
+    terminates by closed_rows.length - index {
+    match index >= closed_rows.length {
         true -> false,
         false -> {
-            let pair: ClosedReqPairRow = closed_rows[idx];
+            let pair: ClosedReqPairRow = closed_rows[index];
             let closed_matches: bool8 = cmp_pool_spans(text_pool, pair.closed, text_pool, requirement) == CMP_EQ;
             let selected_matches: bool8 = cmp_pool_spans(text_pool, pair.selected, text_pool, selected) == CMP_EQ;
             match closed_matches && !selected_matches {
                 true -> true,
-                false -> closed_rows_disagree_loop(closed_rows, text_pool, requirement, selected, idx + 1u64)
+                false -> closed_rows_disagree_loop(closed_rows, text_pool, requirement, selected, index + 1u64)
             }
         }
     }
@@ -938,16 +859,16 @@ machine validate_ext_req_apps_loop(
     closed_rows: @[ClosedReqPairRow],
     external_apps: @[ExternalReqAppCheckRow],
     text_pool: @[u8],
-    idx: u64,
+    index: u64,
     has_prev: bool8,
     prev_req: |aid|::ByteSliceSpan
 ) -> u64
-    requires idx <= external_apps.length
-    terminates by external_apps.length - idx {
-    match idx >= external_apps.length {
+    requires index <= external_apps.length
+    terminates by external_apps.length - index {
+    match index >= external_apps.length {
         true -> NAR_OK,
         false -> {
-            let row: ExternalReqAppCheckRow = external_apps[idx];
+            let row: ExternalReqAppCheckRow = external_apps[index];
             let req_valid: bool8 = row.requirement.len > 0u64 && row.requirement.start <= text_pool.length && row.requirement.len <= text_pool.length - row.requirement.start;
             match req_valid {
                 false -> NAR_ERR_EXT_REQ_EMPTY_CLOSED,
@@ -978,7 +899,7 @@ machine validate_ext_req_apps_loop(
                                         closed_rows,
                                         external_apps,
                                         text_pool,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         true,
                                         row.requirement
                                     )
@@ -1009,17 +930,17 @@ machine find_ext_app_selected_loop(
     text_pool: @[u8],
     query_pool: @[u8],
     query_span: |aid|::ByteSliceSpan,
-    idx: u64
+    index: u64
 ) -> |aid|::ByteSliceSpan
-    requires idx <= external_apps.length
-    terminates by external_apps.length - idx {
-    match idx >= external_apps.length {
+    requires index <= external_apps.length
+    terminates by external_apps.length - index {
+    match index >= external_apps.length {
         true -> |aid|::ByteSliceSpan { start: 0u64, len: 0u64 },
         false -> {
-            let row: ExternalReqAppCheckRow = external_apps[idx];
+            let row: ExternalReqAppCheckRow = external_apps[index];
             match cmp_pool_spans(text_pool, row.requirement, query_pool, query_span) == CMP_EQ {
                 true -> row.selected,
-                false -> find_ext_app_selected_loop(external_apps, text_pool, query_pool, query_span, idx + 1u64)
+                false -> find_ext_app_selected_loop(external_apps, text_pool, query_pool, query_span, index + 1u64)
             }
         }
     }
@@ -1030,17 +951,17 @@ machine find_closed_selected_loop(
     text_pool: @[u8],
     query_pool: @[u8],
     query_span: |aid|::ByteSliceSpan,
-    idx: u64
+    index: u64
 ) -> |aid|::ByteSliceSpan
-    requires idx <= closed_rows.length
-    terminates by closed_rows.length - idx {
-    match idx >= closed_rows.length {
+    requires index <= closed_rows.length
+    terminates by closed_rows.length - index {
+    match index >= closed_rows.length {
         true -> |aid|::ByteSliceSpan { start: 0u64, len: 0u64 },
         false -> {
-            let row: ClosedReqPairRow = closed_rows[idx];
+            let row: ClosedReqPairRow = closed_rows[index];
             match cmp_pool_spans(text_pool, row.closed, query_pool, query_span) == CMP_EQ {
                 true -> row.selected,
-                false -> find_closed_selected_loop(closed_rows, text_pool, query_pool, query_span, idx + 1u64)
+                false -> find_closed_selected_loop(closed_rows, text_pool, query_pool, query_span, index + 1u64)
             }
         }
     }

@@ -68,12 +68,12 @@ public data PlannedGuardsOutcome [copy] {
 }
 
 public machine is_power_of_two_u32(
-    v: u32
+    value: u32
 ) -> bool8 {
-    transition (v == 0u32) {
+    transition (value == 0u32) {
         true -> false,
         false -> {
-            (v & (v - 1u32)) == 0u32
+            (value & (value - 1u32)) == 0u32
         }
     }
 }
@@ -99,41 +99,41 @@ public machine own_stack_bytes(
 }
 
 public machine op_key_lt(
-    a: OperationKey,
-    b: OperationKey
+    left: OperationKey,
+    right: OperationKey
 ) -> bool8 {
-    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.operation_id < b.operation_id)
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && left.operation_id < right.operation_id)
 }
 
 public machine op_key_eq(
-    a: OperationKey,
-    b: OperationKey
+    left: OperationKey,
+    right: OperationKey
 ) -> bool8 {
-    a.machine_id == b.machine_id && a.operation_id == b.operation_id
+    left.machine_id == right.machine_id && left.operation_id == right.operation_id
 }
 
 public machine placement_key_lt(
-    a: PlacementKey,
-    b: PlacementKey
+    left: PlacementKey,
+    right: PlacementKey
 ) -> bool8 {
-    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.operation_id < b.operation_id) || (a.machine_id == b.machine_id && a.operation_id == b.operation_id
-        && a.placement_index < b.placement_index)
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && left.operation_id < right.operation_id) || (left.machine_id == right.machine_id
+        && left.operation_id == right.operation_id && left.placement_index < right.placement_index)
 }
 
 public machine placement_key_eq(
-    a: PlacementKey,
-    b: PlacementKey
+    left: PlacementKey,
+    right: PlacementKey
 ) -> bool8 {
-    a.machine_id == b.machine_id && a.operation_id == b.operation_id && a.placement_index == b.placement_index
+    left.machine_id == right.machine_id && left.operation_id == right.operation_id && left.placement_index == right.placement_index
 }
 
 public machine req_placement_key(
-    r: InstalledStackRequirement
+    range_value: InstalledStackRequirement
 ) -> PlacementKey {
     PlacementKey {
-        machine_id: r.installation_machine,
-        operation_id: r.operation_id,
-        placement_index: r.placement_index
+        machine_id: range_value.installation_machine,
+        operation_id: range_value.operation_id,
+        placement_index: range_value.placement_index
     }
 }
 
@@ -316,36 +316,36 @@ machine heapsort_stack_requirements(
 }
 
 machine has_dup_entries_iter(
-    buf: @[PlacementKey],
-    len: u64,
-    idx: u64
+    buffer: @[PlacementKey],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= buf.length && idx >= 1u64 && idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= buffer.length && index >= 1u64 && index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> false,
         false -> {
-            transition (placement_key_eq(buf[idx - 1u64], buf[idx])) {
+            transition (placement_key_eq(buffer[index - 1u64], buffer[index])) {
                 true -> true,
-                false -> has_dup_entries_iter(buf, len, idx + 1u64)
+                false -> has_dup_entries_iter(buffer, byte_length, index + 1u64)
             }
         }
     }
 }
 
 machine has_dup_reqs_iter(
-    buf: @[InstalledStackRequirement],
-    len: u64,
-    idx: u64
+    buffer: @[InstalledStackRequirement],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= buf.length && idx >= 1u64 && idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= buffer.length && index >= 1u64 && index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> false,
         false -> {
-            transition (placement_key_eq(req_placement_key(buf[idx - 1u64]), req_placement_key(buf[idx]))) {
+            transition (placement_key_eq(req_placement_key(buffer[index - 1u64]), req_placement_key(buffer[index]))) {
                 true -> true,
-                false -> has_dup_reqs_iter(buf, len, idx + 1u64)
+                false -> has_dup_reqs_iter(buffer, byte_length, index + 1u64)
             }
         }
     }
@@ -388,22 +388,22 @@ machine check_each_req_iter(
     entries_len: u64,
     reqs: @[InstalledStackRequirement],
     reqs_len: u64,
-    idx: u64
+    index: u64
 ) -> u32
-    requires entries_len <= entries.length && reqs_len <= reqs.length && idx <= reqs_len
-    terminates by reqs_len - idx {
-    transition (idx >= reqs_len) {
+    requires entries_len <= entries.length && reqs_len <= reqs.length && index <= reqs_len
+    terminates by reqs_len - index {
+    transition (index >= reqs_len) {
         true -> GUARD_OK,
         false -> {
-            let r: InstalledStackRequirement = reqs[idx];
-            let geom_ok: bool8 = r.psi == program.psi && r.target == program.target && own_stack_bytes_ok(r) && is_power_of_two_u32(r.alignment);
+            let range_value: InstalledStackRequirement = reqs[index];
+            let geom_ok: bool8 = range_value.psi == program.psi && range_value.target == program.target && own_stack_bytes_ok(range_value) && is_power_of_two_u32(range_value.alignment);
             transition (!geom_ok) {
                 true -> GUARD_ERR_UNMATCHED_OR_INVALID_REQ,
                 false -> {
-                    let found: bool8 = contains_entry_bsearch(entries, req_placement_key(r), 0u64, entries_len);
+                    let found: bool8 = contains_entry_bsearch(entries, req_placement_key(range_value), 0u64, entries_len);
                     transition (!found) {
                         true -> GUARD_ERR_UNMATCHED_OR_INVALID_REQ,
-                        false -> check_each_req_iter(program, entries, entries_len, reqs, reqs_len, idx + 1u64)
+                        false -> check_each_req_iter(program, entries, entries_len, reqs, reqs_len, index + 1u64)
                     }
                 }
             }
@@ -412,40 +412,40 @@ machine check_each_req_iter(
 }
 
 machine maybe_sort_entries(
-    buf: @mutable [PlacementKey],
-    len: u64
+    buffer: @mutable [PlacementKey],
+    byte_length: u64
 )
-    requires len <= buf.length {
-    heapsort_placement_entries(buf, len);
+    requires byte_length <= buffer.length {
+    heapsort_placement_entries(buffer, byte_length);
 }
 
 machine maybe_sort_reqs(
-    buf: @mutable [InstalledStackRequirement],
-    len: u64
+    buffer: @mutable [InstalledStackRequirement],
+    byte_length: u64
 )
-    requires len <= buf.length {
-    heapsort_stack_requirements(buf, len);
+    requires byte_length <= buffer.length {
+    heapsort_stack_requirements(buffer, byte_length);
 }
 
 machine has_dup_entries(
-    buf: @[PlacementKey],
-    len: u64
+    buffer: @[PlacementKey],
+    byte_length: u64
 ) -> bool8
-    requires len <= buf.length {
-    transition (len <= 1u64) {
+    requires byte_length <= buffer.length {
+    transition (byte_length <= 1u64) {
         true -> false,
-        false -> has_dup_entries_iter(buf, len, 1u64)
+        false -> has_dup_entries_iter(buffer, byte_length, 1u64)
     }
 }
 
 machine has_dup_reqs(
-    buf: @[InstalledStackRequirement],
-    len: u64
+    buffer: @[InstalledStackRequirement],
+    byte_length: u64
 ) -> bool8
-    requires len <= buf.length {
-    transition (len <= 1u64) {
+    requires byte_length <= buffer.length {
+    transition (byte_length <= 1u64) {
         true -> false,
-        false -> has_dup_reqs_iter(buf, len, 1u64)
+        false -> has_dup_reqs_iter(buffer, byte_length, 1u64)
     }
 }
 
@@ -474,16 +474,16 @@ public machine validate_stack_requirements(
 
 machine active_ops_canonical_iter(
     ops: @[OperationKey],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= ops.length
-    terminates by ops.length - idx {
-    transition (idx >= ops.length) {
+    requires index >= 1u64 && index <= ops.length
+    terminates by ops.length - index {
+    transition (index >= ops.length) {
         true -> true,
         false -> {
-            transition (!op_key_lt(ops[idx - 1u64], ops[idx])) {
+            transition (!op_key_lt(ops[index - 1u64], ops[index])) {
                 true -> false,
-                false -> active_ops_canonical_iter(ops, idx + 1u64)
+                false -> active_ops_canonical_iter(ops, index + 1u64)
             }
         }
     }
@@ -552,16 +552,19 @@ machine check_surviving_placements_iter(
             r_idx == reqs_len
         },
         false -> {
-            let e: PlacementKey = entries[e_idx];
-            let op: OperationKey = OperationKey { machine_id: e.machine_id, operation_id: e.operation_id };
-            let is_active: bool8 = contains_op_bsearch(active_ops, op, 0u64, active_ops.length);
+            let entry: PlacementKey = entries[e_idx];
+            let operation: OperationKey = OperationKey {
+                machine_id: entry.machine_id,
+                operation_id: entry.operation_id
+            };
+            let is_active: bool8 = contains_op_bsearch(active_ops, operation, 0u64, active_ops.length);
             transition (!is_active) {
                 true -> check_surviving_placements_iter(entries, entries_len, active_ops, reqs, reqs_len, e_idx + 1u64, r_idx),
                 false -> {
                     transition (r_idx >= reqs_len) {
                         true -> false,
                         false -> {
-                            let same: bool8 = placement_key_eq(e, req_placement_key(reqs[r_idx]));
+                            let same: bool8 = placement_key_eq(entry, req_placement_key(reqs[r_idx]));
                             transition (!same) {
                                 true -> false,
                                 false -> check_surviving_placements_iter(entries, entries_len, active_ops, reqs, reqs_len, e_idx + 1u64, r_idx + 1u64)

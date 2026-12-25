@@ -50,12 +50,12 @@ public data LookupRange [copy] {
 
 public machine binary_search_u16(
     sorted: @[u16],
-    len: u64,
+    byte_length: u64,
     needle: u16
 ) -> bool8 {
-    transition (len == 0u64 || len > sorted.length) {
+    transition (byte_length == 0u64 || byte_length > sorted.length) {
         true -> false,
-        false -> binary_search_u16_loop(sorted, 0u64, len, needle)
+        false -> binary_search_u16_loop(sorted, 0u64, byte_length, needle)
     }
 }
 
@@ -75,11 +75,11 @@ machine binary_search_u16_loop(
                 false -> false,
                 true -> {
                     let mid: u64 = lo + half;
-                    let val: u16 = sorted[mid];
-                    transition (val == needle) {
+                    let value: u16 = sorted[mid];
+                    transition (value == needle) {
                         true -> true,
                         false -> {
-                            transition (val < needle) {
+                            transition (value < needle) {
                                 true -> binary_search_u16_loop(sorted, mid + 1u64, span_m1 - half, needle),
                                 false -> binary_search_u16_loop(sorted, lo, half, needle)
                             }
@@ -113,16 +113,16 @@ machine lookup_view_linear(
     views: @[RegisterViewDesc],
     view_len: u64,
     view_id: u16,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= view_len
-    terminates by view_len - idx {
-    transition (idx >= view_len || idx >= views.length) {
+    requires index <= view_len
+    terminates by view_len - index {
+    transition (index >= view_len || index >= views.length) {
         true -> view_len,
         false -> {
-            transition (views[idx].id == view_id) {
-                true -> idx,
-                false -> lookup_view_linear(views, view_len, view_id, idx + 1u64)
+            transition (views[index].id == view_id) {
+                true -> index,
+                false -> lookup_view_linear(views, view_len, view_id, index + 1u64)
             }
         }
     }
@@ -131,23 +131,23 @@ machine lookup_view_linear(
 machine slice_units_unreserved(
     all_units: @[u16],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     reserved: @[u16],
     reserved_len: u64
 ) -> bool8
-    requires offset <= len
-    terminates by len - offset {
-    transition (start > all_units.length || len > all_units.length - start || reserved_len > reserved.length) {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    transition (start > all_units.length || byte_length > all_units.length - start || reserved_len > reserved.length) {
         true -> false,
         false -> {
-            transition (offset >= len) {
+            transition (offset >= byte_length) {
                 true -> true,
                 false -> {
                     let unit: u16 = all_units[start + offset];
                     transition (binary_search_u16(reserved, reserved_len, unit)) {
                         true -> false,
-                        false -> slice_units_unreserved(all_units, start, len, offset + 1u64, reserved, reserved_len)
+                        false -> slice_units_unreserved(all_units, start, byte_length, offset + 1u64, reserved, reserved_len)
                     }
                 }
             }
@@ -174,26 +174,26 @@ public machine is_view_environment_allocatable(
 
 public machine is_non_decreasing_u16(
     items: @[u16],
-    len: u64
+    byte_length: u64
 ) -> bool8 {
-    transition (len > items.length) {
+    transition (byte_length > items.length) {
         true -> false,
-        false -> is_non_decreasing_u16_loop(items, len, 0u64)
+        false -> is_non_decreasing_u16_loop(items, byte_length, 0u64)
     }
 
     machine is_non_decreasing_u16_loop(
         items: @[u16],
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires len <= items.length && idx <= len
-        terminates by len - idx {
-        transition (len < 2u64 || idx >= len - 1u64) {
+        requires byte_length <= items.length && index <= byte_length
+        terminates by byte_length - index {
+        transition (byte_length < 2u64 || index >= byte_length - 1u64) {
             true -> true,
             false -> {
-                transition (items[idx] > items[idx + 1u64]) {
+                transition (items[index] > items[index + 1u64]) {
                     true -> false,
-                    false -> is_non_decreasing_u16_loop(items, len, idx + 1u64)
+                    false -> is_non_decreasing_u16_loop(items, byte_length, index + 1u64)
                 }
             }
         }
@@ -202,20 +202,20 @@ public machine is_non_decreasing_u16(
 
 machine is_strictly_ascending_u16(
     items: @[u16],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires idx <= len
-    terminates by len - idx {
-    transition (len > items.length) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (byte_length > items.length) {
         true -> false,
         false -> {
-            transition (len < 2u64 || idx >= len - 1u64) {
+            transition (byte_length < 2u64 || index >= byte_length - 1u64) {
                 true -> true,
                 false -> {
-                    transition (items[idx] >= items[idx + 1u64]) {
+                    transition (items[index] >= items[index + 1u64]) {
                         true -> false,
-                        false -> is_strictly_ascending_u16(items, len, idx + 1u64)
+                        false -> is_strictly_ascending_u16(items, byte_length, index + 1u64)
                     }
                 }
             }
@@ -226,16 +226,16 @@ machine is_strictly_ascending_u16(
 machine validate_allowlist_views_loop(
     allowlist: @[u16],
     allowlist_len: u64,
-    idx: u64,
+    index: u64,
     views: @[RegisterViewDesc],
     view_len: u64,
     all_units: @[u16],
     reserved: @[u16],
     reserved_len: u64
 ) -> AvailabilityResult
-    requires idx <= allowlist_len
-    terminates by allowlist_len - idx {
-    transition (idx >= allowlist_len || idx >= allowlist.length) {
+    requires index <= allowlist_len
+    terminates by allowlist_len - index {
+    transition (index >= allowlist_len || index >= allowlist.length) {
         true -> AvailabilityResult {
                 status: AVAIL_OK,
                 error_view: 0u16,
@@ -243,7 +243,7 @@ machine validate_allowlist_views_loop(
                 out_views_len: 0u64
             },
         false -> {
-            let vid: u16 = allowlist[idx];
+            let vid: u16 = allowlist[index];
             let vidx: u64 = lookup_view_index(views, view_len, vid);
             transition (vidx >= view_len || vidx >= views.length) {
                 true -> AvailabilityResult {
@@ -253,8 +253,8 @@ machine validate_allowlist_views_loop(
                         out_views_len: 0u64
                     },
                 false -> {
-                    let v: RegisterViewDesc = views[vidx];
-                    transition (!is_view_environment_allocatable(v, all_units, reserved, reserved_len)) {
+                    let value: RegisterViewDesc = views[vidx];
+                    transition (!is_view_environment_allocatable(value, all_units, reserved, reserved_len)) {
                         true ->
                             AvailabilityResult {
                                 status: AVAIL_ERR_VIEW_NOT_ENVIRONMENT_ALLOCATABLE,
@@ -262,7 +262,7 @@ machine validate_allowlist_views_loop(
                                 class_count: 0u64,
                                 out_views_len: 0u64
                             },
-                        false -> validate_allowlist_views_loop(allowlist, allowlist_len, idx + 1u64, views, view_len, all_units, reserved, reserved_len)
+                        false -> validate_allowlist_views_loop(allowlist, allowlist_len, index + 1u64, views, view_len, all_units, reserved, reserved_len)
                     }
                 }
             }
@@ -299,12 +299,12 @@ machine is_view_admitted(
 }
 
 machine sat_sub_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (a >= b) {
+    transition (left >= right) {
         true -> {
-            a - b
+            left - right
         },
         false -> 0u64
     }
@@ -313,7 +313,7 @@ machine sat_sub_u64(
 machine project_class_views_loop(
     class_view_ids: @[u16],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     policy: u8,
     allowlist: @[u16],
@@ -326,9 +326,9 @@ machine project_class_views_loop(
     out_views: @mutable [u16],
     out_pos: u64
 ) -> AvailabilityResult
-    requires offset <= len
-    terminates by len - offset {
-    transition (offset >= len) {
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    transition (offset >= byte_length) {
         true -> AvailabilityResult {
                 status: AVAIL_OK,
                 error_view: 0u16,
@@ -360,7 +360,7 @@ machine project_class_views_loop(
                                     project_class_views_loop(
                                         class_view_ids,
                                         start,
-                                        len,
+                                        byte_length,
                                         offset + 1u64,
                                         policy,
                                         allowlist,
@@ -380,7 +380,7 @@ machine project_class_views_loop(
                             project_class_views_loop(
                                 class_view_ids,
                                 start,
-                                len,
+                                byte_length,
                                 offset + 1u64,
                                 policy,
                                 allowlist,
@@ -403,7 +403,7 @@ machine project_class_views_loop(
 machine project_classes_loop(
     classes: @[RegisterClassDesc],
     class_len: u64,
-    idx: u64,
+    index: u64,
     class_view_ids: @[u16],
     policy: u8,
     allowlist: @[u16],
@@ -417,26 +417,26 @@ machine project_classes_loop(
     out_views: @mutable [u16],
     out_views_pos: u64
 ) -> AvailabilityResult
-    requires idx <= class_len
-    terminates by class_len - idx {
-    transition (idx >= class_len || idx >= classes.length) {
+    requires index <= class_len
+    terminates by class_len - index {
+    transition (index >= class_len || index >= classes.length) {
         true -> AvailabilityResult {
                 status: AVAIL_OK,
                 error_view: 0u16,
-                class_count: idx,
+                class_count: index,
                 out_views_len: out_views_pos
             },
         false -> {
-            transition (idx >= out_rows.length) {
+            transition (index >= out_rows.length) {
                 true -> AvailabilityResult {
                         status: AVAIL_ERR_CAPACITY,
                         error_view: 0u16,
-                        class_count: idx,
+                        class_count: index,
                         out_views_len: out_views_pos
                     },
                 false -> {
-                    let cls: RegisterClassDesc = classes[idx];
-                    let res: AvailabilityResult = project_class_views_loop(
+                    let cls: RegisterClassDesc = classes[index];
+                    let outcome: AvailabilityResult = project_class_views_loop(
                         class_view_ids,
                         cls.views_start,
                         cls.views_len,
@@ -452,11 +452,11 @@ machine project_classes_loop(
                         out_views,
                         out_views_pos
                     );
-                    transition (res.status != AVAIL_OK) {
-                        true -> res,
+                    transition (outcome.status != AVAIL_OK) {
+                        true -> outcome,
                         false -> {
-                            let written: u64 = sat_sub_u64(res.out_views_len, out_views_pos);
-                            out_rows[idx] = ClassAvailabilityRow {
+                            let written: u64 = sat_sub_u64(outcome.out_views_len, out_views_pos);
+                            out_rows[index] = ClassAvailabilityRow {
                                 class_id: cls.id,
                                 views_start: out_views_pos,
                                 views_len: written
@@ -464,7 +464,7 @@ machine project_classes_loop(
                             project_classes_loop(
                                 classes,
                                 class_len,
-                                idx + 1u64,
+                                index + 1u64,
                                 class_view_ids,
                                 policy,
                                 allowlist,
@@ -476,7 +476,7 @@ machine project_classes_loop(
                                 reserved_len,
                                 out_rows,
                                 out_views,
-                                res.out_views_len
+                                outcome.out_views_len
                             )
                         }
                     }
@@ -537,7 +537,7 @@ public machine compute_terminal_allocator_availability(
                                                 out_views_len: 0u64
                                             },
                                         false -> {
-                                            let val: AvailabilityResult = validate_allowlist_views_loop(
+                                            let value: AvailabilityResult = validate_allowlist_views_loop(
                                                 allowlist,
                                                 allowlist_len,
                                                 0u64,
@@ -547,8 +547,8 @@ public machine compute_terminal_allocator_availability(
                                                 reserved,
                                                 reserved_len
                                             );
-                                            transition (val.status != AVAIL_OK) {
-                                                true -> val,
+                                            transition (value.status != AVAIL_OK) {
+                                                true -> value,
                                                 false ->
                                                     project_classes_loop(
                                                         classes,
@@ -623,20 +623,20 @@ machine unconstrained_views_linear(
     rows: @[ClassAvailabilityRow],
     row_len: u64,
     class_id: u16,
-    idx: u64
+    index: u64
 ) -> LookupRange
-    requires idx <= row_len
-    terminates by row_len - idx {
-    transition (idx >= row_len || idx >= rows.length) {
+    requires index <= row_len
+    terminates by row_len - index {
+    transition (index >= row_len || index >= rows.length) {
         true -> LookupRange { found: false, start: 0u64, len: 0u64 },
         false -> {
-            transition (rows[idx].class_id == class_id) {
+            transition (rows[index].class_id == class_id) {
                 true -> LookupRange {
                         found: true,
-                        start: rows[idx].views_start,
-                        len: rows[idx].views_len
+                        start: rows[index].views_start,
+                        len: rows[index].views_len
                     },
-                false -> unconstrained_views_linear(rows, row_len, class_id, idx + 1u64)
+                false -> unconstrained_views_linear(rows, row_len, class_id, index + 1u64)
             }
         }
     }

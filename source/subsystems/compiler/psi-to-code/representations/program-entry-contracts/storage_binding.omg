@@ -32,25 +32,25 @@ public data StorageBindingSpec [copy] {
 
 // Returns the byte index of the last `::` separator, or `s.length` if absent.
 machine rfind_double_colon(
-    s: @[u8]
+    slice: @[u8]
 ) -> u64 {
-    scan(s, 0, s.length)
+    scan(slice, 0, slice.length)
 
     machine scan(
         bytes: @[u8],
-        i: u64,
+        index: u64,
         last: u64
     ) -> u64
-        requires i <= bytes.length
+        requires index <= bytes.length
         requires last <= bytes.length
-        terminates by bytes.length - i {
-        transition bytes.length >= 2 && i < bytes.length - 1 {
+        terminates by bytes.length - index {
+        transition bytes.length >= 2 && index < bytes.length - 1 {
             true -> {
-                let next_last: u64 = match bytes[i] == 58u8 && bytes[i + 1] == 58u8 {
-                    true -> i,
+                let next_last: u64 = match bytes[index] == 58u8 && bytes[index + 1] == 58u8 {
+                    true -> index,
                     _ -> last
                 };
-                scan(bytes, i + 1, next_last)
+                scan(bytes, index + 1, next_last)
             },
             _ -> last
         }
@@ -132,62 +132,62 @@ public machine validate_storage_entry_binding(
     machine find_unique_method(
         sp: StorageBindingSpec,
         ms: @[SchemaMethodRow],
-        t: @[u8],
+        target: @[u8],
         exp_owner_start: u64,
         exp_owner_len: u64,
         exp_name_start: u64,
         exp_name_len: u64,
-        i: u64,
+        index: u64,
         matches: u64,
         matched_idx: u64
     ) -> u8
-        requires i <= ms.length
+        requires index <= ms.length
         requires matched_idx <= ms.length
-        requires sp.requirement_identity.start <= t.length
-        requires sp.requirement_identity.len <= t.length - sp.requirement_identity.start
+        requires sp.requirement_identity.start <= target.length
+        requires sp.requirement_identity.len <= target.length - sp.requirement_identity.start
         requires sp.requirement_identity.start <= U64_MAX - sp.requirement_identity.len
-        requires exp_owner_start <= t.length
-        requires exp_owner_len <= t.length - exp_owner_start
+        requires exp_owner_start <= target.length
+        requires exp_owner_len <= target.length - exp_owner_start
         requires exp_owner_start <= U64_MAX - exp_owner_len
-        requires exp_name_start <= t.length
-        requires exp_name_len <= t.length - exp_name_start
+        requires exp_name_start <= target.length
+        requires exp_name_len <= target.length - exp_name_start
         requires exp_name_start <= U64_MAX - exp_name_len
-        terminates by ms.length - i {
-        transition i < ms.length {
+        terminates by ms.length - index {
+        transition index < ms.length {
             true -> {
-                let m: SchemaMethodRow = ms[i];
-                let is_match: bool8 = match m.requirement_identity.start <= t.length && m.requirement_identity.len <= t.length - m.requirement_identity.start
-                        && m.requirement_identity.start <= U64_MAX - m.requirement_identity.len {
+                let mask: SchemaMethodRow = ms[index];
+                let is_match: bool8 = match mask.requirement_identity.start <= target.length && mask.requirement_identity.len <= target.length - mask.requirement_identity.start
+                        && mask.requirement_identity.start <= U64_MAX - mask.requirement_identity.len {
                     true ->
                         |tp|::bytes_eq(
-                            @t[m.requirement_identity.start..m.requirement_identity.start + m.requirement_identity.len],
-                            @t[sp.requirement_identity.start..sp.requirement_identity.start + sp.requirement_identity.len]
+                            @target [mask.requirement_identity.start..mask.requirement_identity.start + mask.requirement_identity.len],
+                            @target [sp.requirement_identity.start..sp.requirement_identity.start + sp.requirement_identity.len]
                         ),
                     _ -> false
                 };
                 match is_match {
                     true ->
                         match matches == 0 {
-                            true -> find_unique_method(sp, ms, t, exp_owner_start, exp_owner_len, exp_name_start, exp_name_len, i + 1, 1, i),
+                            true -> find_unique_method(sp, ms, target, exp_owner_start, exp_owner_len, exp_name_start, exp_name_len, index + 1, 1, index),
                             _ -> BIND_METHOD_NOT_UNIQUE
                         },
-                    _ -> find_unique_method(sp, ms, t, exp_owner_start, exp_owner_len, exp_name_start, exp_name_len, i + 1, matches, matched_idx)
+                    _ -> find_unique_method(sp, ms, target, exp_owner_start, exp_owner_len, exp_name_start, exp_name_len, index + 1, matches, matched_idx)
                 }
             },
             _ ->
                 match matches == 1 && matched_idx < ms.length {
                     true -> {
                         let chosen: SchemaMethodRow = ms[matched_idx];
-                        match chosen.requirement_owner.start <= t.length && chosen.requirement_owner.len <= t.length - chosen.requirement_owner.start
-                                && chosen.requirement_owner.start <= U64_MAX - chosen.requirement_owner.len && chosen.name.start <= t.length && chosen.name.len <= t.length - chosen.name.start
-                                && chosen.name.start <= U64_MAX - chosen.name.len {
+                        match chosen.requirement_owner.start <= target.length && chosen.requirement_owner.len <= target.length - chosen.requirement_owner.start
+                                && chosen.requirement_owner.start <= U64_MAX - chosen.requirement_owner.len && chosen.name.start <= target.length
+                                && chosen.name.len <= target.length - chosen.name.start && chosen.name.start <= U64_MAX - chosen.name.len {
                             true ->
                                 match |tp|::bytes_eq(
-                                        @t[chosen.requirement_owner.start..chosen.requirement_owner.start + chosen.requirement_owner.len],
-                                        @t[exp_owner_start..exp_owner_start + exp_owner_len]
+                                        @target [chosen.requirement_owner.start..chosen.requirement_owner.start + chosen.requirement_owner.len],
+                                        @target [exp_owner_start..exp_owner_start + exp_owner_len]
                                     ) && |tp|::bytes_eq(
-                                        @t[chosen.name.start..chosen.name.start + chosen.name.len],
-                                        @t[exp_name_start..exp_name_start + exp_name_len]
+                                        @target [chosen.name.start..chosen.name.start + chosen.name.len],
+                                        @target [exp_name_start..exp_name_start + exp_name_len]
                                     ) {
                                     true -> BIND_OK,
                                     _ -> BIND_METHOD_DRIFTED

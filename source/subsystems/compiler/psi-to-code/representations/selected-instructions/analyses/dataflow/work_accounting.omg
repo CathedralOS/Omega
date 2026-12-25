@@ -66,22 +66,22 @@ public machine work_combine(
     left: WorkUsage,
     right: WorkUsage
 ) -> WorkOutcome {
-    let r: CheckedU64 = checked_add_u64(left.rule_evaluations, right.rule_evaluations);
-    let c: CheckedU64 = checked_add_u64(left.candidates, right.candidates);
-    let v: CheckedU64 = checked_add_u64(left.validation_steps, right.validation_steps);
-    let m: CheckedU64 = checked_add_u64(left.commits, right.commits);
-    let i: CheckedU64 = checked_add_u64(left.iterations, right.iterations);
-    transition (!r.ok || !c.ok || !v.ok || !m.ok || !i.ok) {
+    let range_value: CheckedU64 = checked_add_u64(left.rule_evaluations, right.rule_evaluations);
+    let count: CheckedU64 = checked_add_u64(left.candidates, right.candidates);
+    let entry_value: CheckedU64 = checked_add_u64(left.validation_steps, right.validation_steps);
+    let mask: CheckedU64 = checked_add_u64(left.commits, right.commits);
+    let index: CheckedU64 = checked_add_u64(left.iterations, right.iterations);
+    transition (!range_value.ok || !count.ok || !entry_value.ok || !mask.ok || !index.ok) {
         true -> WorkOutcome { status: WORK_ERR_OVERFLOW, usage: zero_work_usage() },
         false ->
             WorkOutcome {
                 status: WORK_OK,
                 usage: WorkUsage {
-                    rule_evaluations: r.value,
-                    candidates: c.value,
-                    validation_steps: v.value,
-                    commits: m.value,
-                    iterations: i.value
+                    rule_evaluations: range_value.value,
+                    candidates: count.value,
+                    validation_steps: entry_value.value,
+                    commits: mask.value,
+                    iterations: index.value
                 }
             }
     }

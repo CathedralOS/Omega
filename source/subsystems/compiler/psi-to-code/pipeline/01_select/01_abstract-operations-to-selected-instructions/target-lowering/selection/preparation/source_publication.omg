@@ -906,18 +906,18 @@ data CsrScanStep [copy] {
 // =========================================================================
 
 machine escape_fill_bool_loop(
-    buf: @mutable [bool8],
-    len: u64,
-    val: bool8,
-    idx: u64
+    buffer: @mutable [bool8],
+    byte_length: u64,
+    value: bool8,
+    index: u64
 )
-    requires len <= buf.length && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= buffer.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> {},
         true -> {
-            buf[idx] = val;
-            escape_fill_bool_loop(buf, len, val, idx + 1u64)
+            buffer[index] = value;
+            escape_fill_bool_loop(buffer, byte_length, value, index + 1u64)
         }
     }
 }
@@ -944,17 +944,17 @@ machine escape_validate_edges_loop(
     machine_count: u64,
     call_edges: @[MachineCallEdge],
     edge_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires edge_count <= call_edges.length && idx <= edge_count
-    terminates by edge_count - idx {
-    transition idx < edge_count {
+    requires edge_count <= call_edges.length && index <= edge_count
+    terminates by edge_count - index {
+    transition index < edge_count {
         false -> true,
         true -> {
-            let e: MachineCallEdge = call_edges[idx];
-            match e.caller_index < machine_count && e.callee_index < machine_count {
+            let edge: MachineCallEdge = call_edges[index];
+            match edge.caller_index < machine_count && edge.callee_index < machine_count {
                 false -> false,
-                true -> escape_validate_edges_loop(machine_count, call_edges, edge_count, idx + 1u64)
+                true -> escape_validate_edges_loop(machine_count, call_edges, edge_count, index + 1u64)
             }
         }
     }
@@ -963,7 +963,7 @@ machine escape_validate_edges_loop(
 machine escape_seed_worklist_loop(
     direct_escaping: @[bool8],
     machine_count: u64,
-    idx: u64,
+    index: u64,
     escaping_out: @mutable [bool8],
     returned_borrow_out: @mutable [bool8],
     worklist: @mutable [u32],
@@ -974,22 +974,22 @@ machine escape_seed_worklist_loop(
         && machine_count <= returned_borrow_out.length
         && machine_count <= worklist.length
         && machine_count <= 4294967294u64
-        && idx <= machine_count
-        && wl_tail <= idx
+        && index <= machine_count
+        && wl_tail <= index
     ensures result <= machine_count
-    terminates by machine_count - idx {
-    transition idx < machine_count {
+    terminates by machine_count - index {
+    transition index < machine_count {
         false -> wl_tail,
         true -> {
-            let esc: bool8 = direct_escaping[idx];
-            escaping_out[idx] = esc;
-            returned_borrow_out[idx] = false;
+            let esc: bool8 = direct_escaping[index];
+            escaping_out[index] = esc;
+            returned_borrow_out[index] = false;
             match esc {
                 true -> {
-                    worklist[wl_tail] = idx as u32;
-                    escape_seed_worklist_loop(direct_escaping, machine_count, idx + 1u64, escaping_out, returned_borrow_out, worklist, wl_tail + 1u64)
+                    worklist[wl_tail] = index as u32;
+                    escape_seed_worklist_loop(direct_escaping, machine_count, index + 1u64, escaping_out, returned_borrow_out, worklist, wl_tail + 1u64)
                 },
-                false -> escape_seed_worklist_loop(direct_escaping, machine_count, idx + 1u64, escaping_out, returned_borrow_out, worklist, wl_tail)
+                false -> escape_seed_worklist_loop(direct_escaping, machine_count, index + 1u64, escaping_out, returned_borrow_out, worklist, wl_tail)
             }
         }
     }
@@ -998,7 +998,7 @@ machine escape_seed_worklist_loop(
 machine escape_copy_seed_forward_loop(
     escaping: @[bool8],
     machine_count: u64,
-    idx: u64,
+    index: u64,
     returned_borrow_out: @mutable [bool8],
     worklist: @mutable [u32],
     wl_tail: u64
@@ -1007,38 +1007,38 @@ machine escape_copy_seed_forward_loop(
         && machine_count <= returned_borrow_out.length
         && machine_count <= worklist.length
         && machine_count <= 4294967294u64
-        && idx <= machine_count
-        && wl_tail <= idx
+        && index <= machine_count
+        && wl_tail <= index
     ensures result <= machine_count
-    terminates by machine_count - idx {
-    transition idx < machine_count {
+    terminates by machine_count - index {
+    transition index < machine_count {
         false -> wl_tail,
         true -> {
-            let esc: bool8 = escaping[idx];
-            returned_borrow_out[idx] = esc;
+            let esc: bool8 = escaping[index];
+            returned_borrow_out[index] = esc;
             match esc {
                 true -> {
-                    worklist[wl_tail] = idx as u32;
-                    escape_copy_seed_forward_loop(escaping, machine_count, idx + 1u64, returned_borrow_out, worklist, wl_tail + 1u64)
+                    worklist[wl_tail] = index as u32;
+                    escape_copy_seed_forward_loop(escaping, machine_count, index + 1u64, returned_borrow_out, worklist, wl_tail + 1u64)
                 },
-                false -> escape_copy_seed_forward_loop(escaping, machine_count, idx + 1u64, returned_borrow_out, worklist, wl_tail)
+                false -> escape_copy_seed_forward_loop(escaping, machine_count, index + 1u64, returned_borrow_out, worklist, wl_tail)
             }
         }
     }
 }
 
 machine escape_zero_u32_loop(
-    buf: @mutable [u32],
-    len: u64,
-    idx: u64
+    buffer: @mutable [u32],
+    byte_length: u64,
+    index: u64
 )
-    requires len <= buf.length && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= buffer.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> {},
         true -> {
-            buf[idx] = 0u32;
-            escape_zero_u32_loop(buf, len, idx + 1u64)
+            buffer[index] = 0u32;
+            escape_zero_u32_loop(buffer, byte_length, index + 1u64)
         }
     }
 }
@@ -1048,31 +1048,31 @@ machine escape_count_edges_loop(
     call_edges: @[MachineCallEdge],
     edge_count: u64,
     is_forward: bool8,
-    idx: u64,
+    index: u64,
     counts: @mutable [u32]
 ) -> bool8
-    requires edge_count <= call_edges.length && idx <= edge_count && machine_count <= counts.length
-    terminates by edge_count - idx {
-    transition idx < edge_count {
+    requires edge_count <= call_edges.length && index <= edge_count && machine_count <= counts.length
+    terminates by edge_count - index {
+    transition index < edge_count {
         false -> true,
         true -> {
-            let e: MachineCallEdge = call_edges[idx];
-            match is_forward && e.is_invoke_no_normal {
-                true -> escape_count_edges_loop(machine_count, call_edges, edge_count, is_forward, idx + 1u64, counts),
+            let edge: MachineCallEdge = call_edges[index];
+            match is_forward && edge.is_invoke_no_normal {
+                true -> escape_count_edges_loop(machine_count, call_edges, edge_count, is_forward, index + 1u64, counts),
                 false -> {
                     let from_node: u64 = match is_forward {
-                        true -> e.caller_index,
-                        false -> e.callee_index
+                        true -> edge.caller_index,
+                        false -> edge.callee_index
                     };
                     transition from_node < machine_count {
                         false -> false,
                         true -> {
-                            let cur: u32 = counts[from_node];
-                            transition cur < 4294967295u32 {
+                            let current: u32 = counts[from_node];
+                            transition current < 4294967295u32 {
                                 false -> false,
                                 true -> {
-                                    counts[from_node] = cur + 1u32;
-                                    escape_count_edges_loop(machine_count, call_edges, edge_count, is_forward, idx + 1u64, counts)
+                                    counts[from_node] = current + 1u32;
+                                    escape_count_edges_loop(machine_count, call_edges, edge_count, is_forward, index + 1u64, counts)
                                 }
                             }
                         }
@@ -1090,26 +1090,26 @@ data EscapePrefixOutcome [copy] {
 
 machine escape_prefix_sum_loop(
     machine_count: u64,
-    idx: u64,
+    index: u64,
     running: u64,
     counts: @mutable [u32],
     offsets: @mutable [u32]
 ) -> EscapePrefixOutcome
-    requires machine_count <= counts.length && machine_count < offsets.length && idx <= machine_count && running <= 4294967295u64
+    requires machine_count <= counts.length && machine_count < offsets.length && index <= machine_count && running <= 4294967295u64
     ensures result.total <= 4294967295u64
-    terminates by machine_count - idx {
-    transition idx < machine_count {
+    terminates by machine_count - index {
+    transition index < machine_count {
         false -> {
             offsets[machine_count] = running as u32;
             EscapePrefixOutcome { ok: true, total: running }
         },
         true -> {
-            let cnt: u64 = counts[idx] as u64;
-            offsets[idx] = running as u32;
-            counts[idx] = running as u32;
-            transition cnt <= 4294967295u64 - running {
+            let count: u64 = counts[index] as u64;
+            offsets[index] = running as u32;
+            counts[index] = running as u32;
+            transition count <= 4294967295u64 - running {
                 false -> EscapePrefixOutcome { ok: false, total: 0u64 },
-                true -> escape_prefix_sum_loop(machine_count, idx + 1u64, running + cnt, counts, offsets)
+                true -> escape_prefix_sum_loop(machine_count, index + 1u64, running + count, counts, offsets)
             }
         }
     }
@@ -1120,26 +1120,26 @@ machine escape_fill_targets_loop(
     call_edges: @[MachineCallEdge],
     edge_count: u64,
     is_forward: bool8,
-    idx: u64,
+    index: u64,
     cursors: @mutable [u32],
     targets: @mutable [u32]
 ) -> bool8
-    requires edge_count <= call_edges.length && idx <= edge_count && machine_count <= cursors.length && machine_count <= 4294967294u64
-    terminates by edge_count - idx {
-    transition idx < edge_count {
+    requires edge_count <= call_edges.length && index <= edge_count && machine_count <= cursors.length && machine_count <= 4294967294u64
+    terminates by edge_count - index {
+    transition index < edge_count {
         false -> true,
         true -> {
-            let e: MachineCallEdge = call_edges[idx];
-            match is_forward && e.is_invoke_no_normal {
-                true -> escape_fill_targets_loop(machine_count, call_edges, edge_count, is_forward, idx + 1u64, cursors, targets),
+            let edge: MachineCallEdge = call_edges[index];
+            match is_forward && edge.is_invoke_no_normal {
+                true -> escape_fill_targets_loop(machine_count, call_edges, edge_count, is_forward, index + 1u64, cursors, targets),
                 false -> {
                     let from_node: u64 = match is_forward {
-                        true -> e.caller_index,
-                        false -> e.callee_index
+                        true -> edge.caller_index,
+                        false -> edge.callee_index
                     };
                     let to_node: u64 = match is_forward {
-                        true -> e.callee_index,
-                        false -> e.caller_index
+                        true -> edge.callee_index,
+                        false -> edge.caller_index
                     };
                     transition from_node < machine_count && to_node < machine_count {
                         false -> false,
@@ -1150,7 +1150,7 @@ machine escape_fill_targets_loop(
                                 true -> {
                                     targets[slot] = to_node as u32;
                                     cursors[from_node] = (slot + 1u64) as u32;
-                                    escape_fill_targets_loop(machine_count, call_edges, edge_count, is_forward, idx + 1u64, cursors, targets)
+                                    escape_fill_targets_loop(machine_count, call_edges, edge_count, is_forward, index + 1u64, cursors, targets)
                                 }
                             }
                         }
@@ -1163,31 +1163,31 @@ machine escape_fill_targets_loop(
 
 machine escape_visit_neighbors_loop(
     targets: @[u32],
-    idx: u64,
+    index: u64,
     end: u64,
     machine_count: u64,
     marks: @mutable [bool8],
     worklist: @mutable [u32],
     wl_tail: u64
 ) -> u64
-    requires idx <= end && end <= targets.length && machine_count <= marks.length && wl_tail <= worklist.length
+    requires index <= end && end <= targets.length && machine_count <= marks.length && wl_tail <= worklist.length
     ensures result >= wl_tail && result <= worklist.length
-    terminates by end - idx {
-    transition idx < end {
+    terminates by end - index {
+    transition index < end {
         false -> wl_tail,
         true -> {
-            let nb_u32: u32 = targets[idx];
+            let nb_u32: u32 = targets[index];
             let nb: u64 = nb_u32 as u64;
             match nb < machine_count {
-                false -> escape_visit_neighbors_loop(targets, idx + 1u64, end, machine_count, marks, worklist, wl_tail),
+                false -> escape_visit_neighbors_loop(targets, index + 1u64, end, machine_count, marks, worklist, wl_tail),
                 true ->
                     match !marks[nb] && wl_tail < worklist.length {
                         true -> {
                             marks[nb] = true;
                             worklist[wl_tail] = nb_u32;
-                            escape_visit_neighbors_loop(targets, idx + 1u64, end, machine_count, marks, worklist, wl_tail + 1u64)
+                            escape_visit_neighbors_loop(targets, index + 1u64, end, machine_count, marks, worklist, wl_tail + 1u64)
                         },
-                        false -> escape_visit_neighbors_loop(targets, idx + 1u64, end, machine_count, marks, worklist, wl_tail)
+                        false -> escape_visit_neighbors_loop(targets, index + 1u64, end, machine_count, marks, worklist, wl_tail)
                     }
             }
         }
@@ -1357,15 +1357,15 @@ public machine analyze_shared_borrow_escapes_csr(
 machine kahn_u32_zero_slice(
     items: @mutable [u32],
     limit_count: u64,
-    idx: u64
+    index: u64
 )
-    requires limit_count <= items.length && idx <= limit_count
-    terminates by limit_count - idx {
-    transition idx < limit_count {
+    requires limit_count <= items.length && index <= limit_count
+    terminates by limit_count - index {
+    transition index < limit_count {
         false -> {},
         true -> {
-            items[idx] = 0u32;
-            kahn_u32_zero_slice(items, limit_count, idx + 1u64)
+            items[index] = 0u32;
+            kahn_u32_zero_slice(items, limit_count, index + 1u64)
         }
     }
 }
@@ -1374,25 +1374,25 @@ machine kahn_u32_prefix_sum(
     offsets: @mutable [u32],
     count: u64,
     max_total: u64,
-    idx: u64,
+    index: u64,
     running_sum: u64
 ) -> bool8
     requires count < offsets.length && count <= 4294967294u64 && max_total <= 4294967294u64
-    requires idx <= count && running_sum <= max_total
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && running_sum <= max_total
+    terminates by count - index {
+    transition index < count {
         false -> {
             offsets[count] = running_sum as u32;
             true
         },
         true -> {
-            let delta: u64 = offsets[idx + 1u64] as u64;
+            let delta: u64 = offsets[index + 1u64] as u64;
             transition delta <= max_total - running_sum {
                 false -> false,
                 true -> {
                     let next_sum: u64 = running_sum + delta;
-                    offsets[idx] = running_sum as u32;
-                    kahn_u32_prefix_sum(offsets, count, max_total, idx + 1u64, next_sum)
+                    offsets[index] = running_sum as u32;
+                    kahn_u32_prefix_sum(offsets, count, max_total, index + 1u64, next_sum)
                 }
             }
         }
@@ -1571,19 +1571,19 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
     machine notify_waiters_u32(
         c_count: u64,
         waiters: @[u32],
-        pos: u64,
+        position: u64,
         end_pos: u64,
         rem_deps: @mutable [u32],
         queue: @mutable [u32],
         tail: u64
     ) -> CsrScanStep
         requires c_count <= 4294967294u64 && c_count <= rem_deps.length && c_count <= queue.length
-        requires end_pos <= waiters.length && pos <= end_pos && tail <= queue.length
-        terminates by end_pos - pos {
-        transition pos < end_pos {
+        requires end_pos <= waiters.length && position <= end_pos && tail <= queue.length
+        terminates by end_pos - position {
+        transition position < end_pos {
             false -> CsrScanStep { ok: true, count: tail },
             true -> {
-                let waiter_u32: u32 = waiters[pos];
+                let waiter_u32: u32 = waiters[position];
                 let waiter_idx: u64 = waiter_u32 as u64;
                 transition waiter_idx < c_count {
                     false -> CsrScanStep { ok: false, count: 0u64 },
@@ -1595,13 +1595,13 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
                                 let decremented: u32 = cur_dep - 1u32;
                                 rem_deps[waiter_idx] = decremented;
                                 transition decremented == 0u32 {
-                                    false -> notify_waiters_u32(c_count, waiters, pos + 1u64, end_pos, rem_deps, queue, tail),
+                                    false -> notify_waiters_u32(c_count, waiters, position + 1u64, end_pos, rem_deps, queue, tail),
                                     true -> {
                                         transition tail < queue.length {
                                             false -> CsrScanStep { ok: false, count: 0u64 },
                                             true -> {
                                                 queue[tail] = waiter_u32;
-                                                notify_waiters_u32(c_count, waiters, pos + 1u64, end_pos, rem_deps, queue, tail + 1u64)
+                                                notify_waiters_u32(c_count, waiters, position + 1u64, end_pos, rem_deps, queue, tail + 1u64)
                                             }
                                         }
                                     }
@@ -1849,11 +1849,11 @@ public machine verify_read_only_alias_closure_csr(
                     false -> true,
                     true -> {
                         let count_slot: u64 = src_idx + 1u64;
-                        let cur: u64 = ev_offsets[count_slot] as u64;
-                        match cur < max_ev_deg {
+                        let current: u64 = ev_offsets[count_slot] as u64;
+                        match current < max_ev_deg {
                             false -> false,
                             true -> {
-                                ev_offsets[count_slot] = (cur + 1u64) as u32;
+                                ev_offsets[count_slot] = (current + 1u64) as u32;
                                 true
                             }
                         }
@@ -1866,11 +1866,11 @@ public machine verify_read_only_alias_closure_csr(
                             false -> true,
                             true -> {
                                 let count_slot: u64 = dst_idx + 1u64;
-                                let cur: u64 = ev_offsets[count_slot] as u64;
-                                match cur < max_ev_deg {
+                                let current_index: u64 = ev_offsets[count_slot] as u64;
+                                match current_index < max_ev_deg {
                                     false -> false,
                                     true -> {
-                                        ev_offsets[count_slot] = (cur + 1u64) as u32;
+                                        ev_offsets[count_slot] = (current_index + 1u64) as u32;
                                         true
                                     }
                                 }
@@ -1884,11 +1884,11 @@ public machine verify_read_only_alias_closure_csr(
                             false -> true,
                             true -> {
                                 let count_slot: u64 = src_idx + 1u64;
-                                let cur: u64 = al_offsets[count_slot] as u64;
-                                match cur < e_count {
+                                let current_value: u64 = al_offsets[count_slot] as u64;
+                                match current_value < e_count {
                                     false -> false,
                                     true -> {
-                                        al_offsets[count_slot] = (cur + 1u64) as u32;
+                                        al_offsets[count_slot] = (current_value + 1u64) as u32;
                                         true
                                     }
                                 }
@@ -1986,32 +1986,32 @@ public machine verify_read_only_alias_closure_csr(
     machine collect_incident_events_u32(
         e_count: u64,
         ev_indices: @[u32],
-        pos: u64,
+        position: u64,
         end_pos: u64,
         ev_touched: @mutable [bool8],
         touched_out: @mutable [u32],
         touched_len: u64
     ) -> CsrScanStep
         requires e_count <= ev_touched.length && e_count <= touched_out.length
-        requires end_pos <= ev_indices.length && pos <= end_pos && touched_len <= touched_out.length
-        terminates by end_pos - pos {
-        transition pos < end_pos {
+        requires end_pos <= ev_indices.length && position <= end_pos && touched_len <= touched_out.length
+        terminates by end_pos - position {
+        transition position < end_pos {
             false -> CsrScanStep { ok: true, count: touched_len },
             true -> {
-                let ev_u32: u32 = ev_indices[pos];
+                let ev_u32: u32 = ev_indices[position];
                 let ev_idx: u64 = ev_u32 as u64;
                 transition ev_idx < e_count {
                     false -> CsrScanStep { ok: false, count: 0u64 },
                     true -> {
                         transition ev_touched[ev_idx] {
-                            true -> collect_incident_events_u32(e_count, ev_indices, pos + 1u64, end_pos, ev_touched, touched_out, touched_len),
+                            true -> collect_incident_events_u32(e_count, ev_indices, position + 1u64, end_pos, ev_touched, touched_out, touched_len),
                             false -> {
                                 transition touched_len < touched_out.length {
                                     false -> CsrScanStep { ok: false, count: 0u64 },
                                     true -> {
                                         ev_touched[ev_idx] = true;
                                         touched_out[touched_len] = ev_u32;
-                                        collect_incident_events_u32(e_count, ev_indices, pos + 1u64, end_pos, ev_touched, touched_out, touched_len + 1u64)
+                                        collect_incident_events_u32(e_count, ev_indices, position + 1u64, end_pos, ev_touched, touched_out, touched_len + 1u64)
                                     }
                                 }
                             }
@@ -2025,32 +2025,32 @@ public machine verify_read_only_alias_closure_csr(
     machine enqueue_alias_neighbors_u32(
         p_count: u64,
         al_targets: @[u32],
-        pos: u64,
+        position: u64,
         end_pos: u64,
         alias_flags: @mutable [bool8],
         queue: @mutable [u32],
         tail: u64
     ) -> CsrScanStep
         requires p_count <= alias_flags.length && p_count <= queue.length
-        requires end_pos <= al_targets.length && pos <= end_pos && tail <= queue.length
-        terminates by end_pos - pos {
-        transition pos < end_pos {
+        requires end_pos <= al_targets.length && position <= end_pos && tail <= queue.length
+        terminates by end_pos - position {
+        transition position < end_pos {
             false -> CsrScanStep { ok: true, count: tail },
             true -> {
-                let target_u32: u32 = al_targets[pos];
+                let target_u32: u32 = al_targets[position];
                 let target_idx: u64 = target_u32 as u64;
                 transition target_idx < p_count {
                     false -> CsrScanStep { ok: false, count: 0u64 },
                     true -> {
                         transition alias_flags[target_idx] {
-                            true -> enqueue_alias_neighbors_u32(p_count, al_targets, pos + 1u64, end_pos, alias_flags, queue, tail),
+                            true -> enqueue_alias_neighbors_u32(p_count, al_targets, position + 1u64, end_pos, alias_flags, queue, tail),
                             false -> {
                                 transition tail < queue.length {
                                     false -> CsrScanStep { ok: false, count: 0u64 },
                                     true -> {
                                         alias_flags[target_idx] = true;
                                         queue[tail] = target_u32;
-                                        enqueue_alias_neighbors_u32(p_count, al_targets, pos + 1u64, end_pos, alias_flags, queue, tail + 1u64)
+                                        enqueue_alias_neighbors_u32(p_count, al_targets, position + 1u64, end_pos, alias_flags, queue, tail + 1u64)
                                     }
                                 }
                             }
@@ -2282,34 +2282,34 @@ machine is_power_of_two_u32(
 machine zero_u8_slice(
     bytes: @mutable [u8],
     limit_count: u64,
-    idx: u64
+    index: u64
 )
-    requires limit_count <= bytes.length && idx <= limit_count
-    terminates by limit_count - idx {
-    transition idx < limit_count {
+    requires limit_count <= bytes.length && index <= limit_count
+    terminates by limit_count - index {
+    transition index < limit_count {
         false -> {},
         true -> {
-            bytes[idx] = 0u8;
-            zero_u8_slice(bytes, limit_count, idx + 1u64)
+            bytes[index] = 0u8;
+            zero_u8_slice(bytes, limit_count, index + 1u64)
         }
     }
 }
 
 machine copy_encoded_bytes(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_cursor: u64,
-    src: @[u8],
+    source: @[u8],
     src_cursor: u64,
     remaining: u64
 )
-    requires remaining <= dst.length && dst_cursor <= dst.length - remaining
-    requires remaining <= src.length && src_cursor <= src.length - remaining
+    requires remaining <= destination.length && dst_cursor <= destination.length - remaining
+    requires remaining <= source.length && src_cursor <= source.length - remaining
     terminates by remaining {
     transition remaining == 0u64 {
         true -> {},
         false -> {
-            dst[dst_cursor] = src[src_cursor];
-            copy_encoded_bytes(dst, dst_cursor + 1u64, src, src_cursor + 1u64, remaining - 1u64)
+            destination[dst_cursor] = source[src_cursor];
+            copy_encoded_bytes(destination, dst_cursor + 1u64, source, src_cursor + 1u64, remaining - 1u64)
         }
     }
 }

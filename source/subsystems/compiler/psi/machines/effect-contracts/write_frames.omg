@@ -65,18 +65,18 @@ public machine empty_path(
 }
 
 public machine path_field_at(
-    p: WritePath,
-    idx: u8
+    path: WritePath,
+    index: u8
 ) -> u32 {
-    transition idx == 0u8 {
-        true -> p.f0,
+    transition index == 0u8 {
+        true -> path.f0,
         false -> {
-            transition idx == 1u8 {
-                true -> p.f1,
+            transition index == 1u8 {
+                true -> path.f1,
                 false -> {
-                    transition idx == 2u8 {
-                        true -> p.f2,
-                        false -> p.f3
+                    transition index == 2u8 {
+                        true -> path.f2,
+                        false -> path.f3
                     }
                 }
             }
@@ -85,54 +85,54 @@ public machine path_field_at(
 }
 
 machine path_fields_less_loop(
-    a: WritePath,
-    b: WritePath,
-    idx: u8
+    left: WritePath,
+    right: WritePath,
+    index: u8
 ) -> bool8
-    requires idx <= a.depth
-    terminates by a.depth - idx {
-    transition idx >= a.depth || idx >= b.depth {
+    requires index <= left.depth
+    terminates by left.depth - index {
+    transition index >= left.depth || index >= right.depth {
         true -> {
-            a.depth < b.depth
+            left.depth < right.depth
         },
         false -> {
-            let af: u32 = path_field_at(a, idx);
-            let bf: u32 = path_field_at(b, idx);
+            let af: u32 = path_field_at(left, index);
+            let bf: u32 = path_field_at(right, index);
             transition af != bf {
                 true -> {
                     af < bf
                 },
-                false -> path_fields_less_loop(a, b, idx + 1u8)
+                false -> path_fields_less_loop(left, right, index + 1u8)
             }
         }
     }
 }
 
 public machine path_less(
-    a: WritePath,
-    b: WritePath
+    left: WritePath,
+    right: WritePath
 ) -> bool8 {
-    transition a.formal != b.formal {
+    transition left.formal != right.formal {
         true -> {
-            a.formal < b.formal
+            left.formal < right.formal
         },
-        false -> path_fields_less_loop(a, b, 0u8)
+        false -> path_fields_less_loop(left, right, 0u8)
     }
 }
 
 machine path_prefix_match_loop(
     prefix: WritePath,
     cand: WritePath,
-    idx: u8
+    index: u8
 ) -> bool8
-    requires idx <= prefix.depth
-    terminates by prefix.depth - idx {
-    transition idx >= prefix.depth {
+    requires index <= prefix.depth
+    terminates by prefix.depth - index {
+    transition index >= prefix.depth {
         true -> true,
         false -> {
-            transition path_field_at(prefix, idx) != path_field_at(cand, idx) {
+            transition path_field_at(prefix, index) != path_field_at(cand, index) {
                 true -> false,
-                false -> path_prefix_match_loop(prefix, cand, idx + 1u8)
+                false -> path_prefix_match_loop(prefix, cand, index + 1u8)
             }
         }
     }
@@ -150,26 +150,26 @@ public machine path_covers(
 
 machine insert_sorted_path_step(
     paths: @mutable [WritePath],
-    j: u64,
+    inner_index: u64,
     key: WritePath
 ) -> u64
-    requires j < paths.length
-    terminates by j {
-    transition j == 0u64 {
+    requires inner_index < paths.length
+    terminates by inner_index {
+    transition inner_index == 0u64 {
         true -> {
             paths[0u64] = key;
             0u64
         },
         false -> {
-            let prev: WritePath = paths[j - 1u64];
+            let prev: WritePath = paths[inner_index - 1u64];
             transition path_less(key, prev) {
                 true -> {
-                    paths[j] = prev;
-                    insert_sorted_path_step(paths, j - 1u64, key)
+                    paths[inner_index] = prev;
+                    insert_sorted_path_step(paths, inner_index - 1u64, key)
                 },
                 false -> {
-                    paths[j] = key;
-                    j
+                    paths[inner_index] = key;
+                    inner_index
                 }
             }
         }
@@ -200,9 +200,9 @@ machine sift_down_paths(
             };
             match largest_child > root_index && heap_len - largest_child < heap_len - root_index && path_less(paths[root_index], paths[largest_child]) {
                 true -> {
-                    let tmp: WritePath = paths[root_index];
+                    let temporary: WritePath = paths[root_index];
                     paths[root_index] = paths[largest_child];
-                    paths[largest_child] = tmp;
+                    paths[largest_child] = temporary;
                     sift_down_paths(paths, heap_len, largest_child)
                 },
                 false -> {}
@@ -250,41 +250,41 @@ machine extract_paths_heap(
 
 machine sort_paths_heapsort(
     paths: @mutable [WritePath],
-    len: u64
+    byte_length: u64
 )
-    requires len <= paths.length {
-    match len <= 1u64 {
+    requires byte_length <= paths.length {
+    match byte_length <= 1u64 {
         true -> {},
         false -> {
-            build_paths_heap(paths, len, len / 2u64);
-            extract_paths_heap(paths, len)
+            build_paths_heap(paths, byte_length, byte_length / 2u64);
+            extract_paths_heap(paths, byte_length)
         }
     }
 }
 
 machine minimize_sorted_paths_loop(
     paths: @mutable [WritePath],
-    r: u64,
-    w: u64,
-    len: u64
+    range_value: u64,
+    width: u64,
+    byte_length: u64
 ) -> u64
-    requires len <= paths.length
-    requires w <= r
-    requires w > 0u64
-    requires r <= len
-    ensures result <= len
-    terminates by len - r {
-    transition r >= len {
-        true -> w,
+    requires byte_length <= paths.length
+    requires width <= range_value
+    requires width > 0u64
+    requires range_value <= byte_length
+    ensures result <= byte_length
+    terminates by byte_length - range_value {
+    transition range_value >= byte_length {
+        true -> width,
         false -> {
-            let cur: WritePath = paths[r];
-            let prior: WritePath = paths[w - 1u64];
-            transition !path_covers(prior, cur) {
+            let current: WritePath = paths[range_value];
+            let prior: WritePath = paths[width - 1u64];
+            transition !path_covers(prior, current) {
                 true -> {
-                    paths[w] = cur;
-                    minimize_sorted_paths_loop(paths, r + 1u64, w + 1u64, len)
+                    paths[width] = current;
+                    minimize_sorted_paths_loop(paths, range_value + 1u64, width + 1u64, byte_length)
                 },
-                false -> minimize_sorted_paths_loop(paths, r + 1u64, w, len)
+                false -> minimize_sorted_paths_loop(paths, range_value + 1u64, width, byte_length)
             }
         }
     }
@@ -293,34 +293,34 @@ machine minimize_sorted_paths_loop(
 // In-place sort, deduplicate, and prefix-minimize `(formal, fields)` paths.
 public machine normalize_write_frame_paths(
     paths: @mutable [WritePath],
-    len: u64
+    byte_length: u64
 ) -> u64
-    requires len <= paths.length
-    ensures result <= len {
-    transition len <= 1u64 || is_normalized_write_frame_paths(@paths[..], len) {
-        true -> len,
+    requires byte_length <= paths.length
+    ensures result <= byte_length {
+    transition byte_length <= 1u64 || is_normalized_write_frame_paths(@paths[..], byte_length) {
+        true -> byte_length,
         false -> {
-            sort_paths_heapsort(paths, len);
-            minimize_sorted_paths_loop(paths, 1u64, 1u64, len)
+            sort_paths_heapsort(paths, byte_length);
+            minimize_sorted_paths_loop(paths, 1u64, 1u64, byte_length)
         }
     }
 }
 
 machine is_norm_paths_loop(
     paths: @[WritePath],
-    idx: u64,
-    len: u64
+    index: u64,
+    byte_length: u64
 ) -> bool8
-    requires len <= paths.length
-    requires idx < len
-    terminates by len - idx {
-    transition idx + 1u64 >= len {
+    requires byte_length <= paths.length
+    requires index < byte_length
+    terminates by byte_length - index {
+    transition index + 1u64 >= byte_length {
         true -> true,
         false -> {
-            let a: WritePath = paths[idx];
-            let b: WritePath = paths[idx + 1u64];
-            transition path_less(a, b) && !path_covers(a, b) {
-                true -> is_norm_paths_loop(paths, idx + 1u64, len),
+            let left: WritePath = paths[index];
+            let right: WritePath = paths[index + 1u64];
+            transition path_less(left, right) && !path_covers(left, right) {
+                true -> is_norm_paths_loop(paths, index + 1u64, byte_length),
                 false -> false
             }
         }
@@ -329,28 +329,28 @@ machine is_norm_paths_loop(
 
 public machine is_normalized_write_frame_paths(
     paths: @[WritePath],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= paths.length {
-    transition len <= 1u64 {
+    requires byte_length <= paths.length {
+    transition byte_length <= 1u64 {
         true -> true,
-        false -> is_norm_paths_loop(paths, 0u64, len)
+        false -> is_norm_paths_loop(paths, 0u64, byte_length)
     }
 }
 
 machine pick_extended_field(
     prefix: WritePath,
     suffix: WritePath,
-    pos: u8
+    position: u8
 ) -> u32 {
     let pd: u8 = prefix.depth;
     let sd: u8 = suffix.depth;
-    transition pos < pd {
-        true -> path_field_at(prefix, pos),
+    transition position < pd {
+        true -> path_field_at(prefix, position),
         false -> {
-            let rem: u8 = pos - pd;
-            transition rem < sd {
-                true -> path_field_at(suffix, rem),
+            let remaining: u8 = position - pd;
+            transition remaining < sd {
+                true -> path_field_at(suffix, remaining),
                 false -> 0u32
             }
         }
@@ -364,9 +364,9 @@ public machine extend_path(
     max_depth: u8
 ) -> ExtendPathResult {
     let total: u64 = (prefix.depth as u64) + (suffix.depth as u64);
-    let cap: u64 = max_depth as u64;
+    let capacity: u64 = max_depth as u64;
     let hard_cap: u64 = MAX_PATH_FIELDS as u64;
-    transition total > cap || total > hard_cap {
+    transition total > capacity || total > hard_cap {
         true -> ExtendPathResult { ok: false, path: empty_path(formal) },
         false ->
             ExtendPathResult {
@@ -675,44 +675,44 @@ public data JoinWriteFrameResult [copy] {
 }
 
 machine target_less(
-    a: WriteFrameTarget,
-    b: WriteFrameTarget
+    left: WriteFrameTarget,
+    right: WriteFrameTarget
 ) -> bool8 {
-    transition a.kind != b.kind {
+    transition left.kind != right.kind {
         true -> {
-            a.kind < b.kind
+            left.kind < right.kind
         },
         false -> {
-            transition a.kind == WF_OPAQUE {
+            transition left.kind == WF_OPAQUE {
                 true -> false,
-                false -> path_less(a.path, b.path)
+                false -> path_less(left.path, right.path)
             }
         }
     }
 }
 
 machine mapping_less(
-    a: WriteFrameBinderMapping,
-    b: WriteFrameBinderMapping
+    left: WriteFrameBinderMapping,
+    right: WriteFrameBinderMapping
 ) -> bool8 {
-    transition a.kind != b.kind {
+    transition left.kind != right.kind {
         true -> {
-            a.kind < b.kind
+            left.kind < right.kind
         },
         false -> {
-            transition a.binder != b.binder {
+            transition left.binder != right.binder {
                 true -> {
-                    a.binder < b.binder
+                    left.binder < right.binder
                 },
                 false -> {
-                    transition a.kind == MAP_INVOKED {
+                    transition left.kind == MAP_INVOKED {
                         true -> false,
                         false -> {
-                            transition a.callee_formal != b.callee_formal {
+                            transition left.callee_formal != right.callee_formal {
                                 true -> {
-                                    a.callee_formal < b.callee_formal
+                                    left.callee_formal < right.callee_formal
                                 },
-                                false -> target_less(a.target, b.target)
+                                false -> target_less(left.target, right.target)
                             }
                         }
                     }
@@ -723,34 +723,34 @@ machine mapping_less(
 }
 
 machine mapping_eq(
-    a: WriteFrameBinderMapping,
-    b: WriteFrameBinderMapping
+    left: WriteFrameBinderMapping,
+    right: WriteFrameBinderMapping
 ) -> bool8 {
-    !mapping_less(a, b) && !mapping_less(b, a)
+    !mapping_less(left, right) && !mapping_less(right, left)
 }
 
 machine insert_sorted_mapping_step(
     mappings: @mutable [WriteFrameBinderMapping],
-    j: u64,
+    inner_index: u64,
     key: WriteFrameBinderMapping
 ) -> u64
-    requires j < mappings.length
-    terminates by j {
-    transition j == 0u64 {
+    requires inner_index < mappings.length
+    terminates by inner_index {
+    transition inner_index == 0u64 {
         true -> {
             mappings[0u64] = key;
             0u64
         },
         false -> {
-            let prev: WriteFrameBinderMapping = mappings[j - 1u64];
+            let prev: WriteFrameBinderMapping = mappings[inner_index - 1u64];
             transition mapping_less(key, prev) {
                 true -> {
-                    mappings[j] = prev;
-                    insert_sorted_mapping_step(mappings, j - 1u64, key)
+                    mappings[inner_index] = prev;
+                    insert_sorted_mapping_step(mappings, inner_index - 1u64, key)
                 },
                 false -> {
-                    mappings[j] = key;
-                    j
+                    mappings[inner_index] = key;
+                    inner_index
                 }
             }
         }
@@ -781,9 +781,9 @@ machine sift_down_mappings(
             };
             match largest_child > root_index && heap_len - largest_child < heap_len - root_index && mapping_less(mappings[root_index], mappings[largest_child]) {
                 true -> {
-                    let tmp: WriteFrameBinderMapping = mappings[root_index];
+                    let temporary: WriteFrameBinderMapping = mappings[root_index];
                     mappings[root_index] = mappings[largest_child];
-                    mappings[largest_child] = tmp;
+                    mappings[largest_child] = temporary;
                     sift_down_mappings(mappings, heap_len, largest_child)
                 },
                 false -> {}
@@ -831,41 +831,41 @@ machine extract_mappings_heap(
 
 machine sort_mappings_heapsort(
     mappings: @mutable [WriteFrameBinderMapping],
-    len: u64
+    byte_length: u64
 )
-    requires len <= mappings.length {
-    match len <= 1u64 {
+    requires byte_length <= mappings.length {
+    match byte_length <= 1u64 {
         true -> {},
         false -> {
-            build_mappings_heap(mappings, len, len / 2u64);
-            extract_mappings_heap(mappings, len)
+            build_mappings_heap(mappings, byte_length, byte_length / 2u64);
+            extract_mappings_heap(mappings, byte_length)
         }
     }
 }
 
 machine dedup_mappings_loop(
     mappings: @mutable [WriteFrameBinderMapping],
-    r: u64,
-    w: u64,
-    len: u64
+    range_value: u64,
+    width: u64,
+    byte_length: u64
 ) -> u64
-    requires len <= mappings.length
-    requires w <= r
-    requires w > 0u64
-    requires r <= len
-    ensures result <= len
-    terminates by len - r {
-    transition r >= len {
-        true -> w,
+    requires byte_length <= mappings.length
+    requires width <= range_value
+    requires width > 0u64
+    requires range_value <= byte_length
+    ensures result <= byte_length
+    terminates by byte_length - range_value {
+    transition range_value >= byte_length {
+        true -> width,
         false -> {
-            let cur: WriteFrameBinderMapping = mappings[r];
-            let prior: WriteFrameBinderMapping = mappings[w - 1u64];
-            transition !mapping_eq(prior, cur) {
+            let current: WriteFrameBinderMapping = mappings[range_value];
+            let prior: WriteFrameBinderMapping = mappings[width - 1u64];
+            transition !mapping_eq(prior, current) {
                 true -> {
-                    mappings[w] = cur;
-                    dedup_mappings_loop(mappings, r + 1u64, w + 1u64, len)
+                    mappings[width] = current;
+                    dedup_mappings_loop(mappings, range_value + 1u64, width + 1u64, byte_length)
                 },
-                false -> dedup_mappings_loop(mappings, r + 1u64, w, len)
+                false -> dedup_mappings_loop(mappings, range_value + 1u64, width, byte_length)
             }
         }
     }
@@ -873,17 +873,17 @@ machine dedup_mappings_loop(
 
 machine is_strictly_increasing_mappings_loop(
     mappings: @[WriteFrameBinderMapping],
-    idx: u64,
-    len: u64
+    index: u64,
+    byte_length: u64
 ) -> bool8
-    requires len <= mappings.length
-    requires idx < len
-    terminates by len - idx {
-    transition idx + 1u64 >= len {
+    requires byte_length <= mappings.length
+    requires index < byte_length
+    terminates by byte_length - index {
+    transition index + 1u64 >= byte_length {
         true -> true,
         false ->
-            match mapping_less(mappings[idx], mappings[idx + 1u64]) {
-                true -> is_strictly_increasing_mappings_loop(mappings, idx + 1u64, len),
+            match mapping_less(mappings[index], mappings[index + 1u64]) {
+                true -> is_strictly_increasing_mappings_loop(mappings, index + 1u64, byte_length),
                 false -> false
             }
     }
@@ -891,26 +891,26 @@ machine is_strictly_increasing_mappings_loop(
 
 public machine is_strictly_increasing_mappings(
     mappings: @[WriteFrameBinderMapping],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= mappings.length {
-    transition len <= 1u64 {
+    requires byte_length <= mappings.length {
+    transition byte_length <= 1u64 {
         true -> true,
-        false -> is_strictly_increasing_mappings_loop(mappings, 0u64, len)
+        false -> is_strictly_increasing_mappings_loop(mappings, 0u64, byte_length)
     }
 }
 
 public machine normalize_write_frame_mappings(
     mappings: @mutable [WriteFrameBinderMapping],
-    len: u64
+    byte_length: u64
 ) -> u64
-    requires len <= mappings.length
-    ensures result <= len {
-    transition len <= 1u64 || is_strictly_increasing_mappings(@mappings[..], len) {
-        true -> len,
+    requires byte_length <= mappings.length
+    ensures result <= byte_length {
+    transition byte_length <= 1u64 || is_strictly_increasing_mappings(@mappings[..], byte_length) {
+        true -> byte_length,
         false -> {
-            sort_mappings_heapsort(mappings, len);
-            dedup_mappings_loop(mappings, 1u64, 1u64, len)
+            sort_mappings_heapsort(mappings, byte_length);
+            dedup_mappings_loop(mappings, 1u64, 1u64, byte_length)
         }
     }
 }

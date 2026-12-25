@@ -284,7 +284,8 @@ machine a9(
             |dyn|::release::<|register_vocabulary|::RegisterView>(move vw);
             AbiDriverBuffersOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as np } -> a10(move bs, move br, move pb, move eb, move dg, move fl, move cv, move un, move vw, move np)
+        |dyn|::CreateOutcome::Ok { buffer as param_count } ->
+            a10(move bs, move br, move pb, move eb, move dg, move fl, move cv, move un, move vw, move param_count)
     }
 }
 
@@ -298,7 +299,7 @@ machine a10(
     cv: |dyn|::DynamicBuffer<bool8>,
     un: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterUnit>,
     vw: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterView>,
-    np: |dyn|::DynamicBuffer<u8>
+    param_count: |dyn|::DynamicBuffer<u8>
 ) -> AbiDriverBuffersOutcome
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<u16>(1536u64) {
@@ -312,10 +313,11 @@ machine a10(
             |dyn|::release::<bool8>(move cv);
             |dyn|::release::<|register_vocabulary|::RegisterUnit>(move un);
             |dyn|::release::<|register_vocabulary|::RegisterView>(move vw);
-            |dyn|::release::<u8>(move np);
+            |dyn|::release::<u8>(move param_count);
             AbiDriverBuffersOutcome::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as up } -> a11(move bs, move br, move pb, move eb, move dg, move fl, move cv, move un, move vw, move np, move up)
+        |dyn|::CreateOutcome::Ok { buffer as up } ->
+            a11(move bs, move br, move pb, move eb, move dg, move fl, move cv, move un, move vw, move param_count, move up)
     }
 }
 
@@ -329,7 +331,7 @@ machine a11(
     cv: |dyn|::DynamicBuffer<bool8>,
     un: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterUnit>,
     vw: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterView>,
-    np: |dyn|::DynamicBuffer<u8>,
+    param_count: |dyn|::DynamicBuffer<u8>,
     up: |dyn|::DynamicBuffer<u16>
 ) -> AbiDriverBuffersOutcome
     reaches |vm|::OsPageMemory {
@@ -344,12 +346,12 @@ machine a11(
             |dyn|::release::<bool8>(move cv);
             |dyn|::release::<|register_vocabulary|::RegisterUnit>(move un);
             |dyn|::release::<|register_vocabulary|::RegisterView>(move vw);
-            |dyn|::release::<u8>(move np);
+            |dyn|::release::<u8>(move param_count);
             |dyn|::release::<u16>(move up);
             AbiDriverBuffersOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as vp } ->
-            a12(move bs, move br, move pb, move eb, move dg, move fl, move cv, move un, move vw, move np, move up, move vp)
+            a12(move bs, move br, move pb, move eb, move dg, move fl, move cv, move un, move vw, move param_count, move up, move vp)
     }
 }
 
@@ -363,7 +365,7 @@ machine a12(
     cv: |dyn|::DynamicBuffer<bool8>,
     un: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterUnit>,
     vw: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterView>,
-    np: |dyn|::DynamicBuffer<u8>,
+    param_count: |dyn|::DynamicBuffer<u8>,
     up: |dyn|::DynamicBuffer<u16>,
     vp: |dyn|::DynamicBuffer<u16>
 ) -> AbiDriverBuffersOutcome
@@ -379,7 +381,7 @@ machine a12(
             |dyn|::release::<bool8>(move cv);
             |dyn|::release::<|register_vocabulary|::RegisterUnit>(move un);
             |dyn|::release::<|register_vocabulary|::RegisterView>(move vw);
-            |dyn|::release::<u8>(move np);
+            |dyn|::release::<u8>(move param_count);
             |dyn|::release::<u16>(move up);
             |dyn|::release::<u16>(move vp);
             AbiDriverBuffersOutcome::Failed
@@ -396,7 +398,7 @@ machine a12(
                     covered_scratch: move cv,
                     units: move un,
                     views: move vw,
-                    name_pool: move np,
+                    name_pool: move param_count,
                     unit_pool: move up,
                     view_pool: move vp,
                     pres_names: move pn

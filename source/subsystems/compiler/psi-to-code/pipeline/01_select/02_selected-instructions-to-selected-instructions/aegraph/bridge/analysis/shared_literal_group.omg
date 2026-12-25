@@ -458,19 +458,19 @@ machine eval_group_operation(
 }
 
 machine find_state_reg_loop(
-    regs: @[u32],
+    registers: @[u32],
     state_count: u64,
     target_reg: u32,
     slot_index: u64
 ) -> u64
     requires slot_index <= state_count
     terminates by state_count - slot_index {
-    match slot_index < state_count && slot_index < regs.length {
+    match slot_index < state_count && slot_index < registers.length {
         false -> state_count,
         true ->
-            match regs[slot_index] == target_reg {
+            match registers[slot_index] == target_reg {
                 true -> slot_index,
-                false -> find_state_reg_loop(regs, state_count, target_reg, slot_index + 1u64)
+                false -> find_state_reg_loop(registers, state_count, target_reg, slot_index + 1u64)
             }
     }
 }
@@ -692,16 +692,16 @@ machine count_word_matches_loop(
     count: u64,
     target_word: GroupWord,
     slot_index: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires slot_index <= count
     terminates by count - slot_index {
     match slot_index < count && slot_index < words.length {
-        false -> acc,
+        false -> accumulator,
         true -> {
-            let next_acc: u64 = match word_equal(words[slot_index], target_word) && acc < 18446744073709551615u64 {
-                true -> acc + 1u64,
-                false -> acc
+            let next_acc: u64 = match word_equal(words[slot_index], target_word) && accumulator < 18446744073709551615u64 {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
             count_word_matches_loop(words, count, target_word, slot_index + 1u64, next_acc)
         }
@@ -725,12 +725,12 @@ machine collect_group_members_loop(
             match word_equal(input_words[slot_index], target_word) {
                 false -> collect_group_members_loop(input_regs, input_words, input_count, target_word, slot_index + 1u64, members, member_count),
                 true -> {
-                    let pos: u64 = $member_count;
-                    match pos < members.length {
+                    let position: u64 = $member_count;
+                    match position < members.length {
                         false -> GROUP_STATUS_CAPACITY_EXCEEDED,
                         true -> {
-                            members[pos] = input_regs[slot_index];
-                            $member_count = pos + 1u64;
+                            members[position] = input_regs[slot_index];
+                            $member_count = position + 1u64;
                             collect_group_members_loop(input_regs, input_words, input_count, target_word, slot_index + 1u64, members, member_count)
                         }
                     }
@@ -741,9 +741,9 @@ machine collect_group_members_loop(
 
 machine row_reads_reg(
     row: GroupInstRow,
-    reg: u32
+    register: u32
 ) -> bool8 {
-    (row.read_count >= 1u8 && row.read0 == reg) || (row.read_count >= 2u8 && row.read1 == reg)
+    (row.read_count >= 1u8 && row.read0 == register) || (row.read_count >= 2u8 && row.read1 == register)
 }
 
 machine is_seeded_before_first_member_loop(
@@ -772,7 +772,7 @@ machine is_seeded_before_first_member_loop(
 
 machine is_direct_constant_match_loop(
     premises: @[GroupPremiseLiteral],
-    reg: u32,
+    register: u32,
     bits: u64,
     slot_index: u64
 ) -> bool8
@@ -781,10 +781,10 @@ machine is_direct_constant_match_loop(
     match slot_index < premises.length {
         false -> false,
         true -> {
-            let p: GroupPremiseLiteral = premises[slot_index];
-            match p.register_id == reg && p.bits == bits && p.is_direct_constant {
+            let position: GroupPremiseLiteral = premises[slot_index];
+            match position.register_id == register && position.bits == bits && position.is_direct_constant {
                 true -> true,
-                false -> is_direct_constant_match_loop(premises, reg, bits, slot_index + 1u64)
+                false -> is_direct_constant_match_loop(premises, register, bits, slot_index + 1u64)
             }
         }
     }
@@ -798,28 +798,28 @@ machine stable_partition_direct_step(
     start: u64,
     key_reg: u32,
     key_is_direct: bool8,
-    pos: u64
+    position: u64
 )
-    requires start <= pos
-    terminates by pos - start {
-    transition pos > start && pos < members.length {
+    requires start <= position
+    terminates by position - start {
+    transition position > start && position < members.length {
         true -> {
-            let prev_reg: u32 = members[pos - 1u64];
+            let prev_reg: u32 = members[position - 1u64];
             let prev_is_direct: bool8 = is_direct_constant_match_loop(premises, prev_reg, bits, 0u64);
             transition key_is_direct && !prev_is_direct {
                 true -> {
-                    members[pos] = prev_reg;
-                    stable_partition_direct_step(premises, bits, members, start, key_reg, key_is_direct, pos - 1u64)
+                    members[position] = prev_reg;
+                    stable_partition_direct_step(premises, bits, members, start, key_reg, key_is_direct, position - 1u64)
                 },
                 _ -> {
-                    members[pos] = key_reg;
+                    members[position] = key_reg;
                 }
             }
         },
         false -> {
-            match pos < members.length {
+            match position < members.length {
                 true -> {
-                    members[pos] = key_reg;
+                    members[position] = key_reg;
                 },
                 false -> {}
             };
@@ -868,17 +868,17 @@ machine find_unique_shared_group_loop(
                 false -> GROUP_STATUS_NO_SHARED_GROUP
             },
         true -> {
-            let w: GroupWord = input_words[slot_index];
-            match w.kind != WORD_KIND_BITS || word_seen_before_loop(input_words, slot_index, w, 0u64) {
+            let width: GroupWord = input_words[slot_index];
+            match width.kind != WORD_KIND_BITS || word_seen_before_loop(input_words, slot_index, width, 0u64) {
                 true -> find_unique_shared_group_loop(input_words, input_count, slot_index + 1u64, found_any, found_bits, out_bits),
                 false -> {
-                    let hits: u64 = count_word_matches_loop(input_words, input_count, w, 0u64, 0u64);
+                    let hits: u64 = count_word_matches_loop(input_words, input_count, width, 0u64, 0u64);
                     match hits < 2u64 {
                         true -> find_unique_shared_group_loop(input_words, input_count, slot_index + 1u64, found_any, found_bits, out_bits),
                         false ->
                             match found_any {
                                 true -> GROUP_STATUS_MULTIPLE_SHARED_GROUPS,
-                                false -> find_unique_shared_group_loop(input_words, input_count, slot_index + 1u64, true, w.value, out_bits)
+                                false -> find_unique_shared_group_loop(input_words, input_count, slot_index + 1u64, true, width.value, out_bits)
                             }
                     }
                 }
@@ -892,7 +892,7 @@ machine find_unique_shared_group_loop(
 machine member_contains_loop(
     members: @[u32],
     member_count: u64,
-    reg: u32,
+    register: u32,
     slot_index: u64
 ) -> bool8
     requires slot_index <= member_count
@@ -900,9 +900,9 @@ machine member_contains_loop(
     match slot_index < member_count && slot_index < members.length {
         false -> false,
         true ->
-            match members[slot_index] == reg {
+            match members[slot_index] == register {
                 true -> true,
-                false -> member_contains_loop(members, member_count, reg, slot_index + 1u64)
+                false -> member_contains_loop(members, member_count, register, slot_index + 1u64)
             }
     }
 }
@@ -1058,23 +1058,23 @@ machine count_internal_reads_loop(
     original: @[GroupInstRow],
     target_reg: u32,
     inst_index: u64,
-    acc: u32
+    accumulator: u32
 ) -> u32
     requires inst_index <= original.length
     terminates by original.length - inst_index {
     match inst_index < original.length {
-        false -> acc,
+        false -> accumulator,
         true -> {
             let row: GroupInstRow = original[inst_index];
-            let a0: u32 = match row.read_count >= 1u8 && row.read0 == target_reg && acc < 4294967294u32 {
-                true -> acc + 1u32,
-                false -> acc
+            let first_arg: u32 = match row.read_count >= 1u8 && row.read0 == target_reg && accumulator < 4294967294u32 {
+                true -> accumulator + 1u32,
+                false -> accumulator
             };
-            let a1: u32 = match row.read_count >= 2u8 && row.read1 == target_reg && a0 < 4294967294u32 {
-                true -> a0 + 1u32,
-                false -> a0
+            let second_arg: u32 = match row.read_count >= 2u8 && row.read1 == target_reg && first_arg < 4294967294u32 {
+                true -> first_arg + 1u32,
+                false -> first_arg
             };
-            count_internal_reads_loop(original, target_reg, inst_index + 1u64, a1)
+            count_internal_reads_loop(original, target_reg, inst_index + 1u64, second_arg)
         }
     }
 }
@@ -1099,8 +1099,8 @@ machine collect_demands_loop(
             match row.uses > internal_uses {
                 false -> collect_demands_loop(original, inst_index + 1u64, orig_regs, orig_words, orig_count, demand_regs, demand_words, demand_count),
                 true -> {
-                    let pos: u64 = find_state_reg_loop(orig_regs, orig_count, row.destination, 0u64);
-                    match pos < orig_count && pos < orig_words.length {
+                    let position: u64 = find_state_reg_loop(orig_regs, orig_count, row.destination, 0u64);
+                    match position < orig_count && position < orig_words.length {
                         false -> GROUP_STATUS_MISSING_INPUT,
                         true -> {
                             let d_pos: u64 = $demand_count;
@@ -1108,7 +1108,7 @@ machine collect_demands_loop(
                                 false -> GROUP_STATUS_CAPACITY_EXCEEDED,
                                 true -> {
                                     demand_regs[d_pos] = row.destination;
-                                    demand_words[d_pos] = orig_words[pos];
+                                    demand_words[d_pos] = orig_words[position];
                                     $demand_count = d_pos + 1u64;
                                     collect_demands_loop(
                                         original,
@@ -1144,13 +1144,13 @@ machine verify_demands_match_placed_loop(
     match demand_index < demand_count && demand_index < demand_regs.length && demand_index < demand_words.length {
         false -> GROUP_STATUS_OK,
         true -> {
-            let reg: u32 = demand_regs[demand_index];
+            let register: u32 = demand_regs[demand_index];
             let expected: GroupWord = demand_words[demand_index];
-            let pos: u64 = find_state_reg_loop(placed_regs, placed_count, reg, 0u64);
-            match pos < placed_count && pos < placed_words.length {
+            let position: u64 = find_state_reg_loop(placed_regs, placed_count, register, 0u64);
+            match position < placed_count && position < placed_words.length {
                 false -> GROUP_STATUS_MISSING_INPUT,
                 true ->
-                    match word_equal(placed_words[pos], expected) {
+                    match word_equal(placed_words[position], expected) {
                         false -> GROUP_STATUS_CHANGED_OUTPUT,
                         true ->
                             verify_demands_match_placed_loop(
@@ -1185,12 +1185,12 @@ machine collect_group_outputs_loop(
             match word_equal(demand_words[demand_index], group_word) {
                 false -> collect_group_outputs_loop(demand_regs, demand_words, demand_count, group_word, demand_index + 1u64, group_outputs, group_output_count),
                 true -> {
-                    let pos: u64 = $group_output_count;
-                    match pos < group_outputs.length {
+                    let position: u64 = $group_output_count;
+                    match position < group_outputs.length {
                         false -> GROUP_STATUS_CAPACITY_EXCEEDED,
                         true -> {
-                            group_outputs[pos] = demand_regs[demand_index];
-                            $group_output_count = pos + 1u64;
+                            group_outputs[position] = demand_regs[demand_index];
+                            $group_output_count = position + 1u64;
                             collect_group_outputs_loop(
                                 demand_regs,
                                 demand_words,
@@ -1233,17 +1233,17 @@ machine count_demands_before_loop(
     demand_count: u64,
     limit_pos: u64,
     inst_index: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires inst_index <= limit_pos
     terminates by limit_pos - inst_index {
     match inst_index < limit_pos && inst_index < original.length {
-        false -> acc,
+        false -> accumulator,
         true -> {
             let is_dem: bool8 = find_state_reg_loop(demand_regs, demand_count, original[inst_index].destination, 0u64) < demand_count;
-            let next_acc: u64 = match is_dem && acc < 18446744073709551615u64 {
-                true -> acc + 1u64,
-                false -> acc
+            let next_acc: u64 = match is_dem && accumulator < 18446744073709551615u64 {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
             count_demands_before_loop(original, demand_regs, demand_count, limit_pos, inst_index + 1u64, next_acc)
         }

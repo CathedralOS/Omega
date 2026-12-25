@@ -33,7 +33,7 @@ public machine measure_owner_prefix_matches(
 }
 
 public machine substitute_measure_slot(
-    src: @[|rk|::RankExprNode],
+    source: @[|rk|::RankExprNode],
     root_id: u64,
     subject_id: u64,
     out: @mutable [|rk|::RankExprNode],
@@ -42,13 +42,13 @@ public machine substitute_measure_slot(
     frame_child0: @mutable [u64],
     val_stack: @mutable [u64]
 ) -> |rk|::SubstResult
-    requires src.length > 0u64
+    requires source.length > 0u64
     requires out.length > 0u64
     requires frame_node.length > 0u64
     requires frame_node.length == frame_phase.length
     requires frame_node.length == frame_child0.length
     requires val_stack.length > 0u64 {
-    |rk|::substitute_measure_slot(src, root_id, subject_id, out, frame_node, frame_phase, frame_child0, val_stack)
+    |rk|::substitute_measure_slot(source, root_id, subject_id, out, frame_node, frame_phase, frame_child0, val_stack)
 }
 
 // theorems.omg

@@ -28,11 +28,11 @@ machine walk_cast_operand_step(
     match remaining == 0u64 {
         true -> CastOperandResult { found: seen_any, operand_expr: last_value },
         false -> {
-            let idx: u64 = cursor as u64;
-            match idx < nodes.length {
+            let index: u64 = cursor as u64;
+            match index < nodes.length {
                 false -> CastOperandResult { found: seen_any, operand_expr: last_value },
                 true -> {
-                    let node: CastChainNode = nodes[idx];
+                    let node: CastChainNode = nodes[index];
                     match node.kind == CAST_NODE_DOMAIN_ENTRY {
                         false -> CastOperandResult { found: seen_any, operand_expr: last_value },
                         true ->
@@ -73,12 +73,12 @@ machine peel_constrained_step(
     match remaining == 0u64 {
         true -> current,
         false -> {
-            let idx: u64 = current as u64;
-            match idx < nodes.length {
+            let index: u64 = current as u64;
+            match index < nodes.length {
                 false -> current,
                 true ->
-                    match nodes[idx].kind == TNODE_CONSTRAINED {
-                        true -> peel_constrained_step(nodes, nodes[idx].inner, remaining - 1u64),
+                    match nodes[index].kind == TNODE_CONSTRAINED {
+                        true -> peel_constrained_step(nodes, nodes[index].inner, remaining - 1u64),
                         false -> current
                     }
             }

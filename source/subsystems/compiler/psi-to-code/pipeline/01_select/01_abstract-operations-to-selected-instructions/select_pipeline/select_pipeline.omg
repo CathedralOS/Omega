@@ -1074,12 +1074,12 @@ machine select_integer_arithmetic(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
     let arith: |integer|::IntegerArithmetic = operation.arithmetic;
-    let op: u8 = arith.operator;
+    let op_entry: u8 = arith.operator;
     let sat: bool8 = arith.policy == |integer|::OVERFLOW_SATURATING;
     let carrier: |arithmetic|::OptSaturatingCarrier = integer_carrier(operation.result_scalar_type);
-    let add_sub: bool8 = op == |integer|::OP_ADD || op == |integer|::OP_SUBTRACT;
+    let add_sub: bool8 = op_entry == |integer|::OP_ADD || op_entry == |integer|::OP_SUBTRACT;
     let immediate: bool8 = add_sub && operation.has_immediate;
-    let allow_imm: bool8 = match op {
+    let allow_imm: bool8 = match op_entry {
         |integer|::OP_ADD -> |selections|::opt_selections_contains(state.selections, |catalog|::OPT_SELECTED_INCOMING_U12_EXACT_ADD_IMMEDIATE) == true,
         |integer|::OP_SUBTRACT -> |selections|::opt_selections_contains(state.selections, |catalog|::OPT_SELECTED_INCOMING_U12_EXACT_SUBTRACT_IMMEDIATE) == true,
         _ -> false
@@ -1122,12 +1122,12 @@ machine select_integer_arithmetic(
         _ -> {
             let opcode: u8 = match {
                 sat -> |selected_ir|::SEL_OP_SATURATING_INTEGER,
-                op == |integer|::OP_ADD && use_imm -> |selected_ir|::SEL_OP_ADD_RI,
-                op == |integer|::OP_ADD -> |selected_ir|::SEL_OP_ADD_RR,
-                op == |integer|::OP_SUBTRACT && use_imm -> |selected_ir|::SEL_OP_SUB_RI,
-                op == |integer|::OP_SUBTRACT -> |selected_ir|::SEL_OP_SUB_RR,
-                op == |integer|::OP_MULTIPLY -> |selected_ir|::SEL_OP_MUL_RR,
-                op == |integer|::OP_DIVIDE -> |selected_ir|::SEL_OP_DIV_RR,
+                op_entry == |integer|::OP_ADD && use_imm -> |selected_ir|::SEL_OP_ADD_RI,
+                op_entry == |integer|::OP_ADD -> |selected_ir|::SEL_OP_ADD_RR,
+                op_entry == |integer|::OP_SUBTRACT && use_imm -> |selected_ir|::SEL_OP_SUB_RI,
+                op_entry == |integer|::OP_SUBTRACT -> |selected_ir|::SEL_OP_SUB_RR,
+                op_entry == |integer|::OP_MULTIPLY -> |selected_ir|::SEL_OP_MUL_RR,
+                op_entry == |integer|::OP_DIVIDE -> |selected_ir|::SEL_OP_DIV_RR,
                 _ -> |selected_ir|::SEL_OP_REM_RR
             };
             match inline_imm {
@@ -1144,7 +1144,7 @@ machine select_integer_arithmetic(
                 source_right_vreg: (operation.right_value_id) as u16,
                 immediate_value: operation.immediate_magnitude,
                 auxiliary_kind: match {
-                    sat || add_sub || op == |integer|::OP_MULTIPLY -> |selected_ir|::SEL_ARITH_WRAPPING,
+                    sat || add_sub || op_entry == |integer|::OP_MULTIPLY -> |selected_ir|::SEL_ARITH_WRAPPING,
                     !|abstract_ir|::signed_integer(operation.result_scalar_type) -> |selected_ir|::SEL_DIV_UNSIGNED,
                     arith.policy == |integer|::OVERFLOW_WRAPPING -> |selected_ir|::SEL_DIV_WRAPPING_SIGNED,
                     _ -> |selected_ir|::SEL_DIV_SIGNED
@@ -1152,7 +1152,7 @@ machine select_integer_arithmetic(
                 saturating: match sat {
                     true ->
                         |arithmetic|::SaturatingForm {
-                            operation: match op {
+                            operation: match op_entry {
                                 |integer|::OP_ADD -> |arithmetic|::SAT_OP_ADD,
                                 |integer|::OP_SUBTRACT -> |arithmetic|::SAT_OP_SUBTRACT,
                                 |integer|::OP_MULTIPLY -> |arithmetic|::SAT_OP_MULTIPLY,
@@ -4960,7 +4960,7 @@ machine collect_use_owners(
         state: @mutable BlockSelectionState,
         owner: u32,
         values: @[u32],
-        i: u64,
+        index: u64,
         b_use_owner: @mutable [u32],
         b_defined: @mutable [bool8],
         b_count_block: @mutable [u32],
@@ -4970,12 +4970,12 @@ machine collect_use_owners(
             && b_defined.length >= MAX_TRACKED_VREGS
             && b_count_block.length >= MAX_TRACKED_VREGS
             && b_use_counts.length >= MAX_TRACKED_VREGS
-            && i <= values.length
-        terminates by values.length - i {
-        transition i < values.length {
+            && index <= values.length
+        terminates by values.length - index {
+        transition index < values.length {
             true -> {
-                reserve(state, owner, values[i] as u64, b_use_owner, b_defined, b_count_block, b_use_counts);
-                reserve_arguments(state, owner, values, i + 1, b_use_owner, b_defined, b_count_block, b_use_counts)
+                reserve(state, owner, values[index] as u64, b_use_owner, b_defined, b_count_block, b_use_counts);
+                reserve_arguments(state, owner, values, index + 1, b_use_owner, b_defined, b_count_block, b_use_counts)
             },
             false -> {}
         }
@@ -6908,10 +6908,10 @@ machine append_frame_address(
     si_trapping: @mutable [|selected_ir|::TrappingInteger],
     si_arg_vregs: @mutable [u64],
     si_arg_param_bits: @mutable [u16],
-    dst: u64,
+    destination: u64,
     local_bytes: u16
 ) -> bool8
-    requires dst < MAX_TRACKED_VREGS
+    requires destination < MAX_TRACKED_VREGS
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -6922,7 +6922,7 @@ machine append_frame_address(
     let inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_FRAME_ADDRESS,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: (dst) as u16,
+        destination_vreg: (destination) as u16,
         local_storage_bytes: local_bytes,
         ..
     };
@@ -6938,9 +6938,9 @@ machine append_result_pointer(
     si_trapping: @mutable [|selected_ir|::TrappingInteger],
     si_arg_vregs: @mutable [u64],
     si_arg_param_bits: @mutable [u16],
-    dst: u64
+    destination: u64
 ) -> bool8
-    requires dst < MAX_TRACKED_VREGS
+    requires destination < MAX_TRACKED_VREGS
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -6951,7 +6951,7 @@ machine append_result_pointer(
     let inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_RESULT_POINTER,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-        destination_vreg: (dst) as u16,
+        destination_vreg: (destination) as u16,
         ..
     };
     |word|::append(out_selected, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, @inst)

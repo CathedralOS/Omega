@@ -150,10 +150,10 @@ machine prove_nat_isqrt_rem_spec(
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let apply1: u32 = |ico|::term_apply1(arena, terms, nat_isqrt_rem, bound_0);
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let np: u32 = |ico|::term_constant_zero(arena, terms, nat_div.nat_pair_ty);
+    let param_count: u32 = |ico|::term_constant_zero(arena, terms, nat_div.nat_pair_ty);
     let nprec1: u32 = |ico|::term_constant_level(arena, terms, nat_div.np_rec, |ico|::TYPE_ONE);
     let sort_type: u32 = |ico|::term_sort_type(arena, terms, 0);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, np, sort_type);
+    let abstraction: u32 = |ico|::term_lambda(arena, terms, param_count, sort_type);
     let a2: u32 = |ico|::term_shift(arena, terms, memo, work, bound_0, 0, 2);
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
     let ns: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, bound_1);
@@ -182,8 +182,8 @@ machine prove_nat_isqrt_rem_spec(
     let apply1_3: u32 = |ico|::term_apply1(arena, terms, order.int_le_refl, constant_zero);
     let cz: u32 = |ico|::term_pair(arena, terms, refl, apply1_3);
     let bound_2: u32 = |ico|::term_variable(arena, terms, 2);
-    let abstraction_4: u32 = |ico|::term_lambda(arena, terms, np, np);
-    let cm: u32 = |ico|::term_lambda(arena, terms, two_type, np);
+    let abstraction_4: u32 = |ico|::term_lambda(arena, terms, param_count, param_count);
+    let cm: u32 = |ico|::term_lambda(arena, terms, two_type, param_count);
     let apply1_4: u32 = |ico|::term_apply1(arena, terms, core.nat_succ, bound_0);
     let apply2_4: u32 = |ico|::term_apply2(arena, terms, nat_div.np_mk, bound_1, apply1_4);
     let apply1_5: u32 = |ico|::term_apply1(arena, terms, core.nat_succ, bound_1);
@@ -214,7 +214,7 @@ machine prove_nat_isqrt_rem_spec(
     let args_4: [u32; 3] = [abstraction, abstraction_10, step_p];
     let apply_many_3: u32 = |ico|::term_apply_many(arena, terms, nprec1, @args_4[..]);
     let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, apply_many_2, apply_many_3);
-    let mnp: u32 = |ico|::term_lambda(arena, terms, np, arrow);
+    let mnp: u32 = |ico|::term_lambda(arena, terms, param_count, arrow);
     let p_sr: u32 = |ico|::term_apply2(arena, terms, nat_div.np_mk, bound_1, bound_0);
     let bound_3: u32 = |ico|::term_variable(arena, terms, 3);
     let a2_4: u32 = |ico|::term_shift(arena, terms, memo, work, bound_3, 0, 2);
@@ -230,7 +230,7 @@ machine prove_nat_isqrt_rem_spec(
     let apply2_7: u32 = |ico|::term_apply2(arena, terms, nat_div.np_mk, bound_3, apply1_7);
     let apply1_9: u32 = |ico|::term_apply1(arena, terms, core.nat_succ, bound_3);
     let apply2_8: u32 = |ico|::term_apply2(arena, terms, nat_div.np_mk, apply1_9, constant_zero_2);
-    let res: u32 = |ico|::term_case_two(arena, terms, cm, apply2_7, apply2_8, bound_0);
+    let outcome: u32 = |ico|::term_case_two(arena, terms, cm, apply2_7, apply2_8, bound_0);
     let shift_3: u32 = |ico|::term_shift(arena, terms, memo, work, eq_b, 0, 1);
     let identity_5: u32 = |ico|::term_id(arena, terms, two_type, shift_3, bound_0);
     let bound_5: u32 = |ico|::term_variable(arena, terms, 5);
@@ -241,7 +241,7 @@ machine prove_nat_isqrt_rem_spec(
     let sigma_5: u32 = |ico|::term_sigma(arena, terms, identity_6, apply2_3);
     let abstraction_13: u32 = |ico|::term_lambda(arena, terms, natural, sigma_5);
     let abstraction_14: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_13);
-    let args_6: [u32; 3] = [abstraction, abstraction_14, res];
+    let args_6: [u32; 3] = [abstraction, abstraction_14, outcome];
     let apply_many_5: u32 = |ico|::term_apply_many(arena, terms, nprec1, @args_6[..]);
     let arrow_2: u32 = |ico|::term_arrow(arena, terms, memo, work, identity_5, apply_many_5);
     let mt: u32 = |ico|::term_lambda(arena, terms, two_type, arrow_2);
@@ -370,7 +370,7 @@ machine prove_isqrt_no_lt(
     let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, order.int_add_monotone_both);
     let apply1_3: u32 = |ico|::term_apply1(arena, terms, order.int_le_refl, s1_sq);
     let args_1: [u32; 6] = [s1_sq, s1_sq, ns1_3, ds1, apply1_3, bound_1];
-    let p1: u32 = |ico|::term_apply_many(arena, terms, constant_zero, @args_1[..]);
+    let second_param: u32 = |ico|::term_apply_many(arena, terms, constant_zero, @args_1[..]);
     let apply2_9: u32 = |ico|::term_apply2(arena, terms, core.int_mul, s1p1, s1p1);
     let apply1_4: u32 = |ico|::term_apply1(arena, terms, core.int_succ, mid);
     let apply1_5: u32 = |ico|::term_apply1(arena, terms, int_succ_sq, ns1_4);
@@ -380,7 +380,7 @@ machine prove_isqrt_no_lt(
     let args_2: [u32; 3] = [apply2_10, apply2_9, eq_sq];
     let p2: u32 = |ico|::term_apply_many(arena, terms, constant_zero_2, @args_2[..]);
     let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, order.int_le_lt_trans);
-    let args_3: [u32; 5] = [lhs, mid, apply2_9, p1, p2];
+    let args_3: [u32; 5] = [lhs, mid, apply2_9, second_param, p2];
     let p12: u32 = |ico|::term_apply_many(arena, terms, constant_zero_3, @args_3[..]);
     let apply1_6: u32 = |ico|::term_apply1(arena, terms, core.nat_succ, bound_6);
     let s1p1_nn: u32 = |ico|::term_apply1(arena, terms, nat_div.nat_nonneg, apply1_6);
@@ -441,7 +441,7 @@ machine prove_nat_isqrt_rem_unique(
 ) -> u32 {
     let natural: u32 = |ico|::term_constant_zero(arena, terms, core.nat);
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let np: u32 = |ico|::term_constant_zero(arena, terms, nat_div.nat_pair_ty);
+    let param_count: u32 = |ico|::term_constant_zero(arena, terms, nat_div.nat_pair_ty);
     let bound_2: u32 = |ico|::term_variable(arena, terms, 2);
     let na: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, bound_2);
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
@@ -455,7 +455,7 @@ machine prove_nat_isqrt_rem_unique(
     let apply2_3: u32 = |ico|::term_apply2(arena, terms, core.int_le, nr, apply1);
     let apply1_2: u32 = |ico|::term_apply1(arena, terms, nat_isqrt_rem, bound_2);
     let apply2_4: u32 = |ico|::term_apply2(arena, terms, nat_div.np_mk, bound_1, bound_0);
-    let identity_2: u32 = |ico|::term_id(arena, terms, np, apply1_2, apply2_4);
+    let identity_2: u32 = |ico|::term_id(arena, terms, param_count, apply1_2, apply2_4);
     let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, apply2_3, identity_2);
     let arrow_2: u32 = |ico|::term_arrow(arena, terms, memo, work, identity, arrow);
     let binder: u32 = |ico|::term_pi(arena, terms, natural, arrow_2);
@@ -470,7 +470,7 @@ machine prove_nat_isqrt_rem_unique(
     let bound_5: u32 = |ico|::term_variable(arena, terms, 5);
     let nprec1: u32 = |ico|::term_constant_level(arena, terms, nat_div.np_rec, |ico|::TYPE_ONE);
     let sort_type: u32 = |ico|::term_sort_type(arena, terms, 0);
-    let abstraction: u32 = |ico|::term_lambda(arena, terms, np, sort_type);
+    let abstraction: u32 = |ico|::term_lambda(arena, terms, param_count, sort_type);
     let a2: u32 = |ico|::term_shift(arena, terms, memo, work, bound_5, 0, 2);
     let na_2: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, a2);
     let identity_3: u32 = |ico|::term_id(arena, terms, integer, apply2_2, na_2);
@@ -485,9 +485,9 @@ machine prove_nat_isqrt_rem_unique(
     let apply_many: u32 = |ico|::term_apply_many(arena, terms, nprec1, @args_1[..]);
     let bound_3: u32 = |ico|::term_variable(arena, terms, 3);
     let apply2_7: u32 = |ico|::term_apply2(arena, terms, nat_div.np_mk, bound_4, bound_3);
-    let identity_4: u32 = |ico|::term_id(arena, terms, np, bound_0, apply2_7);
+    let identity_4: u32 = |ico|::term_id(arena, terms, param_count, bound_0, apply2_7);
     let arrow_3: u32 = |ico|::term_arrow(arena, terms, memo, work, apply_many, identity_4);
-    let mnp: u32 = |ico|::term_lambda(arena, terms, np, arrow_3);
+    let mnp: u32 = |ico|::term_lambda(arena, terms, param_count, arrow_3);
     let bound_6: u32 = |ico|::term_variable(arena, terms, 6);
     let a2_2: u32 = |ico|::term_shift(arena, terms, memo, work, bound_6, 0, 2);
     let na_3: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, a2_2);
@@ -533,14 +533,14 @@ machine prove_nat_isqrt_rem_unique(
     let eq_r: u32 = |ico|::term_apply_many(arena, terms, constant_zero_3, @args_5[..]);
     let apply2_12: u32 = |ico|::term_apply2(arena, terms, nat_div.np_mk, bound_0, bound_2);
     let abstraction_8: u32 = |ico|::term_lambda(arena, terms, natural, apply2_12);
-    let p1: u32 = |ico|::proof_cong(arena, terms, memo, work, natural, np, abstraction_8, bound_2, bound_6, eq_s);
+    let second_param: u32 = |ico|::proof_cong(arena, terms, memo, work, natural, param_count, abstraction_8, bound_2, bound_6, eq_s);
     let apply2_13: u32 = |ico|::term_apply2(arena, terms, nat_div.np_mk, bound_7, bound_0);
     let abstraction_9: u32 = |ico|::term_lambda(arena, terms, natural, apply2_13);
-    let p2: u32 = |ico|::proof_cong(arena, terms, memo, work, natural, np, abstraction_9, bound_1, bound_5, eq_r);
+    let p2: u32 = |ico|::proof_cong(arena, terms, memo, work, natural, param_count, abstraction_9, bound_1, bound_5, eq_r);
     let apply2_14: u32 = |ico|::term_apply2(arena, terms, nat_div.np_mk, bound_2, bound_1);
     let apply2_15: u32 = |ico|::term_apply2(arena, terms, nat_div.np_mk, bound_6, bound_1);
     let apply2_16: u32 = |ico|::term_apply2(arena, terms, nat_div.np_mk, bound_6, bound_5);
-    let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, np, apply2_14, apply2_15, apply2_16, p1, p2);
+    let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, param_count, apply2_14, apply2_15, apply2_16, second_param, p2);
     let abstraction_10: u32 = |ico|::term_lambda(arena, terms, apply_many_2, trans);
     let abstraction_11: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_10);
     let br: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_11);

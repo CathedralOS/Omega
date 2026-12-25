@@ -14,16 +14,16 @@ public machine known_flags_some(
 }
 
 public machine known_flags_eval(
-    f: |cap|::KnownFlagOutcome,
+    field_value: |cap|::KnownFlagOutcome,
     cond: u8
 ) -> bool8 {
-    |cap|::known_flags_eval(f, cond)
+    |cap|::known_flags_eval(field_value, cond)
 }
 
 public machine is_power_of_two_u64(
-    x: u64
+    first_value: u64
 ) -> bool8 {
-    |cap|::is_power_of_two_u64(x)
+    |cap|::is_power_of_two_u64(first_value)
 }
 
 public machine push_equiv(

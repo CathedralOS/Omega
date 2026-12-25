@@ -47,20 +47,20 @@ public data ByteWidthResult [copy] {
 }
 
 public machine scalar_type_eq(
-    a: ScalarTypeDesc,
-    b: ScalarTypeDesc
+    left: ScalarTypeDesc,
+    right: ScalarTypeDesc
 ) -> bool8 {
-    transition a.kind != b.kind {
+    transition left.kind != right.kind {
         true -> false,
         false -> {
-            transition a.kind == SCALAR_INTEGER {
+            transition left.kind == SCALAR_INTEGER {
                 true -> {
-                    a.is_address == b.is_address && a.is_signed == b.is_signed && a.bits == b.bits
+                    left.is_address == right.is_address && left.is_signed == right.is_signed && left.bits == right.bits
                 },
                 false -> {
-                    transition a.kind == SCALAR_CALLABLE {
+                    transition left.kind == SCALAR_CALLABLE {
                         true -> {
-                            a.callable_id == b.callable_id
+                            left.callable_id == right.callable_id
                         },
                         false -> true
                     }
@@ -71,10 +71,10 @@ public machine scalar_type_eq(
 }
 
 machine is_fixed_int_bits(
-    s: ScalarTypeDesc,
+    state: ScalarTypeDesc,
     expected_bits: u16
 ) -> bool8 {
-    s.kind == SCALAR_INTEGER && !s.is_address && s.bits == expected_bits
+    state.kind == SCALAR_INTEGER && !state.is_address && state.bits == expected_bits
 }
 
 public machine view_pair_classify(
@@ -202,28 +202,28 @@ machine invalid_view_value(
 
 public machine view_pair_apply(
     pair: ViewPairResult,
-    val: ScalarViewValue
+    value: ScalarViewValue
 ) -> ScalarViewValue {
     let binary32: bool8 = pair.float_bits == 32u16 && pair.int_bits == 32u16;
     let binary64: bool8 = pair.float_bits == 64u16 && pair.int_bits == 64u16;
     transition {
-        !val.present -> invalid_view_value(),
+        !value.present -> invalid_view_value(),
         pair.kind == PAIR_FLOAT_BITS -> {
             transition {
-                binary32 && val.kind == SCALAR_FLOAT32 && val.u_bits <= 4294967295u64 -> integer_from_bits(pair.int_signed, pair.int_bits, val.u_bits),
-                binary64 && val.kind == SCALAR_FLOAT64 -> integer_from_bits(pair.int_signed, pair.int_bits, val.u_bits),
+                binary32 && value.kind == SCALAR_FLOAT32 && value.u_bits <= 4294967295u64 -> integer_from_bits(pair.int_signed, pair.int_bits, value.u_bits),
+                binary64 && value.kind == SCALAR_FLOAT64 -> integer_from_bits(pair.int_signed, pair.int_bits, value.u_bits),
                 _ -> invalid_view_value()
             }
         },
-        pair.kind == PAIR_BOOLEAN_BYTE && val.kind == SCALAR_BOOLEAN && pair.int_bits == 8u16 -> {
-            let bits: u64 = match val.bool_val {
+        pair.kind == PAIR_BOOLEAN_BYTE && value.kind == SCALAR_BOOLEAN && pair.int_bits == 8u16 -> {
+            let bits: u64 = match value.bool_val {
                 true -> 1u64,
                 false -> 0u64
             };
             integer_from_bits(pair.int_signed, pair.int_bits, bits)
         },
         _ -> {
-            let word: ScalarViewValue = integer_bits(pair.int_signed, pair.int_bits as u64, val);
+            let word: ScalarViewValue = integer_bits(pair.int_signed, pair.int_bits as u64, value);
             transition {
                 !word.present -> invalid_view_value(),
                 pair.kind == PAIR_BITS_FLOAT && binary32 -> ScalarViewValue { present: true, kind: SCALAR_FLOAT32, u_bits: word.u_bits, .. },
@@ -332,28 +332,28 @@ public machine reference_storage_view_is_compatible(
 public machine scalar_reference_view_value(
     source: ScalarTypeDesc,
     target: ScalarTypeDesc,
-    val: ScalarViewValue
+    value: ScalarViewValue
 ) -> ScalarViewValue {
     transition {
-        !val.present || val.kind != source.kind -> invalid_view_value(),
+        !value.present || value.kind != source.kind -> invalid_view_value(),
         scalar_type_eq(source, target) -> {
             transition {
-                source.kind == SCALAR_BOOLEAN || source.kind == SCALAR_FLOAT64 -> val,
-                source.kind == SCALAR_FLOAT32 && val.u_bits <= 4294967295u64 -> val,
+                source.kind == SCALAR_BOOLEAN || source.kind == SCALAR_FLOAT64 -> value,
+                source.kind == SCALAR_FLOAT32 && value.u_bits <= 4294967295u64 -> value,
                 source.kind != SCALAR_INTEGER -> invalid_view_value(),
                 // Every compact input fits a wider carrier on an identity view.
-                source.bits > 64u16 -> val,
-                _ -> integer_bits(source.is_signed, source.bits as u64, val)
+                source.bits > 64u16 -> value,
+                _ -> integer_bits(source.is_signed, source.bits as u64, value)
             }
         },
         !scalar_reference_view_is_total(source, target) -> invalid_view_value(),
         source.kind == SCALAR_INTEGER && target.kind == SCALAR_INTEGER -> {
-            let word: ScalarViewValue = integer_bits(source.is_signed, source.bits as u64, val);
+            let word: ScalarViewValue = integer_bits(source.is_signed, source.bits as u64, value);
             transition word.present {
                 true -> integer_from_bits(target.is_signed, target.bits, word.u_bits),
                 false -> invalid_view_value()
             }
         },
-        _ -> view_pair_apply(view_pair_classify(source, target), val)
+        _ -> view_pair_apply(view_pair_classify(source, target), value)
     }
 }

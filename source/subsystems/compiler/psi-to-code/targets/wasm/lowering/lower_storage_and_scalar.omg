@@ -65,11 +65,11 @@ machine align_up_checked(
     match align <= 1u64 {
         true -> AlignUpResult { ok: true, value: value },
         _ -> {
-            let rem: u64 = value % align;
-            match rem == 0u64 {
+            let remaining: u64 = value % align;
+            match remaining == 0u64 {
                 true -> AlignUpResult { ok: true, value: value },
                 _ -> {
-                    let addend: u64 = align - rem;
+                    let addend: u64 = align - remaining;
                     match value <= 0xFFFFFFFFFFFFFFFFu64 - addend {
                         true -> AlignUpResult { ok: true, value: value + addend },
                         _ -> AlignUpResult { ok: false, value: value }
@@ -517,7 +517,7 @@ machine unsigned_max_for_bits(
 
     machine pow2_minus_one(
         target_bits: u32,
-        acc: u64,
+        accumulator: u64,
         remaining: u32
     ) -> u64
         terminates by remaining {
@@ -525,10 +525,10 @@ machine unsigned_max_for_bits(
             true ->
                 match target_bits >= 64u32 {
                     true -> 0xFFFFFFFFFFFFFFFFu64,
-                    _ -> acc
+                    _ -> accumulator
                 },
             _ -> {
-                let shifted: u64 = (acc & 0x7FFFFFFFFFFFFFFFu64) << 1u64;
+                let shifted: u64 = (accumulator & 0x7FFFFFFFFFFFFFFFu64) << 1u64;
                 pow2_minus_one(target_bits, shifted | 1u64, remaining - 1u32)
             }
         }
@@ -610,7 +610,7 @@ public machine emit_trap_if_out_of_range_i64(
 machine push_scalar_op(
     out_ops: @mutable [|am|::WasmOp],
     state: |am|::EmitStreamResult,
-    op: |am|::WasmOp
+    operation: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires state.count <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -620,7 +620,7 @@ machine push_scalar_op(
             transition state.count < out_ops.length {
                 false -> |am|::EmitStreamResult { ok: false, count: state.count },
                 true -> {
-                    out_ops[state.count] = op;
+                    out_ops[state.count] = operation;
                     |am|::EmitStreamResult { ok: true, count: state.count + 1u64 }
                 }
             }
@@ -803,8 +803,8 @@ machine emit_wrapping_count_stream(
             let modulus: |am|::WasmOp = |am|::wasm_op_i64(|am|::OP_I64_CONST, val_bits as u64);
             let s2: |am|::EmitStreamResult = match cnt_signed {
                 true -> {
-                    let a1: |am|::EmitStreamResult = push_scalar_op(out_ops, s1, modulus);
-                    let a2: |am|::EmitStreamResult = push_scalar_op(out_ops, a1, |am|::wasm_op_simple(|am|::OP_I64_REM_S));
+                    let second_arg: |am|::EmitStreamResult = push_scalar_op(out_ops, s1, modulus);
+                    let a2: |am|::EmitStreamResult = push_scalar_op(out_ops, second_arg, |am|::wasm_op_simple(|am|::OP_I64_REM_S));
                     let a3: |am|::EmitStreamResult = push_scalar_op(out_ops, a2, modulus);
                     push_scalar_op(out_ops, a3, |am|::wasm_op_simple(|am|::OP_I64_ADD))
                 },
@@ -918,12 +918,12 @@ public machine emit_checked_int_conversion(
                             let c0: |am|::EmitStreamResult = push_scalar_op(out_ops, init, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, src_local));
                             let c1: |am|::EmitStreamResult = match src_bits <= 32u32 {
                                 true -> {
-                                    let z: |am|::EmitStreamResult = push_scalar_op(out_ops, c0, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32));
-                                    push_scalar_op(out_ops, z, |am|::wasm_op_simple(|am|::OP_I32_LT_S))
+                                    let third_value: |am|::EmitStreamResult = push_scalar_op(out_ops, c0, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32));
+                                    push_scalar_op(out_ops, third_value, |am|::wasm_op_simple(|am|::OP_I32_LT_S))
                                 },
                                 false -> {
-                                    let z: |am|::EmitStreamResult = push_scalar_op(out_ops, c0, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0u64));
-                                    push_scalar_op(out_ops, z, |am|::wasm_op_simple(|am|::OP_I64_LT_S))
+                                    let coord_z: |am|::EmitStreamResult = push_scalar_op(out_ops, c0, |am|::wasm_op_i64(|am|::OP_I64_CONST, 0u64));
+                                    push_scalar_op(out_ops, coord_z, |am|::wasm_op_simple(|am|::OP_I64_LT_S))
                                 }
                             };
                             emit_trap_if_true_stream(out_ops, c1)

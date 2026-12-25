@@ -124,19 +124,19 @@ machine copy_filtered_children_loop(
     skip_kind: u64,
     children: @mutable [u64],
     child_start: u64,
-    idx: u64,
+    index: u64,
     written: u64,
     overflowed: bool8
 ) -> CopyResult
     requires item_count <= items.length
-    requires idx <= item_count
-    requires written <= idx
+    requires index <= item_count
+    requires written <= index
     requires child_start <= children.length
-    terminates by item_count - idx {
-    match idx < item_count {
+    terminates by item_count - index {
+    match index < item_count {
         false -> CopyResult { ok: !overflowed, short_circuited: false, written: written },
         true -> {
-            let item: u64 = items[idx];
+            let item: u64 = items[index];
             let has_node: bool8 = item < node_count && item < nodes.length;
             let hit_short: bool8 = match has_node {
                 true -> nodes[item].kind == short_circuit_kind,
@@ -160,7 +160,7 @@ machine copy_filtered_children_loop(
                                 skip_kind,
                                 children,
                                 child_start,
-                                idx + 1u64,
+                                index + 1u64,
                                 written,
                                 overflowed
                             ),
@@ -177,7 +177,7 @@ machine copy_filtered_children_loop(
                                         skip_kind,
                                         children,
                                         child_start,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         written,
                                         true
                                     ),
@@ -192,7 +192,7 @@ machine copy_filtered_children_loop(
                                         skip_kind,
                                         children,
                                         child_start,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         written + 1u64,
                                         false
                                     )
@@ -502,19 +502,19 @@ machine build_within_implies_conts(
     node_count: u64,
     child_count: u64,
     length: u64,
-    idx: u64,
+    index: u64,
     p_lo: u64,
     p_hi: u64,
     cont_count: u64
 ) -> PropBuild
-    requires idx < length {
-    let prem: PropBuild = build_within(nodes, children, node_count, child_count, length, idx, p_lo, p_hi);
+    requires index < length {
+    let prem: PropBuild = build_within(nodes, children, node_count, child_count, length, index, p_lo, p_hi);
     match prem.status != FIXED_OK {
         true -> prem,
         false -> {
             let conc: PropBuild = match cont_count == 2u64 {
-                true -> build_continuations_2(nodes, children, prem.node_count, prem.child_count, length, idx + 1u64),
-                false -> build_continuations_3(nodes, children, prem.node_count, prem.child_count, length, idx + 1u64)
+                true -> build_continuations_2(nodes, children, prem.node_count, prem.child_count, length, index + 1u64),
+                false -> build_continuations_3(nodes, children, prem.node_count, prem.child_count, length, index + 1u64)
             };
             match conc.status != FIXED_OK {
                 true -> conc,
@@ -530,14 +530,14 @@ machine build_utf8_rule0(
     node_count: u64,
     child_count: u64,
     length: u64,
-    idx: u64
+    index: u64
 ) -> PropBuild
-    requires idx < length {
-    let r0a: PropBuild = build_within(nodes, children, node_count, child_count, length, idx, 0u64, 191u64);
+    requires index < length {
+    let r0a: PropBuild = build_within(nodes, children, node_count, child_count, length, index, 0u64, 191u64);
     match r0a.status != FIXED_OK {
         true -> r0a,
         false -> {
-            let r0b: PropBuild = build_within(nodes, children, r0a.node_count, r0a.child_count, length, idx, 194u64, 244u64);
+            let r0b: PropBuild = build_within(nodes, children, r0a.node_count, r0a.child_count, length, index, 194u64, 244u64);
             match r0b.status != FIXED_OK {
                 true -> r0b,
                 false -> {
@@ -557,13 +557,13 @@ machine build_utf8_byte_rules_3_to_4(
     node_count: u64,
     child_count: u64,
     length: u64,
-    idx: u64,
+    index: u64,
     byte_rules: @mutable [u64]
 ) -> PropBuild
-    requires idx < length
+    requires index < length
     requires byte_rules.length >= 9u64 {
     // Rule 3: E0 -> A0..BF.
-    let r3: PropBuild = build_within_implies_within(nodes, children, node_count, child_count, length, idx, 224u64, 224u64, idx + 1u64, 160u64, 191u64);
+    let r3: PropBuild = build_within_implies_within(nodes, children, node_count, child_count, length, index, 224u64, 224u64, index + 1u64, 160u64, 191u64);
     match r3.status != FIXED_OK {
         true -> r3,
         false -> {
@@ -575,10 +575,10 @@ machine build_utf8_byte_rules_3_to_4(
                 r3.node_count,
                 r3.child_count,
                 length,
-                idx,
+                index,
                 237u64,
                 237u64,
-                idx + 1u64,
+                index + 1u64,
                 128u64,
                 159u64
             );
@@ -586,7 +586,7 @@ machine build_utf8_byte_rules_3_to_4(
                 true -> r4,
                 false -> {
                     byte_rules[4u64] = r4.root;
-                    build_utf8_byte_rules_part2(nodes, children, r4.node_count, r4.child_count, length, idx, byte_rules)
+                    build_utf8_byte_rules_part2(nodes, children, r4.node_count, r4.child_count, length, index, byte_rules)
                 }
             }
         }
@@ -599,41 +599,51 @@ machine build_utf8_byte_rules(
     node_count: u64,
     child_count: u64,
     length: u64,
-    idx: u64
+    index: u64
 ) -> PropBuild
-    requires idx < length {
+    requires index < length {
     mutable byte_rules: [u64; 9];
     // Rule 0: ASCII/continuation or valid lead C2..F4.
-    let r0: PropBuild = build_utf8_rule0(nodes, children, node_count, child_count, length, idx);
-    match r0.status != FIXED_OK {
-        true -> r0,
+    let first_value: PropBuild = build_utf8_rule0(nodes, children, node_count, child_count, length, index);
+    match first_value.status != FIXED_OK {
+        true -> first_value,
         false -> {
-            byte_rules[0u64] = r0.root;
+            byte_rules[0u64] = first_value.root;
             // Rule 1: Two-byte lead C2..DF -> continuation at idx + 1.
-            let r1: PropBuild = build_within_implies_within(
+            let second_value: PropBuild = build_within_implies_within(
                 nodes,
                 children,
-                r0.node_count,
-                r0.child_count,
+                first_value.node_count,
+                first_value.child_count,
                 length,
-                idx,
+                index,
                 194u64,
                 223u64,
-                idx + 1u64,
+                index + 1u64,
                 128u64,
                 191u64
             );
-            match r1.status != FIXED_OK {
-                true -> r1,
+            match second_value.status != FIXED_OK {
+                true -> second_value,
                 false -> {
-                    byte_rules[1u64] = r1.root;
+                    byte_rules[1u64] = second_value.root;
                     // Rule 2: Three-byte lead E0..EF -> 2 continuations.
-                    let r2: PropBuild = build_within_implies_conts(nodes, children, r1.node_count, r1.child_count, length, idx, 224u64, 239u64, 2u64);
+                    let r2: PropBuild = build_within_implies_conts(
+                        nodes,
+                        children,
+                        second_value.node_count,
+                        second_value.child_count,
+                        length,
+                        index,
+                        224u64,
+                        239u64,
+                        2u64
+                    );
                     match r2.status != FIXED_OK {
                         true -> r2,
                         false -> {
                             byte_rules[2u64] = r2.root;
-                            build_utf8_byte_rules_3_to_4(nodes, children, r2.node_count, r2.child_count, length, idx, @mutable byte_rules[..])
+                            build_utf8_byte_rules_3_to_4(nodes, children, r2.node_count, r2.child_count, length, index, @mutable byte_rules[..])
                         }
                     }
                 }
@@ -648,13 +658,13 @@ machine build_utf8_byte_rules_part2(
     node_count: u64,
     child_count: u64,
     length: u64,
-    idx: u64,
+    index: u64,
     byte_rules: @mutable [u64]
 ) -> PropBuild
-    requires idx < length
+    requires index < length
     requires byte_rules.length >= 9u64 {
     // Rule 5: Four-byte lead F0..F4 -> 3 continuations.
-    let r5: PropBuild = build_within_implies_conts(nodes, children, node_count, child_count, length, idx, 240u64, 244u64, 3u64);
+    let r5: PropBuild = build_within_implies_conts(nodes, children, node_count, child_count, length, index, 240u64, 244u64, 3u64);
     match r5.status != FIXED_OK {
         true -> r5,
         false -> {
@@ -666,10 +676,10 @@ machine build_utf8_byte_rules_part2(
                 r5.node_count,
                 r5.child_count,
                 length,
-                idx,
+                index,
                 240u64,
                 240u64,
-                idx + 1u64,
+                index + 1u64,
                 144u64,
                 191u64
             );
@@ -684,10 +694,10 @@ machine build_utf8_byte_rules_part2(
                         r6.node_count,
                         r6.child_count,
                         length,
-                        idx,
+                        index,
                         244u64,
                         244u64,
-                        idx + 1u64,
+                        index + 1u64,
                         128u64,
                         143u64
                     );
@@ -695,7 +705,7 @@ machine build_utf8_byte_rules_part2(
                         true -> r7,
                         false -> {
                             byte_rules[7u64] = r7.root;
-                            build_utf8_claimed_rule(nodes, children, r7.node_count, r7.child_count, length, idx, byte_rules)
+                            build_utf8_claimed_rule(nodes, children, r7.node_count, r7.child_count, length, index, byte_rules)
                         }
                     }
                 }
@@ -749,15 +759,15 @@ machine build_utf8_claim2(
     node_count: u64,
     child_count: u64,
     length: u64,
-    idx: u64
+    index: u64
 ) -> PropBuild
-    requires idx >= 2u64
-    requires idx < length {
-    let c2a: PropBuild = build_within(nodes, children, node_count, child_count, length, idx - 2u64, 224u64, 244u64);
+    requires index >= 2u64
+    requires index < length {
+    let c2a: PropBuild = build_within(nodes, children, node_count, child_count, length, index - 2u64, 224u64, 244u64);
     match c2a.status != FIXED_OK {
         true -> c2a,
         false -> {
-            let c2b: PropBuild = build_continuation(nodes, children, c2a.node_count, c2a.child_count, length, idx - 1u64);
+            let c2b: PropBuild = build_continuation(nodes, children, c2a.node_count, c2a.child_count, length, index - 1u64);
             match c2b.status != FIXED_OK {
                 true -> c2b,
                 false -> {
@@ -777,15 +787,15 @@ machine build_utf8_claim3(
     node_count: u64,
     child_count: u64,
     length: u64,
-    idx: u64
+    index: u64
 ) -> PropBuild
-    requires idx >= 3u64
-    requires idx < length {
-    let c3a: PropBuild = build_within(nodes, children, node_count, child_count, length, idx - 3u64, 240u64, 244u64);
+    requires index >= 3u64
+    requires index < length {
+    let c3a: PropBuild = build_within(nodes, children, node_count, child_count, length, index - 3u64, 240u64, 244u64);
     match c3a.status != FIXED_OK {
         true -> c3a,
         false -> {
-            let c3b: PropBuild = build_continuations_2(nodes, children, c3a.node_count, c3a.child_count, length, idx - 2u64);
+            let c3b: PropBuild = build_continuations_2(nodes, children, c3a.node_count, c3a.child_count, length, index - 2u64);
             match c3b.status != FIXED_OK {
                 true -> c3b,
                 false -> {
@@ -805,31 +815,31 @@ machine build_utf8_claimed_nonzero(
     node_count: u64,
     child_count: u64,
     length: u64,
-    idx: u64,
+    index: u64,
     cont_root: u64,
     byte_rules: @mutable [u64]
 ) -> PropBuild
-    requires idx >= 1u64
-    requires idx < length
+    requires index >= 1u64
+    requires index < length
     requires byte_rules.length >= 9u64 {
     mutable claimed: [u64; 3];
-    let c1: PropBuild = build_within(nodes, children, node_count, child_count, length, idx - 1u64, 194u64, 244u64);
+    let c1: PropBuild = build_within(nodes, children, node_count, child_count, length, index - 1u64, 194u64, 244u64);
     match c1.status != FIXED_OK {
         true -> c1,
         false -> {
             claimed[0u64] = c1.root;
-            match idx < 2u64 {
+            match index < 2u64 {
                 true -> finish_utf8_claimed_any(nodes, children, c1.node_count, c1.child_count, cont_root, @claimed[..], 1u64, byte_rules),
                 false -> {
-                    let c2: PropBuild = build_utf8_claim2(nodes, children, c1.node_count, c1.child_count, length, idx);
+                    let c2: PropBuild = build_utf8_claim2(nodes, children, c1.node_count, c1.child_count, length, index);
                     match c2.status != FIXED_OK {
                         true -> c2,
                         false -> {
                             claimed[1u64] = c2.root;
-                            match idx < 3u64 {
+                            match index < 3u64 {
                                 true -> finish_utf8_claimed_any(nodes, children, c2.node_count, c2.child_count, cont_root, @claimed[..], 2u64, byte_rules),
                                 false -> {
-                                    let c3: PropBuild = build_utf8_claim3(nodes, children, c2.node_count, c2.child_count, length, idx);
+                                    let c3: PropBuild = build_utf8_claim3(nodes, children, c2.node_count, c2.child_count, length, index);
                                     match c3.status != FIXED_OK {
                                         true -> c3,
                                         false -> {
@@ -853,16 +863,16 @@ machine build_utf8_claimed_rule(
     node_count: u64,
     child_count: u64,
     length: u64,
-    idx: u64,
+    index: u64,
     byte_rules: @mutable [u64]
 ) -> PropBuild
-    requires idx < length
+    requires index < length
     requires byte_rules.length >= 9u64 {
-    let cont_i: PropBuild = build_continuation(nodes, children, node_count, child_count, length, idx);
+    let cont_i: PropBuild = build_continuation(nodes, children, node_count, child_count, length, index);
     match cont_i.status != FIXED_OK {
         true -> cont_i,
         false ->
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> {
                     // First byte can never be a valid continuation.
                     let f0: PropBuild = push_falsehood(nodes, cont_i.node_count, cont_i.child_count);
@@ -871,7 +881,7 @@ machine build_utf8_claimed_rule(
                         false -> finish_utf8_claimed_rule(nodes, children, f0.node_count, f0.child_count, cont_i.root, f0.root, byte_rules)
                     }
                 },
-                false -> build_utf8_claimed_nonzero(nodes, children, cont_i.node_count, cont_i.child_count, length, idx, cont_i.root, byte_rules)
+                false -> build_utf8_claimed_nonzero(nodes, children, cont_i.node_count, cont_i.child_count, length, index, cont_i.root, byte_rules)
             }
     }
 }
@@ -885,20 +895,20 @@ machine build_byte_range_loop(
     low: u64,
     high: u64,
     scratch: @mutable [u64],
-    idx: u64
+    index: u64
 ) -> PropBuild
     requires length <= scratch.length
-    requires idx <= length
-    terminates by length - idx {
-    match idx < length {
+    requires index <= length
+    terminates by length - index {
+    match index < length {
         false -> build_all_props(nodes, children, node_count, child_count, scratch, length),
         true -> {
-            let step: PropBuild = build_within(nodes, children, node_count, child_count, length, idx, low, high);
+            let step: PropBuild = build_within(nodes, children, node_count, child_count, length, index, low, high);
             match step.status != FIXED_OK {
                 true -> step,
                 false -> {
-                    scratch[idx] = step.root;
-                    build_byte_range_loop(nodes, children, step.node_count, step.child_count, length, low, high, scratch, idx + 1u64)
+                    scratch[index] = step.root;
+                    build_byte_range_loop(nodes, children, step.node_count, step.child_count, length, low, high, scratch, index + 1u64)
                 }
             }
         }
@@ -912,20 +922,20 @@ machine build_utf8_loop(
     child_count: u64,
     length: u64,
     scratch: @mutable [u64],
-    idx: u64
+    index: u64
 ) -> PropBuild
     requires length <= scratch.length
-    requires idx <= length
-    terminates by length - idx {
-    match idx < length {
+    requires index <= length
+    terminates by length - index {
+    match index < length {
         false -> build_all_props(nodes, children, node_count, child_count, scratch, length),
         true -> {
-            let step: PropBuild = build_utf8_byte_rules(nodes, children, node_count, child_count, length, idx);
+            let step: PropBuild = build_utf8_byte_rules(nodes, children, node_count, child_count, length, index);
             match step.status != FIXED_OK {
                 true -> step,
                 false -> {
-                    scratch[idx] = step.root;
-                    build_utf8_loop(nodes, children, step.node_count, step.child_count, length, scratch, idx + 1u64)
+                    scratch[index] = step.root;
+                    build_utf8_loop(nodes, children, step.node_count, step.child_count, length, scratch, index + 1u64)
                 }
             }
         }
@@ -1004,27 +1014,27 @@ machine eval_all_children_loop(
     node_idx: u64,
     start: u64,
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count
+    requires index <= count
     requires node_idx <= vals.length
-    terminates by count - idx {
-    match idx < count {
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
             match start <= children.length {
                 false -> false,
                 true ->
-                    match idx < children.length - start {
+                    match index < children.length - start {
                         false -> false,
                         true -> {
-                            let child_id: u64 = children[start + idx];
+                            let child_id: u64 = children[start + index];
                             match child_id < node_idx {
                                 false -> false,
                                 true ->
                                     match vals[child_id] {
                                         false -> false,
-                                        true -> eval_all_children_loop(children, vals, node_idx, start, count, idx + 1u64)
+                                        true -> eval_all_children_loop(children, vals, node_idx, start, count, index + 1u64)
                                     }
                             }
                         }
@@ -1039,27 +1049,27 @@ machine eval_any_children_loop(
     node_idx: u64,
     start: u64,
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count
+    requires index <= count
     requires node_idx <= vals.length
-    terminates by count - idx {
-    match idx < count {
+    terminates by count - index {
+    match index < count {
         false -> false,
         true ->
             match start <= children.length {
                 false -> false,
                 true ->
-                    match idx < children.length - start {
+                    match index < children.length - start {
                         false -> false,
                         true -> {
-                            let child_id: u64 = children[start + idx];
+                            let child_id: u64 = children[start + index];
                             match child_id < node_idx {
                                 false -> false,
                                 true ->
                                     match vals[child_id] {
                                         true -> true,
-                                        false -> eval_any_children_loop(children, vals, node_idx, start, count, idx + 1u64)
+                                        false -> eval_any_children_loop(children, vals, node_idx, start, count, index + 1u64)
                                     }
                             }
                         }
@@ -1070,31 +1080,31 @@ machine eval_any_children_loop(
 
 machine eval_prop_connective(
     node: PropNode,
-    idx: u64,
+    index: u64,
     children: @[u64],
     vals: @[bool8]
 ) -> bool8
-    requires idx < vals.length {
+    requires index < vals.length {
     match node.kind == PROP_CONJUNCTION {
-        true -> eval_all_children_loop(children, vals, idx, node.a, node.b, 0u64),
+        true -> eval_all_children_loop(children, vals, index, node.a, node.b, 0u64),
         false ->
             match node.kind == PROP_DISJUNCTION {
-                true -> eval_any_children_loop(children, vals, idx, node.a, node.b, 0u64),
-                false -> node.a < idx && node.b < idx && (!vals[node.a] || vals[node.b])
+                true -> eval_any_children_loop(children, vals, index, node.a, node.b, 0u64),
+                false -> node.a < index && node.b < index && (!vals[node.a] || vals[node.b])
             }
     }
 }
 
 machine eval_prop_node(
     node: PropNode,
-    idx: u64,
+    index: u64,
     children: @[u64],
     bytes: @[u64],
     byte_len: u64,
     vals: @[bool8]
 ) -> bool8
     requires byte_len <= bytes.length
-    requires idx < vals.length {
+    requires index < vals.length {
     match node.kind == PROP_TRUTH {
         true -> true,
         false -> {
@@ -1109,7 +1119,7 @@ machine eval_prop_node(
                                 false -> {
                                     match node.kind == PROP_LE_BYTE_LIT {
                                         true -> node.a < byte_len && bytes[node.a] <= node.b,
-                                        false -> eval_prop_connective(node, idx, children, vals)
+                                        false -> eval_prop_connective(node, index, children, vals)
                                     }
                                 }
                             }
@@ -1128,19 +1138,19 @@ machine eval_arena_loop(
     bytes: @[u64],
     byte_len: u64,
     vals: @mutable [bool8],
-    idx: u64
+    index: u64
 ) -> bool8
     requires byte_len <= bytes.length
     requires limit <= nodes.length
     requires limit <= vals.length
-    requires idx <= limit
-    terminates by limit - idx {
-    match idx < limit {
+    requires index <= limit
+    terminates by limit - index {
+    match index < limit {
         false -> true,
         true -> {
-            let v: bool8 = eval_prop_node(nodes[idx], idx, children, bytes, byte_len, @vals[..]);
-            vals[idx] = v;
-            eval_arena_loop(nodes, limit, children, bytes, byte_len, vals, idx + 1u64)
+            let value: bool8 = eval_prop_node(nodes[index], index, children, bytes, byte_len, @vals[..]);
+            vals[index] = value;
+            eval_arena_loop(nodes, limit, children, bytes, byte_len, vals, index + 1u64)
         }
     }
 }
@@ -1170,17 +1180,17 @@ public machine eval_prop_into(
 machine oracle_ascii_loop(
     bytes: @[u64],
     byte_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires byte_len <= bytes.length
-    requires idx <= byte_len
-    terminates by byte_len - idx {
-    match idx < byte_len {
+    requires index <= byte_len
+    terminates by byte_len - index {
+    match index < byte_len {
         false -> true,
         true ->
-            match bytes[idx] <= 127u64 {
+            match bytes[index] <= 127u64 {
                 false -> false,
-                true -> oracle_ascii_loop(bytes, byte_len, idx + 1u64)
+                true -> oracle_ascii_loop(bytes, byte_len, index + 1u64)
             }
     }
 }
@@ -1188,36 +1198,36 @@ machine oracle_ascii_loop(
 machine oracle_no_nul_loop(
     bytes: @[u64],
     byte_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires byte_len <= bytes.length
-    requires idx <= byte_len
-    terminates by byte_len - idx {
-    match idx < byte_len {
+    requires index <= byte_len
+    terminates by byte_len - index {
+    match index < byte_len {
         false -> true,
         true ->
-            match bytes[idx] == 0u64 {
+            match bytes[index] == 0u64 {
                 true -> false,
-                false -> oracle_no_nul_loop(bytes, byte_len, idx + 1u64)
+                false -> oracle_no_nul_loop(bytes, byte_len, index + 1u64)
             }
     }
 }
 
 machine is_cont_byte(
-    b: u64
+    right: u64
 ) -> bool8 {
-    b >= 128u64 && b <= 191u64
+    right >= 128u64 && right <= 191u64
 }
 
 machine oracle_utf8_valid_3(
     bytes: @[u64],
-    idx: u64,
+    index: u64,
     b0: u64
 ) -> bool8
     requires bytes.length >= 3u64
-    requires idx <= bytes.length - 3u64 {
-    let b1: u64 = bytes[idx + 1u64];
-    let b2: u64 = bytes[idx + 2u64];
+    requires index <= bytes.length - 3u64 {
+    let b1: u64 = bytes[index + 1u64];
+    let b2: u64 = bytes[index + 2u64];
     let b1_ok: bool8 = match b0 == 224u64 {
         true -> b1 >= 160u64 && b1 <= 191u64,
         false ->
@@ -1231,14 +1241,14 @@ machine oracle_utf8_valid_3(
 
 machine oracle_utf8_valid_4(
     bytes: @[u64],
-    idx: u64,
+    index: u64,
     b0: u64
 ) -> bool8
     requires bytes.length >= 4u64
-    requires idx <= bytes.length - 4u64 {
-    let b1: u64 = bytes[idx + 1u64];
-    let b2: u64 = bytes[idx + 2u64];
-    let b3: u64 = bytes[idx + 3u64];
+    requires index <= bytes.length - 4u64 {
+    let b1: u64 = bytes[index + 1u64];
+    let b2: u64 = bytes[index + 2u64];
+    let b3: u64 = bytes[index + 3u64];
     let b1_ok: bool8 = match b0 == 240u64 {
         true -> b1 >= 144u64 && b1 <= 191u64,
         false ->
@@ -1253,34 +1263,34 @@ machine oracle_utf8_valid_4(
 machine oracle_utf8_loop(
     bytes: @[u64],
     byte_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires byte_len <= bytes.length
-    requires idx <= byte_len
-    terminates by byte_len - idx {
-    match idx < byte_len {
+    requires index <= byte_len
+    terminates by byte_len - index {
+    match index < byte_len {
         false -> true,
         true -> {
-            let b0: u64 = bytes[idx];
+            let b0: u64 = bytes[index];
             match b0 <= 127u64 {
-                true -> oracle_utf8_loop(bytes, byte_len, idx + 1u64),
+                true -> oracle_utf8_loop(bytes, byte_len, index + 1u64),
                 false -> {
                     match b0 >= 194u64 && b0 <= 223u64 {
                         true ->
-                            match idx + 1u64 < byte_len && is_cont_byte(bytes[idx + 1u64]) {
-                                true -> oracle_utf8_loop(bytes, byte_len, idx + 2u64),
+                            match index + 1u64 < byte_len && is_cont_byte(bytes[index + 1u64]) {
+                                true -> oracle_utf8_loop(bytes, byte_len, index + 2u64),
                                 false -> false
                             },
                         false -> {
                             match b0 >= 224u64 && b0 <= 239u64 {
                                 true ->
-                                    match byte_len >= 3u64 && idx <= byte_len - 3u64 && oracle_utf8_valid_3(bytes, idx, b0) {
-                                        true -> oracle_utf8_loop(bytes, byte_len, idx + 3u64),
+                                    match byte_len >= 3u64 && index <= byte_len - 3u64 && oracle_utf8_valid_3(bytes, index, b0) {
+                                        true -> oracle_utf8_loop(bytes, byte_len, index + 3u64),
                                         false -> false
                                     },
                                 false -> {
-                                    match b0 >= 240u64 && b0 <= 244u64 && byte_len >= 4u64 && idx <= byte_len - 4u64 && oracle_utf8_valid_4(bytes, idx, b0) {
-                                        true -> oracle_utf8_loop(bytes, byte_len, idx + 4u64),
+                                    match b0 >= 240u64 && b0 <= 244u64 && byte_len >= 4u64 && index <= byte_len - 4u64 && oracle_utf8_valid_4(bytes, index, b0) {
+                                        true -> oracle_utf8_loop(bytes, byte_len, index + 4u64),
                                         false -> false
                                     }
                                 }

@@ -271,17 +271,17 @@ public machine inspect_bodies_with_externals(
     scratch: @mutable InspectionWorkspace
 ) -> InspectionStatus {
     let start: u64 = module.sections.semantic_start;
-    let len: u64 = module.sections.semantic_len;
+    let byte_length: u64 = module.sections.semantic_len;
     let count: u64 = module.identity_count;
     let size: u64 = module.evidence_index_size;
     transition {
-        start > artifact.length || len > artifact.length - start -> InspectionStatus::RecordRefusal { reason: |records|::invalid_sections() },
-        count > ids.length || size > ids.length - count || size > scratch.goals.length || !within_work(module.work, len, parameters.length, operations.length) ->
+        start > artifact.length || byte_length > artifact.length - start -> InspectionStatus::RecordRefusal { reason: |records|::invalid_sections() },
+        count > ids.length || size > ids.length - count || size > scratch.goals.length || !within_work(module.work, byte_length, parameters.length, operations.length) ->
             InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
         _ ->
             close_scalar(
                 artifact,
-                @artifact[start..start + len],
+                @artifact[start..start + byte_length],
                 @ids[..count],
                 @ids[count..count + size],
                 scratch,
@@ -542,19 +542,19 @@ machine bind_index(
     link: |evidence|::GoalLink,
     proofs: @mutable |scalar|::ProofWordPool,
     rt_idx: |scalar|::RuntimeIndex,
-    op: @mutable |scalar|::ScalarOperation
+    operation: @mutable |scalar|::ScalarOperation
 ) -> bool8 {
     mutable expected: |integer|::Payload;
     let start: u64 = link.fingerprint_start;
     transition {
-        op.obligation != 0 || start > section.length || section.length - start < 32 -> false,
+        operation.obligation != 0 || start > section.length || section.length - start < 32 -> false,
         rt_idx.end != 0 && !|slices|::encode_goal(@mutable expected, rt_idx) -> false,
         rt_idx.end == 0 && rt_idx.measurement != 0 && !|measured|::encode_goal(@mutable expected, rt_idx) -> false,
         rt_idx.measurement == 0 && !|integer|::encode_index_goal(@mutable expected, rt_idx) -> false,
         !|records|::goal_matches(section, link, @expected) -> false,
         _ -> {
             let fingerprint: [u8; 32] = |loading|::read_bytes32_from(@section[start..start + 32]);
-            |scalar|::retain_proof_bundle(op, proofs, @fingerprint)
+            |scalar|::retain_proof_bundle(operation, proofs, @fingerprint)
         }
     }
 }
@@ -568,15 +568,15 @@ machine bind_operation_seals(
     proofs: @mutable |scalar|::ProofWordPool,
     runtime_indices: @|scalar|::RuntimeIndexPool,
     operations: @mutable [|scalar|::ScalarOperation],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= operations.length
-    terminates by operations.length - i {
-    transition i < operations.length {
+    requires index <= operations.length
+    terminates by operations.length - index {
+    transition index < operations.length {
         false -> true,
         true -> {
-            let op: |scalar|::ScalarOperation = operations[i];
-            let rt_idx: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(runtime_indices, op.runtime_index_slot);
+            let operation: |scalar|::ScalarOperation = operations[index];
+            let rt_idx: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(runtime_indices, operation.runtime_index_slot);
             transition {
                 rt_idx.value != 0 -> {
                     let outer_ok: bool8 = match rt_idx.outer_value != 0 {
@@ -586,7 +586,7 @@ machine bind_operation_seals(
                                 keys,
                                 goals,
                                 owner,
-                                op.id,
+                                operation.id,
                                 rt_idx.outer_value,
                                 rt_idx.outer_obligation,
                                 work
@@ -605,19 +605,19 @@ machine bind_operation_seals(
                             ) && |records|::goal_matches(section, outer_link, @outer_expected)
                         }
                     };
-                    let link: |evidence|::GoalLink = |evidence|::projection_goal(keys, goals, owner, op.id, rt_idx.value, rt_idx.obligation, work);
-                    transition outer_ok && bind_index(section, link, proofs, rt_idx, @mutable operations[i]) {
-                        true -> bind_operation_seals(section, keys, goals, work, owner, proofs, runtime_indices, operations, i + 1),
+                    let link: |evidence|::GoalLink = |evidence|::projection_goal(keys, goals, owner, operation.id, rt_idx.value, rt_idx.obligation, work);
+                    transition outer_ok && bind_index(section, link, proofs, rt_idx, @mutable operations[index]) {
+                        true -> bind_operation_seals(section, keys, goals, work, owner, proofs, runtime_indices, operations, index + 1),
                         false -> false
                     }
                 },
-                op.obligation == 0 -> bind_operation_seals(section, keys, goals, work, owner, proofs, runtime_indices, operations, i + 1),
-                !|scalar|::native_checked_integer(op.kind) -> false,
+                operation.obligation == 0 -> bind_operation_seals(section, keys, goals, work, owner, proofs, runtime_indices, operations, index + 1),
+                !|scalar|::native_checked_integer(operation.kind) -> false,
                 _ ->
-                    match |evidence|::integer_seal(section, keys, goals, owner, op.id, op.obligation, work) {
+                    match |evidence|::integer_seal(section, keys, goals, owner, operation.id, operation.obligation, work) {
                         |evidence|::IntegerSeal::Sealed { fingerprint } -> {
-                            transition |scalar|::retain_proof_bundle(@mutable operations[i], proofs, @fingerprint) {
-                                true -> bind_operation_seals(section, keys, goals, work, owner, proofs, runtime_indices, operations, i + 1),
+                            transition |scalar|::retain_proof_bundle(@mutable operations[index], proofs, @fingerprint) {
+                                true -> bind_operation_seals(section, keys, goals, work, owner, proofs, runtime_indices, operations, index + 1),
                                 false -> false
                             }
                         },
@@ -902,17 +902,17 @@ machine check_calls(
                 },
                 false -> {}
             };
-            let op: |scalar|::ScalarOperation = caller_ops[operation_index];
+            let operation: |scalar|::ScalarOperation = caller_ops[operation_index];
             mutable resolved: |inputs|::Origins = origins;
             let source: u64 = |scope|::machine_index(graph, caller.id);
 
             transition {
                 source >= graph.rows.length -> false,
-                !runtime && !(op.external in |scalar|::ExternalCall::None) -> {
+                !runtime && !(operation.external in |scalar|::ExternalCall::None) -> {
                     caller_ops[operation_index].preserves_inputs = false;
                     match operation_index < summary.blocks.intervals.rows.length {
                         true -> {
-                            summary.blocks.intervals.rows[operation_index] = |ranges|::full_range(op.result.scalar_type);
+                            summary.blocks.intervals.rows[operation_index] = |ranges|::full_range(operation.result.scalar_type);
                         },
                         false -> {}
                     };
@@ -933,7 +933,7 @@ machine check_calls(
                     )
                 },
                 _ -> {
-                    let target: u64 = |scope|::machine_index(graph, op.callee);
+                    let target: u64 = |scope|::machine_index(graph, operation.callee);
                     transition {
                         target >= graph.count || target >= summary.machines.length -> false,
                         _ -> {
@@ -957,22 +957,22 @@ machine check_calls(
                                     @mutable resolved,
                                     @summary.blocks.records,
                                     caller.body.layout.parameters.span,
-                                    |scalar|::get_record_result(@summary.blocks.record_results, op.record_result_slot),
-                                    op.record_arguments,
+                                    |scalar|::get_record_result(@summary.blocks.record_results, operation.record_result_slot),
+                                    operation.record_arguments,
                                     callee.body.origins
                                 ) && |inputs|::link_loans(
                                     @mutable links.loans,
                                     @summary.blocks.records,
                                     caller.body.layout.parameters.span,
-                                    op.record_arguments,
+                                    operation.record_arguments,
                                     callee.body.layout.parameters.span,
-                                    op.record_arguments.count as u64
+                                    operation.record_arguments.count as u64
                                 ) {
                                 true -> {
                                     // Use a postcondition only after validating this invocation.
                                     // The whole graph must close, without circular guarantees.
                                     let linked: |scalar|::ScalarOperation = link_result(
-                                        op,
+                                        operation,
                                         operation_index,
                                         recursive,
                                         callee,
@@ -997,7 +997,7 @@ machine check_calls(
                                         target,
                                         @links.wrappers[..],
                                         @mutable links.saved,
-                                        op
+                                        operation
                                     );
                                     check_calls(
                                         bytes,
@@ -1031,7 +1031,7 @@ machine check_calls(
 // Exact equations and intervals describe the same normal return. Use
 // the caller's argument values only after substituting every operand.
 machine link_result(
-    op: |scalar|::ScalarOperation,
+    operation: |scalar|::ScalarOperation,
     op_index: u64,
     recursive: bool8,
     callee: @LoadedMachine,
@@ -1042,7 +1042,7 @@ machine link_result(
     arguments: @[u64],
     prior: @[|scalar|::ScalarOperation]
 ) -> |scalar|::ScalarOperation {
-    mutable result: |scalar|::ScalarOperation = op;
+    mutable result: |scalar|::ScalarOperation = operation;
     result.preserves_inputs = callee.body.has_empty_write_frame;
     match !recursive {
         true -> {
@@ -1054,11 +1054,11 @@ machine link_result(
     let available: bool8 = !recursive && callee.body.result_bound.present;
     mutable out_interval: |ranges|::ScalarInterval = match available {
         true -> callee.body.result_bound.range,
-        false -> |ranges|::full_range(op.result.scalar_type)
+        false -> |ranges|::full_range(operation.result.scalar_type)
     };
     let start: u64 = callee.first_parameter;
     let end: u64 = start +| callee.body.parameter_count;
-    let stop: u64 = op.argument_start +| op.argument_count;
+    let stop: u64 = operation.argument_start +| operation.argument_count;
     transition {
         !available || callee.body.result_bound.expression in |conditions|::Term::Invalid -> {
             match op_index < blocks.intervals.rows.length {
@@ -1069,7 +1069,7 @@ machine link_result(
             };
             result
         },
-        start > end || end > params.length || op.argument_start > stop || stop > arguments.length -> {
+        start > end || end > params.length || operation.argument_start > stop || stop > arguments.length -> {
             match op_index < blocks.intervals.rows.length {
                 true -> {
                     blocks.intervals.rows[op_index] = out_interval;
@@ -1082,15 +1082,15 @@ machine link_result(
             let expr: |conditions|::Term = |scalar|::substitute(
                 callee.body.result_bound.expression,
                 @params[start..end],
-                @arguments[op.argument_start..stop],
+                @arguments[operation.argument_start..stop],
                 blocks,
                 caller,
                 arguments,
-                op.record_arguments,
+                operation.record_arguments,
                 prior
             );
             let _stored: bool8 = |conditions|::set_expression(@mutable blocks.expressions, @mutable result.expression_slot, expr);
-            let derived: |ranges|::ScalarInterval = |scalar|::term_range(expr, op.result.scalar_type, blocks, caller, arguments, caller_params, prior);
+            let derived: |ranges|::ScalarInterval = |scalar|::term_range(expr, operation.result.scalar_type, blocks, caller, arguments, caller_params, prior);
             match derived.valid {
                 true -> {
                     out_interval = |ranges|::intersection(callee.body.result_bound.range, derived);
@@ -1132,11 +1132,11 @@ data SavedWrappers {
 }
 
 machine is_pure_wrapper_op(
-    op: |scalar|::ScalarOperation
+    operation: |scalar|::ScalarOperation
 ) -> bool8 {
-    op.kind == |scalar|::INTEGER_LESS_OR_EQUAL || op.kind == |scalar|::INTEGER_LESS_THAN || op.kind == |scalar|::INTEGER_EQUAL || op.kind == |structural|::OP_EXACT_INTEGER_ADD
-        || op.kind == |structural|::OP_EXACT_INTEGER_SUBTRACT || (op.kind == |structural|::OP_TRAPPING_INTEGER && (op.constant == |structural|::TRAPPING_ADD as u64
-        || op.constant == |structural|::TRAPPING_SUBTRACT as u64))
+    operation.kind == |scalar|::INTEGER_LESS_OR_EQUAL || operation.kind == |scalar|::INTEGER_LESS_THAN || operation.kind == |scalar|::INTEGER_EQUAL
+        || operation.kind == |structural|::OP_EXACT_INTEGER_ADD || operation.kind == |structural|::OP_EXACT_INTEGER_SUBTRACT || (operation.kind == |structural|::OP_TRAPPING_INTEGER
+        && (operation.constant == |structural|::TRAPPING_ADD as u64 || operation.constant == |structural|::TRAPPING_SUBTRACT as u64))
 }
 
 machine classify_pure_wrapper(
@@ -1150,21 +1150,23 @@ machine classify_pure_wrapper(
             PureWrapper { .. },
         _ -> {
             let inner: |scalar|::ScalarOperation = ops[0];
-            let p0: u64 = params[0].id;
-            let p1: u64 = params[1].id;
+            let first_param: u64 = params[0].id;
+            let second_param: u64 = params[1].id;
             let returns_inner: bool8 = match blocks.rows[body.first_block].exit {
                 |scalar|::ScalarExit::Return { edge as _, value } -> value == inner.result.id,
                 _ -> false
             };
             transition {
-                !returns_inner || !is_pure_wrapper_op(inner) || p0 == 0u64 || p1 == 0u64 || p0 == p1 -> PureWrapper { .. },
-                inner.left == p0 && inner.right == p1 -> PureWrapper {
+                !returns_inner || !is_pure_wrapper_op(inner) || first_param == 0u64 || second_param == 0u64 || first_param == second_param -> PureWrapper { .. },
+                inner.left == first_param && inner.right == second_param ->
+                    PureWrapper {
                         kind: inner.kind,
                         constant: inner.constant,
                         swapped: false,
                         valid: true
                     },
-                inner.left == p1 && inner.right == p0 -> PureWrapper {
+                inner.left == second_param && inner.right == first_param ->
+                    PureWrapper {
                         kind: inner.kind,
                         constant: inner.constant,
                         swapped: true,
@@ -1188,12 +1190,12 @@ machine apply_pure_wrapper(
     target: u64,
     wrappers: @[PureWrapper],
     saved: @mutable SavedWrappers,
-    op: |scalar|::ScalarOperation
+    operation: |scalar|::ScalarOperation
 ) {
     transition {
-        recursive || target >= wrappers.length || !wrappers[target].valid || op.argument_count != 2u64 -> {},
-        op.argument_start >= arguments.length || arguments.length - op.argument_start < 2u64 -> {},
-        saved.count >= saved.rows.length || operation_index >= caller_ops.length || op.argument_start +| 1u64 >= arguments.length -> {},
+        recursive || target >= wrappers.length || !wrappers[target].valid || operation.argument_count != 2u64 -> {},
+        operation.argument_start >= arguments.length || arguments.length - operation.argument_start < 2u64 -> {},
+        saved.count >= saved.rows.length || operation_index >= caller_ops.length || operation.argument_start +| 1u64 >= arguments.length -> {},
         _ -> {
             let wrapper: PureWrapper = wrappers[target];
             let save_slot: u64 = saved.count;
@@ -1205,8 +1207,8 @@ machine apply_pure_wrapper(
                 constant: caller_ops[operation_index].constant
             };
             saved.count = save_slot + 1u64;
-            let arg_first: u64 = arguments[op.argument_start];
-            let arg_second_slot: u64 = op.argument_start +| 1u64;
+            let arg_first: u64 = arguments[operation.argument_start];
+            let arg_second_slot: u64 = operation.argument_start +| 1u64;
             let arg_second: u64 = arguments[arg_second_slot];
             caller_ops[operation_index].kind = wrapper.kind;
             caller_ops[operation_index].left = match wrapper.swapped {

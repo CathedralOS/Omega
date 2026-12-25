@@ -798,16 +798,16 @@ machine pair_requires_backtrack_step(
 machine clear_taken_flags_step(
     taken: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count
+    requires index <= count
     requires count <= taken.length
-    terminates by count - idx {
-    match idx == count {
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
-            taken[idx] = false;
-            clear_taken_flags_step(taken, count, idx + 1u64)
+            taken[index] = false;
+            clear_taken_flags_step(taken, count, index + 1u64)
         }
     }
 }

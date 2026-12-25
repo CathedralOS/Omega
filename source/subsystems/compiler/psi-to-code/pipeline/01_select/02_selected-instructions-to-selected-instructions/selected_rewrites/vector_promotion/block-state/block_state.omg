@@ -81,9 +81,14 @@ public machine sym_unknown(
 }
 
 public machine sym_const(
-    val: u8
+    item_value: u8
 ) -> SymByte {
-    SymByte { kind: SYM_CONST, vreg: 0u64, byte_index: 0u8, value: val }
+    SymByte {
+        kind: SYM_CONST,
+        vreg: 0u64,
+        byte_index: 0u8,
+        value: item_value
+    }
 }
 
 public machine sym_gpr(
@@ -111,26 +116,26 @@ public machine sym_fpr(
 }
 
 public machine sym_byte_eq(
-    a: SymByte,
-    b: SymByte
+    left: SymByte,
+    right: SymByte
 ) -> bool8 {
-    a.kind == b.kind && a.vreg == b.vreg && a.byte_index == b.byte_index && a.value == b.value
+    left.kind == right.kind && left.vreg == right.vreg && left.byte_index == right.byte_index && left.value == right.value
 }
 
 public machine bit_u64(
-    idx: u64
+    index: u64
 ) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
+    match index < 64u64 {
+        true -> 1u64 << index,
         _ -> 0u64
     }
 }
 
 public machine sat_add_u32(
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    let sum: u64 = (a as u64) + (b as u64);
+    let sum: u64 = (left as u64) + (right as u64);
     match sum > MAX_U32_U64 {
         true -> 4294967295u32,
         _ -> sum as u32
@@ -189,56 +194,56 @@ public machine resolve_ptr_with_flags(
 /// 1:1 port of the overlap partitioning step in `BlockCtx::flush_pending_overlap`.
 public machine partition_pending_overlap(
     entries: @[PendingVecWrite],
-    n: u64,
+    count: u64,
     write_off: u32,
     write_len: u32,
     drop_fully_covered: bool8,
     kept_out: @mutable [PendingVecWrite],
     flush_out: @mutable [PendingVecWrite]
 ) -> PartitionCounts
-    requires n <= entries.length && n <= kept_out.length && n <= flush_out.length {
+    requires count <= entries.length && count <= kept_out.length && count <= flush_out.length {
     let w_start: u64 = write_off as u64;
     let w_end: u64 = w_start + (write_len as u64);
-    step(entries, n, w_start, w_end, drop_fully_covered, kept_out, flush_out, 0u64, 0u64, 0u64)
+    step(entries, count, w_start, w_end, drop_fully_covered, kept_out, flush_out, 0u64, 0u64, 0u64)
 
     machine step(
         entries: @[PendingVecWrite],
-        n: u64,
+        count: u64,
         w_start: u64,
         w_end: u64,
         drop_fully_covered: bool8,
         kept_out: @mutable [PendingVecWrite],
         flush_out: @mutable [PendingVecWrite],
-        i: u64,
-        k: u64,
-        f: u64
+        index: u64,
+        key: u64,
+        field_value: u64
     ) -> PartitionCounts
-        requires n <= entries.length && n <= kept_out.length && n <= flush_out.length && i <= n && k <= i && f <= i
-        terminates by n - i {
-        transition i < n {
+        requires count <= entries.length && count <= kept_out.length && count <= flush_out.length && index <= count && key <= index && field_value <= index
+        terminates by count - index {
+        transition index < count {
             true -> {
-                let entry: PendingVecWrite = entries[i];
+                let entry: PendingVecWrite = entries[index];
                 let e_start: u64 = entry.offset as u64;
                 let e_end: u64 = e_start + (entry.len as u64);
                 let overlaps: bool8 = e_start < w_end && w_start < e_end;
                 match !overlaps {
                     true -> {
-                        kept_out[k] = entry;
-                        step(entries, n, w_start, w_end, drop_fully_covered, kept_out, flush_out, i + 1u64, k + 1u64, f)
+                        kept_out[key] = entry;
+                        step(entries, count, w_start, w_end, drop_fully_covered, kept_out, flush_out, index + 1u64, key + 1u64, field_value)
                     },
                     _ -> {
                         let covered: bool8 = drop_fully_covered && w_start <= e_start && e_end <= w_end;
                         match !covered {
                             true -> {
-                                flush_out[f] = entry;
-                                step(entries, n, w_start, w_end, drop_fully_covered, kept_out, flush_out, i + 1u64, k, f + 1u64)
+                                flush_out[field_value] = entry;
+                                step(entries, count, w_start, w_end, drop_fully_covered, kept_out, flush_out, index + 1u64, key, field_value + 1u64)
                             },
-                            _ -> step(entries, n, w_start, w_end, drop_fully_covered, kept_out, flush_out, i + 1u64, k, f)
+                            _ -> step(entries, count, w_start, w_end, drop_fully_covered, kept_out, flush_out, index + 1u64, key, field_value)
                         }
                     }
                 }
             },
-            _ -> PartitionCounts { kept_len: k, flush_len: f }
+            _ -> PartitionCounts { kept_len: key, flush_len: field_value }
         }
     }
 }
@@ -247,41 +252,43 @@ public machine partition_pending_overlap(
 /// Uses O(1) direct index lookup when `regs[entry.vreg].vreg == entry.vreg`,
 /// falling back to a linear scan for sparse or non-canonical register slices.
 public machine rehome_promoted_origins(
-    regs: @mutable [VregOriginRecord],
+    registers: @mutable [VregOriginRecord],
     num_regs: u64,
     rehomes: @[RehomeEntry],
     num_rehomes: u64
 ) -> u64
-    requires num_regs <= regs.length && num_rehomes <= rehomes.length {
-    apply_all(regs, num_regs, rehomes, num_rehomes, 0u64, 0u64)
+    requires num_regs <=
+    registers.length && num_rehomes <= rehomes.length {
+    apply_all(registers, num_regs, rehomes, num_rehomes, 0u64, 0u64)
 
     machine update_slot(
-        regs: @mutable [VregOriginRecord],
-        idx: u64,
+        registers: @mutable [VregOriginRecord],
+        index: u64,
         entry: RehomeEntry
     ) -> bool8
-        requires idx < regs.length {
-        let r: VregOriginRecord = regs[idx];
-        match r.instruction == entry.old_inst {
+        requires index <
+        registers.length {
+        let register: VregOriginRecord = registers[index];
+        match register.instruction == entry.old_inst {
             true -> {
-                let is_inst_only: bool8 = r.kind == ORIGIN_INST_RESULT || r.kind == ORIGIN_STRUCTURAL_OBS || r.kind == ORIGIN_SCALAR_ABI_ADDR
-                    || r.kind == ORIGIN_ABI_TRANSPORT;
+                let is_inst_only: bool8 = register.kind == ORIGIN_INST_RESULT || register.kind == ORIGIN_STRUCTURAL_OBS || register.kind == ORIGIN_SCALAR_ABI_ADDR
+                    || register.kind == ORIGIN_ABI_TRANSPORT;
                 match is_inst_only {
                     true -> {
-                        regs[idx] = VregOriginRecord {
-                            vreg: r.vreg,
-                            kind: r.kind,
+                        registers[index] = VregOriginRecord {
+                            vreg: register.vreg,
+                            kind: register.kind,
                             instruction: entry.new_inst,
-                            operand: r.operand
+                            operand: register.operand
                         };
                         true
                     },
                     _ ->
-                        match r.kind == ORIGIN_INST_SCRATCH {
+                        match register.kind == ORIGIN_INST_SCRATCH {
                             true -> {
-                                regs[idx] = VregOriginRecord {
-                                    vreg: r.vreg,
-                                    kind: r.kind,
+                                registers[index] = VregOriginRecord {
+                                    vreg: register.vreg,
+                                    kind: register.kind,
                                     instruction: entry.new_inst,
                                     operand: entry.new_operand
                                 };
@@ -296,57 +303,60 @@ public machine rehome_promoted_origins(
     }
 
     machine apply_one_scan(
-        regs: @mutable [VregOriginRecord],
+        registers: @mutable [VregOriginRecord],
         num_regs: u64,
         entry: RehomeEntry,
-        j: u64
+        inner_index: u64
     ) -> bool8
-        requires num_regs <= regs.length && j <= num_regs
-        terminates by num_regs - j {
-        transition j < num_regs {
+        requires num_regs <=
+        registers.length && inner_index <= num_regs
+        terminates by num_regs - inner_index {
+        transition inner_index < num_regs {
             true ->
-                match regs[j].vreg == entry.vreg {
-                    true -> update_slot(regs, j, entry),
-                    _ -> apply_one_scan(regs, num_regs, entry, j + 1u64)
+                match registers[inner_index].vreg == entry.vreg {
+                    true -> update_slot(registers, inner_index, entry),
+                    _ -> apply_one_scan(registers, num_regs, entry, inner_index + 1u64)
                 },
             _ -> false
         }
     }
 
     machine apply_one(
-        regs: @mutable [VregOriginRecord],
+        registers: @mutable [VregOriginRecord],
         num_regs: u64,
         entry: RehomeEntry
     ) -> bool8
-        requires num_regs <= regs.length {
+        requires num_regs <=
+        registers.length {
         match entry.vreg < num_regs {
             true ->
-                match regs[entry.vreg].vreg == entry.vreg {
-                    true -> update_slot(regs, entry.vreg, entry),
-                    false -> apply_one_scan(regs, num_regs, entry, 0u64)
+                match registers[entry.vreg].vreg == entry.vreg {
+                    true -> update_slot(registers, entry.vreg, entry),
+                    false -> apply_one_scan(registers, num_regs, entry, 0u64)
                 },
-            false -> apply_one_scan(regs, num_regs, entry, 0u64)
+            false -> apply_one_scan(registers, num_regs, entry, 0u64)
         }
     }
 
     machine apply_all(
-        regs: @mutable [VregOriginRecord],
+        registers: @mutable [VregOriginRecord],
         num_regs: u64,
         rehomes: @[RehomeEntry],
         num_rehomes: u64,
-        i: u64,
+        index: u64,
         updated: u64
     ) -> u64
-        requires num_regs <= regs.length && num_rehomes <= rehomes.length && i <= num_rehomes && updated <= i
-        terminates by num_rehomes - i {
-        transition i < num_rehomes {
+        requires num_regs <=
+        registers.length && num_rehomes <= rehomes.length && index <= num_rehomes && updated <= index
+        terminates by num_rehomes - index {
+        transition index < num_rehomes {
             true -> {
-                let did: bool8 = apply_one(regs, num_regs, rehomes[i]);
+                let did: bool8 = apply_one(registers, num_regs, rehomes[index]);
                 let next_updated: u64 = match did {
                     true -> updated + 1u64,
                     _ -> updated
                 };
-                apply_all(regs, num_regs, rehomes, num_rehomes, i + 1u64, next_updated)
+                apply_all(registers, num_regs, rehomes, num_rehomes, index + 1u64, next_updated)
             },
             _ -> updated
         }
@@ -367,16 +377,16 @@ public machine max_u32_value(
             let b1: u32 = max_byte(bytes[1u64]) as u32;
             let b2: u32 = max_byte(bytes[2u64]) as u32;
             let b3: u32 = max_byte(bytes[3u64]) as u32;
-            let val: u32 = b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32);
-            U32Bound { valid: true, max_val: val }
+            let item_value: u32 = b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32);
+            U32Bound { valid: true, max_val: item_value }
         }
     }
 
     machine max_byte(
-        b: SymByte
+        right: SymByte
     ) -> u8 {
-        match b.kind == SYM_CONST {
-            true -> b.value,
+        match right.kind == SYM_CONST {
+            true -> right.value,
             _ -> 255u8
         }
     }
@@ -398,16 +408,16 @@ public machine u32_sum_fits_u32(
 public machine match_fpr_bytes(
     slice: @[SymByte],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> u64
-    requires start <= slice.length && len <= slice.length - start && len <= 16u64 {
-    match len == 0u64 || start >= slice.length {
+    requires start <= slice.length && byte_length <= slice.length - start && byte_length <= 16u64 {
+    match byte_length == 0u64 || start >= slice.length {
         true -> NO_VREG,
         _ -> {
             let first: SymByte = slice[start];
             match first.kind == SYM_FPR_BYTE && first.byte_index == 0u8 {
                 false -> NO_VREG,
-                _ -> check(slice, start, len, first.vreg, 0u64)
+                _ -> check(slice, start, byte_length, first.vreg, 0u64)
             }
         }
     }
@@ -415,17 +425,17 @@ public machine match_fpr_bytes(
     machine check(
         slice: @[SymByte],
         start: u64,
-        len: u64,
+        byte_length: u64,
         vreg: u64,
-        i: u64
+        index: u64
     ) -> u64
-        requires start <= slice.length && len <= slice.length - start && len <= 16u64 && i <= len
-        terminates by len - i {
-        transition i < len {
+        requires start <= slice.length && byte_length <= slice.length - start && byte_length <= 16u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                let b: SymByte = slice[start + i];
-                match b.kind == SYM_FPR_BYTE && b.vreg == vreg && (b.byte_index as u64) == i {
-                    true -> check(slice, start, len, vreg, i + 1u64),
+                let right: SymByte = slice[start + index];
+                match right.kind == SYM_FPR_BYTE && right.vreg == vreg && (right.byte_index as u64) == index {
+                    true -> check(slice, start, byte_length, vreg, index + 1u64),
                     _ -> NO_VREG
                 }
             },
@@ -462,16 +472,16 @@ public machine match_fpr_splat(
 public machine match_gpr_bytes(
     slice: @[SymByte],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> u64
-    requires start <= slice.length && len <= slice.length - start && len <= 16u64 {
-    match len == 0u64 || start >= slice.length {
+    requires start <= slice.length && byte_length <= slice.length - start && byte_length <= 16u64 {
+    match byte_length == 0u64 || start >= slice.length {
         true -> NO_VREG,
         _ -> {
             let first: SymByte = slice[start];
             match first.kind == SYM_GPR_BYTE && first.byte_index == 0u8 {
                 false -> NO_VREG,
-                _ -> check(slice, start, len, first.vreg, 0u64)
+                _ -> check(slice, start, byte_length, first.vreg, 0u64)
             }
         }
     }
@@ -479,17 +489,17 @@ public machine match_gpr_bytes(
     machine check(
         slice: @[SymByte],
         start: u64,
-        len: u64,
+        byte_length: u64,
         vreg: u64,
-        i: u64
+        index: u64
     ) -> u64
-        requires start <= slice.length && len <= slice.length - start && len <= 16u64 && i <= len
-        terminates by len - i {
-        transition i < len {
+        requires start <= slice.length && byte_length <= slice.length - start && byte_length <= 16u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                let b: SymByte = slice[start + i];
-                match b.kind == SYM_GPR_BYTE && b.vreg == vreg && (b.byte_index as u64) == i {
-                    true -> check(slice, start, len, vreg, i + 1u64),
+                let right: SymByte = slice[start + index];
+                match right.kind == SYM_GPR_BYTE && right.vreg == vreg && (right.byte_index as u64) == index {
+                    true -> check(slice, start, byte_length, vreg, index + 1u64),
                     _ -> NO_VREG
                 }
             },
@@ -501,27 +511,27 @@ public machine match_gpr_bytes(
 /// 1:1 port of direct GPR splat matching across 4, 8, or 16 bytes.
 public machine match_direct_gpr_splat(
     slice: @[SymByte],
-    len: u64
+    byte_length: u64
 ) -> SplatMatch
-    requires len <= slice.length && len <= 16u64 {
-    match len == 4u64 || len == 8u64 || len == 16u64 {
+    requires byte_length <= slice.length && byte_length <= 16u64 {
+    match byte_length == 4u64 || byte_length == 8u64 || byte_length == 16u64 {
         false -> SplatMatch { matched: false, vreg: NO_VREG, lane_bytes: 0u8 },
-        _ -> try_lane(slice, len, 1u64)
+        _ -> try_lane(slice, byte_length, 1u64)
     }
 
     machine chunks_equal(
         slice: @[SymByte],
-        len: u64,
+        byte_length: u64,
         lane_bytes: u64,
-        pos: u64
+        position: u64
     ) -> bool8
-        requires len <= slice.length && len <= 16u64 && lane_bytes >= 1u64 && lane_bytes <= len && pos <= len
-        terminates by len - pos {
-        transition pos < len {
+        requires byte_length <= slice.length && byte_length <= 16u64 && lane_bytes >= 1u64 && lane_bytes <= byte_length && position <= byte_length
+        terminates by byte_length - position {
+        transition position < byte_length {
             true -> {
-                let idx_in_lane: u64 = pos % lane_bytes;
-                match sym_byte_eq(slice[pos], slice[idx_in_lane]) {
-                    true -> chunks_equal(slice, len, lane_bytes, pos + 1u64),
+                let idx_in_lane: u64 = position % lane_bytes;
+                match sym_byte_eq(slice[position], slice[idx_in_lane]) {
+                    true -> chunks_equal(slice, byte_length, lane_bytes, position + 1u64),
                     _ -> false
                 }
             },
@@ -531,22 +541,22 @@ public machine match_direct_gpr_splat(
 
     machine try_lane(
         slice: @[SymByte],
-        len: u64,
+        byte_length: u64,
         lane_bytes: u64
     ) -> SplatMatch
-        requires len <= slice.length && len <= 16u64 && (lane_bytes == 1u64 || lane_bytes == 2u64 || lane_bytes == 4u64 || lane_bytes == 8u64)
+        requires byte_length <= slice.length && byte_length <= 16u64 && (lane_bytes == 1u64 || lane_bytes == 2u64 || lane_bytes == 4u64 || lane_bytes == 8u64)
         terminates by 16u64 - lane_bytes {
-        match lane_bytes <= len {
+        match lane_bytes <= byte_length {
             false -> SplatMatch { matched: false, vreg: NO_VREG, lane_bytes: 0u8 },
             _ -> {
-                let g: u64 = match_gpr_bytes(slice, 0u64, lane_bytes);
-                match g != NO_VREG && chunks_equal(slice, len, lane_bytes, lane_bytes) {
-                    true -> SplatMatch { matched: true, vreg: g, lane_bytes: lane_bytes as u8 },
+                let group: u64 = match_gpr_bytes(slice, 0u64, lane_bytes);
+                match group != NO_VREG && chunks_equal(slice, byte_length, lane_bytes, lane_bytes) {
+                    true -> SplatMatch { matched: true, vreg: group, lane_bytes: lane_bytes as u8 },
                     _ ->
                         match lane_bytes {
-                            1u64 -> try_lane(slice, len, 2u64),
-                            2u64 -> try_lane(slice, len, 4u64),
-                            4u64 -> try_lane(slice, len, 8u64),
+                            1u64 -> try_lane(slice, byte_length, 2u64),
+                            2u64 -> try_lane(slice, byte_length, 4u64),
+                            4u64 -> try_lane(slice, byte_length, 8u64),
                             _ -> SplatMatch { matched: false, vreg: NO_VREG, lane_bytes: 0u8 }
                         }
                 }
@@ -608,20 +618,20 @@ public machine clear_call_clobbered_slot_bytes(
 
     machine step(
         bytes: @mutable [SymByte],
-        idx: u64
+        index: u64
     )
-        requires idx <= bytes.length
-        terminates by bytes.length - idx {
-        transition idx < bytes.length {
+        requires index <= bytes.length
+        terminates by bytes.length - index {
+        transition index < bytes.length {
             true -> {
-                let b: SymByte = bytes[idx];
-                match b.kind != SYM_CONST {
+                let right: SymByte = bytes[index];
+                match right.kind != SYM_CONST {
                     true -> {
-                        bytes[idx] = sym_unknown();
+                        bytes[index] = sym_unknown();
                     },
                     false -> {}
                 };
-                step(bytes, idx + 1u64)
+                step(bytes, index + 1u64)
             },
             false -> {}
         }
@@ -655,8 +665,8 @@ public machine match_vec16_chunk(
         terminates by 16u64 - lane {
         transition lane < 16u64 {
             true -> {
-                let b: SymByte = bytes[chunk_off + lane];
-                match b.kind == SYM_VEC_LANE && b.vreg == vreg && (b.byte_index as u64) == lane {
+                let right: SymByte = bytes[chunk_off + lane];
+                match right.kind == SYM_VEC_LANE && right.vreg == vreg && (right.byte_index as u64) == lane {
                     true -> verify(bytes, chunk_off, vreg, lane + 1u64),
                     _ -> NO_VREG
                 }
@@ -683,29 +693,29 @@ machine flat_key_lt(
 
 machine flat_cache_is_strictly_sorted(
     entries: @[FlatCacheEntry],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= entries.length {
-    match len <= 1u64 {
+    requires byte_length <= entries.length {
+    match byte_length <= 1u64 {
         true -> true,
-        false -> check(entries, len, 1u64)
+        false -> check(entries, byte_length, 1u64)
     }
 
     machine check(
         entries: @[FlatCacheEntry],
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= len && len <= entries.length
-        terminates by len - idx {
-        transition idx < len {
+        requires index >= 1u64 && index <= byte_length && byte_length <= entries.length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true -> {
-                let prev: FlatCacheEntry = entries[idx - 1u64];
-                let cur: FlatCacheEntry = entries[idx];
-                match flat_key_lt(prev.key_lo, prev.key_hi, cur.key_lo, cur.key_hi) {
+                let prev: FlatCacheEntry = entries[index - 1u64];
+                let current: FlatCacheEntry = entries[index];
+                match flat_key_lt(prev.key_lo, prev.key_hi, current.key_lo, current.key_hi) {
                     false -> false,
-                    true -> check(entries, len, idx + 1u64)
+                    true -> check(entries, byte_length, index + 1u64)
                 }
             }
         }
@@ -715,14 +725,14 @@ machine flat_cache_is_strictly_sorted(
 /// 1:1 port of `FlatMap` sorted binary-search lookup (returns `NO_VREG` on miss).
 public machine flat_cache_get(
     entries: @[FlatCacheEntry],
-    len: u64,
+    byte_length: u64,
     key_lo: u64,
     key_hi: u64
 ) -> u64
-    requires len <= entries.length {
-    match flat_cache_is_strictly_sorted(entries, len) {
+    requires byte_length <= entries.length {
+    match flat_cache_is_strictly_sorted(entries, byte_length) {
         false -> NO_VREG,
-        true -> search(entries, 0u64, len, key_lo, key_hi)
+        true -> search(entries, 0u64, byte_length, key_lo, key_hi)
     }
 
     machine search(
@@ -743,11 +753,11 @@ public machine flat_cache_get(
                     false -> NO_VREG,
                     true -> {
                         let mid: u64 = lo + half;
-                        let cur: FlatCacheEntry = entries[mid];
-                        match cur.key_lo == key_lo && cur.key_hi == key_hi {
-                            true -> cur.value,
+                        let current: FlatCacheEntry = entries[mid];
+                        match current.key_lo == key_lo && current.key_hi == key_hi {
+                            true -> current.value,
                             _ ->
-                                match flat_key_lt(cur.key_lo, cur.key_hi, key_lo, key_hi) {
+                                match flat_key_lt(current.key_lo, current.key_hi, key_lo, key_hi) {
                                     true -> search(entries, mid + 1u64, span_m1 - half, key_lo, key_hi),
                                     _ -> search(entries, lo, half, key_lo, key_hi)
                                 }
@@ -762,43 +772,43 @@ public machine flat_cache_get(
 /// 1:1 port of `FlatMap` sorted insertion (returns updated length).
 public machine flat_cache_insert(
     entries: @mutable [FlatCacheEntry],
-    len: u64,
+    byte_length: u64,
     key_lo: u64,
     key_hi: u64,
     value: u64
 ) -> u64
-    requires len <= entries.length
+    requires byte_length <= entries.length
     ensures result <= entries.length {
-    match flat_cache_is_strictly_sorted(@entries[..], len) {
-        false -> len,
+    match flat_cache_is_strictly_sorted(@entries[..], byte_length) {
+        false -> byte_length,
         true -> {
-            let pos: u64 = find_pos(@entries[..], len, key_lo, key_hi, 0u64);
-            match pos < len {
+            let position: u64 = find_pos(@entries[..], byte_length, key_lo, key_hi, 0u64);
+            match position < byte_length {
                 true -> {
-                    let cur: FlatCacheEntry = entries[pos];
-                    match cur.key_lo == key_lo && cur.key_hi == key_hi {
+                    let current: FlatCacheEntry = entries[position];
+                    match current.key_lo == key_lo && current.key_hi == key_hi {
                         true -> {
-                            entries[pos] = FlatCacheEntry { key_lo: key_lo, key_hi: key_hi, value: value };
-                            len
+                            entries[position] = FlatCacheEntry { key_lo: key_lo, key_hi: key_hi, value: value };
+                            byte_length
                         },
                         _ ->
-                            match len < entries.length {
+                            match byte_length < entries.length {
                                 true -> {
-                                    shift_right(entries, pos, len);
-                                    entries[pos] = FlatCacheEntry { key_lo: key_lo, key_hi: key_hi, value: value };
-                                    len + 1u64
+                                    shift_right(entries, position, byte_length);
+                                    entries[position] = FlatCacheEntry { key_lo: key_lo, key_hi: key_hi, value: value };
+                                    byte_length + 1u64
                                 },
-                                _ -> len
+                                _ -> byte_length
                             }
                     }
                 },
                 _ ->
-                    match len < entries.length {
+                    match byte_length < entries.length {
                         true -> {
-                            entries[len] = FlatCacheEntry { key_lo: key_lo, key_hi: key_hi, value: value };
-                            len + 1u64
+                            entries[byte_length] = FlatCacheEntry { key_lo: key_lo, key_hi: key_hi, value: value };
+                            byte_length + 1u64
                         },
-                        _ -> len
+                        _ -> byte_length
                     }
             }
         }
@@ -806,20 +816,20 @@ public machine flat_cache_insert(
 
     machine find_pos(
         entries: @[FlatCacheEntry],
-        len: u64,
+        byte_length: u64,
         key_lo: u64,
         key_hi: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= len && len <= entries.length
-        terminates by len - idx {
-        transition idx < len {
-            false -> idx,
+        requires index <= byte_length && byte_length <= entries.length
+        terminates by byte_length - index {
+        transition index < byte_length {
+            false -> index,
             _ -> {
-                let cur: FlatCacheEntry = entries[idx];
-                match flat_key_lt(cur.key_lo, cur.key_hi, key_lo, key_hi) {
-                    true -> find_pos(entries, len, key_lo, key_hi, idx + 1u64),
-                    _ -> idx
+                let current: FlatCacheEntry = entries[index];
+                match flat_key_lt(current.key_lo, current.key_hi, key_lo, key_hi) {
+                    true -> find_pos(entries, byte_length, key_lo, key_hi, index + 1u64),
+                    _ -> index
                 }
             }
         }
@@ -827,16 +837,16 @@ public machine flat_cache_insert(
 
     machine shift_right(
         entries: @mutable [FlatCacheEntry],
-        pos: u64,
+        position: u64,
         cursor: u64
     )
-        requires pos <= cursor && cursor < entries.length
-        terminates by cursor - pos {
-        transition cursor > pos {
+        requires position <= cursor && cursor < entries.length
+        terminates by cursor - position {
+        transition cursor > position {
             false -> {},
             _ -> {
                 entries[cursor] = entries[cursor - 1u64];
-                shift_right(entries, pos, cursor - 1u64)
+                shift_right(entries, position, cursor - 1u64)
             }
         }
     }

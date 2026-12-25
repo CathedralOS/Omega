@@ -438,11 +438,11 @@ public machine collect_type_cleanup_machines(
 }
 
 machine sift_down_u64(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     heap_length: u64,
     root_index: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     requires root_index < heap_length
     terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
@@ -454,20 +454,20 @@ machine sift_down_u64(
             let largest_child: u64 = match tail_count > 1u64 {
                 true -> {
                     let right_child: u64 = heap_length - (tail_count - 1u64);
-                    match buf[left_child] < buf[right_child] {
+                    match buffer[left_child] < buffer[right_child] {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition heap_length - largest_child < heap_length - root_index && buf[root_index] < buf[largest_child] {
+            transition heap_length - largest_child < heap_length - root_index && buffer[root_index] < buffer[largest_child] {
                 false -> {},
                 true -> {
-                    let saved_root: u64 = buf[root_index];
-                    buf[root_index] = buf[largest_child];
-                    buf[largest_child] = saved_root;
-                    sift_down_u64(buf, heap_length, largest_child)
+                    let saved_root: u64 = buffer[root_index];
+                    buffer[root_index] = buffer[largest_child];
+                    buffer[largest_child] = saved_root;
+                    sift_down_u64(buffer, heap_length, largest_child)
                 }
             }
         }
@@ -475,63 +475,63 @@ machine sift_down_u64(
 }
 
 machine build_u64_heap(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     heap_length: u64,
     next_root: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     requires next_root <= heap_length
     terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
             let root_index: u64 = next_root - 1u64;
-            sift_down_u64(buf, heap_length, root_index);
-            build_u64_heap(buf, heap_length, root_index)
+            sift_down_u64(buffer, heap_length, root_index);
+            build_u64_heap(buffer, heap_length, root_index)
         }
     }
 }
 
 machine extract_u64_heap(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     heap_length: u64
 )
-    requires heap_length <= buf.length
+    requires heap_length <= buffer.length
     terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
             let last_index: u64 = heap_length - 1u64;
-            let top_value: u64 = buf[0u64];
-            buf[0u64] = buf[last_index];
-            buf[last_index] = top_value;
-            sift_down_u64(buf, last_index, 0u64);
-            extract_u64_heap(buf, last_index)
+            let top_value: u64 = buffer[0u64];
+            buffer[0u64] = buffer[last_index];
+            buffer[last_index] = top_value;
+            sift_down_u64(buffer, last_index, 0u64);
+            extract_u64_heap(buffer, last_index)
         }
     }
 }
 
 machine sort_u64_slice_heapsort(
-    buf: @mutable [u64]
+    buffer: @mutable [u64]
 ) {
-    let value_count: u64 = buf.length;
+    let value_count: u64 = buffer.length;
     match value_count <= 1u64 {
         true -> {},
         false -> {
-            build_u64_heap(buf, value_count, value_count / 2u64);
-            extract_u64_heap(buf, value_count);
+            build_u64_heap(buffer, value_count, value_count / 2u64);
+            extract_u64_heap(buffer, value_count);
         }
     }
 }
 
 machine sort_u64_range_heapsort(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     base: u64,
     end: u64
 )
     requires base <= end
-    requires end <= buf.length {
-    sort_u64_slice_heapsort(@mutable buf[base..end]);
+    requires end <= buffer.length {
+    sort_u64_slice_heapsort(@mutable buffer[base..end]);
 }
 
 machine record_direct_calls(
@@ -952,17 +952,17 @@ public machine propagate_claim_bearing_types_bfs_csr(
     }
 
     machine zero_u64(
-        buf: @mutable [u64],
-        idx: u64,
+        buffer: @mutable [u64],
+        index: u64,
         count: u64
     )
-        requires count <= buf.length && idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires count <= buffer.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                buf[idx] = 0u64;
-                zero_u64(buf, idx + 1u64, count)
+                buffer[index] = 0u64;
+                zero_u64(buffer, index + 1u64, count)
             }
         }
     }
@@ -971,27 +971,27 @@ public machine propagate_claim_bearing_types_bfs_csr(
         type_count: u64,
         edges: @[ClaimTypeEdge],
         cursors: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires type_count <= cursors.length && idx <= edges.length
-        terminates by edges.length - idx {
-        transition idx < edges.length {
+        requires type_count <= cursors.length && index <= edges.length
+        terminates by edges.length - index {
+        transition index < edges.length {
             false -> {},
             true -> {
-                let e: ClaimTypeEdge = edges[idx];
-                match e.child_slot < type_count && e.parent_slot < type_count {
+                let edge: ClaimTypeEdge = edges[index];
+                match edge.child_slot < type_count && edge.parent_slot < type_count {
                     true -> {
-                        let cur_deg: u64 = cursors[e.child_slot];
+                        let cur_deg: u64 = cursors[edge.child_slot];
                         match cur_deg < edges.length {
                             true -> {
-                                cursors[e.child_slot] = cur_deg + 1u64;
+                                cursors[edge.child_slot] = cur_deg + 1u64;
                             },
                             false -> {}
                         };
                     },
                     false -> {}
                 };
-                count_degrees(type_count, edges, cursors, idx + 1u64)
+                count_degrees(type_count, edges, cursors, index + 1u64)
             }
         }
     }
@@ -1001,24 +1001,24 @@ public machine propagate_claim_bearing_types_bfs_csr(
         edge_limit: u64,
         offsets: @mutable [u64],
         cursors: @mutable [u64],
-        idx: u64,
+        index: u64,
         running: u64
     ) -> bool8
-        requires type_count < offsets.length && type_count <= cursors.length && idx <= type_count && running <= edge_limit
-        terminates by type_count - idx {
-        transition idx == type_count {
+        requires type_count < offsets.length && type_count <= cursors.length && index <= type_count && running <= edge_limit
+        terminates by type_count - index {
+        transition index == type_count {
             true -> {
                 offsets[type_count] = running;
                 true
             },
             false -> {
-                let deg: u64 = cursors[idx];
+                let deg: u64 = cursors[index];
                 match deg <= edge_limit - running {
                     false -> false,
                     true -> {
-                        offsets[idx] = running;
-                        cursors[idx] = running;
-                        build_offsets(type_count, edge_limit, offsets, cursors, idx + 1u64, running + deg)
+                        offsets[index] = running;
+                        cursors[index] = running;
+                        build_offsets(type_count, edge_limit, offsets, cursors, index + 1u64, running + deg)
                     }
                 }
             }
@@ -1030,28 +1030,28 @@ public machine propagate_claim_bearing_types_bfs_csr(
         edges: @[ClaimTypeEdge],
         cursors: @mutable [u64],
         parent_targets: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires type_count <= cursors.length && edges.length <= parent_targets.length && idx <= edges.length
-        terminates by edges.length - idx {
-        transition idx < edges.length {
+        requires type_count <= cursors.length && edges.length <= parent_targets.length && index <= edges.length
+        terminates by edges.length - index {
+        transition index < edges.length {
             false -> {},
             true -> {
-                let e: ClaimTypeEdge = edges[idx];
-                match e.child_slot < type_count && e.parent_slot < type_count {
+                let edge: ClaimTypeEdge = edges[index];
+                match edge.child_slot < type_count && edge.parent_slot < type_count {
                     true -> {
-                        let pos: u64 = cursors[e.child_slot];
-                        match pos < parent_targets.length {
+                        let position: u64 = cursors[edge.child_slot];
+                        match position < parent_targets.length {
                             true -> {
-                                parent_targets[pos] = e.parent_slot;
-                                cursors[e.child_slot] = pos + 1u64;
+                                parent_targets[position] = edge.parent_slot;
+                                cursors[edge.child_slot] = position + 1u64;
                             },
                             false -> {}
                         };
                     },
                     false -> {}
                 };
-                scatter_parents(type_count, edges, cursors, parent_targets, idx + 1u64)
+                scatter_parents(type_count, edges, cursors, parent_targets, index + 1u64)
             }
         }
     }
@@ -1060,23 +1060,23 @@ public machine propagate_claim_bearing_types_bfs_csr(
         type_count: u64,
         flags: @[bool8],
         worklist: @mutable [u64],
-        idx: u64,
+        index: u64,
         tail: u64
     ) -> u64
-        requires type_count <= flags.length && type_count <= worklist.length && idx <= type_count && tail <= idx
+        requires type_count <= flags.length && type_count <= worklist.length && index <= type_count && tail <= index
         ensures result <= type_count
-        terminates by type_count - idx {
-        transition idx < type_count {
+        terminates by type_count - index {
+        transition index < type_count {
             false -> tail,
             true -> {
-                let next_tail: u64 = match flags[idx] {
+                let next_tail: u64 = match flags[index] {
                     true -> {
-                        worklist[tail] = idx;
+                        worklist[tail] = index;
                         tail + 1u64
                     },
                     false -> tail
                 };
-                seed_worklist(type_count, flags, worklist, idx + 1u64, next_tail)
+                seed_worklist(type_count, flags, worklist, index + 1u64, next_tail)
             }
         }
     }
@@ -1084,28 +1084,28 @@ public machine propagate_claim_bearing_types_bfs_csr(
     machine enqueue_csr_parents(
         type_count: u64,
         parent_targets: @[u64],
-        cur: u64,
+        current: u64,
         end: u64,
         flags: @mutable [bool8],
         worklist: @mutable [u64],
         tail: u64
     ) -> u64
-        requires cur <= end && end <= parent_targets.length && type_count <= flags.length && type_count <= worklist.length && tail <= type_count
+        requires current <= end && end <= parent_targets.length && type_count <= flags.length && type_count <= worklist.length && tail <= type_count
         ensures result <= type_count
-        terminates by end - cur {
-        transition cur < end {
+        terminates by end - current {
+        transition current < end {
             false -> tail,
             true -> {
-                let p: u64 = parent_targets[cur];
-                let next_tail: u64 = match p < type_count && !flags[p] && tail < type_count {
+                let position: u64 = parent_targets[current];
+                let next_tail: u64 = match position < type_count && !flags[position] && tail < type_count {
                     true -> {
-                        flags[p] = true;
-                        worklist[tail] = p;
+                        flags[position] = true;
+                        worklist[tail] = position;
                         tail + 1u64
                     },
                     false -> tail
                 };
-                enqueue_csr_parents(type_count, parent_targets, cur + 1u64, end, flags, worklist, next_tail)
+                enqueue_csr_parents(type_count, parent_targets, current + 1u64, end, flags, worklist, next_tail)
             }
         }
     }

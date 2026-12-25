@@ -9,10 +9,10 @@ use {encoding_and_layout_x86_peephole}/x86_peephole.omg as flags;
 machine event(
     row: @|bound|::BoundInstructionEntry
 ) -> u8 {
-    let op: u8 = row.opcode;
+    let operation: u8 = row.opcode;
     match {
-        row.reads_flags || op == |machine_forms|::OP_MAT_BOOL || op == |machine_forms|::OP_CSEL -> |flags|::FLAG_EVENT_READ_OR_BARRIER,
-        op == |machine_forms|::OP_CMP_RR || op == |machine_forms|::OP_CMP_RI || op == |machine_forms|::OP_CMP_ZERO || op == |machine_forms|::OP_TEST_RR || op == |machine_forms|::OP_TEST_RI ->
+        row.reads_flags || operation == |machine_forms|::OP_MAT_BOOL || operation == |machine_forms|::OP_CSEL -> |flags|::FLAG_EVENT_READ_OR_BARRIER,
+        operation == |machine_forms|::OP_CMP_RR || operation == |machine_forms|::OP_CMP_RI || operation == |machine_forms|::OP_CMP_ZERO || operation == |machine_forms|::OP_TEST_RR || operation == |machine_forms|::OP_TEST_RI ->
             |flags|::FLAG_EVENT_WRITE,
         _ -> |flags|::FLAG_EVENT_NONE
     }
@@ -144,12 +144,12 @@ public machine dead_after(
                             true -> {
                                 let block: @|bound|::BoundBlockEntry = @blocks[target];
                                 let start: u64 = block.instructions_start;
-                                let len: u64 = block.instructions_len;
+                                let byte_length: u64 = block.instructions_len;
                                 transition {
-                                    start > program.instruction_count || len > program.instruction_count - start -> false,
-                                    start > bf_instructions.length || len > bf_instructions.length - start -> false,
+                                    start > program.instruction_count || byte_length > program.instruction_count - start -> false,
+                                    start > bf_instructions.length || byte_length > bf_instructions.length - start -> false,
                                     _ -> {
-                                        let effect: u8 = first_event(@bf_instructions[start..start + len], 0);
+                                        let effect: u8 = first_event(@bf_instructions[start..start + byte_length], 0);
                                         transition {
                                             effect == |flags|::FLAG_EVENT_NONE ->
                                                 walk(program, bf_blocks, bf_instructions, bf_terminators, blocks, first, first +| target, remaining - 1),
@@ -231,12 +231,12 @@ public machine dead_after_cached(
                                     true -> {
                                         let block: @|bound|::BoundBlockEntry = @blocks[target];
                                         let start: u64 = block.instructions_start;
-                                        let len: u64 = block.instructions_len;
+                                        let byte_length: u64 = block.instructions_len;
                                         transition {
-                                            start > program.instruction_count || len > program.instruction_count - start -> false,
-                                            start > bf_instructions.length || len > bf_instructions.length - start -> false,
+                                            start > program.instruction_count || byte_length > program.instruction_count - start -> false,
+                                            start > bf_instructions.length || byte_length > bf_instructions.length - start -> false,
                                             _ -> {
-                                                let effect: u8 = first_event(@bf_instructions[start..start + len], 0);
+                                                let effect: u8 = first_event(@bf_instructions[start..start + byte_length], 0);
                                                 transition {
                                                     effect == |flags|::FLAG_EVENT_NONE ->
                                                         walk_cached(

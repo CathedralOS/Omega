@@ -274,8 +274,8 @@ public machine invalidates_vector_state(
                     false -> false,
                     true -> {
                         let name: @[u8] = |strings|::spelling(@tables.spellings, span.start as u64, span.end as u64);
-                        let reg: |inline_asm|::AsmCodeResult = |inline_asm|::asm_vector_control_reg_from_write_mnemonic(name);
-                        reg.found && |inline_asm|::invalidates_vector_state(reg.code)
+                        let register: |inline_asm|::AsmCodeResult = |inline_asm|::asm_vector_control_reg_from_write_mnemonic(name);
+                        register.found && |inline_asm|::invalidates_vector_state(register.code)
                     }
                 };
                 match hits {

@@ -154,17 +154,18 @@ machine record_member_type(
 // Compare the full owner-relative path. Each prefix must point backward.
 public machine same_path(
     program: @|ir|::LoweredProgram,
-    a: |ir|::FieldPath,
-    b: |ir|::FieldPath,
+    left: |ir|::FieldPath,
+    right: |ir|::FieldPath,
     limit: u64
 ) -> bool8
     terminates by limit {
-    let x: u64 = a.prefix as u64;
-    let y: u64 = b.prefix as u64;
+    let first_value: u64 = left.prefix as u64;
+    let second_value: u64 = right.prefix as u64;
     transition {
-        a.field != b.field || x > limit || y > limit || x > program.field_prefixes.length || y > program.field_prefixes.length -> false,
-        x == 0 || y == 0 -> x == y,
-        _ -> same_path(program, program.field_prefixes[x - 1], program.field_prefixes[y - 1], limit - 1)
+        left.field != right.field || first_value > limit || second_value > limit || first_value > program.field_prefixes.length || second_value > program.field_prefixes.length ->
+            false,
+        first_value == 0 || second_value == 0 -> first_value == second_value,
+        _ -> same_path(program, program.field_prefixes[first_value - 1], program.field_prefixes[second_value - 1], limit - 1)
     }
 }
 
@@ -726,10 +727,10 @@ public machine bool_field_branch_holds(
 
     machine is_bool_const(
         program: @|ir|::LoweredProgram,
-        val: u32,
+        value: u32,
         expected: u64
     ) -> bool8 {
-        let row: |ir|::LoweredInst = instruction(program, val);
+        let row: |ir|::LoweredInst = instruction(program, value);
         row.op == |ir|::OP_CONST_BOOL && row.imm_u64 == expected
     }
 
@@ -770,7 +771,7 @@ public machine bool_field_branch_holds(
         record_val: u32,
         field_one_based: u32,
         want_true: bool8,
-        op: u8,
+        operation: u8,
         left_val: u32,
         right_val: u32,
         is_positive: bool8
@@ -778,7 +779,7 @@ public machine bool_field_branch_holds(
         mutable ops: [u8; 16];
         mutable lhs_q: [u32; 16];
         mutable rhs_q: [u32; 16];
-        ops[0] = op;
+        ops[0] = operation;
         lhs_q[0] = left_val;
         rhs_q[0] = right_val;
         walk(program, record_val, field_one_based, want_true, is_positive, @mutable ops[..], @mutable lhs_q[..], @mutable rhs_q[..], 1u64, 32u64)
@@ -801,22 +802,22 @@ public machine bool_field_branch_holds(
         transition top == 0u64 || fuel == 0u64 {
             true -> false,
             false -> {
-                let idx: u64 = top - 1u64;
-                let cur_op: u8 = ops[idx];
-                let cur_l: u32 = lhs_q[idx];
-                let cur_r: u32 = rhs_q[idx];
+                let index: u64 = top - 1u64;
+                let cur_op: u8 = ops[index];
+                let cur_l: u32 = lhs_q[index];
+                let cur_r: u32 = rhs_q[index];
                 let split: bool8 = (is_positive && cur_op == |ir|::OP_LOG_AND) || (!is_positive && cur_op == |ir|::OP_LOG_OR);
-                transition split && ops.length >= 2u64 && idx <= ops.length - 2u64 {
+                transition split && ops.length >= 2u64 && index <= ops.length - 2u64 {
                     true -> {
                         let left_inst: |ir|::LoweredInst = instruction(program, cur_l);
                         let right_inst: |ir|::LoweredInst = instruction(program, cur_r);
-                        ops[idx] = left_inst.op;
-                        lhs_q[idx] = left_inst.arg_a;
-                        rhs_q[idx] = left_inst.arg_b;
-                        ops[idx + 1u64] = right_inst.op;
-                        lhs_q[idx + 1u64] = right_inst.arg_a;
-                        rhs_q[idx + 1u64] = right_inst.arg_b;
-                        walk(program, record_val, field_one_based, want_true, is_positive, ops, lhs_q, rhs_q, idx + 2u64, fuel - 1u64)
+                        ops[index] = left_inst.op;
+                        lhs_q[index] = left_inst.arg_a;
+                        rhs_q[index] = left_inst.arg_b;
+                        ops[index + 1u64] = right_inst.op;
+                        lhs_q[index + 1u64] = right_inst.arg_a;
+                        rhs_q[index + 1u64] = right_inst.arg_b;
+                        walk(program, record_val, field_one_based, want_true, is_positive, ops, lhs_q, rhs_q, index + 2u64, fuel - 1u64)
                     },
                     false -> {
                         let eff_pos: bool8 = is_positive == want_true;
@@ -851,7 +852,7 @@ public machine bool_field_branch_holds(
                         };
                         transition matched {
                             true -> true,
-                            false -> walk(program, record_val, field_one_based, want_true, is_positive, ops, lhs_q, rhs_q, idx, fuel - 1u64)
+                            false -> walk(program, record_val, field_one_based, want_true, is_positive, ops, lhs_q, rhs_q, index, fuel - 1u64)
                         }
                     }
                 }
@@ -1085,13 +1086,13 @@ public machine proves(
         program: @|ir|::LoweredProgram,
         verdict: @|checks|::CheckedProgramVerdict,
         limit: Limit,
-        op: u8,
+        operation: u8,
         left_val: u32,
         right_val: u32,
         yes: bool8,
         no: bool8
     ) -> bool8 {
-        let edge: Comparison = comparison(|bounds|::Branch { op: op, left_value: left_val, right_value: right_val,.. }, yes, no);
+        let edge: Comparison = comparison(|bounds|::Branch { op: operation, left_value: left_val, right_value: right_val,.. }, yes, no);
         reads_field_of(program, edge.low, limit.record, limit.record_val, limit.value) && measured(program, verdict, limit, edge.high)
     }
 
@@ -1132,7 +1133,7 @@ public machine proves(
         program: @|ir|::LoweredProgram,
         verdict: @|checks|::CheckedProgramVerdict,
         limit: Limit,
-        op: u8,
+        operation: u8,
         left_val: u32,
         right_val: u32,
         yes: bool8,
@@ -1140,9 +1141,9 @@ public machine proves(
         depth: u64
     ) -> bool8 {
         transition {
-            matches_atom(program, verdict, limit, op, left_val, right_val, yes, no) -> true,
+            matches_atom(program, verdict, limit, operation, left_val, right_val, yes, no) -> true,
             depth == 0u64 || yes == no -> false,
-            (yes && op == |ir|::OP_LOG_AND) || (!yes && op == |ir|::OP_LOG_OR) -> {
+            (yes && operation == |ir|::OP_LOG_AND) || (!yes && operation == |ir|::OP_LOG_OR) -> {
                 mutable ids: [u32; 16];
                 ids[0] = left_val;
                 ids[1] = right_val;

@@ -39,20 +39,20 @@ public data CallableParamLookup [copy] {
 machine all_math_template_params_loop(
     tparams: @[TypeParamRow],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64
 ) -> bool8
     requires start <= tparams.length
-    requires len <= tparams.length - start
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires byte_length <= tparams.length - start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> true,
         false -> {
-            let k: u64 = tparams[start + offset].kind;
-            match k == TPARAM_MACHINE_STRUCTURAL || k == TPARAM_VALUE {
+            let key: u64 = tparams[start + offset].kind;
+            match key == TPARAM_MACHINE_STRUCTURAL || key == TPARAM_VALUE {
                 false -> false,
-                true -> all_math_template_params_loop(tparams, start, len, offset + 1u64)
+                true -> all_math_template_params_loop(tparams, start, byte_length, offset + 1u64)
             }
         }
     }
@@ -76,24 +76,24 @@ public machine mathematical_template(
 machine scan_type_template_params_loop(
     tparams: @[TypeParamRow],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     saw_type: bool8
 ) -> bool8
     requires start <= tparams.length
-    requires len <= tparams.length - start
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires byte_length <= tparams.length - start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> saw_type,
         false -> {
-            let k: u64 = tparams[start + offset].kind;
-            match k == TPARAM_TYPE {
-                true -> scan_type_template_params_loop(tparams, start, len, offset + 1u64, true),
+            let key: u64 = tparams[start + offset].kind;
+            match key == TPARAM_TYPE {
+                true -> scan_type_template_params_loop(tparams, start, byte_length, offset + 1u64, true),
                 false ->
-                    match k == TPARAM_MACHINE_STRUCTURAL {
+                    match key == TPARAM_MACHINE_STRUCTURAL {
                         false -> false,
-                        true -> scan_type_template_params_loop(tparams, start, len, offset + 1u64, saw_type)
+                        true -> scan_type_template_params_loop(tparams, start, byte_length, offset + 1u64, saw_type)
                     }
             }
         }
@@ -114,19 +114,19 @@ public machine type_template(
 machine all_math_binders_loop(
     tparams: @[TypeParamRow],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64
 ) -> bool8
     requires start <= tparams.length
-    requires len <= tparams.length - start
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires byte_length <= tparams.length - start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> true,
         false ->
             match tparams[start + offset].is_mathematical_binder {
                 false -> false,
-                true -> all_math_binders_loop(tparams, start, len, offset + 1u64)
+                true -> all_math_binders_loop(tparams, start, byte_length, offset + 1u64)
             }
     }
 }
@@ -134,19 +134,19 @@ machine all_math_binders_loop(
 machine all_type_only_params_loop(
     tparams: @[TypeParamRow],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64
 ) -> bool8
     requires start <= tparams.length
-    requires len <= tparams.length - start
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires byte_length <= tparams.length - start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> true,
         false ->
             match tparams[start + offset].kind == TPARAM_TYPE {
                 false -> false,
-                true -> all_type_only_params_loop(tparams, start, len, offset + 1u64)
+                true -> all_type_only_params_loop(tparams, start, byte_length, offset + 1u64)
             }
     }
 }
@@ -173,15 +173,15 @@ public machine open_type_template(
 machine find_structural_machine_param_loop(
     tparams: @[TypeParamRow],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     param_symbol: u64
 ) -> CallableParamLookup
     requires start <= tparams.length
-    requires len <= tparams.length - start
-    requires offset <= len
-    terminates by len - offset {
-    match offset == len {
+    requires byte_length <= tparams.length - start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset == byte_length {
         true -> CallableParamLookup { found: false, sig_id: 0u64 },
         false -> {
             let row: TypeParamRow = tparams[start + offset];
@@ -191,7 +191,7 @@ machine find_structural_machine_param_loop(
                         true -> CallableParamLookup { found: true, sig_id: row.sig_id },
                         false -> CallableParamLookup { found: false, sig_id: 0u64 }
                     },
-                false -> find_structural_machine_param_loop(tparams, start, len, offset + 1u64, param_symbol)
+                false -> find_structural_machine_param_loop(tparams, start, byte_length, offset + 1u64, param_symbol)
             }
         }
     }
@@ -214,17 +214,17 @@ machine scan_machines_for_callable_loop(
     machines: @[MachineTemplateMeta],
     tparams: @[TypeParamRow],
     param_symbol: u64,
-    pos: u64
+    position: u64
 ) -> CallableParamLookup
-    requires pos <= machines.length
-    terminates by machines.length - pos {
-    match pos == machines.length {
+    requires position <= machines.length
+    terminates by machines.length - position {
+    match position == machines.length {
         true -> CallableParamLookup { found: false, sig_id: 0u64 },
         false -> {
-            let hit: CallableParamLookup = lookup_callable_in_machine(mathematical, machines[pos], tparams, param_symbol);
+            let hit: CallableParamLookup = lookup_callable_in_machine(mathematical, machines[position], tparams, param_symbol);
             match hit.found {
                 true -> hit,
-                false -> scan_machines_for_callable_loop(mathematical, machines, tparams, param_symbol, pos + 1u64)
+                false -> scan_machines_for_callable_loop(mathematical, machines, tparams, param_symbol, position + 1u64)
             }
         }
     }
@@ -267,10 +267,10 @@ machine any_enclosing_dispatches_loop(
     match !has_cur || steps == 0u64 || cur_idx >= machines.length {
         true -> false,
         false -> {
-            let cur: MachineTemplateMeta = machines[cur_idx];
-            match cur.dispatches {
+            let current: MachineTemplateMeta = machines[cur_idx];
+            match current.dispatches {
                 true -> true,
-                false -> any_enclosing_dispatches_loop(machines, cur.has_enclosing, cur.enclosing_idx, steps - 1u64)
+                false -> any_enclosing_dispatches_loop(machines, current.has_enclosing, current.enclosing_idx, steps - 1u64)
             }
         }
     }

@@ -47,16 +47,16 @@ public machine empty_frame(
 
 machine nodes_sorted_by_value_id_loop(
     nodes: @[ScalarOriginNode],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= nodes.length
-    terminates by nodes.length - idx {
-    transition idx < nodes.length {
+    requires index <= nodes.length
+    terminates by nodes.length - index {
+    transition index < nodes.length {
         false -> true,
         true ->
-            match idx > 0u64 && nodes[idx - 1u64].value_id > nodes[idx].value_id {
+            match index > 0u64 && nodes[index - 1u64].value_id > nodes[index].value_id {
                 true -> false,
-                false -> nodes_sorted_by_value_id_loop(nodes, idx + 1u64)
+                false -> nodes_sorted_by_value_id_loop(nodes, index + 1u64)
             }
     }
 }
@@ -65,15 +65,15 @@ machine bsearch_unique_origin_loop(
     nodes: @[ScalarOriginNode],
     value_id: u64,
     lo: u64,
-    len: u64
+    byte_length: u64
 ) -> u64
-    requires lo <= nodes.length && len <= nodes.length - lo
+    requires lo <= nodes.length && byte_length <= nodes.length - lo
     ensures result <= nodes.length
-    terminates by len {
-    transition len == 0u64 {
+    terminates by byte_length {
+    transition byte_length == 0u64 {
         true -> nodes.length,
         false -> {
-            let half: u64 = len / 2u64;
+            let half: u64 = byte_length / 2u64;
             let mid: u64 = lo + half;
             let cur_id: u64 = nodes[mid].value_id;
             match cur_id == value_id {
@@ -93,7 +93,7 @@ machine bsearch_unique_origin_loop(
                 },
                 false ->
                     match cur_id < value_id {
-                        true -> bsearch_unique_origin_loop(nodes, value_id, mid + 1u64, len - half - 1u64),
+                        true -> bsearch_unique_origin_loop(nodes, value_id, mid + 1u64, byte_length - half - 1u64),
                         false ->
                             match half <= nodes.length - lo {
                                 true -> bsearch_unique_origin_loop(nodes, value_id, lo, half),
@@ -120,27 +120,27 @@ machine find_origin(
 machine find_origin_scan(
     nodes: @[ScalarOriginNode],
     value_id: u64,
-    idx: u64,
+    index: u64,
     found_idx: u64,
     match_count: u64
 ) -> u64
-    requires idx <= nodes.length && found_idx <= nodes.length && match_count <= nodes.length
+    requires index <= nodes.length && found_idx <= nodes.length && match_count <= nodes.length
     ensures result <= nodes.length
-    terminates by nodes.length - idx {
-    transition (idx < nodes.length) {
+    terminates by nodes.length - index {
+    transition (index < nodes.length) {
         false ->
             match match_count == 1u64 {
                 true -> found_idx,
                 false -> nodes.length
             },
         true -> {
-            transition (nodes[idx].value_id == value_id) {
+            transition (nodes[index].value_id == value_id) {
                 true ->
                     match match_count >= 1u64 {
                         true -> nodes.length,
-                        false -> find_origin_scan(nodes, value_id, idx + 1u64, idx, match_count + 1u64)
+                        false -> find_origin_scan(nodes, value_id, index + 1u64, index, match_count + 1u64)
                     },
-                false -> find_origin_scan(nodes, value_id, idx + 1u64, found_idx, match_count)
+                false -> find_origin_scan(nodes, value_id, index + 1u64, found_idx, match_count)
             }
         }
     }
@@ -150,17 +150,17 @@ machine stack_contains_loop(
     stack: @[DfsFrame],
     depth: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires depth <= stack.length
-    requires idx <= depth
-    terminates by depth - idx {
-    transition (idx == depth) {
+    requires index <= depth
+    terminates by depth - index {
+    transition (index == depth) {
         true -> false,
         false -> {
-            transition (stack[idx].value_id == target) {
+            transition (stack[index].value_id == target) {
                 true -> true,
-                false -> stack_contains_loop(stack, depth, target, idx + 1u64)
+                false -> stack_contains_loop(stack, depth, target, index + 1u64)
             }
         }
     }
@@ -170,18 +170,18 @@ machine find_completed_loop(
     completed: @[CompletedEntry],
     count: u64,
     value_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires count <= completed.length
-    requires idx <= count
+    requires index <= count
     ensures result <= completed.length
-    terminates by count - idx {
-    transition (idx == count) {
+    terminates by count - index {
+    transition (index == count) {
         true -> completed.length,
         false -> {
-            transition (completed[idx].value_id == value_id) {
-                true -> idx,
-                false -> find_completed_loop(completed, count, value_id, idx + 1u64)
+            transition (completed[index].value_id == value_id) {
+                true -> index,
+                false -> find_completed_loop(completed, count, value_id, index + 1u64)
             }
         }
     }

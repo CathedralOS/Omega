@@ -327,10 +327,10 @@ public data VexSpec [copy] {
 }
 
 public machine insn_none(
-    op: u16
+    operation: u16
 ) -> PackedInstruction {
     PackedInstruction {
-        op: op,
+        op: operation,
         r0: 0u8,
         r1: 0u8,
         r2: 0u8,
@@ -341,14 +341,14 @@ public machine insn_none(
 }
 
 public machine insn_rr(
-    op: u16,
-    r0: u8,
-    r1: u8
+    operation: u16,
+    first_value: u8,
+    second_value: u8
 ) -> PackedInstruction {
     PackedInstruction {
-        op: op,
-        r0: r0,
-        r1: r1,
+        op: operation,
+        r0: first_value,
+        r1: second_value,
         r2: 0u8,
         imm8: 0u8,
         disp: 0i32,
@@ -357,15 +357,15 @@ public machine insn_rr(
 }
 
 public machine insn_rri(
-    op: u16,
-    r0: u8,
-    r1: u8,
+    operation: u16,
+    first_value: u8,
+    second_value: u8,
     imm8: u8
 ) -> PackedInstruction {
     PackedInstruction {
-        op: op,
-        r0: r0,
-        r1: r1,
+        op: operation,
+        r0: first_value,
+        r1: second_value,
         r2: 0u8,
         imm8: imm8,
         disp: 0i32,
@@ -374,15 +374,15 @@ public machine insn_rri(
 }
 
 public machine insn_rrr(
-    op: u16,
-    r0: u8,
-    r1: u8,
+    operation: u16,
+    first_value: u8,
+    second_value: u8,
     r2: u8
 ) -> PackedInstruction {
     PackedInstruction {
-        op: op,
-        r0: r0,
-        r1: r1,
+        op: operation,
+        r0: first_value,
+        r1: second_value,
         r2: r2,
         imm8: 0u8,
         disp: 0i32,
@@ -391,16 +391,16 @@ public machine insn_rrr(
 }
 
 public machine insn_rrri(
-    op: u16,
-    r0: u8,
-    r1: u8,
+    operation: u16,
+    first_value: u8,
+    second_value: u8,
     r2: u8,
     imm8: u8
 ) -> PackedInstruction {
     PackedInstruction {
-        op: op,
-        r0: r0,
-        r1: r1,
+        op: operation,
+        r0: first_value,
+        r1: second_value,
         r2: r2,
         imm8: imm8,
         disp: 0i32,
@@ -409,12 +409,12 @@ public machine insn_rrri(
 }
 
 public machine insn_shift(
-    op: u16,
+    operation: u16,
     xmm: u8,
     count: u8
 ) -> PackedInstruction {
     PackedInstruction {
-        op: op,
+        op: operation,
         r0: xmm,
         r1: 0u8,
         r2: 0u8,
@@ -425,15 +425,15 @@ public machine insn_shift(
 }
 
 public machine insn_mem(
-    op: u16,
-    r0: u8,
-    r1: u8,
+    operation: u16,
+    first_value: u8,
+    second_value: u8,
     disp: i32
 ) -> PackedInstruction {
     PackedInstruction {
-        op: op,
-        r0: r0,
-        r1: r1,
+        op: operation,
+        r0: first_value,
+        r1: second_value,
         r2: 0u8,
         imm8: 0u8,
         disp: disp,
@@ -473,14 +473,14 @@ public machine insn_crypto(
 }
 
 public machine insn_gather(
-    op: u16,
+    operation: u16,
     destination_ymm: u8,
     base_gpr: u8,
     indices_ymm: u8,
     mask_ymm: u8
 ) -> PackedInstruction {
     PackedInstruction {
-        op: op,
+        op: operation,
         r0: destination_ymm,
         r1: base_gpr,
         r2: indices_ymm,
@@ -491,10 +491,11 @@ public machine insn_gather(
 }
 
 public machine packed_insn_eq(
-    a: PackedInstruction,
-    b: PackedInstruction
+    left: PackedInstruction,
+    right: PackedInstruction
 ) -> bool8 {
-    a.op == b.op && a.r0 == b.r0 && a.r1 == b.r1 && a.r2 == b.r2 && a.imm8 == b.imm8 && a.disp == b.disp && a.imm64 == b.imm64
+    left.op == right.op && left.r0 == right.r0 && left.r1 == right.r1 && left.r2 == right.r2 && left.imm8 == right.imm8 && left.disp == right.disp
+        && left.imm64 == right.imm64
 }
 
 public machine encoded_fail(

@@ -13,9 +13,10 @@ public machine is_address_join(
     match borrow_ok && param.multiplicity == |sch|::MULT_UNRESTRICTED {
         false -> false,
         _ -> {
-            let idx: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
-            match idx.found && idx.index < decls.length {
-                true -> decls[idx.index].shape_kind <= |sch|::SHAPE_PRIMITIVE_SCALAR && !|sch|::is_view_descriptor_shape(decls[idx.index].shape_kind),
+            let entry_index: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
+            match entry_index.found && entry_index.index < decls.length {
+                true ->
+                    decls[entry_index.index].shape_kind <= |sch|::SHAPE_PRIMITIVE_SCALAR && !|sch|::is_view_descriptor_shape(decls[entry_index.index].shape_kind),
                 _ -> false
             }
         }
@@ -31,11 +32,11 @@ public machine is_descriptor_join(
     match access_ok && mult_ok {
         false -> false,
         _ -> {
-            let idx: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
-            match idx.found && idx.index < decls.length {
+            let entry_index: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
+            match entry_index.found && entry_index.index < decls.length {
                 false -> false,
                 _ -> {
-                    let shape: u8 = decls[idx.index].shape_kind;
+                    let shape: u8 = decls[entry_index.index].shape_kind;
                     let qual_ok: bool8 = param.projected_qual_count == 0u32 || (shape == |sch|::SHAPE_ELEMENT_VIEW && param.all_projected_are_element_membership);
                     |sch|::is_view_descriptor_shape(shape) && qual_ok
                 }
@@ -52,16 +53,16 @@ public machine is_static_projection(
 
 machine static_proj_loop(
     path: @[|sch|::PathSegment],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= path.length
-    terminates by path.length - i {
-    match i < path.length {
+    requires index <= path.length
+    terminates by path.length - index {
+    match index < path.length {
         false -> true,
         _ -> {
-            let k: u8 = path[i].kind;
-            match k == |sch|::SEG_FIELD || k == |sch|::SEG_CASE || k == |sch|::SEG_FIXED_INDEX {
-                true -> static_proj_loop(path, i + 1u64),
+            let key: u8 = path[index].kind;
+            match key == |sch|::SEG_FIELD || key == |sch|::SEG_CASE || key == |sch|::SEG_FIXED_INDEX {
+                true -> static_proj_loop(path, index + 1u64),
                 _ -> false
             }
         }
@@ -76,16 +77,16 @@ public machine is_address_projection(
 
 machine addr_proj_loop(
     path: @[|sch|::PathSegment],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= path.length
-    terminates by path.length - i {
-    match i < path.length {
+    requires index <= path.length
+    terminates by path.length - index {
+    match index < path.length {
         false -> true,
         _ -> {
-            let k: u8 = path[i].kind;
-            match k == |sch|::SEG_FIELD || k == |sch|::SEG_CASE || k == |sch|::SEG_FIXED_INDEX || k == |sch|::SEG_REFERENT || k == |sch|::SEG_RUNTIME_INDEX {
-                true -> addr_proj_loop(path, i + 1u64),
+            let key: u8 = path[index].kind;
+            match key == |sch|::SEG_FIELD || key == |sch|::SEG_CASE || key == |sch|::SEG_FIXED_INDEX || key == |sch|::SEG_REFERENT || key == |sch|::SEG_RUNTIME_INDEX {
+                true -> addr_proj_loop(path, index + 1u64),
                 _ -> false
             }
         }
@@ -110,7 +111,7 @@ data BorrowStepResult [copy] {
 machine borrow_step(
     decls: @[|sch|::StructuralTypeDesc],
     fields: @[|sch|::StructuralFieldDesc],
-    cur: |sch|::StructuralTypeDesc,
+    current: |sch|::StructuralTypeDesc,
     has_payload: bool8,
     payload_range: |sch|::PoolRange,
     seg: |sch|::PathSegment,
@@ -120,9 +121,9 @@ machine borrow_step(
         0u8 -> { // SEG_FIELD
             let fr: |sch|::PoolRange = match has_payload {
                 true -> payload_range,
-                _ -> cur.members_range
+                _ -> current.members_range
             };
-            let shape_ok: bool8 = has_payload || cur.shape_kind == |sch|::SHAPE_RECORD || cur.shape_kind == |sch|::SHAPE_MIXED;
+            let shape_ok: bool8 = has_payload || current.shape_kind == |sch|::SHAPE_RECORD || current.shape_kind == |sch|::SHAPE_MIXED;
             match shape_ok && fr.start <= fr.end && fr.end <= fields.length {
                 false -> BorrowStepResult {
                         kind: 0u8,
@@ -141,11 +142,11 @@ machine borrow_step(
                                 type_id: 0u64
                             },
                         _ -> {
-                            let f: |sch|::StructuralFieldDesc = fslice[fidx.index];
-                            let next_id: |sch|::OptTypeId = match f.kind {
-                                0u8 -> |sch|::OptTypeId { found: true, type_id: f.target_or_capacity },
-                                1u8 -> |sch|::unique_owned_byte_decl(decls, f.target_or_capacity),
-                                3u8 -> |sch|::unique_scalar_decl(decls, f.access_or_scalar),
+                            let field: |sch|::StructuralFieldDesc = fslice[fidx.index];
+                            let next_id: |sch|::OptTypeId = match field.kind {
+                                0u8 -> |sch|::OptTypeId { found: true, type_id: field.target_or_capacity },
+                                1u8 -> |sch|::unique_owned_byte_decl(decls, field.target_or_capacity),
+                                3u8 -> |sch|::unique_scalar_decl(decls, field.access_or_scalar),
                                 _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
                             };
                             match next_id.found {
@@ -179,7 +180,7 @@ machine borrow_step(
             }
         },
         4u8 -> // SEG_REFERENT
-            match cur.shape_kind == |sch|::SHAPE_REFERENCE {
+            match current.shape_kind == |sch|::SHAPE_REFERENCE {
                 false -> BorrowStepResult {
                         kind: 0u8,
                         next_idx: 0u64,
@@ -187,13 +188,13 @@ machine borrow_step(
                         type_id: 0u64
                     },
                 _ -> {
-                    let nidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, cur.target_type);
+                    let nidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, current.target_type);
                     match nidx.found && nidx.index < decls.length {
                         true -> BorrowStepResult {
                                 kind: 1u8,
                                 next_idx: nidx.index,
                                 is_byte_element: false,
-                                type_id: cur.target_type
+                                type_id: current.target_type
                             },
                         _ -> BorrowStepResult {
                                 kind: 0u8,
@@ -205,15 +206,15 @@ machine borrow_step(
                 }
             },
         2u8 -> // SEG_FIXED_INDEX
-            match (cur.shape_kind == |sch|::SHAPE_FIXED_ARRAY && seg.arg0 < cur.extent) || cur.shape_kind == |sch|::SHAPE_ELEMENT_VIEW {
+            match (current.shape_kind == |sch|::SHAPE_FIXED_ARRAY && seg.arg0 < current.extent) || current.shape_kind == |sch|::SHAPE_ELEMENT_VIEW {
                 true -> {
-                    let nidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, cur.target_type);
+                    let nidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, current.target_type);
                     match nidx.found && nidx.index < decls.length {
                         true -> BorrowStepResult {
                                 kind: 1u8,
                                 next_idx: nidx.index,
                                 is_byte_element: false,
-                                type_id: cur.target_type
+                                type_id: current.target_type
                             },
                         _ -> BorrowStepResult {
                                 kind: 0u8,
@@ -224,7 +225,7 @@ machine borrow_step(
                     }
                 },
                 _ ->
-                    match is_last && ((cur.shape_kind == |sch|::SHAPE_BYTE_BOUNDED_OWNED && seg.arg0 < cur.extent) || cur.shape_kind == |sch|::SHAPE_BYTE_BORROWED_VIEW) {
+                    match is_last && ((current.shape_kind == |sch|::SHAPE_BYTE_BOUNDED_OWNED && seg.arg0 < current.extent) || current.shape_kind == |sch|::SHAPE_BYTE_BORROWED_VIEW) {
                         true -> {
                             let u8_id: |sch|::OptTypeId = |sch|::unique_scalar_decl(decls, |sch|::SCALAR_U8);
                             BorrowStepResult {
@@ -243,15 +244,15 @@ machine borrow_step(
                     }
             },
         3u8 -> // SEG_RUNTIME_INDEX
-            match cur.shape_kind == |sch|::SHAPE_FIXED_ARRAY || cur.shape_kind == |sch|::SHAPE_ELEMENT_VIEW {
+            match current.shape_kind == |sch|::SHAPE_FIXED_ARRAY || current.shape_kind == |sch|::SHAPE_ELEMENT_VIEW {
                 true -> {
-                    let nidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, cur.target_type);
+                    let nidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, current.target_type);
                     match nidx.found && nidx.index < decls.length {
                         true -> BorrowStepResult {
                                 kind: 1u8,
                                 next_idx: nidx.index,
                                 is_byte_element: false,
-                                type_id: cur.target_type
+                                type_id: current.target_type
                             },
                         _ -> BorrowStepResult {
                                 kind: 0u8,
@@ -262,7 +263,7 @@ machine borrow_step(
                     }
                 },
                 _ ->
-                    match is_last && (cur.shape_kind == |sch|::SHAPE_BYTE_BOUNDED_OWNED || cur.shape_kind == |sch|::SHAPE_BYTE_BORROWED_VIEW) {
+                    match is_last && (current.shape_kind == |sch|::SHAPE_BYTE_BOUNDED_OWNED || current.shape_kind == |sch|::SHAPE_BYTE_BORROWED_VIEW) {
                         true -> {
                             let u8_id: |sch|::OptTypeId = |sch|::unique_scalar_decl(decls, |sch|::SCALAR_U8);
                             BorrowStepResult {
@@ -312,25 +313,25 @@ machine walk_borrowed_loop(
     has_payload: bool8,
     payload_range: |sch|::PoolRange,
     path: @[|sch|::PathSegment],
-    i: u64
+    entry_index: u64
 ) -> ProjectionWalkResult
-    requires cur_idx < decls.length && i <= path.length
-    terminates by path.length - i {
-    match i < path.length {
+    requires cur_idx < decls.length && entry_index <= path.length
+    terminates by path.length - entry_index {
+    match entry_index < path.length {
         false ->
             match has_payload {
                 true -> ProjectionWalkResult { ok: false, is_byte_element: false, type_id: 0u64 },
                 _ -> ProjectionWalkResult { ok: true, is_byte_element: false, type_id: decls[cur_idx].id }
             },
         _ -> {
-            let seg: |sch|::PathSegment = path[i];
-            let cur: |sch|::StructuralTypeDesc = decls[cur_idx];
+            let seg: |sch|::PathSegment = path[entry_index];
+            let current: |sch|::StructuralTypeDesc = decls[cur_idx];
             match seg.kind == |sch|::SEG_CASE {
                 true ->
-                    match has_payload || cur.shape_kind != |sch|::SHAPE_SUM {
+                    match has_payload || current.shape_kind != |sch|::SHAPE_SUM {
                         true -> ProjectionWalkResult { ok: false, is_byte_element: false, type_id: 0u64 },
                         _ -> {
-                            let cr: |sch|::PoolRange = cur.members_range;
+                            let cr: |sch|::PoolRange = current.members_range;
                             match cr.start <= cr.end && cr.end <= cases.length {
                                 false -> ProjectionWalkResult { ok: false, is_byte_element: false, type_id: 0u64 },
                                 _ -> {
@@ -338,7 +339,7 @@ machine walk_borrowed_loop(
                                     let cidx: |sch|::OptIndex = |sch|::find_case_by_id(cslice, seg.arg0);
                                     match cidx.found && cidx.index < cslice.length {
                                         false -> ProjectionWalkResult { ok: false, is_byte_element: false, type_id: 0u64 },
-                                        _ -> walk_borrowed_loop(decls, fields, cases, cur_idx, true, cslice[cidx.index].fields_range, path, i + 1u64)
+                                        _ -> walk_borrowed_loop(decls, fields, cases, cur_idx, true, cslice[cidx.index].fields_range, path, entry_index + 1u64)
                                     }
                                 }
                             }
@@ -348,7 +349,7 @@ machine walk_borrowed_loop(
                     match has_payload && seg.kind != |sch|::SEG_FIELD {
                         true -> ProjectionWalkResult { ok: false, is_byte_element: false, type_id: 0u64 },
                         _ -> {
-                            let st: BorrowStepResult = borrow_step(decls, fields, cur, has_payload, payload_range, seg, i + 1u64 == path.length);
+                            let st: BorrowStepResult = borrow_step(decls, fields, current, has_payload, payload_range, seg, entry_index + 1u64 == path.length);
                             match st.kind {
                                 1u8 ->
                                     match st.next_idx < decls.length {
@@ -361,7 +362,7 @@ machine walk_borrowed_loop(
                                                 false,
                                                 |sch|::PoolRange { start: 0u64, end: 0u64 },
                                                 path,
-                                                i + 1u64
+                                                entry_index + 1u64
                                             ),
                                         _ -> ProjectionWalkResult { ok: false, is_byte_element: false, type_id: 0u64 }
                                     },
@@ -389,9 +390,9 @@ public machine referent_type(
     match is_address_projection(path) {
         false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
         _ -> {
-            let res: ProjectionWalkResult = walk_borrowed_projection(decls, fields, cases, root, path);
-            match res.ok && !res.is_byte_element {
-                true -> |sch|::OptTypeId { found: true, type_id: res.type_id },
+            let outcome: ProjectionWalkResult = walk_borrowed_projection(decls, fields, cases, root, path);
+            match outcome.ok && !outcome.is_byte_element {
+                true -> |sch|::OptTypeId { found: true, type_id: outcome.type_id },
                 _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
             }
         }
@@ -416,27 +417,27 @@ machine check_referents_for_access(
     root: u64,
     path: @[|sch|::PathSegment],
     access: u8,
-    i: u64
+    entry_index: u64
 ) -> bool8
-    requires i <= path.length
-    terminates by path.length - i {
-    match i < path.length {
+    requires entry_index <= path.length
+    terminates by path.length - entry_index {
+    match entry_index < path.length {
         false -> true,
         _ ->
-            match path[i].kind != |sch|::SEG_REFERENT {
-                true -> check_referents_for_access(decls, fields, cases, root, path, access, i + 1u64),
+            match path[entry_index].kind != |sch|::SEG_REFERENT {
+                true -> check_referents_for_access(decls, fields, cases, root, path, access, entry_index + 1u64),
                 _ -> {
-                    let r: |sch|::OptTypeId = referent_type(decls, fields, cases, root, @path[0u64..i]);
-                    match r.found {
+                    let range_value: |sch|::OptTypeId = referent_type(decls, fields, cases, root, @path[0u64..entry_index]);
+                    match range_value.found {
                         false -> false,
                         _ -> {
-                            let idx: |sch|::OptIndex = |sch|::unique_decl_index(decls, r.type_id);
-                            match idx.found && idx.index < decls.length && decls[idx.index].shape_kind == |sch|::SHAPE_REFERENCE {
+                            let item_index: |sch|::OptIndex = |sch|::unique_decl_index(decls, range_value.type_id);
+                            match item_index.found && item_index.index < decls.length && decls[item_index.index].shape_kind == |sch|::SHAPE_REFERENCE {
                                 false -> false,
                                 _ -> {
-                                    let perm: u8 = decls[idx.index].access_or_scalar;
-                                    match permission_allows_access(perm, access, i + 1u64 == path.length) {
-                                        true -> check_referents_for_access(decls, fields, cases, root, path, access, i + 1u64),
+                                    let perm: u8 = decls[item_index.index].access_or_scalar;
+                                    match permission_allows_access(perm, access, entry_index + 1u64 == path.length) {
+                                        true -> check_referents_for_access(decls, fields, cases, root, path, access, entry_index + 1u64),
                                         _ -> false
                                     }
                                 }
@@ -480,36 +481,36 @@ machine check_referents_and_ceiling(
     path: @[|sch|::PathSegment],
     destination: u8,
     ceiling: u8,
-    i: u64
+    entry_index: u64
 ) -> CeilingResult
-    requires i <= path.length
-    terminates by path.length - i {
-    match i < path.length {
+    requires entry_index <= path.length
+    terminates by path.length - entry_index {
+    match entry_index < path.length {
         false -> CeilingResult { ok: true, ceiling: ceiling },
         _ ->
-            match path[i].kind != |sch|::SEG_REFERENT {
-                true -> check_referents_and_ceiling(decls, fields, cases, root, path, destination, ceiling, i + 1u64),
+            match path[entry_index].kind != |sch|::SEG_REFERENT {
+                true -> check_referents_and_ceiling(decls, fields, cases, root, path, destination, ceiling, entry_index + 1u64),
                 _ ->
                     match ceiling == |stc|::ACCESS_WRITE_ONLY_BORROW {
                         true -> CeilingResult { ok: false, ceiling: ceiling },
                         _ -> {
-                            let r: |sch|::OptTypeId = referent_type(decls, fields, cases, root, @path[0u64..i]);
-                            match r.found {
+                            let range_value: |sch|::OptTypeId = referent_type(decls, fields, cases, root, @path[0u64..entry_index]);
+                            match range_value.found {
                                 false -> CeilingResult { ok: false, ceiling: ceiling },
                                 _ -> {
-                                    let idx: |sch|::OptIndex = |sch|::unique_decl_index(decls, r.type_id);
-                                    match idx.found && idx.index < decls.length && decls[idx.index].shape_kind == |sch|::SHAPE_REFERENCE {
+                                    let item_index: |sch|::OptIndex = |sch|::unique_decl_index(decls, range_value.type_id);
+                                    match item_index.found && item_index.index < decls.length && decls[item_index.index].shape_kind == |sch|::SHAPE_REFERENCE {
                                         false -> CeilingResult { ok: false, ceiling: ceiling },
                                         _ -> {
-                                            let perm: u8 = decls[idx.index].access_or_scalar;
-                                            match permission_allows_access(perm, destination, i + 1u64 == path.length) {
+                                            let perm: u8 = decls[item_index.index].access_or_scalar;
+                                            match permission_allows_access(perm, destination, entry_index + 1u64 == path.length) {
                                                 false -> CeilingResult { ok: false, ceiling: ceiling },
                                                 _ -> {
                                                     let next_ceiling: u8 = match ceiling == |stc|::ACCESS_SHARED_BORROW {
                                                         true -> |stc|::ACCESS_SHARED_BORROW,
                                                         _ -> perm
                                                     };
-                                                    check_referents_and_ceiling(decls, fields, cases, root, path, destination, next_ceiling, i + 1u64)
+                                                    check_referents_and_ceiling(decls, fields, cases, root, path, destination, next_ceiling, entry_index + 1u64)
                                                 }
                                             }
                                         }

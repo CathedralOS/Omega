@@ -36,7 +36,7 @@ public machine emit(
     let meaning: u32 = |ico|::term_constant_zero(state, terms, base);
     let key: u32 = |ico|::term_constant_zero(state, terms, ops.ord_val);
     let projection: u32 = |ico|::term_arrow(state, terms, memo, work, meaning, key);
-    let rec: u32 = |ico|::term_constant_level(state, terms, ops.ieee_meaning_rec, |ico|::TYPE_ZERO);
+    let record: u32 = |ico|::term_constant_level(state, terms, ops.ieee_meaning_rec, |ico|::TYPE_ZERO);
     let motive: u32 = |ico|::term_lambda(state, terms, meaning, key);
     let nan: u32 = |ico|::term_constant_zero(state, terms, ops.ord_val +| 1);
     let ninf: u32 = |ico|::term_constant_zero(state, terms, ops.ord_val +| 2);
@@ -44,11 +44,11 @@ public machine emit(
     let finite: u32 = ops.ord_val +| 4;
     let zero: u32 = |ico|::term_constant_zero(state, terms, binary.bin_zero);
     let nzero: u32 = |ico|::term_apply1(state, terms, finite, zero);
-    let v: u32 = |ico|::term_variable(state, terms, 0);
-    let inject: u32 = |ico|::term_apply1(state, terms, finite, v);
+    let value: u32 = |ico|::term_variable(state, terms, 0);
+    let inject: u32 = |ico|::term_apply1(state, terms, finite, value);
     let fin: u32 = |ico|::term_lambda(state, terms, signed, inject);
-    let args: [u32; 7] = [motive, nan, ninf, pinf, nzero, fin, v];
-    let body: u32 = |ico|::term_apply_many(state, terms, rec, @args[..]);
+    let args: [u32; 7] = [motive, nan, ninf, pinf, nzero, fin, value];
+    let body: u32 = |ico|::term_apply_many(state, terms, record, @args[..]);
     let project: u32 = |ico|::term_lambda(state, terms, meaning, body);
     ops.ieee_to_ord = |ico|::define(state, terms, decls, projection, project, 1, |shape|::Conclusion::Value);
 
@@ -68,18 +68,18 @@ public machine emit(
         left: left,
         right: right,
         no: no,
-        v: v
+        v: value
     };
     ops.ord_eq = compare(state, terms, decls, key_rel, cases, binary.bin_eq, yes, no);
     ops.ord_lt = compare(state, terms, decls, key_rel, cases, binary.bin_lt, no, yes);
     ops.ord_le = compare(state, terms, decls, key_rel, cases, binary.bin_le, yes, yes);
 
-    let x: u32 = |ico|::term_variable(state, terms, 1);
-    let a: u32 = |ico|::term_apply1(state, terms, ops.ieee_to_ord, x);
-    let b: u32 = |ico|::term_apply1(state, terms, ops.ieee_to_ord, v);
-    ops.ieee_eq = lift(state, terms, decls, value_rel, meaning, ops.ord_eq, a, b);
-    ops.ieee_lt = lift(state, terms, decls, value_rel, meaning, ops.ord_lt, a, b);
-    ops.ieee_le = lift(state, terms, decls, value_rel, meaning, ops.ord_le, a, b);
+    let first_value: u32 = |ico|::term_variable(state, terms, 1);
+    let first: u32 = |ico|::term_apply1(state, terms, ops.ieee_to_ord, first_value);
+    let second: u32 = |ico|::term_apply1(state, terms, ops.ieee_to_ord, value);
+    ops.ieee_eq = lift(state, terms, decls, value_rel, meaning, ops.ord_eq, first, second);
+    ops.ieee_lt = lift(state, terms, decls, value_rel, meaning, ops.ord_lt, first, second);
+    ops.ieee_le = lift(state, terms, decls, value_rel, meaning, ops.ord_le, first, second);
     ops
 }
 
@@ -100,37 +100,37 @@ machine compare(
     terms: @mutable [|tw|::TermNode],
     decls: @mutable [|tw|::Declaration],
     ty: u32,
-    c: Cases,
+    count: Cases,
     relation: u32,
     equal: u32,
     less: u32
 ) -> u32 {
-    let nan: u32 = |ico|::term_lambda(state, terms, c.key, c.no);
-    let ninf: u32 = row(state, terms, c, equal, less, less);
-    let pinf: u32 = row(state, terms, c, c.no, equal, c.no);
+    let nan: u32 = |ico|::term_lambda(state, terms, count.key, count.no);
+    let ninf: u32 = row(state, terms, count, equal, less, less);
+    let pinf: u32 = row(state, terms, count, count.no, equal, count.no);
     // In the finite/finite branch the binders are x, a, y, b.
-    let a: u32 = |ico|::term_variable(state, terms, 2);
-    let cmp: u32 = |ico|::term_apply2(state, terms, relation, a, c.v);
-    let fin_body: u32 = row(state, terms, c, c.no, less, cmp);
-    let fin: u32 = |ico|::term_lambda(state, terms, c.signed, fin_body);
-    let args: [u32; 6] = [c.left, nan, ninf, pinf, fin, c.v];
-    let inner: u32 = |ico|::term_apply_many(state, terms, c.rec, @args[..]);
-    let body: u32 = |ico|::term_lambda(state, terms, c.key, inner);
+    let first: u32 = |ico|::term_variable(state, terms, 2);
+    let cmp: u32 = |ico|::term_apply2(state, terms, relation, first, count.v);
+    let fin_body: u32 = row(state, terms, count, count.no, less, cmp);
+    let fin: u32 = |ico|::term_lambda(state, terms, count.signed, fin_body);
+    let args: [u32; 6] = [count.left, nan, ninf, pinf, fin, count.v];
+    let inner: u32 = |ico|::term_apply_many(state, terms, count.rec, @args[..]);
+    let body: u32 = |ico|::term_lambda(state, terms, count.key, inner);
     |ico|::define(state, terms, decls, ty, body, 2, |shape|::Conclusion::Value)
 }
 
 machine row(
     state: @mutable |ico|::IntegerProofState,
     terms: @mutable [|tw|::TermNode],
-    c: Cases,
+    count: Cases,
     ninf: u32,
     pinf: u32,
     payload: u32
 ) -> u32 {
-    let fin: u32 = |ico|::term_lambda(state, terms, c.signed, payload);
-    let args: [u32; 6] = [c.right, c.no, ninf, pinf, fin, c.v];
-    let inner: u32 = |ico|::term_apply_many(state, terms, c.rec, @args[..]);
-    |ico|::term_lambda(state, terms, c.key, inner)
+    let fin: u32 = |ico|::term_lambda(state, terms, count.signed, payload);
+    let args: [u32; 6] = [count.right, count.no, ninf, pinf, fin, count.v];
+    let inner: u32 = |ico|::term_apply_many(state, terms, count.rec, @args[..]);
+    |ico|::term_lambda(state, terms, count.key, inner)
 }
 
 machine lift(
@@ -140,10 +140,10 @@ machine lift(
     ty: u32,
     meaning: u32,
     relation: u32,
-    a: u32,
-    b: u32
+    left: u32,
+    right: u32
 ) -> u32 {
-    let cmp: u32 = |ico|::term_apply2(state, terms, relation, a, b);
+    let cmp: u32 = |ico|::term_apply2(state, terms, relation, left, right);
     let body: u32 = |ico|::term_lambda2(state, terms, meaning, meaning, cmp);
     |ico|::define(state, terms, decls, ty, body, 2, |shape|::Conclusion::Value)
 }

@@ -252,19 +252,19 @@ machine has_active_output_writer(
     pool: @[u8],
     descriptors: @[DescriptorRow],
     desc_count: u64,
-    idx: u64,
+    index: u64,
     target: |obl|::TextSpan
 ) -> bool8
     requires desc_count <= descriptors.length
-    requires idx <= desc_count
-    terminates by desc_count - idx {
-    transition idx == desc_count {
+    requires index <= desc_count
+    terminates by desc_count - index {
+    transition index == desc_count {
         true -> false,
         false -> {
-            let row: DescriptorRow = descriptors[idx];
+            let row: DescriptorRow = descriptors[index];
             transition row.kind == DESC_OUTPUT && |obl|::spans_equal(pool, row.name, target) {
                 true -> true,
-                false -> has_active_output_writer(pool, descriptors, desc_count, idx + 1u64, target)
+                false -> has_active_output_writer(pool, descriptors, desc_count, index + 1u64, target)
             }
         }
     }
@@ -274,18 +274,18 @@ machine is_sealed_path(
     pool: @[u8],
     sealed: @[|obl|::SealedOutputRow],
     sealed_count: u64,
-    idx: u64,
+    index: u64,
     target: |obl|::TextSpan
 ) -> bool8
     requires sealed_count <= sealed.length
-    requires idx <= sealed_count
-    terminates by sealed_count - idx {
-    transition idx == sealed_count {
+    requires index <= sealed_count
+    terminates by sealed_count - index {
+    transition index == sealed_count {
         true -> false,
         false -> {
-            transition |obl|::spans_equal(pool, sealed[idx].name, target) {
+            transition |obl|::spans_equal(pool, sealed[index].name, target) {
                 true -> true,
-                false -> is_sealed_path(pool, sealed, sealed_count, idx + 1u64, target)
+                false -> is_sealed_path(pool, sealed, sealed_count, index + 1u64, target)
             }
         }
     }

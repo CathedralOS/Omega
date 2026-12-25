@@ -143,15 +143,15 @@ machine answer_bsearch(
 machine answer_shift_right(
     entries: @mutable [AnswerEntry],
     insert_at: u64,
-    cur: u64
+    current: u64
 )
-    requires insert_at <= cur && cur < entries.length
-    terminates by cur - insert_at {
-    match cur == insert_at {
+    requires insert_at <= current && current < entries.length
+    terminates by current - insert_at {
+    match current == insert_at {
         true -> {},
         false -> {
-            let prev: u64 = cur - 1u64;
-            entries[cur] = entries[prev];
+            let prev: u64 = current - 1u64;
+            entries[current] = entries[prev];
             answer_shift_right(entries, insert_at, prev)
         }
     }
@@ -160,16 +160,16 @@ machine answer_shift_right(
 machine answer_table_strictly_sorted_loop(
     entries: @[AnswerEntry],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= entries.length && idx >= 1u64 && idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires count <= entries.length && index >= 1u64 && index <= count
+    terminates by count - index {
+    match index >= count {
         true -> true,
         false ->
-            match answer_key_cmp(entries[idx - 1u64].key, entries[idx].key) == CMP_LT {
+            match answer_key_cmp(entries[index - 1u64].key, entries[index].key) == CMP_LT {
                 false -> false,
-                true -> answer_table_strictly_sorted_loop(entries, count, idx + 1u64)
+                true -> answer_table_strictly_sorted_loop(entries, count, index + 1u64)
             }
     }
 }
@@ -228,9 +228,9 @@ public machine answer_table_get_presorted(
                                             match last_cmp == CMP_LT || last_index <= 1u64 {
                                                 true -> JUDGMENT_ABSENT,
                                                 false -> {
-                                                    let res: SearchResult = answer_bsearch(entries, key, 1u64, last_index);
-                                                    match res.found && res.index < entries.length {
-                                                        true -> sanitize_judgment_state(entries[res.index].state),
+                                                    let outcome: SearchResult = answer_bsearch(entries, key, 1u64, last_index);
+                                                    match outcome.found && outcome.index < entries.length {
+                                                        true -> sanitize_judgment_state(entries[outcome.index].state),
                                                         false -> JUDGMENT_ABSENT
                                                     }
                                                 }
@@ -333,18 +333,18 @@ public machine answer_table_upsert_presorted(
                                                                 }
                                                             },
                                                         false -> {
-                                                            let res: SearchResult = answer_bsearch(entries, key, 1u64, last_index);
-                                                            match res.found && res.index < entries.length {
+                                                            let outcome: SearchResult = answer_bsearch(entries, key, 1u64, last_index);
+                                                            match outcome.found && outcome.index < entries.length {
                                                                 true -> {
-                                                                    entries[res.index] = AnswerEntry { key: key, state: state };
+                                                                    entries[outcome.index] = AnswerEntry { key: key, state: state };
                                                                     true
                                                                 },
                                                                 false ->
-                                                                    match cur_count < entries.length && res.index <= cur_count {
+                                                                    match cur_count < entries.length && outcome.index <= cur_count {
                                                                         false -> false,
                                                                         true -> {
-                                                                            answer_shift_right(entries, res.index, cur_count);
-                                                                            entries[res.index] = AnswerEntry { key: key, state: state };
+                                                                            answer_shift_right(entries, outcome.index, cur_count);
+                                                                            entries[outcome.index] = AnswerEntry { key: key, state: state };
                                                                             $count = cur_count + 1u64;
                                                                             true
                                                                         }
@@ -429,15 +429,15 @@ machine pos_bsearch(
 machine pos_shift_right(
     positions: @mutable [FlowPosition],
     insert_at: u64,
-    cur: u64
+    current: u64
 )
-    requires insert_at <= cur && cur < positions.length
-    terminates by cur - insert_at {
-    match cur == insert_at {
+    requires insert_at <= current && current < positions.length
+    terminates by current - insert_at {
+    match current == insert_at {
         true -> {},
         false -> {
-            let prev: u64 = cur - 1u64;
-            positions[cur] = positions[prev];
+            let prev: u64 = current - 1u64;
+            positions[current] = positions[prev];
             pos_shift_right(positions, insert_at, prev)
         }
     }
@@ -446,16 +446,16 @@ machine pos_shift_right(
 machine position_set_strictly_sorted_loop(
     positions: @[FlowPosition],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= positions.length && idx >= 1u64 && idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires count <= positions.length && index >= 1u64 && index <= count
+    terminates by count - index {
+    match index >= count {
         true -> true,
         false ->
-            match flow_position_cmp(positions[idx - 1u64], positions[idx]) == CMP_LT {
+            match flow_position_cmp(positions[index - 1u64], positions[index]) == CMP_LT {
                 false -> false,
-                true -> position_set_strictly_sorted_loop(positions, count, idx + 1u64)
+                true -> position_set_strictly_sorted_loop(positions, count, index + 1u64)
             }
     }
 }
@@ -498,8 +498,8 @@ public machine position_set_contains_presorted(
                                             match last_cmp == CMP_LT || last_index <= 1u64 {
                                                 true -> false,
                                                 false -> {
-                                                    let res: SearchResult = pos_bsearch(positions, target, 1u64, last_index);
-                                                    res.found
+                                                    let outcome: SearchResult = pos_bsearch(positions, target, 1u64, last_index);
+                                                    outcome.found
                                                 }
                                             }
                                     }
@@ -592,15 +592,15 @@ public machine position_set_insert_presorted(
                                                                 }
                                                             },
                                                         false -> {
-                                                            let res: SearchResult = pos_bsearch(positions, target, 1u64, last_index);
-                                                            match res.found {
+                                                            let outcome: SearchResult = pos_bsearch(positions, target, 1u64, last_index);
+                                                            match outcome.found {
                                                                 true -> false,
                                                                 false ->
-                                                                    match cur_count < positions.length && res.index <= cur_count {
+                                                                    match cur_count < positions.length && outcome.index <= cur_count {
                                                                         false -> false,
                                                                         true -> {
-                                                                            pos_shift_right(positions, res.index, cur_count);
-                                                                            positions[res.index] = target;
+                                                                            pos_shift_right(positions, outcome.index, cur_count);
+                                                                            positions[outcome.index] = target;
                                                                             $count = cur_count + 1u64;
                                                                             true
                                                                         }
@@ -667,16 +667,16 @@ machine push_successors_loop(
 
 machine edges_sorted_by_from_loop(
     edges: @[FlowEdge],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= edges.length
-    terminates by edges.length - idx {
-    transition idx == edges.length {
+    requires index >= 1u64 && index <= edges.length
+    terminates by edges.length - index {
+    transition index == edges.length {
         true -> true,
         false ->
-            match flow_position_cmp(edges[idx - 1u64].from_pos, edges[idx].from_pos) != CMP_GT {
+            match flow_position_cmp(edges[index - 1u64].from_pos, edges[index].from_pos) != CMP_GT {
                 false -> false,
-                true -> edges_sorted_by_from_loop(edges, idx + 1u64)
+                true -> edges_sorted_by_from_loop(edges, index + 1u64)
             }
     }
 }
@@ -748,22 +748,22 @@ machine push_sorted_successors_run(
 
 machine seed_worklist_loop(
     seeds: @[FlowPosition],
-    idx: u64,
+    index: u64,
     worklist: @mutable [FlowPosition],
     work_len: @mutable u64
 ) -> bool8
-    requires idx <= seeds.length
-    terminates by seeds.length - idx {
-    match idx >= seeds.length {
+    requires index <= seeds.length
+    terminates by seeds.length - index {
+    match index >= seeds.length {
         true -> true,
         false -> {
             let wl: u64 = $work_len;
             match wl < worklist.length {
                 false -> false,
                 true -> {
-                    worklist[wl] = seeds[idx];
+                    worklist[wl] = seeds[index];
                     $work_len = wl + 1u64;
-                    seed_worklist_loop(seeds, idx + 1u64, worklist, work_len)
+                    seed_worklist_loop(seeds, index + 1u64, worklist, work_len)
                 }
             }
         }
@@ -786,25 +786,25 @@ machine collect_exposed_loop(
         true -> true,
         false -> {
             let top_idx: u64 = wl - 1u64;
-            let pos: FlowPosition = worklist[top_idx];
+            let position: FlowPosition = worklist[top_idx];
             $work_len = top_idx;
-            let already: bool8 = position_set_contains_presorted(exposed, $exposed_count, pos);
+            let already: bool8 = position_set_contains_presorted(exposed, $exposed_count, position);
             match already {
                 true -> collect_exposed_loop(edges, edges_are_sorted, exposed, exposed_count, worklist, work_len, top_idx, rem_slots),
                 false ->
                     match rem_slots == 0u64 {
                         true -> false,
                         false -> {
-                            let inserted: bool8 = position_set_insert_presorted(exposed, exposed_count, pos);
+                            let inserted: bool8 = position_set_insert_presorted(exposed, exposed_count, position);
                             match inserted {
                                 false -> false,
                                 true -> {
                                     let pushed: bool8 = match edges_are_sorted {
                                         true -> {
-                                            let first_edge: u64 = edge_lower_bound(edges, pos, 0u64, edges.length);
-                                            push_sorted_successors_run(edges, pos, first_edge, worklist, work_len)
+                                            let first_edge: u64 = edge_lower_bound(edges, position, 0u64, edges.length);
+                                            push_sorted_successors_run(edges, position, first_edge, worklist, work_len)
                                         },
-                                        false -> push_successors_loop(edges, pos, 0u64, worklist, work_len)
+                                        false -> push_successors_loop(edges, position, 0u64, worklist, work_len)
                                     };
                                     match pushed {
                                         false -> false,
@@ -889,23 +889,23 @@ machine retain_unexposed_loop(
     exposed: @[FlowPosition],
     exposed_count: u64,
     out: @mutable [FlowPosition],
-    idx: u64,
+    index: u64,
     written: u64
 ) -> RetainUnexposedResult
-    requires idx <= candidates.length
-    terminates by candidates.length - idx {
-    match idx >= candidates.length {
+    requires index <= candidates.length
+    terminates by candidates.length - index {
+    match index >= candidates.length {
         true -> RetainUnexposedResult { ok: true, count: written },
         false -> {
-            let cand: FlowPosition = candidates[idx];
+            let cand: FlowPosition = candidates[index];
             match position_set_contains_presorted(exposed, exposed_count, cand) {
-                true -> retain_unexposed_loop(candidates, exposed, exposed_count, out, idx + 1u64, written),
+                true -> retain_unexposed_loop(candidates, exposed, exposed_count, out, index + 1u64, written),
                 false ->
                     match written < out.length {
                         false -> RetainUnexposedResult { ok: false, count: written },
                         true -> {
                             out[written] = cand;
-                            retain_unexposed_loop(candidates, exposed, exposed_count, out, idx + 1u64, written + 1u64)
+                            retain_unexposed_loop(candidates, exposed, exposed_count, out, index + 1u64, written + 1u64)
                         }
                     }
             }

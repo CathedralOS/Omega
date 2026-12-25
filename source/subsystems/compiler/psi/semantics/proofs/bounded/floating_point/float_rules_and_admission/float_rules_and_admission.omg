@@ -6,10 +6,10 @@ use ieee_order_chains.omg as ioc;
 use meaning_union_and_admission.omg as mua;
 
 public machine float_rules_egraph_key_eq(
-    a: |egh|::EGraphKey,
-    b: |egh|::EGraphKey
+    left: |egh|::EGraphKey,
+    right: |egh|::EGraphKey
 ) -> bool8 {
-    |egh|::egraph_key_eq(a, b)
+    |egh|::egraph_key_eq(left, right)
 }
 
 public machine float_rules_egraph_slice_header_empty(
@@ -64,10 +64,10 @@ public machine float_rules_egraph_intern_slices(
 public machine float_rules_egraph_union_slices(
     parents: @mutable [u64],
     node_count: u64,
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> bool8 {
-    |egh|::egraph_union_slices(parents, node_count, a, b)
+    |egh|::egraph_union_slices(parents, node_count, left, right)
 }
 
 public machine float_rules_egraph_repair_node_slices(

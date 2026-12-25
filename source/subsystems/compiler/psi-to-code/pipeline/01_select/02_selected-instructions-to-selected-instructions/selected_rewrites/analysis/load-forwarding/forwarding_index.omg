@@ -21,10 +21,10 @@ public data ConstantCarrier [copy] {
 }
 
 public machine entry_less(
-    a: InstAccessEntry,
-    b: InstAccessEntry
+    left: InstAccessEntry,
+    right: InstAccessEntry
 ) -> bool8 {
-    a.instruction_id < b.instruction_id || (a.instruction_id == b.instruction_id && a.row_position < b.row_position)
+    left.instruction_id < right.instruction_id || (left.instruction_id == right.instruction_id && left.row_position < right.row_position)
 }
 
 // Sorts `(instruction_id, row_position)` pairs in place by `(instruction_id, row_position)`
@@ -139,11 +139,11 @@ public machine lookup_instruction_rows(
                 true -> upper_bound(entries, count, start, count - start, instruction_id),
                 _ -> start
             };
-            let len: u64 = match end >= start {
+            let byte_length: u64 = match end >= start {
                 true -> end - start,
                 _ -> 0u64
             };
-            RowSpan { start: start, len: len }
+            RowSpan { start: start, len: byte_length }
         }
     }
 
@@ -379,18 +379,18 @@ public machine lookup_unique_constant(
         carriers: @[ConstantCarrier],
         lo: u64,
         hi: u64,
-        rem: u64,
+        remaining: u64,
         target: u32
     ) -> u64
         requires lo <= hi && hi <= carriers.length
         ensures result <= carriers.length
-        terminates by rem {
-        transition lo < hi && rem > 0u64 {
+        terminates by remaining {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 match carriers[mid].value_id < target {
-                    true -> lower_bound(carriers, mid + 1u64, hi, rem - 1u64, target),
-                    _ -> lower_bound(carriers, lo, mid, rem - 1u64, target)
+                    true -> lower_bound(carriers, mid + 1u64, hi, remaining - 1u64, target),
+                    _ -> lower_bound(carriers, lo, mid, remaining - 1u64, target)
                 }
             },
             _ -> lo
@@ -400,21 +400,21 @@ public machine lookup_unique_constant(
 
 // Mirrors `ForwardingIndex::constant_lookup_steps`: one binary search (`bit_width(len)`) plus 2 checks.
 public machine constant_lookup_steps(
-    len: u64
+    length: u64
 ) -> u64 {
-    bit_width(len, 64u64, 0u64) + 2u64
+    bit_width(length, 64u64, 0u64) + 2u64
 
     machine bit_width(
-        v: u64,
-        rem: u64,
-        acc: u64
+        value: u64,
+        remaining: u64,
+        accumulator: u64
     ) -> u64
-        requires acc <= 64u64 && rem <= 64u64 && acc + rem <= 64u64
+        requires accumulator <= 64u64 && remaining <= 64u64 && accumulator + remaining <= 64u64
         ensures result <= 64u64
-        terminates by rem {
-        transition v > 0u64 && rem > 0u64 {
-            true -> bit_width(v / 2u64, rem - 1u64, acc + 1u64),
-            _ -> acc
+        terminates by remaining {
+        transition value > 0u64 && remaining > 0u64 {
+            true -> bit_width(value / 2u64, remaining - 1u64, accumulator + 1u64),
+            _ -> accumulator
         }
     }
 }
@@ -953,16 +953,16 @@ public machine is_inlined_ops_sorted(
     machine check_sorted(
         ops: @[u64],
         limit: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires limit <= ops.length && idx >= 1u64 && idx <= limit
-        terminates by limit - idx {
-        transition idx < limit {
+        requires limit <= ops.length && index >= 1u64 && index <= limit
+        terminates by limit - index {
+        transition index < limit {
             false -> true,
             true ->
-                match ops[idx - 1u64] <= ops[idx] {
+                match ops[index - 1u64] <= ops[index] {
                     false -> false,
-                    true -> check_sorted(ops, limit, idx + 1u64)
+                    true -> check_sorted(ops, limit, index + 1u64)
                 }
         }
     }
@@ -1001,11 +1001,11 @@ public machine is_inlined_origin_sorted(
                 match half <= last && half < limit - lo {
                     true -> {
                         let mid: u64 = lo + half;
-                        let v: u64 = ops[mid];
-                        match v == target {
+                        let value: u64 = ops[mid];
+                        match value == target {
                             true -> true,
                             false ->
-                                match v < target {
+                                match value < target {
                                     true -> bsearch(ops, limit, mid + 1u64, last - half, target),
                                     false -> bsearch(ops, limit, lo, half, target)
                                 }
@@ -1073,16 +1073,16 @@ public machine collect_inlined_call_operations(
     machine find_origin_machine(
         clones: @[SpecializedCloneRow],
         machine_id: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= clones.length
-        terminates by clones.length - idx {
-        transition idx >= clones.length {
+        requires index <= clones.length
+        terminates by clones.length - index {
+        transition index >= clones.length {
             true -> machine_id,
             false ->
-                match clones[idx].clone == machine_id {
-                    true -> clones[idx].original,
-                    false -> find_origin_machine(clones, machine_id, idx + 1u64)
+                match clones[index].clone == machine_id {
+                    true -> clones[index].original,
+                    false -> find_origin_machine(clones, machine_id, index + 1u64)
                 }
         }
     }
@@ -1091,25 +1091,25 @@ public machine collect_inlined_call_operations(
         callees: @[InlinedCalleeRow],
         machine_id: u64,
         origin_machine: u64,
-        idx: u64,
-        dst: @mutable [u64],
+        index: u64,
+        destination: @mutable [u64],
         written: u64
     ) -> |cb|::OptU64
-        requires idx <= callees.length && written <= dst.length
-        ensures !result.some || result.value <= dst.length
-        terminates by callees.length - idx {
-        transition idx >= callees.length {
+        requires index <= callees.length && written <= destination.length
+        ensures !result.some || result.value <= destination.length
+        terminates by callees.length - index {
+        transition index >= callees.length {
             true -> |cb|::OptU64 { some: true, value: written },
             false -> {
-                let row: InlinedCalleeRow = callees[idx];
+                let row: InlinedCalleeRow = callees[index];
                 match row.caller == machine_id || row.caller == origin_machine {
-                    false -> gather_ops(callees, machine_id, origin_machine, idx + 1u64, dst, written),
+                    false -> gather_ops(callees, machine_id, origin_machine, index + 1u64, destination, written),
                     true ->
-                        match written >= dst.length {
+                        match written >= destination.length {
                             true -> |cb|::OptU64 { some: false, value: 0u64 },
                             false -> {
-                                dst[written] = row.call_operation;
-                                gather_ops(callees, machine_id, origin_machine, idx + 1u64, dst, written + 1u64)
+                                destination[written] = row.call_operation;
+                                gather_ops(callees, machine_id, origin_machine, index + 1u64, destination, written + 1u64)
                             }
                         }
                 }

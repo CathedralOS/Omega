@@ -47,7 +47,7 @@ public machine speculative_plan_is_stale(
 
 machine init_tarjan_arrays(
     count: u64,
-    i: u64,
+    index: u64,
     index_of: @mutable [u32],
     lowlink: @mutable [u32],
     on_stack: @mutable [bool8],
@@ -57,16 +57,16 @@ machine init_tarjan_arrays(
     requires count <= lowlink.length
     requires count <= on_stack.length
     requires count <= scc_of.length
-    requires i <= count
-    terminates by count - i {
-    transition i == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> count,
         false -> {
-            index_of[i] = 4294967295u32;
-            lowlink[i] = 0u32;
-            on_stack[i] = false;
-            scc_of[i] = 4294967295u32;
-            init_tarjan_arrays(count, i + 1u64, index_of, lowlink, on_stack, scc_of)
+            index_of[index] = 4294967295u32;
+            lowlink[index] = 0u32;
+            on_stack[index] = false;
+            scc_of[index] = 4294967295u32;
+            init_tarjan_arrays(count, index + 1u64, index_of, lowlink, on_stack, scc_of)
         }
     }
 }
@@ -114,8 +114,8 @@ machine pop_scc_members(
 }
 
 machine tarjan_visit_neighbor(
-    v: u64,
-    w: u64,
+    value: u64,
+    width: u64,
     edge_offsets: @[u32],
     index_of: @mutable [u32],
     lowlink: @mutable [u32],
@@ -125,38 +125,38 @@ machine tarjan_visit_neighbor(
     call_pos: @mutable [u32],
     st: TarjanState
 ) -> TarjanState
-    requires v < lowlink.length
-    requires w < index_of.length
-    requires w < lowlink.length
-    requires w < on_stack.length
-    requires w < edge_offsets.length
+    requires value < lowlink.length
+    requires width < index_of.length
+    requires width < lowlink.length
+    requires width < on_stack.length
+    requires width < edge_offsets.length
     requires st.tarjan_len <= tarjan_stack.length
     requires st.call_len <= call_node.length
     requires st.call_len <= call_pos.length
     ensures result.tarjan_len <= tarjan_stack.length
     ensures result.call_len <= call_node.length
     ensures result.call_len <= call_pos.length {
-    match index_of[w] == 4294967295u32 {
+    match index_of[width] == 4294967295u32 {
         true -> {
             let ni: u32 = st.next_index;
-            index_of[w] = ni;
-            lowlink[w] = ni;
-            on_stack[w] = true;
+            index_of[width] = ni;
+            lowlink[width] = ni;
+            on_stack[width] = true;
             let next_ni: u32 = match ni < 4294967294u32 {
                 true -> ni + 1u32,
                 false -> ni
             };
-            let next_tlen: u64 = match st.tarjan_len < tarjan_stack.length && w <= 4294967295u64 {
+            let next_tlen: u64 = match st.tarjan_len < tarjan_stack.length && width <= 4294967295u64 {
                 true -> {
-                    tarjan_stack[st.tarjan_len] = w as u32;
+                    tarjan_stack[st.tarjan_len] = width as u32;
                     st.tarjan_len + 1u64
                 },
                 false -> st.tarjan_len
             };
-            let next_clen: u64 = match st.call_len < call_node.length && st.call_len < call_pos.length && w <= 4294967295u64 {
+            let next_clen: u64 = match st.call_len < call_node.length && st.call_len < call_pos.length && width <= 4294967295u64 {
                 true -> {
-                    call_node[st.call_len] = w as u32;
-                    call_pos[st.call_len] = edge_offsets[w];
+                    call_node[st.call_len] = width as u32;
+                    call_pos[st.call_len] = edge_offsets[width];
                     st.call_len + 1u64
                 },
                 false -> st.call_len
@@ -169,9 +169,9 @@ machine tarjan_visit_neighbor(
             }
         },
         false -> {
-            let _: u64 = match on_stack[w] && index_of[w] < lowlink[v] {
+            let _: u64 = match on_stack[width] && index_of[width] < lowlink[value] {
                 true -> {
-                    lowlink[v] = index_of[w];
+                    lowlink[value] = index_of[width];
                     1u64
                 },
                 false -> 0u64
@@ -212,9 +212,9 @@ machine tarjan_dfs_loop(
         true -> st,
         false -> {
             let top: u64 = st.call_len - 1u64;
-            let v: u64 = call_node[top] as u64;
-            let pos: u64 = call_pos[top] as u64;
-            match v < count && v < edge_offsets.length - 1u64 && v < lowlink.length && v < index_of.length {
+            let value: u64 = call_node[top] as u64;
+            let position: u64 = call_pos[top] as u64;
+            match value < count && value < edge_offsets.length - 1u64 && value < lowlink.length && value < index_of.length {
                 false ->
                     tarjan_dfs_loop(
                         budget - 1u64,
@@ -236,16 +236,16 @@ machine tarjan_dfs_loop(
                         }
                     ),
                 true -> {
-                    let e_end: u64 = edge_offsets[v + 1u64] as u64;
-                    match pos < e_end && pos < edge_targets.length {
+                    let e_end: u64 = edge_offsets[value + 1u64] as u64;
+                    match position < e_end && position < edge_targets.length {
                         true -> {
-                            let w: u64 = edge_targets[pos] as u64;
-                            call_pos[top] = match pos + 1u64 <= 4294967295u64 {
-                                true -> (pos + 1u64) as u32,
+                            let width: u64 = edge_targets[position] as u64;
+                            call_pos[top] = match position + 1u64 <= 4294967295u64 {
+                                true -> (position + 1u64) as u32,
                                 false -> 4294967295u32
                             };
-                            match w < count && w != v && w < index_of.length && w < lowlink.length && w < on_stack.length && w < edge_offsets.length
-                                    && w < edge_offsets.length - 1u64 {
+                            match width < count && width != value && width < index_of.length && width < lowlink.length && width < on_stack.length
+                                    && width < edge_offsets.length && width < edge_offsets.length - 1u64 {
                                 false ->
                                     tarjan_dfs_loop(
                                         budget - 1u64,
@@ -263,8 +263,8 @@ machine tarjan_dfs_loop(
                                     ),
                                 true -> {
                                     let next_st: TarjanState = tarjan_visit_neighbor(
-                                        v,
-                                        w,
+                                        value,
+                                        width,
                                         edge_offsets,
                                         index_of,
                                         lowlink,
@@ -295,10 +295,10 @@ machine tarjan_dfs_loop(
                             // Pop v from call stack, propagate lowlink to parent, and emit SCC if root.
                             let _: u64 = match top > 0u64 {
                                 true -> {
-                                    let p: u64 = call_node[top - 1u64] as u64;
-                                    match p < count && p < lowlink.length && lowlink[v] < lowlink[p] {
+                                    let pointer: u64 = call_node[top - 1u64] as u64;
+                                    match pointer < count && pointer < lowlink.length && lowlink[value] < lowlink[pointer] {
                                         true -> {
-                                            lowlink[p] = lowlink[v];
+                                            lowlink[pointer] = lowlink[value];
                                             1u64
                                         },
                                         false -> 0u64
@@ -306,13 +306,13 @@ machine tarjan_dfs_loop(
                                 },
                                 false -> 0u64
                             };
-                            match lowlink[v] == index_of[v] {
+                            match lowlink[value] == index_of[value] {
                                 true -> {
                                     let sid_u32: u32 = match st.scc_count <= 4294967295u64 {
                                         true -> st.scc_count as u32,
                                         false -> 4294967295u32
                                     };
-                                    let new_tlen: u64 = pop_scc_members(v, sid_u32, count, st.tarjan_len, tarjan_stack, on_stack, scc_of);
+                                    let new_tlen: u64 = pop_scc_members(value, sid_u32, count, st.tarjan_len, tarjan_stack, on_stack, scc_of);
                                     let next_sc: u64 = match st.scc_count < count {
                                         true -> st.scc_count + 1u64,
                                         false -> st.scc_count
@@ -493,18 +493,18 @@ machine tarjan_outer_step(
 // computes exact wave depth: `wave_of_scc[s] = max_{callee_scc} (wave[callee_scc] + 1)`.
 // That's strictly simpler and ZERO allocation compared to building `scc_callers` + Kahn queues!
 machine zero_u32_prefix(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= buf.length
-    requires idx <= limit
-    terminates by limit - idx {
-    transition idx == limit {
+    requires limit <= buffer.length
+    requires index <= limit
+    terminates by limit - index {
+    transition index == limit {
         true -> {},
         false -> {
-            buf[idx] = 0u32;
-            zero_u32_prefix(buf, limit, idx + 1u64)
+            buffer[index] = 0u32;
+            zero_u32_prefix(buffer, limit, index + 1u64)
         }
     }
 }
@@ -523,10 +523,10 @@ machine count_scc_members_loop(
     transition node == count {
         true -> {},
         false -> {
-            let s: u64 = scc_of[node] as u64;
-            match s < scc_count && scc_counts[s] < 4294967295u32 {
+            let state: u64 = scc_of[node] as u64;
+            match state < scc_count && scc_counts[state] < 4294967295u32 {
                 true -> {
-                    scc_counts[s] = scc_counts[s] + 1u32;
+                    scc_counts[state] = scc_counts[state] + 1u32;
                 },
                 false -> {}
             };
@@ -555,8 +555,8 @@ machine prefix_sum_scc_starts_loop(
             let start_u32: u32 = running as u32;
             scc_starts[scc_idx] = start_u32;
             scc_cursors[scc_idx] = start_u32;
-            let c: u64 = scc_counts[scc_idx] as u64;
-            let sum: u64 = running + c;
+            let count: u64 = scc_counts[scc_idx] as u64;
+            let sum: u64 = running + count;
             let next_running: u64 = match sum <= 4294967295u64 {
                 true -> sum,
                 false -> 4294967295u64
@@ -581,14 +581,14 @@ machine scatter_scc_members_loop(
     transition node == count {
         true -> {},
         false -> {
-            let s: u64 = scc_of[node] as u64;
-            match s < scc_count && node <= 4294967295u64 {
+            let state: u64 = scc_of[node] as u64;
+            match state < scc_count && node <= 4294967295u64 {
                 true -> {
-                    let pos: u64 = scc_cursors[s] as u64;
-                    match pos < scc_members.length && scc_cursors[s] < 4294967295u32 {
+                    let position: u64 = scc_cursors[state] as u64;
+                    match position < scc_members.length && scc_cursors[state] < 4294967295u32 {
                         true -> {
-                            scc_members[pos] = node as u32;
-                            scc_cursors[s] = scc_cursors[s] + 1u32;
+                            scc_members[position] = node as u32;
+                            scc_cursors[state] = scc_cursors[state] + 1u32;
                         },
                         false -> {}
                     }
@@ -620,11 +620,11 @@ machine relax_scc_node_edges(
     transition e_idx == e_end {
         true -> saw_forward,
         false -> {
-            let dst: u64 = edge_targets[e_idx] as u64;
-            match dst < count && dst < scc_of.length {
+            let destination: u64 = edge_targets[e_idx] as u64;
+            match destination < count && destination < scc_of.length {
                 false -> relax_scc_node_edges(src_scc, e_idx + 1u64, e_end, count, scc_count, edge_targets, scc_of, scc_wave, saw_forward),
                 true -> {
-                    let dst_scc: u64 = scc_of[dst] as u64;
+                    let dst_scc: u64 = scc_of[destination] as u64;
                     match dst_scc < scc_count && dst_scc != src_scc && dst_scc < scc_wave.length {
                         false -> relax_scc_node_edges(src_scc, e_idx + 1u64, e_end, count, scc_count, edge_targets, scc_of, scc_wave, saw_forward),
                         true -> {
@@ -650,7 +650,7 @@ machine relax_scc_node_edges(
 
 machine relax_scc_member_range(
     src_scc: u64,
-    pos: u64,
+    position: u64,
     end_pos: u64,
     count: u64,
     scc_count: u64,
@@ -667,12 +667,12 @@ machine relax_scc_member_range(
     requires scc_count <= scc_wave.length
     requires src_scc < scc_count
     requires end_pos <= scc_members.length
-    requires pos <= end_pos
-    terminates by end_pos - pos {
-    transition pos == end_pos {
+    requires position <= end_pos
+    terminates by end_pos - position {
+    transition position == end_pos {
         true -> saw_forward,
         false -> {
-            let node: u64 = scc_members[pos] as u64;
+            let node: u64 = scc_members[position] as u64;
             let next_fwd: bool8 = match node < count && node + 1u64 < edge_offsets.length {
                 false -> saw_forward,
                 true -> {
@@ -684,7 +684,7 @@ machine relax_scc_member_range(
                     }
                 }
             };
-            relax_scc_member_range(src_scc, pos + 1u64, end_pos, count, scc_count, edge_offsets, edge_targets, scc_of, scc_members, scc_wave, next_fwd)
+            relax_scc_member_range(src_scc, position + 1u64, end_pos, count, scc_count, edge_offsets, edge_targets, scc_of, scc_members, scc_wave, next_fwd)
         }
     }
 }
@@ -714,8 +714,8 @@ machine relax_sccs_topo_order(
         true -> saw_forward,
         false -> {
             let start: u64 = scc_starts[src_scc] as u64;
-            let cnt: u64 = scc_counts[src_scc] as u64;
-            let end_pos: u64 = start + cnt;
+            let item_count: u64 = scc_counts[src_scc] as u64;
+            let end_pos: u64 = start + item_count;
             let next_fwd: bool8 = match start <= end_pos && end_pos <= scc_members.length {
                 true ->
                     relax_scc_member_range(src_scc, start, end_pos, count, scc_count, edge_offsets, edge_targets, scc_of, scc_members, scc_wave, saw_forward),
@@ -746,11 +746,11 @@ machine relax_node_edges(
     transition e_idx == e_end {
         true -> changed,
         false -> {
-            let dst: u64 = edge_targets[e_idx] as u64;
-            match dst < count && dst < scc_of.length {
+            let destination: u64 = edge_targets[e_idx] as u64;
+            match destination < count && destination < scc_of.length {
                 false -> relax_node_edges(src_scc, e_idx + 1u64, e_end, count, scc_count, edge_targets, scc_of, scc_wave, changed),
                 true -> {
-                    let dst_scc: u64 = scc_of[dst] as u64;
+                    let dst_scc: u64 = scc_of[destination] as u64;
                     match dst_scc < scc_count && dst_scc != src_scc && dst_scc < scc_wave.length {
                         false -> relax_node_edges(src_scc, e_idx + 1u64, e_end, count, scc_count, edge_targets, scc_of, scc_wave, changed),
                         true -> {
@@ -831,23 +831,23 @@ machine relax_waves_loop(
 }
 
 machine find_max_wave(
-    idx: u64,
+    index: u64,
     scc_count: u64,
     scc_wave: @[u32],
     cur_max: u64
 ) -> u64
     requires scc_count <= scc_wave.length
-    requires idx <= scc_count
-    terminates by scc_count - idx {
-    transition idx == scc_count {
+    requires index <= scc_count
+    terminates by scc_count - index {
+    transition index == scc_count {
         true -> cur_max,
         false -> {
-            let w: u64 = scc_wave[idx] as u64;
-            let next_max: u64 = match w > cur_max {
-                true -> w,
+            let width: u64 = scc_wave[index] as u64;
+            let next_max: u64 = match width > cur_max {
+                true -> width,
                 false -> cur_max
             };
-            find_max_wave(idx + 1u64, scc_count, scc_wave, next_max)
+            find_max_wave(index + 1u64, scc_count, scc_wave, next_max)
         }
     }
 }
@@ -878,13 +878,13 @@ machine count_active_per_depth_loop(
         false -> {
             match is_active[node] && node <= 4294967295u64 {
                 true -> {
-                    let s: u64 = scc_of[node] as u64;
-                    match s < scc_count {
+                    let state: u64 = scc_of[node] as u64;
+                    match state < scc_count {
                         true -> {
-                            let d: u64 = scc_wave[s] as u64;
-                            match d < depth_limit && depth_counts[d] < 4294967295u32 {
+                            let depth: u64 = scc_wave[state] as u64;
+                            match depth < depth_limit && depth_counts[depth] < 4294967295u32 {
                                 true -> {
-                                    depth_counts[d] = depth_counts[d] + 1u32;
+                                    depth_counts[depth] = depth_counts[depth] + 1u32;
                                 },
                                 false -> {}
                             }
@@ -923,13 +923,13 @@ machine compact_wave_offsets_loop(
             st
         },
         false -> {
-            let c: u64 = depth_counts[depth] as u64;
+            let count: u64 = depth_counts[depth] as u64;
             let room: u64 = match st.written_nodes <= max_nodes {
                 true -> max_nodes - st.written_nodes,
                 false -> 0u64
             };
-            let take: u64 = match c <= room {
-                true -> c,
+            let take: u64 = match count <= room {
+                true -> count,
                 false -> room
             };
             match take > 0u64 && st.wave_count < out_wave_offsets.length && st.written_nodes <= 4294967295u64 {
@@ -981,18 +981,18 @@ machine scatter_wave_nodes_loop(
         false -> {
             match is_active[node] && node <= 4294967295u64 {
                 true -> {
-                    let s: u64 = scc_of[node] as u64;
-                    match s < scc_count {
+                    let state: u64 = scc_of[node] as u64;
+                    match state < scc_count {
                         true -> {
-                            let d: u64 = scc_wave[s] as u64;
-                            match d < depth_limit {
+                            let depth: u64 = scc_wave[state] as u64;
+                            match depth < depth_limit {
                                 true -> {
-                                    let cur: u32 = depth_cursors[d];
-                                    let pos: u64 = cur as u64;
-                                    match cur != 4294967295u32 && pos < out_wave_nodes.length && cur < 4294967294u32 {
+                                    let current: u32 = depth_cursors[depth];
+                                    let position: u64 = current as u64;
+                                    match current != 4294967295u32 && position < out_wave_nodes.length && current < 4294967294u32 {
                                         true -> {
-                                            out_wave_nodes[pos] = node as u32;
-                                            depth_cursors[d] = cur + 1u32;
+                                            out_wave_nodes[position] = node as u32;
+                                            depth_cursors[depth] = current + 1u32;
                                         },
                                         false -> {}
                                     }

@@ -104,14 +104,14 @@ public machine access_view_matches_lifecycle(
 machine clear_bools(
     flags: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= flags.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= flags.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            flags[idx] = false;
-            clear_bools(flags, count, idx + 1u64)
+            flags[index] = false;
+            clear_bools(flags, count, index + 1u64)
         },
         false -> {}
     }
@@ -152,25 +152,25 @@ public machine access_field_leaf(
                                 match id == 0 || id > types.length {
                                     true -> FieldLeafResult::SchemaMismatch,
                                     false -> {
-                                        let src: TypeDecl = types[id - 1];
+                                        let source: TypeDecl = types[id - 1];
                                         let view: TypeDecl = types[index];
-                                        match src.shape == SHAPE_FIXED_ARRAY && view.shape == SHAPE_FIXED_ARRAY && src.has_literal_len && view.has_literal_len
-                                                && src.array_len == view.array_len && src.array_len != 0 {
+                                        match source.shape == SHAPE_FIXED_ARRAY && view.shape == SHAPE_FIXED_ARRAY && source.has_literal_len && view.has_literal_len
+                                                && source.array_len == view.array_len && source.array_len != 0 {
                                             true ->
-                                                match src.array_element == 0 || src.array_element > types.length {
+                                                match source.array_element == 0 || source.array_element > types.length {
                                                     true -> FieldLeafResult::SchemaMismatch,
                                                     false -> {
-                                                        let element: TypeDecl = types[src.array_element - 1];
+                                                        let element: TypeDecl = types[source.array_element - 1];
                                                         let child: FieldType = match element.shape == SHAPE_PRIMITIVE_SCALAR {
                                                             true -> FieldType::Scalar { tag: element.scalar_tag },
-                                                            false -> FieldType::Structural { id: src.array_element }
+                                                            false -> FieldType::Structural { id: source.array_element }
                                                         };
                                                         walk(types, child, view.array_element, visited, remaining - 1)
                                                     }
                                                 },
                                             false ->
-                                                match (src.shape == SHAPE_RECORD || src.shape == SHAPE_SUM) && view.shape == SHAPE_RECORD && view.storage == STORAGE_ACCESSOR
-                                                        && view.fields_empty {
+                                                match (source.shape == SHAPE_RECORD || source.shape == SHAPE_SUM) && view.shape == SHAPE_RECORD
+                                                        && view.storage == STORAGE_ACCESSOR && view.fields_empty {
                                                     true -> FieldLeafResult::Leaf { value: value, accessor: accessor },
                                                     false -> FieldLeafResult::SchemaMismatch
                                                 }
@@ -256,21 +256,21 @@ public machine accessor_signature_matches(
                             match vidx < types.length {
                                 false -> false,
                                 true -> {
-                                    let val: TypeDecl = types[vidx];
-                                    match kind == ACCESSOR_READ && !val.is_copyable {
+                                    let value: TypeDecl = types[vidx];
+                                    match kind == ACCESSOR_READ && !value.is_copyable {
                                         true -> false,
                                         false -> {
                                             let params_ok: bool8 = match consumes {
                                                 true ->
                                                     boundary.param_count == 2u32 && boundary.param0_kind == BPARAM_STRUCTURAL && boundary.param1_kind == BPARAM_STRUCTURAL
                                                         && boundary.structural_param_count == 2u32 && boundary.struct_param1_type == id && boundary.struct_param1_access == ACCESS_OWNED
-                                                        && boundary.struct_param1_mult == val.multiplicity,
+                                                        && boundary.struct_param1_mult == value.multiplicity,
                                                 false ->
                                                     boundary.param_count == 1u32 && boundary.param0_kind == BPARAM_STRUCTURAL && boundary.structural_param_count == 1u32
                                             };
                                             let res_ok: bool8 = match returns {
                                                 true ->
-                                                    boundary.result_kind == BRES_STRUCTURAL && boundary.result_struct_type == id && boundary.result_struct_mult == val.multiplicity
+                                                    boundary.result_kind == BRES_STRUCTURAL && boundary.result_struct_type == id && boundary.result_struct_mult == value.multiplicity
                                                         && boundary.result_quals_empty,
                                                 false -> boundary.result_kind == BRES_UNIT
                                             };
@@ -298,17 +298,17 @@ public machine validate_input_order(
 
     machine check(
         inputs: @[AccessViewInputKey],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i >= 1u64 && i <= inputs.length
-        terminates by inputs.length - i {
-        transition i < inputs.length {
+        requires index >= 1u64 && index <= inputs.length
+        terminates by inputs.length - index {
+        transition index < inputs.length {
             true -> {
-                let prev: AccessViewInputKey = inputs[i - 1u64];
-                let cur: AccessViewInputKey = inputs[i];
-                let strictly_less: bool8 = (prev.machine < cur.machine) || (prev.machine == cur.machine && prev.runtime_position < cur.runtime_position);
+                let prev: AccessViewInputKey = inputs[index - 1u64];
+                let current: AccessViewInputKey = inputs[index];
+                let strictly_less: bool8 = (prev.machine < current.machine) || (prev.machine == current.machine && prev.runtime_position < current.runtime_position);
                 match strictly_less {
-                    true -> check(inputs, i + 1u64),
+                    true -> check(inputs, index + 1u64),
                     false -> false
                 }
             },
@@ -407,17 +407,17 @@ public machine contains_access_carrier(
 
     machine push(
         edges: @[u64],
-        i: u64,
+        entry_index: u64,
         stack: @mutable [u64],
         size: u64,
         visited: @mutable [bool8]
     ) -> Pending
-        requires size <= stack.length && i <= edges.length
-        terminates by edges.length - i {
-        transition i < edges.length {
+        requires size <= stack.length && entry_index <= edges.length
+        terminates by edges.length - entry_index {
+        transition entry_index < edges.length {
             false -> Pending::Ready { next: size },
             true -> {
-                let id: u64 = edges[i];
+                let id: u64 = edges[entry_index];
                 match id == 0 {
                     true -> Pending::Refused,
                     false -> {
@@ -426,14 +426,14 @@ public machine contains_access_carrier(
                             true -> Pending::Refused,
                             false ->
                                 match visited[index] {
-                                    true -> push(edges, i + 1, stack, size, visited),
+                                    true -> push(edges, entry_index + 1, stack, size, visited),
                                     false ->
                                         match size < stack.length {
                                             false -> Pending::Refused,
                                             true -> {
                                                 stack[size] = index;
                                                 visited[index] = true;
-                                                push(edges, i + 1, stack, size + 1, visited)
+                                                push(edges, entry_index + 1, stack, size + 1, visited)
                                             }
                                         }
                                 }

@@ -127,24 +127,24 @@ machine binary_search_store_step(
 machine update_stores_step(
     ops: @mutable [StoreOpSpec],
     planned_stores: @[PlannedStoreEntry],
-    idx: u64,
+    index: u64,
     changed: bool8
 ) -> bool8
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    match idx == ops.length {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    match index == ops.length {
         true -> changed,
         false -> {
-            let op: StoreOpSpec = ops[idx];
-            let next_changed: bool8 = match op.is_store {
+            let operation: StoreOpSpec = ops[index];
+            let next_changed: bool8 = match operation.is_store {
                 true -> {
-                    let pos: u64 = binary_search_store_step(planned_stores, op.op_id, 0u64, planned_stores.length);
-                    match pos < planned_stores.length && op.disposition != planned_stores[pos].disposition {
+                    let position: u64 = binary_search_store_step(planned_stores, operation.op_id, 0u64, planned_stores.length);
+                    match position < planned_stores.length && operation.disposition != planned_stores[position].disposition {
                         true -> {
-                            ops[idx] = StoreOpSpec {
-                                op_id: op.op_id,
+                            ops[index] = StoreOpSpec {
+                                op_id: operation.op_id,
                                 is_store: true,
-                                disposition: planned_stores[pos].disposition
+                                disposition: planned_stores[position].disposition
                             };
                             true
                         },
@@ -153,7 +153,7 @@ machine update_stores_step(
                 },
                 false -> changed
             };
-            update_stores_step(ops, planned_stores, idx + 1u64, next_changed)
+            update_stores_step(ops, planned_stores, index + 1u64, next_changed)
         }
     }
 }
@@ -327,23 +327,23 @@ machine update_rosters_step(
     scheduled_roots_mask: u64,
     planned_cleanup: @[PlannedCleanupEdge],
     planned_actions: @[CleanupAction],
-    idx: u64,
+    index: u64,
     out_edges: @mutable [EdgeRosterSpan],
     out_actions: @mutable [CleanupAction],
     out_cursor: u64,
     rosters_changed: bool8,
     invoke_owned_changed: bool8
 ) -> RosterLoopOut
-    requires idx <= edges.length
-    terminates by edges.length - idx {
-    match idx == edges.length {
+    requires index <= edges.length
+    terminates by edges.length - index {
+    match index == edges.length {
         true -> RosterLoopOut {
                 out_cursor: out_cursor,
                 rosters_changed: rosters_changed,
                 invoke_owned_changed: invoke_owned_changed
             },
         false -> {
-            let edge: EdgeRosterSpan = edges[idx];
+            let edge: EdgeRosterSpan = edges[index];
             let edge_start: u64 = out_cursor;
             let retained: RetainActionsOut = retain_edge_actions_step(
                 in_actions,
@@ -356,13 +356,13 @@ machine update_rosters_step(
                 false,
                 false
             );
-            let pos: u64 = binary_search_cleanup_edge_step(planned_cleanup, edge.edge_id, 0u64, planned_cleanup.length);
-            let appended: AppendActionsOut = match pos < planned_cleanup.length && planned_cleanup[pos].action_count > 0u64 {
+            let position: u64 = binary_search_cleanup_edge_step(planned_cleanup, edge.edge_id, 0u64, planned_cleanup.length);
+            let appended: AppendActionsOut = match position < planned_cleanup.length && planned_cleanup[position].action_count > 0u64 {
                 true ->
                     append_planned_actions_step(
                         planned_actions,
-                        planned_cleanup[pos].action_start,
-                        planned_cleanup[pos].action_count,
+                        planned_cleanup[position].action_start,
+                        planned_cleanup[position].action_count,
                         0u64,
                         out_actions,
                         retained.out_cursor,
@@ -370,12 +370,12 @@ machine update_rosters_step(
                     ),
                 false -> AppendActionsOut { out_cursor: retained.out_cursor, added_invoke_owned: false }
             };
-            let edge_added: bool8 = pos < planned_cleanup.length && planned_cleanup[pos].action_count > 0u64;
+            let edge_added: bool8 = position < planned_cleanup.length && planned_cleanup[position].action_count > 0u64;
             let next_rc: bool8 = rosters_changed || retained.removed_any || edge_added;
             let next_io: bool8 = invoke_owned_changed || retained.removed_invoke_owned || appended.added_invoke_owned;
-            match idx < out_edges.length && appended.out_cursor >= edge_start {
+            match index < out_edges.length && appended.out_cursor >= edge_start {
                 true -> {
-                    out_edges[idx] = EdgeRosterSpan {
+                    out_edges[index] = EdgeRosterSpan {
                         edge_id: edge.edge_id,
                         action_start: edge_start,
                         action_count: appended.out_cursor - edge_start
@@ -389,7 +389,7 @@ machine update_rosters_step(
                 scheduled_roots_mask,
                 planned_cleanup,
                 planned_actions,
-                idx + 1u64,
+                index + 1u64,
                 out_edges,
                 out_actions,
                 appended.out_cursor,
@@ -473,17 +473,17 @@ public machine install_storage_plan_outcome(
 
 machine any_non_discardable_type_step(
     types: @[StructuralTypeFlags],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= types.length
-    terminates by types.length - idx {
-    match idx == types.length {
+    requires index <= types.length
+    terminates by types.length - index {
+    match index == types.length {
         true -> false,
         false -> {
-            let t: StructuralTypeFlags = types[idx];
-            match !t.no_code_affine_cleanup && !t.descriptor_cleanup {
+            let type_entry: StructuralTypeFlags = types[index];
+            match !type_entry.no_code_affine_cleanup && !type_entry.descriptor_cleanup {
                 true -> true,
-                false -> any_non_discardable_type_step(types, idx + 1u64)
+                false -> any_non_discardable_type_step(types, index + 1u64)
             }
         }
     }
@@ -492,16 +492,16 @@ machine any_non_discardable_type_step(
 machine find_type_flags_step(
     types: @[StructuralTypeFlags],
     type_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= types.length
-    terminates by types.length - idx {
-    match idx == types.length {
+    requires index <= types.length
+    terminates by types.length - index {
+    match index == types.length {
         true -> types.length,
         false ->
-            match types[idx].type_id == type_id {
-                true -> idx,
-                false -> find_type_flags_step(types, type_id, idx + 1u64)
+            match types[index].type_id == type_id {
+                true -> index,
+                false -> find_type_flags_step(types, type_id, index + 1u64)
             }
     }
 }
@@ -509,31 +509,31 @@ machine find_type_flags_step(
 machine filter_displaced_ops_step(
     types: @[StructuralTypeFlags],
     ops: @[DisplacedStoreCandidateOp],
-    idx: u64,
+    index: u64,
     out_op_ids: @mutable [u64],
     count: u64
 ) -> u64
-    requires idx <= ops.length
-    terminates by ops.length - idx {
-    match idx == ops.length {
+    requires index <= ops.length
+    terminates by ops.length - index {
+    match index == ops.length {
         true -> count,
         false -> {
-            let op: DisplacedStoreCandidateOp = ops[idx];
-            let eligible_target: bool8 = op.is_store && (op.crosses_referent || op.dest_is_mutable_borrow_param) && !op.value_admitted_replace_discardable;
+            let operation: DisplacedStoreCandidateOp = ops[index];
+            let eligible_target: bool8 = operation.is_store && (operation.crosses_referent || operation.dest_is_mutable_borrow_param) && !operation.value_admitted_replace_discardable;
             let next_count: u64 = match eligible_target {
                 false -> count,
                 true -> {
-                    let tidx: u64 = find_type_flags_step(types, op.value_type_id, 0u64);
+                    let tidx: u64 = find_type_flags_step(types, operation.value_type_id, 0u64);
                     match tidx < types.length {
                         false -> count,
                         true -> {
                             let decl: StructuralTypeFlags = types[tidx];
                             // Un-droppable linear values stay unexpanded so
                             // `validate_structural_store_values` still rejects them.
-                            let skip_linear: bool8 = op.value_multiplicity == MULT_LINEAR && !decl.has_nominal_cleanup;
+                            let skip_linear: bool8 = operation.value_multiplicity == MULT_LINEAR && !decl.has_nominal_cleanup;
                             match !skip_linear && count < out_op_ids.length {
                                 true -> {
-                                    out_op_ids[count] = op.op_id;
+                                    out_op_ids[count] = operation.op_id;
                                     count + 1u64
                                 },
                                 false -> count
@@ -542,7 +542,7 @@ machine filter_displaced_ops_step(
                     }
                 }
             };
-            filter_displaced_ops_step(types, ops, idx + 1u64, out_op_ids, next_count)
+            filter_displaced_ops_step(types, ops, index + 1u64, out_op_ids, next_count)
         }
     }
 }

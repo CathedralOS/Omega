@@ -60,8 +60,8 @@ public machine analyze(
     vertices: @mutable [Vertex],
     links: @mutable [Links]
 ) -> Analysis {
-    let n: u64 = functions.length;
-    transition n == policies.length && n == vertices.length && calls.length <= links.length && n <= NONE / 4u64 {
+    let count: u64 = functions.length;
+    transition count == policies.length && count == vertices.length && calls.length <= links.length && count <= NONE / 4u64 {
         false -> reject(policies),
         true -> {
             let dirty: bool8 = initialize(functions, policies, vertices, 0u64, false);
@@ -70,7 +70,7 @@ public machine analyze(
                 !dirty -> Analysis { valid: true, .. },
                 _ -> {
                     let head: u64 = seed(functions, contracts, vertices, 0u64, NONE);
-                    transition drain(functions, calls, vertices, @links[..], head, n * 4u64) {
+                    transition drain(functions, calls, vertices, @links[..], head, count * 4u64) {
                         false -> reject(policies),
                         true -> {
                             publish(functions, @vertices[..], policies, 0u64);
@@ -92,21 +92,21 @@ machine reject(
 
 machine invalidate(
     policies: @mutable [Policy],
-    i: u64
+    index: u64
 )
-    requires i <= policies.length
-    terminates by policies.length - i {
-    transition i < policies.length {
+    requires index <= policies.length
+    terminates by policies.length - index {
+    transition index < policies.length {
         false -> {},
         true -> {
-            policies[i] = Policy {
+            policies[index] = Policy {
                 may_dirty_ymm: true,
                 returns_to_foreign: true,
                 requires_clean_entry: true,
                 emit_before_return: true,
                 ..
             };
-            invalidate(policies, i + 1u64)
+            invalidate(policies, index + 1u64)
         }
     }
 }
@@ -115,17 +115,17 @@ machine initialize(
     functions: @[Function],
     policies: @mutable [Policy],
     vertices: @mutable [Vertex],
-    i: u64,
+    index: u64,
     dirty: bool8
 ) -> bool8
-    requires functions.length == policies.length && functions.length == vertices.length && i <= functions.length
-    terminates by functions.length - i {
-    transition i < functions.length {
+    requires functions.length == policies.length && functions.length == vertices.length && index <= functions.length
+    terminates by functions.length - index {
+    transition index < functions.length {
         false -> dirty,
         true -> {
-            policies[i] = Policy { .. };
-            vertices[i] = Vertex { first: Links { incoming: NONE, outgoing: NONE }, .. };
-            initialize(functions, policies, vertices, i + 1u64, dirty || functions[i].directly_dirties_ymm)
+            policies[index] = Policy { .. };
+            vertices[index] = Vertex { first: Links { incoming: NONE, outgoing: NONE }, .. };
+            initialize(functions, policies, vertices, index + 1u64, dirty || functions[index].directly_dirties_ymm)
         }
     }
 }
@@ -135,26 +135,26 @@ machine connect(
     calls: @[Call],
     vertices: @mutable [Vertex],
     links: @mutable [Links],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= calls.length && calls.length <= links.length && functions.length == vertices.length
-    terminates by calls.length - i {
-    transition i < calls.length {
+    requires index <= calls.length && calls.length <= links.length && functions.length == vertices.length
+    terminates by calls.length - index {
+    transition index < calls.length {
         false -> true,
         true -> {
-            let src: u64 = calls[i].caller_index;
-            let dst: u64 = calls[i].callee_index;
-            transition src < vertices.length && dst < vertices.length {
+            let source: u64 = calls[index].caller_index;
+            let destination: u64 = calls[index].callee_index;
+            transition source < vertices.length && destination < vertices.length {
                 false -> false,
                 true -> {
-                    links[i] = Links {
-                        incoming: vertices[dst].first.incoming,
-                        outgoing: vertices[src].first.outgoing
+                    links[index] = Links {
+                        incoming: vertices[destination].first.incoming,
+                        outgoing: vertices[source].first.outgoing
                     };
-                    vertices[src].first.outgoing = i;
-                    vertices[dst].first.incoming = i;
-                    vertices[dst].unproven_caller = vertices[dst].unproven_caller || !functions[src].entry_avx_proven;
-                    connect(functions, calls, vertices, links, i + 1u64)
+                    vertices[source].first.outgoing = index;
+                    vertices[destination].first.incoming = index;
+                    vertices[destination].unproven_caller = vertices[destination].unproven_caller || !functions[source].entry_avx_proven;
+                    connect(functions, calls, vertices, links, index + 1u64)
                 }
             }
         }
@@ -192,32 +192,33 @@ machine seed(
     functions: @[Function],
     contracts: bool8,
     vertices: @mutable [Vertex],
-    i: u64,
+    index: u64,
     head: u64
 ) -> u64
-    requires functions.length == vertices.length && i <= functions.length
-    terminates by functions.length - i {
-    transition i < functions.length {
+    requires functions.length == vertices.length && index <= functions.length
+    terminates by functions.length - index {
+    transition index < functions.length {
         false -> head,
         true -> {
-            let f: Function = functions[i];
-            let external: bool8 = !contracts || f.is_entry_machine || f.is_callable_root || f.is_asm_boundary || f.external_win64 || vertices[i].first.incoming == NONE;
-            let legacy_sse: bool8 = f.touches_non_gpr || (f.external_win64 && f.calls_system_v);
-            let clean: bool8 = !f.entry_avx_proven && (legacy_sse || f.has_foreign_call || f.has_indirect_callable_call);
-            let a: u8 = match external {
+            let function: Function = functions[index];
+            let external: bool8 = !contracts || function.is_entry_machine || function.is_callable_root || function.is_asm_boundary || function.external_win64
+                || vertices[index].first.incoming == NONE;
+            let legacy_sse: bool8 = function.touches_non_gpr || (function.external_win64 && function.calls_system_v);
+            let clean: bool8 = !function.entry_avx_proven && (legacy_sse || function.has_foreign_call || function.has_indirect_callable_call);
+            let first_byte: u8 = match external {
                 true -> FOREIGN,
                 false -> 0u8
             };
-            let b: u8 = match clean {
+            let byte: u8 = match clean {
                 true -> CLEAN_ENTRY,
                 false -> 0u8
             };
-            let c: u8 = match f.directly_dirties_ymm || f.has_indirect_callable_call {
+            let char_byte: u8 = match function.directly_dirties_ymm || function.has_indirect_callable_call {
                 true -> DIRTY,
                 false -> 0u8
             };
-            let next: u64 = push(vertices, head, i, a | b | c);
-            seed(functions, contracts, vertices, i + 1u64, next)
+            let next: u64 = push(vertices, head, index, first_byte | byte | char_byte);
+            seed(functions, contracts, vertices, index + 1u64, next)
         }
     }
 }
@@ -314,23 +315,23 @@ machine publish(
     functions: @[Function],
     vertices: @[Vertex],
     policies: @mutable [Policy],
-    i: u64
+    index: u64
 )
-    requires functions.length == policies.length && vertices.length == policies.length && i <= policies.length
-    terminates by policies.length - i {
-    transition i < policies.length {
+    requires functions.length == policies.length && vertices.length == policies.length && index <= policies.length
+    terminates by policies.length - index {
+    transition index < policies.length {
         false -> {},
         true -> {
-            let bits: u8 = vertices[i].reached;
+            let bits: u8 = vertices[index].reached;
             let foreign: bool8 = (bits & FOREIGN) != 0u8;
-            policies[i] = Policy {
+            policies[index] = Policy {
                 may_dirty_ymm: (bits & DIRTY) != 0u8,
                 returns_to_foreign: foreign,
                 requires_clean_entry: (bits & CLEAN_ENTRY) != 0u8,
                 may_enter_dirty: (bits & DIRTY_ENTRY) != 0u8,
-                emit_before_return: foreign || !functions[i].entry_avx_proven || vertices[i].unproven_caller
+                emit_before_return: foreign || !functions[index].entry_avx_proven || vertices[index].unproven_caller
             };
-            publish(functions, vertices, policies, i + 1u64)
+            publish(functions, vertices, policies, index + 1u64)
         }
     }
 }

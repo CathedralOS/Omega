@@ -164,17 +164,17 @@ machine is_restated_by_any(
     count: u64,
     cand_machine: u64,
     cand_source: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count && count <= unproved.length
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count && count <= unproved.length
+    terminates by count - index {
+    match index < count {
         false -> false,
         true -> {
-            let exit: UnprovedObligation = unproved[idx];
+            let exit: UnprovedObligation = unproved[index];
             match exit.machine == cand_machine && exit.kind == OBL_NORMAL_GUARANTEE && exit.published_target == cand_source {
                 true -> true,
-                false -> is_restated_by_any(unproved, count, cand_machine, cand_source, idx + 1u64)
+                false -> is_restated_by_any(unproved, count, cand_machine, cand_source, index + 1u64)
             }
         }
     }
@@ -191,7 +191,7 @@ data RestatedSummary [copy] {
 machine filter_restated_summary_step(
     unproved: @[UnprovedObligation],
     count: u64,
-    idx: u64,
+    index: u64,
     out: @mutable [UnprovedObligation],
     total_kept: u64,
     written: u64,
@@ -199,12 +199,12 @@ machine filter_restated_summary_step(
     has_first: bool8,
     first_machine: u64
 ) -> RestatedSummary
-    requires idx <= count && count <= unproved.length
-    requires total_kept <= idx
+    requires index <= count && count <= unproved.length
+    requires total_kept <= index
     requires written <= out.length
     ensures result.written <= out.length
-    terminates by count - idx {
-    match idx < count {
+    terminates by count - index {
+    match index < count {
         false -> RestatedSummary {
                 total_kept: total_kept,
                 written: written,
@@ -213,10 +213,10 @@ machine filter_restated_summary_step(
                 first_machine: first_machine
             },
         true -> {
-            let cand: UnprovedObligation = unproved[idx];
+            let cand: UnprovedObligation = unproved[index];
             let drop_it: bool8 = cand.kind == OBL_PUBLISHED_GUARANTEE && is_restated_by_any(unproved, count, cand.machine, cand.source_obligation, 0u64);
             match drop_it {
-                true -> filter_restated_summary_step(unproved, count, idx + 1u64, out, total_kept, written, all_inc, has_first, first_machine),
+                true -> filter_restated_summary_step(unproved, count, index + 1u64, out, total_kept, written, all_inc, has_first, first_machine),
                 false -> {
                     let next_written: u64 = match written < out.length {
                         true -> {
@@ -232,7 +232,7 @@ machine filter_restated_summary_step(
                     filter_restated_summary_step(
                         unproved,
                         count,
-                        idx + 1u64,
+                        index + 1u64,
                         out,
                         total_kept + 1u64,
                         next_written,
@@ -249,18 +249,18 @@ machine filter_restated_summary_step(
 machine copy_unproved_summary_step(
     unproved: @[UnprovedObligation],
     count: u64,
-    idx: u64,
+    index: u64,
     out: @mutable [UnprovedObligation],
     written: u64,
     all_inc: bool8,
     has_first: bool8,
     first_machine: u64
 ) -> RestatedSummary
-    requires idx <= count && count <= unproved.length
+    requires index <= count && count <= unproved.length
     requires written <= out.length
     ensures result.written <= out.length
-    terminates by count - idx {
-    match idx < count {
+    terminates by count - index {
+    match index < count {
         false -> RestatedSummary {
                 total_kept: count,
                 written: written,
@@ -269,7 +269,7 @@ machine copy_unproved_summary_step(
                 first_machine: first_machine
             },
         true -> {
-            let cand: UnprovedObligation = unproved[idx];
+            let cand: UnprovedObligation = unproved[index];
             let next_written: u64 = match written < out.length {
                 true -> {
                     out[written] = cand;
@@ -281,7 +281,7 @@ machine copy_unproved_summary_step(
                 true -> first_machine,
                 false -> cand.machine
             };
-            copy_unproved_summary_step(unproved, count, idx + 1u64, out, next_written, all_inc && cand.is_incomplete, true, next_first_machine)
+            copy_unproved_summary_step(unproved, count, index + 1u64, out, next_written, all_inc && cand.is_incomplete, true, next_first_machine)
         }
     }
 }
@@ -432,16 +432,16 @@ machine contains_unsupported_machine(
     entries: @[UnsupportedEntry],
     count: u64,
     machine_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count && count <= entries.length
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count && count <= entries.length
+    terminates by count - index {
+    match index < count {
         false -> false,
         true ->
-            match entries[idx].machine == machine_id {
+            match entries[index].machine == machine_id {
                 true -> true,
-                false -> contains_unsupported_machine(entries, count, machine_id, idx + 1u64)
+                false -> contains_unsupported_machine(entries, count, machine_id, index + 1u64)
             }
     }
 }
@@ -487,19 +487,19 @@ machine upgrade_refusal_site(
 machine copy_further_unsupported(
     entries: @[UnsupportedEntry],
     count: u64,
-    idx: u64,
+    index: u64,
     further: @mutable [Refusal],
     written: u64
 ) -> u64
-    requires idx <= count && count <= entries.length
+    requires index <= count && count <= entries.length
     requires written <= further.length
     ensures result <= further.length
-    terminates by count - idx {
-    match idx < count && written < further.length {
+    terminates by count - index {
+    match index < count && written < further.length {
         false -> written,
         true -> {
-            further[written] = upgrade_refusal_site(entries[idx]);
-            copy_further_unsupported(entries, count, idx + 1u64, further, written + 1u64)
+            further[written] = upgrade_refusal_site(entries[index]);
+            copy_further_unsupported(entries, count, index + 1u64, further, written + 1u64)
         }
     }
 }

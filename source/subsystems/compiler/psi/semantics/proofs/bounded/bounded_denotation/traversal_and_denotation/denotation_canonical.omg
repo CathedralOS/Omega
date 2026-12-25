@@ -53,11 +53,11 @@ machine check_canonical_step(
             match first_child > 4294967295u64 || offset > 4294967295u64 {
                 true -> false,
                 false -> {
-                    let idx: u64 = first_child + offset;
-                    match idx >= rows.length {
+                    let index: u64 = first_child + offset;
+                    match index >= rows.length {
                         true -> false,
                         false -> {
-                            let row: PropRow = rows[idx];
+                            let row: PropRow = rows[index];
                             match is_special_child(row, is_conjunction) {
                                 true -> false,
                                 false ->

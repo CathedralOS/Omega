@@ -50,15 +50,15 @@ public data NameResolutionResult [copy] {
 machine find_static_binder(
     statics: @[StaticBinderEntry],
     symbol_id: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= statics.length
-    terminates by statics.length - idx {
-    transition idx < statics.length {
+    requires index <= statics.length
+    terminates by statics.length - index {
+    transition index < statics.length {
         true ->
-            match statics[idx].symbol_id == symbol_id {
-                true -> idx,
-                false -> find_static_binder(statics, symbol_id, idx + 1u64)
+            match statics[index].symbol_id == symbol_id {
+                true -> index,
+                false -> find_static_binder(statics, symbol_id, index + 1u64)
             },
         false -> statics.length
     }
@@ -67,15 +67,15 @@ machine find_static_binder(
 machine find_param_binder(
     params: @[ParamBinderEntry],
     symbol_id: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= params.length
-    terminates by params.length - idx {
-    transition idx < params.length {
+    requires index <= params.length
+    terminates by params.length - index {
+    transition index < params.length {
         true ->
-            match params[idx].symbol_id == symbol_id {
-                true -> idx,
-                false -> find_param_binder(params, symbol_id, idx + 1u64)
+            match params[index].symbol_id == symbol_id {
+                true -> index,
+                false -> find_param_binder(params, symbol_id, index + 1u64)
             },
         false -> params.length
     }
@@ -265,16 +265,16 @@ public data SavedSubjectResolution [copy] {
 machine rev_find_capture(
     stack: @[u32],
     capture_id: u32,
-    rem: u64
+    remaining: u64
 ) -> u64
-    requires rem <= stack.length
-    terminates by rem {
-    transition rem > 0u64 {
+    requires remaining <= stack.length
+    terminates by remaining {
+    transition remaining > 0u64 {
         true -> {
-            let idx: u64 = rem - 1u64;
-            match stack[idx] == capture_id {
-                true -> stack.length - rem,
-                false -> rev_find_capture(stack, capture_id, idx)
+            let index: u64 = remaining - 1u64;
+            match stack[index] == capture_id {
+                true -> stack.length - remaining,
+                false -> rev_find_capture(stack, capture_id, index)
             }
         },
         false -> stack.length

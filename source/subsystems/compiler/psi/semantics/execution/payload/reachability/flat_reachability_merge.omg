@@ -36,21 +36,21 @@ public machine merge_sorted_unique_u64(
     merge_step(lhs, lhs_len, rhs, rhs_len, out, 0u64, 0u64, 0u64, lhs_len + rhs_len)
 
     machine copy_tail(
-        src: @[u64],
+        source: @[u64],
         src_len: u64,
-        idx: u64,
+        index: u64,
         out: @mutable [u64],
         out_len: u64
     ) -> u64
-        requires src_len <= src.length
-        requires idx <= src_len
+        requires src_len <= source.length
+        requires index <= src_len
         requires out_len <= out.length
-        terminates by src_len - idx {
-        match idx < src_len && out_len < out.length {
+        terminates by src_len - index {
+        match index < src_len && out_len < out.length {
             false -> out_len,
             true -> {
-                out[out_len] = src[idx];
-                copy_tail(src, src_len, idx + 1u64, out, out_len + 1u64)
+                out[out_len] = source[index];
+                copy_tail(source, src_len, index + 1u64, out, out_len + 1u64)
             }
         }
     }
@@ -64,15 +64,15 @@ public machine merge_sorted_unique_u64(
         li: u64,
         ri: u64,
         oi: u64,
-        rem: u64
+        remaining: u64
     ) -> u64
         requires lhs_len <= lhs.length
         requires rhs_len <= rhs.length
         requires li <= lhs_len
         requires ri <= rhs_len
         requires oi <= out.length
-        terminates by rem {
-        match rem == 0u64 || oi >= out.length {
+        terminates by remaining {
+        match remaining == 0u64 || oi >= out.length {
             true -> oi,
             false ->
                 match li < lhs_len {
@@ -81,22 +81,22 @@ public machine merge_sorted_unique_u64(
                         match ri < rhs_len {
                             false -> copy_tail(lhs, lhs_len, li, out, oi),
                             true -> {
-                                let a: u64 = lhs[li];
-                                let b: u64 = rhs[ri];
-                                match a < b {
+                                let left: u64 = lhs[li];
+                                let right: u64 = rhs[ri];
+                                match left < right {
                                     true -> {
-                                        out[oi] = a;
-                                        merge_step(lhs, lhs_len, rhs, rhs_len, out, li + 1u64, ri, oi + 1u64, rem - 1u64)
+                                        out[oi] = left;
+                                        merge_step(lhs, lhs_len, rhs, rhs_len, out, li + 1u64, ri, oi + 1u64, remaining - 1u64)
                                     },
                                     false ->
-                                        match a > b {
+                                        match left > right {
                                             true -> {
-                                                out[oi] = b;
-                                                merge_step(lhs, lhs_len, rhs, rhs_len, out, li, ri + 1u64, oi + 1u64, rem - 1u64)
+                                                out[oi] = right;
+                                                merge_step(lhs, lhs_len, rhs, rhs_len, out, li, ri + 1u64, oi + 1u64, remaining - 1u64)
                                             },
                                             false -> {
-                                                out[oi] = a;
-                                                merge_step(lhs, lhs_len, rhs, rhs_len, out, li + 1u64, ri + 1u64, oi + 1u64, rem - 1u64)
+                                                out[oi] = left;
+                                                merge_step(lhs, lhs_len, rhs, rhs_len, out, li + 1u64, ri + 1u64, oi + 1u64, remaining - 1u64)
                                             }
                                         }
                                 }
@@ -145,15 +145,15 @@ public machine build_incoming_csr(
         transition ei >= edges.length {
             true -> true,
             false -> {
-                let e: |pr|::FlowEdgeDesc = edges[ei];
-                match e.src < node_count && e.dst < node_count {
+                let edge: |pr|::FlowEdgeDesc = edges[ei];
+                match edge.src < node_count && edge.dst < node_count {
                     false -> false,
                     true -> {
-                        let cur: u64 = counts[e.dst];
-                        match cur < edges.length {
+                        let current: u64 = counts[edge.dst];
+                        match current < edges.length {
                             false -> false,
                             true -> {
-                                counts[e.dst] = cur + 1u64;
+                                counts[edge.dst] = current + 1u64;
                                 count_incoming(node_count, edges, counts, ei + 1u64)
                             }
                         }
@@ -167,26 +167,26 @@ public machine build_incoming_csr(
         node_count: u64,
         offsets: @mutable [u64],
         counts_and_cursors: @mutable [u64],
-        idx: u64,
+        index: u64,
         running: u64,
         max_edges: u64
     ) -> u64
-        requires node_count < offsets.length && node_count <= counts_and_cursors.length && idx <= node_count && running <= max_edges
-        terminates by node_count - idx {
-        transition idx >= node_count {
+        requires node_count < offsets.length && node_count <= counts_and_cursors.length && index <= node_count && running <= max_edges
+        terminates by node_count - index {
+        transition index >= node_count {
             true -> {
-                offsets[idx] = running;
+                offsets[index] = running;
                 running
             },
             false -> {
-                let c: u64 = counts_and_cursors[idx];
-                offsets[idx] = running;
-                counts_and_cursors[idx] = running;
-                let next_running: u64 = match c <= max_edges - running {
-                    true -> running + c,
+                let count: u64 = counts_and_cursors[index];
+                offsets[index] = running;
+                counts_and_cursors[index] = running;
+                let next_running: u64 = match count <= max_edges - running {
+                    true -> running + count,
                     false -> max_edges
                 };
-                prefix_sum_incoming(node_count, offsets, counts_and_cursors, idx + 1u64, next_running, max_edges)
+                prefix_sum_incoming(node_count, offsets, counts_and_cursors, index + 1u64, next_running, max_edges)
             }
         }
     }
@@ -202,14 +202,14 @@ public machine build_incoming_csr(
         terminates by edges.length - ei {
         transition ei < edges.length {
             true -> {
-                let e: |pr|::FlowEdgeDesc = edges[ei];
-                match e.dst < node_count {
+                let edge: |pr|::FlowEdgeDesc = edges[ei];
+                match edge.dst < node_count {
                     true -> {
-                        let slot: u64 = cursors[e.dst];
+                        let slot: u64 = cursors[edge.dst];
                         match slot < edges.length {
                             true -> {
-                                incoming_edges[slot] = IncomingEdge { src_idx: e.src, ordinal: ei };
-                                cursors[e.dst] = slot + 1u64;
+                                incoming_edges[slot] = IncomingEdge { src_idx: edge.src, ordinal: ei };
+                                cursors[edge.dst] = slot + 1u64;
                             },
                             false -> {}
                         };
@@ -262,11 +262,11 @@ public machine bitset_set_bit(
         false -> false,
         true -> {
             let mask: u64 = 1u64 << bit;
-            let cur: u64 = words[word_idx];
-            match (cur & mask) != 0u64 {
+            let current: u64 = words[word_idx];
+            match (current & mask) != 0u64 {
                 true -> false,
                 false -> {
-                    words[word_idx] = cur | mask;
+                    words[word_idx] = current | mask;
                     true
                 }
             }
@@ -275,16 +275,16 @@ public machine bitset_set_bit(
 }
 
 machine zero_u64_slice(
-    buf: @mutable [u64],
-    pos: u64,
+    buffer: @mutable [u64],
+    position: u64,
     end: u64
 )
-    requires pos <= end && end <= buf.length
-    terminates by end - pos {
-    transition pos < end {
+    requires position <= end && end <= buffer.length
+    terminates by end - position {
+    transition position < end {
         true -> {
-            buf[pos] = 0u64;
-            zero_u64_slice(buf, pos + 1u64, end)
+            buffer[position] = 0u64;
+            zero_u64_slice(buffer, position + 1u64, end)
         },
         false -> {}
     }
@@ -328,15 +328,15 @@ public machine build_forward_csr(
         transition ei >= edges.length {
             true -> true,
             false -> {
-                let e: |pr|::FlowEdgeDesc = edges[ei];
-                match e.src < node_count && e.dst < node_count {
+                let edge: |pr|::FlowEdgeDesc = edges[ei];
+                match edge.src < node_count && edge.dst < node_count {
                     false -> false,
                     true -> {
-                        let cur: u64 = counts[e.src];
-                        match cur < edges.length {
+                        let current: u64 = counts[edge.src];
+                        match current < edges.length {
                             false -> false,
                             true -> {
-                                counts[e.src] = cur + 1u64;
+                                counts[edge.src] = current + 1u64;
                                 count_outgoing(node_count, edges, counts, ei + 1u64)
                             }
                         }
@@ -350,26 +350,26 @@ public machine build_forward_csr(
         node_count: u64,
         offsets: @mutable [u64],
         counts_and_cursors: @mutable [u64],
-        idx: u64,
+        index: u64,
         running: u64,
         max_edges: u64
     ) -> u64
-        requires node_count < offsets.length && node_count <= counts_and_cursors.length && idx <= node_count && running <= max_edges
-        terminates by node_count - idx {
-        transition idx >= node_count {
+        requires node_count < offsets.length && node_count <= counts_and_cursors.length && index <= node_count && running <= max_edges
+        terminates by node_count - index {
+        transition index >= node_count {
             true -> {
-                offsets[idx] = running;
+                offsets[index] = running;
                 running
             },
             false -> {
-                let c: u64 = counts_and_cursors[idx];
-                offsets[idx] = running;
-                counts_and_cursors[idx] = running;
-                let next_running: u64 = match c <= max_edges - running {
-                    true -> running + c,
+                let count: u64 = counts_and_cursors[index];
+                offsets[index] = running;
+                counts_and_cursors[index] = running;
+                let next_running: u64 = match count <= max_edges - running {
+                    true -> running + count,
                     false -> max_edges
                 };
-                prefix_sum_outgoing(node_count, offsets, counts_and_cursors, idx + 1u64, next_running, max_edges)
+                prefix_sum_outgoing(node_count, offsets, counts_and_cursors, index + 1u64, next_running, max_edges)
             }
         }
     }
@@ -386,15 +386,15 @@ public machine build_forward_csr(
         terminates by edges.length - ei {
         transition ei < edges.length {
             true -> {
-                let e: |pr|::FlowEdgeDesc = edges[ei];
-                match e.src < node_count {
+                let edge: |pr|::FlowEdgeDesc = edges[ei];
+                match edge.src < node_count {
                     true -> {
-                        let slot: u64 = cursors[e.src];
+                        let slot: u64 = cursors[edge.src];
                         match slot < edges.length {
                             true -> {
-                                targets[slot] = e.dst;
+                                targets[slot] = edge.dst;
                                 edge_ids[slot] = ei;
-                                cursors[e.src] = slot + 1u64;
+                                cursors[edge.src] = slot + 1u64;
                             },
                             false -> {}
                         };
@@ -436,25 +436,25 @@ public machine compute_entry_reachable_bits(
     machine push_neighbors(
         node_count: u64,
         forward_targets: @[u64],
-        pos: u64,
+        position: u64,
         end: u64,
         reachable_bits: @mutable [u64],
         queue: @mutable [u64],
         tail: u64
     ) -> u64
-        requires pos <= end && end <= forward_targets.length && tail <= queue.length
+        requires position <= end && end <= forward_targets.length && tail <= queue.length
         ensures result <= queue.length
-        terminates by end - pos {
-        transition pos >= end {
+        terminates by end - position {
+        transition position >= end {
             true -> tail,
             false -> {
-                let dst: u64 = forward_targets[pos];
-                match dst < node_count && bitset_set_bit(reachable_bits, dst) && tail < queue.length {
+                let destination: u64 = forward_targets[position];
+                match destination < node_count && bitset_set_bit(reachable_bits, destination) && tail < queue.length {
                     true -> {
-                        queue[tail] = dst;
-                        push_neighbors(node_count, forward_targets, pos + 1u64, end, reachable_bits, queue, tail + 1u64)
+                        queue[tail] = destination;
+                        push_neighbors(node_count, forward_targets, position + 1u64, end, reachable_bits, queue, tail + 1u64)
                     },
-                    false -> push_neighbors(node_count, forward_targets, pos + 1u64, end, reachable_bits, queue, tail)
+                    false -> push_neighbors(node_count, forward_targets, position + 1u64, end, reachable_bits, queue, tail)
                 }
             }
         }
@@ -474,12 +474,12 @@ public machine compute_entry_reachable_bits(
         transition head >= tail {
             true -> true,
             false -> {
-                let src: u64 = queue[head];
-                match src >= node_count {
+                let source: u64 = queue[head];
+                match source >= node_count {
                     true -> false,
                     false -> {
-                        let start: u64 = forward_offsets[src];
-                        let end: u64 = forward_offsets[src + 1u64];
+                        let start: u64 = forward_offsets[source];
+                        let end: u64 = forward_offsets[source + 1u64];
                         match start > end || end > forward_targets.length {
                             true -> false,
                             false -> {
@@ -533,27 +533,27 @@ public machine predecessor_edge_mask_from_incoming(
     machine walk_incoming(
         node_count: u64,
         incoming_edges: @[IncomingEdge],
-        pos: u64,
+        position: u64,
         end: u64,
         edge_mask: @mutable [u64],
         visited_bits: @mutable [u64],
         queue: @mutable [u64],
         tail: u64
     ) -> u64
-        requires pos <= end && end <= incoming_edges.length && tail <= queue.length
+        requires position <= end && end <= incoming_edges.length && tail <= queue.length
         ensures result <= queue.length
-        terminates by end - pos {
-        transition pos >= end {
+        terminates by end - position {
+        transition position >= end {
             true -> tail,
             false -> {
-                let inc: IncomingEdge = incoming_edges[pos];
+                let inc: IncomingEdge = incoming_edges[position];
                 _ = bitset_set_bit(edge_mask, inc.ordinal);
                 match inc.src_idx < node_count && bitset_set_bit(visited_bits, inc.src_idx) && tail < queue.length {
                     true -> {
                         queue[tail] = inc.src_idx;
-                        walk_incoming(node_count, incoming_edges, pos + 1u64, end, edge_mask, visited_bits, queue, tail + 1u64)
+                        walk_incoming(node_count, incoming_edges, position + 1u64, end, edge_mask, visited_bits, queue, tail + 1u64)
                     },
-                    false -> walk_incoming(node_count, incoming_edges, pos + 1u64, end, edge_mask, visited_bits, queue, tail)
+                    false -> walk_incoming(node_count, incoming_edges, position + 1u64, end, edge_mask, visited_bits, queue, tail)
                 }
             }
         }
@@ -574,12 +574,12 @@ public machine predecessor_edge_mask_from_incoming(
         transition head >= tail {
             true -> true,
             false -> {
-                let dst: u64 = queue[head];
-                match dst >= node_count {
+                let destination: u64 = queue[head];
+                match destination >= node_count {
                     true -> false,
                     false -> {
-                        let start: u64 = incoming_offsets[dst];
-                        let end: u64 = incoming_offsets[dst + 1u64];
+                        let start: u64 = incoming_offsets[destination];
+                        let end: u64 = incoming_offsets[destination + 1u64];
                         match start > end || end > incoming_edges.length {
                             true -> false,
                             false -> {
@@ -611,16 +611,16 @@ public machine root_in_sorted_summary(
     machine scan_linear(
         roots: @[u64],
         target: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= roots.length
-        terminates by roots.length - idx {
-        transition idx >= roots.length {
+        requires index <= roots.length
+        terminates by roots.length - index {
+        transition index >= roots.length {
             true -> false,
             false ->
-                match roots[idx] == target {
+                match roots[index] == target {
                     true -> true,
-                    false -> scan_linear(roots, target, idx + 1u64)
+                    false -> scan_linear(roots, target, index + 1u64)
                 }
         }
     }
@@ -642,11 +642,11 @@ public machine root_in_sorted_summary(
                     false -> false,
                     true -> {
                         let mid: u64 = lo + half;
-                        let val: u64 = roots[mid];
-                        match val == target {
+                        let value: u64 = roots[mid];
+                        match value == target {
                             true -> true,
                             false ->
-                                match val < target {
+                                match value < target {
                                     true -> scan_bsearch(roots, target, mid + 1u64, span_m1 - half),
                                     false -> scan_bsearch(roots, target, lo, half)
                                 }

@@ -103,10 +103,10 @@ public machine cd_span_cmp_slice(
 
 // 3. verification.omg
 public machine cd_digest32_is_zero(
-    d: @[u8]
+    depth: @[u8]
 ) -> bool8
-    requires d.length == 32u64 {
-    |ver|::digest32_is_zero(d)
+    requires depth.length == 32u64 {
+    |ver|::digest32_is_zero(depth)
 }
 
 public machine cd_require_bound_assumption_slices(

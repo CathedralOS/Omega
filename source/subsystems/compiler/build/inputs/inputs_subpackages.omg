@@ -58,10 +58,10 @@ public machine inputs_directory_provider_kind(
 }
 
 public machine inputs_paths_collide(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    |bi_cust|::paths_collide(a, b)
+    |bi_cust|::paths_collide(left_slice, bytes)
 }
 
 public machine inputs_validate_frontier_entry(
@@ -178,9 +178,9 @@ public machine inputs_import_scope_order(
 public machine inputs_has_omg_extension(
     pool: @[u8],
     offset: u64,
-    len: u64
+    length: u64
 ) -> bool8 {
-    |bi_inv|::has_omg_extension(pool, |bi_inv|::TextSpan { offset: offset, len: len })
+    |bi_inv|::has_omg_extension(pool, |bi_inv|::TextSpan { offset: offset, len: length })
 }
 
 public machine inputs_is_valid_source_unit_kind(

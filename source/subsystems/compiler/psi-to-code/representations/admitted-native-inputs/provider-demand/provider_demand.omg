@@ -186,10 +186,10 @@ public machine zero_artifact_identity(
 
 public machine empty_artifact_header(
 ) -> ArtifactPublicationHeader {
-    let z: |pubp|::ArtifactIdentity = zero_artifact_identity();
+    let third_value: |pubp|::ArtifactIdentity = zero_artifact_identity();
     ArtifactPublicationHeader {
-        manifest_identity: z,
-        semantic_identity: z,
+        manifest_identity: third_value,
+        semantic_identity: third_value,
         has_publication_metadata: false,
         has_bound_applications: false
     }
@@ -353,17 +353,17 @@ machine check_installation_attach(
 machine find_entry_contract_iter(
     contracts: @[ProgramEntryContract],
     target_id: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= contracts.length
-    terminates by contracts.length - idx {
-    transition (idx >= contracts.length) {
+    requires index <= contracts.length
+    terminates by contracts.length - index {
+    transition (index >= contracts.length) {
         true -> 18446744073709551615u64,
         false -> {
-            let c: ProgramEntryContract = contracts[idx];
-            transition (c.target_id == target_id) {
-                true -> idx,
-                false -> find_entry_contract_iter(contracts, target_id, idx + 1u64)
+            let count: ProgramEntryContract = contracts[index];
+            transition (count.target_id == target_id) {
+                true -> index,
+                false -> find_entry_contract_iter(contracts, target_id, index + 1u64)
             }
         }
     }
@@ -373,17 +373,17 @@ machine find_service_schema_iter(
     schemas: @[ServiceSchemaRecord],
     schema_decl: u32,
     schema_app: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= schemas.length
-    terminates by schemas.length - idx {
-    transition (idx >= schemas.length) {
+    requires index <= schemas.length
+    terminates by schemas.length - index {
+    transition (index >= schemas.length) {
         true -> 18446744073709551615u64,
         false -> {
-            let s: ServiceSchemaRecord = schemas[idx];
-            transition (s.schema_declaration == schema_decl && s.schema_application == schema_app) {
-                true -> idx,
-                false -> find_service_schema_iter(schemas, schema_decl, schema_app, idx + 1u64)
+            let state: ServiceSchemaRecord = schemas[index];
+            transition (state.schema_declaration == schema_decl && state.schema_application == schema_app) {
+                true -> index,
+                false -> find_service_schema_iter(schemas, schema_decl, schema_app, index + 1u64)
             }
         }
     }
@@ -392,21 +392,21 @@ machine find_service_schema_iter(
 machine find_arrival_requirement_iter(
     methods: @[ServiceMethodRecord],
     start: u64,
-    len: u64,
+    byte_length: u64,
     arrival_id: u32,
-    off: u64
+    offset: u64
 ) -> u64
-    requires start <= methods.length && len <= methods.length - start && off <= len
-    terminates by len - off {
-    transition (off >= len) {
+    requires start <= methods.length && byte_length <= methods.length - start && offset <= byte_length
+    terminates by byte_length - offset {
+    transition (offset >= byte_length) {
         true -> 18446744073709551615u64,
         false -> {
-            let m: ServiceMethodRecord = methods[start + off];
-            transition (m.arrival_id == arrival_id) {
+            let mask: ServiceMethodRecord = methods[start + offset];
+            transition (mask.arrival_id == arrival_id) {
                 true -> {
-                    start + off
+                    start + offset
                 },
-                false -> find_arrival_requirement_iter(methods, start, len, arrival_id, off + 1u64)
+                false -> find_arrival_requirement_iter(methods, start, byte_length, arrival_id, offset + 1u64)
             }
         }
     }
@@ -415,19 +415,19 @@ machine find_arrival_requirement_iter(
 machine schema_has_requirement_iter(
     methods: @[ServiceMethodRecord],
     start: u64,
-    len: u64,
+    byte_length: u64,
     requirement_identity: u32,
-    off: u64
+    offset: u64
 ) -> bool8
-    requires start <= methods.length && len <= methods.length - start && off <= len
-    terminates by len - off {
-    transition (off >= len) {
+    requires start <= methods.length && byte_length <= methods.length - start && offset <= byte_length
+    terminates by byte_length - offset {
+    transition (offset >= byte_length) {
         true -> false,
         false -> {
-            let m: ServiceMethodRecord = methods[start + off];
-            transition (m.requirement_identity == requirement_identity) {
+            let mask: ServiceMethodRecord = methods[start + offset];
+            transition (mask.requirement_identity == requirement_identity) {
                 true -> true,
-                false -> schema_has_requirement_iter(methods, start, len, requirement_identity, off + 1u64)
+                false -> schema_has_requirement_iter(methods, start, byte_length, requirement_identity, offset + 1u64)
             }
         }
     }
@@ -443,16 +443,16 @@ machine append_matching_candidates_iter(
     provider_identity: u32,
     provider_declaration: u32,
     requirement_identity: u32,
-    idx: u64,
+    index: u64,
     out_boundaries: @mutable [u32],
     out_len: u64
 ) -> AppendOutcome
-    requires idx <= candidates.length && out_len <= out_boundaries.length
-    terminates by candidates.length - idx {
-    transition (idx >= candidates.length) {
+    requires index <= candidates.length && out_len <= out_boundaries.length
+    terminates by candidates.length - index {
+    transition (index >= candidates.length) {
         true -> AppendOutcome { status: DEMAND_OK, new_len: out_len },
         false -> {
-            let cand: ProviderCandidateRecord = candidates[idx];
+            let cand: ProviderCandidateRecord = candidates[index];
             let matched: bool8 = cand.provider_identity == provider_identity && cand.provider_declaration == provider_declaration && cand.source_requirement_identity == requirement_identity;
             transition (!matched) {
                 true ->
@@ -461,7 +461,7 @@ machine append_matching_candidates_iter(
                         provider_identity,
                         provider_declaration,
                         requirement_identity,
-                        idx + 1u64,
+                        index + 1u64,
                         out_boundaries,
                         out_len
                     ),
@@ -475,7 +475,7 @@ machine append_matching_candidates_iter(
                                 provider_identity,
                                 provider_declaration,
                                 requirement_identity,
-                                idx + 1u64,
+                                index + 1u64,
                                 out_boundaries,
                                 out_len + 1u64
                             )
@@ -691,23 +691,23 @@ machine heapsort_u32_prefix(
 }
 
 machine dedup_sorted_u32_iter(
-    buf: @mutable [u32],
-    len: u64,
+    buffer: @mutable [u32],
+    byte_length: u64,
     read_idx: u64,
     write_idx: u64
 ) -> u64
-    requires len <= buf.length && read_idx <= len && write_idx <= read_idx && write_idx > 0u64
-    terminates by len - read_idx {
-    transition (read_idx >= len) {
+    requires byte_length <= buffer.length && read_idx <= byte_length && write_idx <= read_idx && write_idx > 0u64
+    terminates by byte_length - read_idx {
+    transition (read_idx >= byte_length) {
         true -> write_idx,
         false -> {
-            let val: u32 = buf[read_idx];
-            let last: u32 = buf[write_idx - 1u64];
-            transition (val == last) {
-                true -> dedup_sorted_u32_iter(buf, len, read_idx + 1u64, write_idx),
+            let value: u32 = buffer[read_idx];
+            let last: u32 = buffer[write_idx - 1u64];
+            transition (value == last) {
+                true -> dedup_sorted_u32_iter(buffer, byte_length, read_idx + 1u64, write_idx),
                 false -> {
-                    buf[write_idx] = val;
-                    dedup_sorted_u32_iter(buf, len, read_idx + 1u64, write_idx + 1u64)
+                    buffer[write_idx] = value;
+                    dedup_sorted_u32_iter(buffer, byte_length, read_idx + 1u64, write_idx + 1u64)
                 }
             }
         }
@@ -715,15 +715,15 @@ machine dedup_sorted_u32_iter(
 }
 
 public machine sort_and_dedup_boundaries(
-    buf: @mutable [u32],
-    len: u64
+    buffer: @mutable [u32],
+    byte_length: u64
 ) -> u64
-    requires len <= buf.length {
-    transition (len <= 1u64) {
-        true -> len,
+    requires byte_length <= buffer.length {
+    transition (byte_length <= 1u64) {
+        true -> byte_length,
         false -> {
-            heapsort_u32_prefix(buf, len);
-            dedup_sorted_u32_iter(buf, len, 1u64, 1u64)
+            heapsort_u32_prefix(buffer, byte_length);
+            dedup_sorted_u32_iter(buffer, byte_length, 1u64, 1u64)
         }
     }
 }
@@ -731,17 +731,17 @@ public machine sort_and_dedup_boundaries(
 machine find_boundary_machine_iter(
     machines: @[BoundaryMachineRecord],
     boundary_id: u32,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= machines.length
-    terminates by machines.length - idx {
-    transition (idx >= machines.length) {
+    requires index <= machines.length
+    terminates by machines.length - index {
+    transition (index >= machines.length) {
         true -> 18446744073709551615u64,
         false -> {
-            let m: BoundaryMachineRecord = machines[idx];
-            transition (m.boundary_id == boundary_id) {
-                true -> idx,
-                false -> find_boundary_machine_iter(machines, boundary_id, idx + 1u64)
+            let machine_entry: BoundaryMachineRecord = machines[index];
+            transition (machine_entry.boundary_id == boundary_id) {
+                true -> index,
+                false -> find_boundary_machine_iter(machines, boundary_id, index + 1u64)
             }
         }
     }
@@ -751,29 +751,29 @@ machine collect_labels_iter(
     req_boundaries: @[u32],
     req_len: u64,
     boundary_machines: @[BoundaryMachineRecord],
-    idx: u64,
+    index: u64,
     out_labels: @mutable [BoundaryLabel],
     written: u64
 ) -> AppendOutcome
-    requires req_len <= req_boundaries.length && idx <= req_len && written <= out_labels.length
-    terminates by req_len - idx {
-    transition (idx >= req_len) {
+    requires req_len <= req_boundaries.length && index <= req_len && written <= out_labels.length
+    terminates by req_len - index {
+    transition (index >= req_len) {
         true -> AppendOutcome { status: DEMAND_OK, new_len: written },
         false -> {
-            let bid: u32 = req_boundaries[idx];
+            let bid: u32 = req_boundaries[index];
             let m_idx: u64 = find_boundary_machine_iter(boundary_machines, bid, 0u64);
             transition (m_idx >= boundary_machines.length) {
-                true -> collect_labels_iter(req_boundaries, req_len, boundary_machines, idx + 1u64, out_labels, written),
+                true -> collect_labels_iter(req_boundaries, req_len, boundary_machines, index + 1u64, out_labels, written),
                 false -> {
-                    let rec: BoundaryMachineRecord = boundary_machines[m_idx];
-                    transition (!rec.has_identity_text) {
-                        true -> collect_labels_iter(req_boundaries, req_len, boundary_machines, idx + 1u64, out_labels, written),
+                    let record: BoundaryMachineRecord = boundary_machines[m_idx];
+                    transition (!record.has_identity_text) {
+                        true -> collect_labels_iter(req_boundaries, req_len, boundary_machines, index + 1u64, out_labels, written),
                         false -> {
                             transition (written >= out_labels.length) {
                                 true -> AppendOutcome { status: DEMAND_ERR_CAPACITY, new_len: written },
                                 false -> {
-                                    out_labels[written] = BoundaryLabel { boundary_id: bid, identity_id: rec.identity_id };
-                                    collect_labels_iter(req_boundaries, req_len, boundary_machines, idx + 1u64, out_labels, written + 1u64)
+                                    out_labels[written] = BoundaryLabel { boundary_id: bid, identity_id: record.identity_id };
+                                    collect_labels_iter(req_boundaries, req_len, boundary_machines, index + 1u64, out_labels, written + 1u64)
                                 }
                             }
                         }

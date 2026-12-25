@@ -151,18 +151,18 @@ public data OptimizedMachineLayoutReceipts [copy] {
 }
 
 public machine range_valid(
-    r: SliceRange,
+    range_value: SliceRange,
     pool_len: u64
 ) -> bool8 {
-    r.start <= r.end && r.end <= pool_len
+    range_value.start <= range_value.end && range_value.end <= pool_len
 }
 
 public machine work_budget_eq(
-    a: WorkBudget5,
-    b: WorkBudget5
+    left: WorkBudget5,
+    right: WorkBudget5
 ) -> bool8 {
-    a.rule_evaluations == b.rule_evaluations && a.candidates == b.candidates && a.validation_steps == b.validation_steps && a.commits == b.commits
-        && a.iterations == b.iterations
+    left.rule_evaluations == right.rule_evaluations && left.candidates == right.candidates && left.validation_steps == right.validation_steps
+        && left.commits == right.commits && left.iterations == right.iterations
 }
 
 public machine work_usage_within(
@@ -174,10 +174,10 @@ public machine work_usage_within(
 }
 
 public machine resolved_layout_roots_eq(
-    a: ResolvedLayoutRoots,
-    b: ResolvedLayoutRoots
+    left: ResolvedLayoutRoots,
+    right: ResolvedLayoutRoots
 ) -> bool8 {
-    a.machine_handle == b.machine_handle && a.pre_layout_handle == b.pre_layout_handle
+    left.machine_handle == right.machine_handle && left.pre_layout_handle == right.pre_layout_handle
 }
 
 // Mirrors `ResolvedMachineLayout::function` with O(1) dense 1-based MachineId
@@ -188,12 +188,12 @@ public machine resolved_layout_function(
 ) -> OptIndex {
     match machine > 0u64 && (machine -1u64) < functions.length {
         true -> {
-            let idx: u64 =
+            let entry_index: u64 =
 
             machine -1u64;
 
-            match functions[idx].machine == machine {
-                true -> OptIndex { found: true, index: idx },
+            match functions[entry_index].machine == machine {
+                true -> OptIndex { found: true, index: entry_index },
                 false -> walk(functions, machine, 0u64)
             }
         },
@@ -203,15 +203,15 @@ public machine resolved_layout_function(
     machine walk(
         functions: @[ResolvedSelectedFunctionLayout],
         machine: u64,
-        i: u64
+        entry_index: u64
     ) -> OptIndex
-        requires i <= functions.length
-        terminates by functions.length - i {
-        transition i < functions.length {
+        requires entry_index <= functions.length
+        terminates by functions.length - entry_index {
+        transition entry_index < functions.length {
             true ->
-                match functions[i].machine == machine {
-                    true -> OptIndex { found: true, index: i },
-                    false -> walk(functions, machine, i + 1u64)
+                match functions[entry_index].machine == machine {
+                    true -> OptIndex { found: true, index: entry_index },
+                    false -> walk(functions, machine, entry_index + 1u64)
                 },
             false -> OptIndex { found: false, index: 0u64 }
         }
@@ -227,32 +227,32 @@ public machine count_layout_blocks(
     machine walk(
         rows: @[ResolvedSelectedFunctionLayout],
         pool_len: u64,
-        i: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires i <= rows.length
-        terminates by rows.length - i {
-        transition i < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true -> {
-                let r: SliceRange = rows[i].blocks;
-                let n: u64 = match r.start <= r.end && r.end <= pool_len {
-                    true -> r.end - r.start,
+                let range_value: SliceRange = rows[index].blocks;
+                let count: u64 = match range_value.start <= range_value.end && range_value.end <= pool_len {
+                    true -> range_value.end - range_value.start,
                     false -> 0u64
                 };
-                let next_acc: u64 = match acc <= U64_MAX - n {
-                    true -> acc + n,
+                let next_acc: u64 = match accumulator <= U64_MAX - count {
+                    true -> accumulator + count,
                     false -> U64_MAX
                 };
-                walk(rows, pool_len, i + 1u64, next_acc)
+                walk(rows, pool_len, index + 1u64, next_acc)
             },
-            false -> acc
+            false -> accumulator
         }
     }
 }
 
 // Mirrors `OptimizedMachineLayout::validate_receipts`.
 public machine validate_optimized_layout_receipts(
-    r: @OptimizedMachineLayoutReceipts,
+    range_value: @OptimizedMachineLayoutReceipts,
     phase: u8,
     phase_opts: @[u16],
     phase_opts_len: u64,
@@ -262,33 +262,38 @@ public machine validate_optimized_layout_receipts(
     match selected.status != |rp|::LAYOUT_CAT_OK {
         true -> RECEIPT_ERR_CATALOG,
         false -> {
-            let exec_relax: bool8 = r.relaxation_kind != RELAX_RUN_NONE;
-            match !r.selections_match_phase || selected.thread_direct_branches != r.has_threading || selected.relax_conditional_branches != exec_relax
-                    || selected.elide_fallthrough_jumps != r.has_elision {
+            let exec_relax: bool8 = range_value.relaxation_kind != RELAX_RUN_NONE;
+            match !range_value.selections_match_phase || selected.thread_direct_branches != range_value.has_threading || selected.relax_conditional_branches != exec_relax
+                    || selected.elide_fallthrough_jumps != range_value.has_elision {
                 true -> RECEIPT_ERR_SELECTION_MISMATCH,
                 false -> {
-                    let base_ok: bool8 = work_budget_eq(r.budget, r.facts_budget) && r.baseline.machine_handle == r.context_plan_handle && r.baseline.pre_layout_handle == r.encoding_handle
-                        && resolved_layout_roots_eq(r.program_layout_roots, r.baseline) && r.program_layout_target_id == r.context_target_id && (!r.has_threading
-                        || work_usage_within(r.threading_usage, r.budget)) && (!r.has_elision || work_usage_within(r.elision_usage, r.budget));
+                    let base_ok: bool8 = work_budget_eq(range_value.budget, range_value.facts_budget) && range_value.baseline.machine_handle == range_value.context_plan_handle
+                        && range_value.baseline.pre_layout_handle == range_value.encoding_handle && resolved_layout_roots_eq(
+                        range_value.program_layout_roots,
+                        range_value.baseline
+                    ) && range_value.program_layout_target_id == range_value.context_target_id && (!range_value.has_threading || work_usage_within(
+                        range_value.threading_usage,
+                        range_value.budget
+                    )) && (!range_value.has_elision || work_usage_within(range_value.elision_usage, range_value.budget));
                     match base_ok {
                         false -> RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH,
                         true ->
-                            match r.relaxation_kind {
+                            match range_value.relaxation_kind {
                                 0u8 -> RECEIPT_OK,
                                 1u8 -> {
-                                    let rec: X86BranchRelaxationRecordHeader = r.relaxation_record;
-                                    let rec_ok: bool8 = resolved_layout_roots_eq(rec.roots, r.baseline) && rec.target_id == r.context_target_id
-                                        && resolved_layout_roots_eq(rec.layout_roots, r.baseline) && work_budget_eq(rec.budget, r.budget) && work_usage_within(
-                                        rec.usage,
-                                        r.budget
-                                    ) && (r.has_elision || rec.layout_handle == r.program_layout_handle);
+                                    let record: X86BranchRelaxationRecordHeader = range_value.relaxation_record;
+                                    let rec_ok: bool8 = resolved_layout_roots_eq(record.roots, range_value.baseline) && record.target_id == range_value.context_target_id
+                                        && resolved_layout_roots_eq(record.layout_roots, range_value.baseline) && work_budget_eq(
+                                        record.budget,
+                                        range_value.budget
+                                    ) && work_usage_within(record.usage, range_value.budget) && (range_value.has_elision || record.layout_handle == range_value.program_layout_handle);
                                     match rec_ok {
                                         true -> RECEIPT_OK,
                                         false -> RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH
                                     }
                                 },
                                 2u8 ->
-                                    match r.has_elision && work_usage_within(r.relaxation_usage, r.budget) {
+                                    match range_value.has_elision && work_usage_within(range_value.relaxation_usage, range_value.budget) {
                                         true -> RECEIPT_OK,
                                         false -> RECEIPT_ERR_CURRENT_PROGRAM_MISMATCH
                                     },

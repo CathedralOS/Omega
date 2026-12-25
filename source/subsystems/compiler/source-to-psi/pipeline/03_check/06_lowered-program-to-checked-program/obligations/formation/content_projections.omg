@@ -91,34 +91,38 @@ public machine validate_embedded_scalar(
 machine parse_digits_loop(
     bytes: @[u8],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
-    acc: u64,
+    accumulator: u64,
     overflowed: bool8
 ) -> DecimalParseOut
     requires start <= bytes.length
-    requires len <= bytes.length - start
-    requires offset <= len
-    terminates by len - offset {
-    match offset >= len {
-        true -> DecimalParseOut { valid: true, overflowed_u64: overflowed, value_u64: acc },
+    requires byte_length <= bytes.length - start
+    requires offset <= byte_length
+    terminates by byte_length - offset {
+    match offset >= byte_length {
+        true -> DecimalParseOut {
+                valid: true,
+                overflowed_u64: overflowed,
+                value_u64: accumulator
+            },
         false -> {
             let ch: u8 = bytes[start + offset];
             match ch < 48u8 || ch > 57u8 {
                 true -> DecimalParseOut { valid: false, overflowed_u64: false, value_u64: 0u64 },
                 false -> {
                     let digit: u64 = (ch - 48u8) as u64;
-                    match offset == 0u64 && len > 1u64 && digit == 0u64 {
+                    match offset == 0u64 && byte_length > 1u64 && digit == 0u64 {
                         true -> DecimalParseOut { valid: false, overflowed_u64: false, value_u64: 0u64 },
                         false -> {
                             let max_div10: u64 = 1844674407370955161u64;
                             let max_mod10: u64 = 5u64;
-                            let will_overflow: bool8 = overflowed || acc > max_div10 || (acc == max_div10 && digit > max_mod10);
+                            let will_overflow: bool8 = overflowed || accumulator > max_div10 || (accumulator == max_div10 && digit > max_mod10);
                             let next_acc: u64 = match will_overflow {
                                 true -> 0u64,
-                                false -> (acc * 10u64) + digit
+                                false -> (accumulator * 10u64) + digit
                             };
-                            parse_digits_loop(bytes, start, len, offset + 1u64, next_acc, will_overflow)
+                            parse_digits_loop(bytes, start, byte_length, offset + 1u64, next_acc, will_overflow)
                         }
                     }
                 }
@@ -134,37 +138,37 @@ machine parse_digits_loop(
 public machine parse_decimal_natural(
     bytes: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> DecimalParseOut
     requires start <= bytes.length
-    requires len <= bytes.length - start {
-    match len == 0u64 {
+    requires byte_length <= bytes.length - start {
+    match byte_length == 0u64 {
         true -> DecimalParseOut { valid: false, overflowed_u64: false, value_u64: 0u64 },
-        false -> parse_digits_loop(bytes, start, len, 0u64, 0u64, false)
+        false -> parse_digits_loop(bytes, start, byte_length, 0u64, 0u64, false)
     }
 }
 
 machine validate_intervals_loop(
     intervals: @[IntervalPair],
     count: u64,
-    pos: u64,
+    position: u64,
     has_prev: bool8,
     prev_end: u64
 ) -> u64
     requires count <= intervals.length
-    requires pos <= count
-    terminates by count - pos {
-    match pos >= count {
+    requires position <= count
+    terminates by count - position {
+    match position >= count {
         true -> PROJ_OK,
         false -> {
-            let pair: IntervalPair = intervals[pos];
+            let pair: IntervalPair = intervals[position];
             let order_ok: bool8 = match has_prev {
                 false -> true,
                 true -> prev_end <= pair.start
             };
             match order_ok && pair.start <= pair.end {
                 false -> PROJ_UNORDERED_INTERVAL,
-                true -> validate_intervals_loop(intervals, count, pos + 1u64, true, pair.end)
+                true -> validate_intervals_loop(intervals, count, position + 1u64, true, pair.end)
             }
         }
     }

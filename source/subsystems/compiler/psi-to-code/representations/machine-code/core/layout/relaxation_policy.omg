@@ -36,16 +36,16 @@ public data SelectedLayoutRules [copy] {
 
 machine select_layout_rules_loop(
     opts: @[u16],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     arch: u8,
     relax: bool8,
     thread: bool8,
     elide: bool8
 ) -> SelectedLayoutRules
-    requires idx <= opts.length
-    terminates by opts.length - idx {
-    transition (idx >= len || idx >= opts.length) {
+    requires index <= opts.length
+    terminates by opts.length - index {
+    transition (index >= byte_length || index >= opts.length) {
         true ->
             SelectedLayoutRules {
                 status: LAYOUT_CAT_OK,
@@ -55,7 +55,7 @@ machine select_layout_rules_loop(
                 elide_fallthrough_jumps: elide
             },
         false -> {
-            let opt: u16 = opts[idx];
+            let opt: u16 = opts[index];
             let known: bool8 = opt == OPT_X86_THREAD_DIRECT_BRANCHES || opt == OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8 || opt == OPT_X86_ELIDE_FALLTHROUGH_JUMPS;
             transition (!known) {
                 true ->
@@ -79,8 +79,8 @@ machine select_layout_rules_loop(
                         false ->
                             select_layout_rules_loop(
                                 opts,
-                                len,
-                                idx + 1u64,
+                                byte_length,
+                                index + 1u64,
                                 arch,
                                 relax || opt == OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8,
                                 thread || opt == OPT_X86_THREAD_DIRECT_BRANCHES,
@@ -96,7 +96,7 @@ machine select_layout_rules_loop(
 public machine select_layout_rules(
     phase: u8,
     opts: @[u16],
-    len: u64,
+    byte_length: u64,
     arch: u8
 ) -> SelectedLayoutRules {
     transition (phase != PHASE_FUNCTION_RELATIVE_LAYOUT) {
@@ -109,7 +109,7 @@ public machine select_layout_rules(
                 elide_fallthrough_jumps: false
             },
         false -> {
-            transition (len > opts.length) {
+            transition (byte_length > opts.length) {
                 true ->
                     SelectedLayoutRules {
                         status: LAYOUT_CAT_ERR_UNSUPPORTED_SELECTION,
@@ -118,7 +118,7 @@ public machine select_layout_rules(
                         thread_direct_branches: false,
                         elide_fallthrough_jumps: false
                     },
-                false -> select_layout_rules_loop(opts, len, 0u64, arch, false, false, false)
+                false -> select_layout_rules_loop(opts, byte_length, 0u64, arch, false, false, false)
             }
         }
     }

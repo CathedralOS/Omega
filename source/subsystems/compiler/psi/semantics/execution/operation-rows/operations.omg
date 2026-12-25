@@ -42,11 +42,11 @@ public machine operation_semantic_row_dense(
     canonical_rows: @[OperationSemanticRow],
     tag: u16
 ) -> OperationRowLookup {
-    let idx: u64 = tag as u64;
-    transition idx < canonical_rows.length {
+    let index: u64 = tag as u64;
+    transition index < canonical_rows.length {
         false -> OperationRowLookup { status: OP_ROW_MISSING, row: empty_op_row() },
         true -> {
-            let row: OperationSemanticRow = canonical_rows[idx];
+            let row: OperationSemanticRow = canonical_rows[index];
             transition row.tag == tag {
                 true -> OperationRowLookup { status: OP_ROW_OK, row: row },
                 false -> OperationRowLookup { status: OP_ROW_MISSING, row: empty_op_row() }
@@ -57,28 +57,28 @@ public machine operation_semantic_row_dense(
 
 machine exact_row_scan_step(
     rows: @[OperationSemanticRow],
-    idx: u64,
-    len: u64,
+    index: u64,
+    byte_length: u64,
     tag: u16,
     found_count: u64,
     first_idx: u64
 ) -> OperationRowLookup
-    requires idx <= len
-    requires len <= rows.length
-    terminates by len - idx {
-    transition idx == len {
+    requires index <= byte_length
+    requires byte_length <= rows.length
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> {
-            transition found_count == 1u64 && first_idx < len {
+            transition found_count == 1u64 && first_idx < byte_length {
                 true -> OperationRowLookup { status: OP_ROW_OK, row: rows[first_idx] },
                 false -> OperationRowLookup { status: OP_ROW_MISSING, row: empty_op_row() }
             }
         },
         false -> {
-            transition rows[idx].tag != tag {
-                true -> exact_row_scan_step(rows, idx + 1u64, len, tag, found_count, first_idx),
+            transition rows[index].tag != tag {
+                true -> exact_row_scan_step(rows, index + 1u64, byte_length, tag, found_count, first_idx),
                 false -> {
                     transition found_count == 0u64 {
-                        true -> exact_row_scan_step(rows, idx + 1u64, len, tag, 1u64, idx),
+                        true -> exact_row_scan_step(rows, index + 1u64, byte_length, tag, 1u64, index),
                         false -> OperationRowLookup { status: OP_ROW_DUPLICATE, row: empty_op_row() }
                     }
                 }
@@ -91,8 +91,8 @@ machine exact_row_scan_step(
 public machine exact_operation_semantic_row_in(
     tag: u16,
     rows: @[OperationSemanticRow],
-    len: u64
+    byte_length: u64
 ) -> OperationRowLookup
-    requires len <= rows.length {
-    exact_row_scan_step(rows, 0u64, len, tag, 0u64, 0u64)
+    requires byte_length <= rows.length {
+    exact_row_scan_step(rows, 0u64, byte_length, tag, 0u64, 0u64)
 }

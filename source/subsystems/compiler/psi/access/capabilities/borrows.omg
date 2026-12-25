@@ -83,18 +83,18 @@ public machine restoration_class_is_exclusive(
 }
 
 public machine boundary_statement_index(
-    src: TerminalBorrowBoundarySource
+    source: TerminalBorrowBoundarySource
 ) -> u64 {
-    match src {
+    match source {
         TerminalBorrowBoundarySource::Statement { statement_index } -> statement_index,
         TerminalBorrowBoundarySource::Call { statement_index, call_ordinal as _, target_identity as _ } -> statement_index
     }
 }
 
 public machine boundary_is_call(
-    src: TerminalBorrowBoundarySource
+    source: TerminalBorrowBoundarySource
 ) -> bool8 {
-    match src {
+    match source {
         TerminalBorrowBoundarySource::Statement { statement_index as _ } -> false,
         TerminalBorrowBoundarySource::Call { statement_index as _, call_ordinal as _, target_identity as _ } -> true
     }

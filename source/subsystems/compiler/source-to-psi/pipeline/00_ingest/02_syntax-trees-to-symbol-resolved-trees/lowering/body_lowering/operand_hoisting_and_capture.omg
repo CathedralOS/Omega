@@ -134,17 +134,17 @@ data ExprPushResult [copy] {
 
 machine push_expr(
     stack: @mutable [u32],
-    len: u64,
+    byte_length: u64,
     node: u32
 ) -> ExprPushResult
-    requires len <= stack.length
+    requires byte_length <= stack.length
     ensures result.len <= stack.length {
-    match len < stack.length {
+    match byte_length < stack.length {
         true -> {
-            stack[len] = node;
-            ExprPushResult { ok: true, len: len + 1u64 }
+            stack[byte_length] = node;
+            ExprPushResult { ok: true, len: byte_length + 1u64 }
         },
-        false -> ExprPushResult { ok: false, len: len }
+        false -> ExprPushResult { ok: false, len: byte_length }
     }
 }
 
@@ -164,26 +164,26 @@ machine check_numeric_literal_loop(
                 false -> {
                     let top_len: u64 = stack_len - 1u64;
                     let handle: u32 = stack[top_len];
-                    let idx: u64 = handle as u64;
-                    match idx < nodes.length {
+                    let index: u64 = handle as u64;
+                    match index < nodes.length {
                         false -> false,
                         true -> {
-                            let node: NumericExprNode = nodes[idx];
+                            let node: NumericExprNode = nodes[index];
                             match node.kind {
                                 0u8 -> check_numeric_literal_loop(nodes, stack, top_len, budget - 1u64),
                                 1u8 -> {
-                                    let p1: ExprPushResult = push_expr(stack, top_len, node.left);
-                                    match p1.ok {
+                                    let second_param: ExprPushResult = push_expr(stack, top_len, node.left);
+                                    match second_param.ok {
                                         false -> false,
-                                        true -> check_numeric_literal_loop(nodes, stack, p1.len, budget - 1u64)
+                                        true -> check_numeric_literal_loop(nodes, stack, second_param.len, budget - 1u64)
                                     }
                                 },
                                 2u8 -> {
-                                    let p1: ExprPushResult = push_expr(stack, top_len, node.right);
-                                    match p1.ok {
+                                    let second_point: ExprPushResult = push_expr(stack, top_len, node.right);
+                                    match second_point.ok {
                                         false -> false,
                                         true -> {
-                                            let p2: ExprPushResult = push_expr(stack, p1.len, node.left);
+                                            let p2: ExprPushResult = push_expr(stack, second_point.len, node.left);
                                             match p2.ok {
                                                 false -> false,
                                                 true -> check_numeric_literal_loop(nodes, stack, p2.len, budget - 1u64)
@@ -205,20 +205,20 @@ public machine is_numeric_literal_expr_tree(
     root: u32,
     stack: @mutable [u32]
 ) -> bool8 {
-    let idx: u64 = root as u64;
-    match idx < nodes.length {
+    let index: u64 = root as u64;
+    match index < nodes.length {
         false -> false,
         true -> {
-            let first: NumericExprNode = nodes[idx];
+            let first: NumericExprNode = nodes[index];
             match first.kind {
                 0u8 -> true,
                 3u8 -> false,
                 _ -> {
                     let budget: u64 = stack.length;
-                    let p0: ExprPushResult = push_expr(stack, 0u64, root);
-                    match p0.ok {
+                    let first_param: ExprPushResult = push_expr(stack, 0u64, root);
+                    match first_param.ok {
                         false -> false,
-                        true -> check_numeric_literal_loop(nodes, stack, p0.len, budget)
+                        true -> check_numeric_literal_loop(nodes, stack, first_param.len, budget)
                     }
                 }
             }

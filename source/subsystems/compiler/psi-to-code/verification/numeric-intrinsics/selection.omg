@@ -150,11 +150,11 @@ public machine validate_retained_provider_owners(
                     false -> false,
                     true -> {
                         let mid: u64 = low_index + half_span;
-                        let cur: u64 = retained[mid];
-                        match cur == req_id {
+                        let current: u64 = retained[mid];
+                        match current == req_id {
                             true -> true,
                             false ->
-                                match cur < req_id {
+                                match current < req_id {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;

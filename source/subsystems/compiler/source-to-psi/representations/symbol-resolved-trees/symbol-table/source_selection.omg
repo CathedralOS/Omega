@@ -101,9 +101,9 @@ public machine source_selection_includes_slice(
     match selection_kind == SEL_ALL {
         true -> true,
         false -> {
-            let idx: u64 = source_id as u64;
-            match flag_len <= flags.length && idx < flag_len {
-                true -> flags[idx],
+            let index: u64 = source_id as u64;
+            match flag_len <= flags.length && index < flag_len {
+                true -> flags[index],
                 false -> false
             }
         }
@@ -119,22 +119,22 @@ public machine source_map_push_file_slices(
     content_hash: u64,
     selected: bool8
 ) -> bool8 {
-    let idx: u64 = meta.file_len;
-    let flags_ok: bool8 = meta.selection_kind != SEL_EXPLICIT || idx < flags.length;
-    match idx < files.length && idx <= 4294967295u64 && flags_ok {
+    let index: u64 = meta.file_len;
+    let flags_ok: bool8 = meta.selection_kind != SEL_EXPLICIT || index < flags.length;
+    match index < files.length && index <= 4294967295u64 && flags_ok {
         false -> false,
         true -> {
-            files[idx] = SourceFileRow {
-                source_id: idx as u32,
+            files[index] = SourceFileRow {
+                source_id: index as u32,
                 origin: origin,
                 digest_tag: digest_tag,
                 content_hash: content_hash
             };
-            meta.file_len = idx + 1u64;
-            match meta.selection_kind == SEL_EXPLICIT && idx < flags.length {
+            meta.file_len = index + 1u64;
+            match meta.selection_kind == SEL_EXPLICIT && index < flags.length {
                 true -> {
-                    flags[idx] = selected;
-                    meta.flag_len = idx + 1u64;
+                    flags[index] = selected;
+                    meta.flag_len = index + 1u64;
                 },
                 false -> {}
             };
@@ -156,20 +156,20 @@ public machine source_map_retains_prefix_slices(
     }
 
     machine check(
-        b: @[SourceFileRow],
-        c: @[SourceFileRow],
-        i: u64,
-        lim: u64
+        bytes: @[SourceFileRow],
+        count: @[SourceFileRow],
+        index: u64,
+        limit: u64
     ) -> bool8
-        requires i <= lim && lim <= b.length && lim <= c.length
-        terminates by lim - i {
-        transition i < lim {
+        requires index <= limit && limit <= bytes.length && limit <= count.length
+        terminates by limit - index {
+        transition index < limit {
             true -> {
-                let bf: SourceFileRow = b[i];
-                let cf: SourceFileRow = c[i];
+                let bf: SourceFileRow = bytes[index];
+                let cf: SourceFileRow = count[index];
                 let same: bool8 = bf.source_id == cf.source_id && bf.origin == cf.origin && bf.digest_tag == cf.digest_tag && bf.content_hash == cf.content_hash;
                 transition same {
-                    true -> check(b, c, i + 1u64, lim),
+                    true -> check(bytes, count, index + 1u64, limit),
                     _ -> false
                 }
             },
@@ -196,29 +196,29 @@ public machine build_selected_toolchain_identities_slices(
 
     machine scan(
         files: @[SourceFileRow],
-        n: u64,
+        count: u64,
         selection_kind: u8,
         flags: @[bool8],
         flag_len: u64,
-        i: u64,
+        index: u64,
         written: u64,
-        dst: @mutable [SelectedToolchainEntry]
+        destination: @mutable [SelectedToolchainEntry]
     ) -> ToolchainBuildSliceResult
-        requires i <= n && n <= files.length && written <= dst.length
-        ensures result.len <= dst.length
-        terminates by n - i {
-        transition i < n {
+        requires index <= count && count <= files.length && written <= destination.length
+        ensures result.len <= destination.length
+        terminates by count - index {
+        transition index < count {
             false -> ToolchainBuildSliceResult { ok: true, len: written },
             true -> {
-                let row: SourceFileRow = files[i];
+                let row: SourceFileRow = files[index];
                 match row.origin == ORIGIN_TOOLCHAIN && source_selection_includes_slice(selection_kind, flags, flag_len, row.source_id) {
-                    false -> scan(files, n, selection_kind, flags, flag_len, i + 1u64, written, dst),
+                    false -> scan(files, count, selection_kind, flags, flag_len, index + 1u64, written, destination),
                     true ->
-                        match written < dst.length {
+                        match written < destination.length {
                             false -> ToolchainBuildSliceResult { ok: false, len: written },
                             true -> {
-                                dst[written] = SelectedToolchainEntry { source_id: row.source_id, digest_tag: row.digest_tag };
-                                scan(files, n, selection_kind, flags, flag_len, i + 1u64, written + 1u64, dst)
+                                destination[written] = SelectedToolchainEntry { source_id: row.source_id, digest_tag: row.digest_tag };
+                                scan(files, count, selection_kind, flags, flag_len, index + 1u64, written + 1u64, destination)
                             }
                         }
                 }
@@ -231,9 +231,9 @@ public machine source_selection_includes(
     sel: @SourceSelection,
     source_id: u32
 ) -> bool8 {
-    let lim: u64 = match sel.flag_len <= SRC_MAX_FILES {
+    let limit: u64 = match sel.flag_len <= SRC_MAX_FILES {
         true -> sel.flag_len,
         false -> SRC_MAX_FILES
     };
-    source_selection_includes_slice(sel.kind, @sel.flags[..], lim, source_id)
+    source_selection_includes_slice(sel.kind, @sel.flags[..], limit, source_id)
 }

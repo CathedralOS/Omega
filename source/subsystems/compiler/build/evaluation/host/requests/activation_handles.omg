@@ -282,17 +282,17 @@ public machine require_input_binding(
 }
 
 machine copy_chunk_loop(
-    dst: @mutable [u8],
-    src: @[u8],
+    destination: @mutable [u8],
+    source: @[u8],
     byte_index: u64
 )
-    requires dst.length == src.length
-    requires byte_index <= src.length
-    terminates by src.length - byte_index {
-    match byte_index < src.length {
+    requires destination.length == source.length
+    requires byte_index <= source.length
+    terminates by source.length - byte_index {
+    match byte_index < source.length {
         true -> {
-            dst[byte_index] = src[byte_index];
-            copy_chunk_loop(dst, src, byte_index + 1u64)
+            destination[byte_index] = source[byte_index];
+            copy_chunk_loop(destination, source, byte_index + 1u64)
         },
         false -> {}
     }
@@ -300,21 +300,21 @@ machine copy_chunk_loop(
 
 public machine append_build_log(
     state: @mutable BuildLogState,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     chunk: @[u8],
     newline: bool8
 ) -> u8 {
     let cur_len: u64 = state.byte_len;
     let c_len: u64 = chunk.length;
-    let buf_len: u64 = buf.length;
+    let buf_len: u64 = buffer.length;
     match c_len > MAX_LOG_CHUNK {
         true -> LOG_ERR_OVERFLOW,
         false ->
             match cur_len > buf_len {
                 true -> LOG_ERR_CAPACITY,
                 false -> {
-                    let rem: u64 = buf_len - cur_len;
-                    match c_len > rem {
+                    let remaining: u64 = buf_len - cur_len;
+                    match c_len > remaining {
                         true -> LOG_ERR_CAPACITY,
                         false -> {
                             let after_chunk: u64 = cur_len + c_len;
@@ -322,8 +322,8 @@ public machine append_build_log(
                                 true ->
                                     match after_chunk < buf_len {
                                         true -> {
-                                            copy_chunk_loop(@mutable buf[cur_len..after_chunk], chunk, 0u64);
-                                            buf[after_chunk] = 10u8;
+                                            copy_chunk_loop(@mutable buffer[cur_len..after_chunk], chunk, 0u64);
+                                            buffer[after_chunk] = 10u8;
                                             state.byte_len = after_chunk + 1u64;
                                             LOG_OK
                                         },
@@ -332,7 +332,7 @@ public machine append_build_log(
                                 false -> {
                                     match c_len > 0u64 {
                                         true -> {
-                                            copy_chunk_loop(@mutable buf[cur_len..after_chunk], chunk, 0u64);
+                                            copy_chunk_loop(@mutable buffer[cur_len..after_chunk], chunk, 0u64);
                                             state.byte_len = after_chunk;
                                             LOG_OK
                                         },
@@ -349,7 +349,7 @@ public machine append_build_log(
 
 public machine write_build_stream(
     state: @mutable BuildLogState,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     chunk: @[u8],
     limit: u64
 ) -> u8 {
@@ -365,7 +365,7 @@ public machine write_build_stream(
                     match c_len > remaining {
                         true -> LOG_ERR_LIMIT,
                         false -> {
-                            let status: u8 = append_build_log(state, buf, chunk, false);
+                            let status: u8 = append_build_log(state, buffer, chunk, false);
                             match status == LOG_OK {
                                 true -> {
                                     state.stream_bytes = cur_stream + c_len;

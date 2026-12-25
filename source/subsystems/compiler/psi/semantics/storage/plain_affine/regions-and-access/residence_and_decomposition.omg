@@ -688,30 +688,30 @@ machine compare_path_span(
     target_segments: @[u64]
 ) -> i8
     reaches none {
-    let s: u64 = span.start;
-    let l: u64 = span.length;
-    match s <= segment_pool.length && l <= segment_pool.length - s {
+    let state: u64 = span.start;
+    let left_bound: u64 = span.length;
+    match state <= segment_pool.length && left_bound <= segment_pool.length - state {
         false -> 1i8,
-        true -> compare_path_slice(@segment_pool[s..s + l], target_segments)
+        true -> compare_path_slice(@segment_pool[state..state + left_bound], target_segments)
     }
 }
 
 machine all_path_spans_valid(
     spans: @[PathSpan],
     segment_pool_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= spans.length
+    requires index <= spans.length
     reaches none
-    terminates by spans.length - idx {
-    transition idx < spans.length {
+    terminates by spans.length - index {
+    transition index < spans.length {
         false -> true,
         true -> {
-            let s: u64 = spans[idx].start;
-            let l: u64 = spans[idx].length;
-            match s <= segment_pool_len && l <= segment_pool_len - s {
+            let state: u64 = spans[index].start;
+            let left_bound: u64 = spans[index].length;
+            match state <= segment_pool_len && left_bound <= segment_pool_len - state {
                 false -> false,
-                true -> all_path_spans_valid(spans, segment_pool_len, idx + 1u64)
+                true -> all_path_spans_valid(spans, segment_pool_len, index + 1u64)
             }
         }
     }
@@ -847,19 +847,19 @@ public machine decomposition_protect_slice(
     }
 
     machine copy_segments(
-        src: @[u64],
-        dst: @mutable [u64],
+        source: @[u64],
+        destination: @mutable [u64],
         dst_start: u64,
-        idx: u64
+        index: u64
     )
-        requires dst_start <= dst.length && src.length <= dst.length - dst_start && idx <= src.length
+        requires dst_start <= destination.length && source.length <= destination.length - dst_start && index <= source.length
         reaches none
-        terminates by src.length - idx {
-        transition idx < src.length {
+        terminates by source.length - index {
+        transition index < source.length {
             false -> {},
             true -> {
-                dst[dst_start + idx] = src[idx];
-                copy_segments(src, dst, dst_start, idx + 1u64)
+                destination[dst_start + index] = source[index];
+                copy_segments(source, destination, dst_start, index + 1u64)
             }
         }
     }
@@ -907,11 +907,11 @@ public machine decomposition_requires_conservation_at_slice(
         query: @[u64]
     ) -> bool8
         reaches none {
-        let s: u64 = span.start;
-        let l: u64 = span.length;
-        match s <= pool.length && l <= pool.length - s {
+        let state: u64 = span.start;
+        let left_bound: u64 = span.length;
+        match state <= pool.length && left_bound <= pool.length - state {
             false -> true,
-            true -> path_starts_with_slice(query, @pool[s..s + l])
+            true -> path_starts_with_slice(query, @pool[state..state + left_bound])
         }
     }
 
@@ -919,17 +919,17 @@ public machine decomposition_requires_conservation_at_slice(
         spans: @[PathSpan],
         pool: @[u64],
         query: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= spans.length
+        requires index <= spans.length
         reaches none
-        terminates by spans.length - idx {
-        transition idx < spans.length {
+        terminates by spans.length - index {
+        transition index < spans.length {
             false -> false,
             true ->
-                match span_matches_prefix(spans[idx], pool, query) {
+                match span_matches_prefix(spans[index], pool, query) {
                     true -> true,
-                    false -> scan_spans(spans, pool, query, idx + 1u64)
+                    false -> scan_spans(spans, pool, query, index + 1u64)
                 }
         }
     }
@@ -970,22 +970,22 @@ public machine delegated_cleanup_covers_field_slice(
     machine spans_valid_and_sorted(
         spans: @[PathSpan],
         pool: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= spans.length
+        requires index <= spans.length
         reaches none
-        terminates by spans.length - idx {
-        transition idx < spans.length {
+        terminates by spans.length - index {
+        transition index < spans.length {
             false -> true,
             true -> {
-                let cur: PathSpan = spans[idx];
-                let valid_and_ordered: bool8 = match idx == 0u64 {
-                    true -> cur.start <= pool.length && cur.length <= pool.length - cur.start,
-                    false -> span_pair_in_order(spans[idx - 1u64], cur, pool)
+                let current: PathSpan = spans[index];
+                let valid_and_ordered: bool8 = match index == 0u64 {
+                    true -> current.start <= pool.length && current.length <= pool.length - current.start,
+                    false -> span_pair_in_order(spans[index - 1u64], current, pool)
                 };
                 match valid_and_ordered {
                     false -> false,
-                    true -> spans_valid_and_sorted(spans, pool, idx + 1u64)
+                    true -> spans_valid_and_sorted(spans, pool, index + 1u64)
                 }
             }
         }
@@ -997,10 +997,10 @@ public machine delegated_cleanup_covers_field_slice(
         target: @[u64]
     ) -> bool8
         reaches none {
-        let pos: u64 = find_qualified_path_span_slot(spans, pool, target, 0u64, spans.length);
-        match pos < spans.length {
+        let position: u64 = find_qualified_path_span_slot(spans, pool, target, 0u64, spans.length);
+        match position < spans.length {
             false -> false,
-            true -> compare_path_span(spans[pos], pool, target) == 0i8
+            true -> compare_path_span(spans[position], pool, target) == 0i8
         }
     }
 
@@ -1059,28 +1059,29 @@ public machine find_open_window_slice(
         residences: @[ResidenceSpan],
         live_positions: @[DescriptorPosition],
         current_position: DescriptorPosition,
-        idx: u64
+        index: u64
     ) -> OpenWindowResult
-        requires idx <= residences.length
+        requires index <= residences.length
         reaches none
-        terminates by residences.length - idx {
-        transition idx < residences.length {
+        terminates by residences.length - index {
+        transition index < residences.length {
             false -> OpenWindowResult { found: false, place_id: 0u64, initializing_root: false },
             true -> {
-                let rec: ResidenceSpan = residences[idx];
-                let s: u64 = rec.live_start;
-                let c: u64 = rec.live_count;
-                let live_hit: bool8 = match !rec.captured_region_available && s <= live_positions.length && c <= live_positions.length - s {
-                    false -> false,
-                    true -> residence_is_live_at_slice(@live_positions[s..s + c], current_position)
-                };
+                let record: ResidenceSpan = residences[index];
+                let state: u64 = record.live_start;
+                let count: u64 = record.live_count;
+                let live_hit: bool8 = match !record.captured_region_available &&
+                state <= live_positions.length && count <= live_positions.length - state {
+                    false -> false, true -> residence_is_live_at_slice(@live_positions[state..state + count], current_position)
+                }
+                ;
                 match live_hit {
                     true -> OpenWindowResult {
                             found: true,
-                            place_id: rec.owner_place,
+                            place_id: record.owner_place,
                             initializing_root: false
                         },
-                    false -> scan_residences(residences, live_positions, current_position, idx + 1u64)
+                    false -> scan_residences(residences, live_positions, current_position, index + 1u64)
                 }
             }
         }
@@ -1135,36 +1136,36 @@ public machine residence_is_pinned_at_block_entry_slice(
     }
 
     machine span_live_at(
-        rec: ResidenceSpan,
+        record: ResidenceSpan,
         live_positions: @[DescriptorPosition],
         entry_position: DescriptorPosition
     ) -> bool8
         reaches none {
-        let s: u64 = rec.live_start;
-        let c: u64 = rec.live_count;
-        match s <= live_positions.length && c <= live_positions.length - s {
+        let state: u64 = record.live_start;
+        let count: u64 = record.live_count;
+        match state <= live_positions.length && count <= live_positions.length - state {
             false -> false,
-            true -> residence_is_live_at_slice(@live_positions[s..s + c], entry_position)
+            true -> residence_is_live_at_slice(@live_positions[state..state + count], entry_position)
         }
     }
 
     machine residences_sorted(
         residences: @[ResidenceSpan],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= residences.length
+        requires index <= residences.length
         reaches none
-        terminates by residences.length - idx {
-        transition idx < residences.length {
+        terminates by residences.length - index {
+        transition index < residences.length {
             false -> true,
             true -> {
-                let order_ok: bool8 = match idx == 0u64 {
+                let order_ok: bool8 = match index == 0u64 {
                     true -> true,
-                    false -> residences[idx - 1u64].owner_place <= residences[idx].owner_place
+                    false -> residences[index - 1u64].owner_place <= residences[index].owner_place
                 };
                 match order_ok {
                     false -> false,
-                    true -> residences_sorted(residences, idx + 1u64)
+                    true -> residences_sorted(residences, index + 1u64)
                 }
             }
         }
@@ -1391,21 +1392,21 @@ public machine reference_backing_record_slice(
         skip_slot: u64,
         threshold: u64,
         pool_cap: u64,
-        idx: u64
+        index: u64
     )
-        requires count <= rows.length && idx <= count
+        requires count <= rows.length && index <= count
         reaches none
-        terminates by count - idx {
-        transition idx < count {
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                match idx != skip_slot && rows[idx].place_start >= threshold && rows[idx].place_start < pool_cap {
+                match index != skip_slot && rows[index].place_start >= threshold && rows[index].place_start < pool_cap {
                     true -> {
-                        rows[idx].place_start = rows[idx].place_start + 1u64;
+                        rows[index].place_start = rows[index].place_start + 1u64;
                     },
                     false -> {}
                 };
-                bump_starts_after(rows, count, skip_slot, threshold, pool_cap, idx + 1u64)
+                bump_starts_after(rows, count, skip_slot, threshold, pool_cap, index + 1u64)
             }
         }
     }

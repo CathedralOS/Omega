@@ -108,16 +108,16 @@ public machine admits_address_operation(
 machine find_operand_view_loop(
     slots: @[MachineOperandSlot],
     operand_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    match idx >= slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    match index >= slots.length {
         true -> slots.length,
         false ->
-            match slots[idx].operand_id == operand_id {
-                true -> idx,
-                false -> find_operand_view_loop(slots, operand_id, idx + 1u64)
+            match slots[index].operand_id == operand_id {
+                true -> index,
+                false -> find_operand_view_loop(slots, operand_id, index + 1u64)
             }
     }
 }
@@ -136,20 +136,20 @@ machine external_operands_match_loop(
     slots: @[MachineOperandSlot],
     operands: @[u64],
     actual_views: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= operands.length && operands.length == actual_views.length
-    terminates by operands.length - idx {
-    match idx >= operands.length {
+    requires index <= operands.length && operands.length == actual_views.length
+    terminates by operands.length - index {
+    match index >= operands.length {
         true -> true,
         false -> {
-            let slot_idx: u64 = find_operand_view(slots, operands[idx]);
+            let slot_idx: u64 = find_operand_view(slots, operands[index]);
             match slot_idx < slots.length {
                 false -> false,
                 true ->
-                    match slots[slot_idx].view_id == actual_views[idx] {
+                    match slots[slot_idx].view_id == actual_views[index] {
                         false -> false,
-                        true -> external_operands_match_loop(slots, operands, actual_views, idx + 1u64)
+                        true -> external_operands_match_loop(slots, operands, actual_views, index + 1u64)
                     }
             }
         }
@@ -168,18 +168,18 @@ public machine external_operands_match(
 }
 
 machine views_equal_loop(
-    a: @[u64],
-    b: @[u64],
-    idx: u64
+    left_slice: @[u64],
+    bytes: @[u64],
+    index: u64
 ) -> bool8
-    requires idx <= a.length && a.length == b.length
-    terminates by a.length - idx {
-    match idx >= a.length {
+    requires index <= left_slice.length && left_slice.length == bytes.length
+    terminates by left_slice.length - index {
+    match index >= left_slice.length {
         true -> true,
         false ->
-            match a[idx] == b[idx] {
+            match left_slice[index] == bytes[index] {
                 false -> false,
-                true -> views_equal_loop(a, b, idx + 1u64)
+                true -> views_equal_loop(left_slice, bytes, index + 1u64)
             }
     }
 }
@@ -248,107 +248,108 @@ machine overflow_counts(
 
 machine counts_of_loop(
     states: @[u64],
-    idx: u64,
-    acc: RowStateCounts
+    index: u64,
+    accumulator: RowStateCounts
 ) -> RowStateCounts
-    requires idx <= states.length
-    terminates by states.length - idx {
-    match idx >= states.length {
-        true -> acc,
+    requires index <= states.length
+    terminates by states.length - index {
+    match index >= states.length {
+        true -> accumulator,
         false ->
-            match states[idx] {
+            match states[index] {
                 1u64 ->
-                    match acc.ordinary_encoded == MAX_U64 {
+                    match accumulator.ordinary_encoded == MAX_U64 {
                         true -> overflow_counts(),
                         false ->
                             counts_of_loop(
                                 states,
-                                idx + 1u64,
+                                index + 1u64,
                                 RowStateCounts {
                                     status: STATUS_OK,
-                                    ordinary_encoded: acc.ordinary_encoded + 1u64,
-                                    ordinary_deferred_control: acc.ordinary_deferred_control,
-                                    ordinary_encoded_call_templates: acc.ordinary_encoded_call_templates,
-                                    ordinary_deferred_internal_control: acc.ordinary_deferred_internal_control,
-                                    ordinary_internal_fixups: acc.ordinary_internal_fixups,
-                                    ordinary_normalized_foreign_import_fixups: acc.ordinary_normalized_foreign_import_fixups,
-                                    ordinary_image_address_fixups: acc.ordinary_image_address_fixups
+                                    ordinary_encoded: accumulator.ordinary_encoded + 1u64,
+                                    ordinary_deferred_control: accumulator.ordinary_deferred_control,
+                                    ordinary_encoded_call_templates: accumulator.ordinary_encoded_call_templates,
+                                    ordinary_deferred_internal_control: accumulator.ordinary_deferred_internal_control,
+                                    ordinary_internal_fixups: accumulator.ordinary_internal_fixups,
+                                    ordinary_normalized_foreign_import_fixups: accumulator.ordinary_normalized_foreign_import_fixups,
+                                    ordinary_image_address_fixups: accumulator.ordinary_image_address_fixups
                                 }
                             )
                     },
                 2u64 ->
-                    match acc.ordinary_deferred_control == MAX_U64 {
+                    match accumulator.ordinary_deferred_control == MAX_U64 {
                         true -> overflow_counts(),
                         false ->
                             counts_of_loop(
                                 states,
-                                idx + 1u64,
+                                index + 1u64,
                                 RowStateCounts {
                                     status: STATUS_OK,
-                                    ordinary_encoded: acc.ordinary_encoded,
-                                    ordinary_deferred_control: acc.ordinary_deferred_control + 1u64,
-                                    ordinary_encoded_call_templates: acc.ordinary_encoded_call_templates,
-                                    ordinary_deferred_internal_control: acc.ordinary_deferred_internal_control,
-                                    ordinary_internal_fixups: acc.ordinary_internal_fixups,
-                                    ordinary_normalized_foreign_import_fixups: acc.ordinary_normalized_foreign_import_fixups,
-                                    ordinary_image_address_fixups: acc.ordinary_image_address_fixups
+                                    ordinary_encoded: accumulator.ordinary_encoded,
+                                    ordinary_deferred_control: accumulator.ordinary_deferred_control + 1u64,
+                                    ordinary_encoded_call_templates: accumulator.ordinary_encoded_call_templates,
+                                    ordinary_deferred_internal_control: accumulator.ordinary_deferred_internal_control,
+                                    ordinary_internal_fixups: accumulator.ordinary_internal_fixups,
+                                    ordinary_normalized_foreign_import_fixups: accumulator.ordinary_normalized_foreign_import_fixups,
+                                    ordinary_image_address_fixups: accumulator.ordinary_image_address_fixups
                                 }
                             )
                     },
                 3u64 ->
-                    match acc.ordinary_encoded_call_templates == MAX_U64 || acc.ordinary_deferred_internal_control == MAX_U64 || acc.ordinary_internal_fixups == MAX_U64 {
+                    match accumulator.ordinary_encoded_call_templates == MAX_U64 || accumulator.ordinary_deferred_internal_control == MAX_U64
+                            || accumulator.ordinary_internal_fixups == MAX_U64 {
                         true -> overflow_counts(),
                         false ->
                             counts_of_loop(
                                 states,
-                                idx + 1u64,
+                                index + 1u64,
                                 RowStateCounts {
                                     status: STATUS_OK,
-                                    ordinary_encoded: acc.ordinary_encoded,
-                                    ordinary_deferred_control: acc.ordinary_deferred_control,
-                                    ordinary_encoded_call_templates: acc.ordinary_encoded_call_templates + 1u64,
-                                    ordinary_deferred_internal_control: acc.ordinary_deferred_internal_control + 1u64,
-                                    ordinary_internal_fixups: acc.ordinary_internal_fixups + 1u64,
-                                    ordinary_normalized_foreign_import_fixups: acc.ordinary_normalized_foreign_import_fixups,
-                                    ordinary_image_address_fixups: acc.ordinary_image_address_fixups
+                                    ordinary_encoded: accumulator.ordinary_encoded,
+                                    ordinary_deferred_control: accumulator.ordinary_deferred_control,
+                                    ordinary_encoded_call_templates: accumulator.ordinary_encoded_call_templates + 1u64,
+                                    ordinary_deferred_internal_control: accumulator.ordinary_deferred_internal_control + 1u64,
+                                    ordinary_internal_fixups: accumulator.ordinary_internal_fixups + 1u64,
+                                    ordinary_normalized_foreign_import_fixups: accumulator.ordinary_normalized_foreign_import_fixups,
+                                    ordinary_image_address_fixups: accumulator.ordinary_image_address_fixups
                                 }
                             )
                     },
                 4u64 ->
-                    match acc.ordinary_encoded_call_templates == MAX_U64 || acc.ordinary_normalized_foreign_import_fixups == MAX_U64 {
+                    match accumulator.ordinary_encoded_call_templates == MAX_U64 || accumulator.ordinary_normalized_foreign_import_fixups == MAX_U64 {
                         true -> overflow_counts(),
                         false ->
                             counts_of_loop(
                                 states,
-                                idx + 1u64,
+                                index + 1u64,
                                 RowStateCounts {
                                     status: STATUS_OK,
-                                    ordinary_encoded: acc.ordinary_encoded,
-                                    ordinary_deferred_control: acc.ordinary_deferred_control,
-                                    ordinary_encoded_call_templates: acc.ordinary_encoded_call_templates + 1u64,
-                                    ordinary_deferred_internal_control: acc.ordinary_deferred_internal_control,
-                                    ordinary_internal_fixups: acc.ordinary_internal_fixups,
-                                    ordinary_normalized_foreign_import_fixups: acc.ordinary_normalized_foreign_import_fixups + 1u64,
-                                    ordinary_image_address_fixups: acc.ordinary_image_address_fixups
+                                    ordinary_encoded: accumulator.ordinary_encoded,
+                                    ordinary_deferred_control: accumulator.ordinary_deferred_control,
+                                    ordinary_encoded_call_templates: accumulator.ordinary_encoded_call_templates + 1u64,
+                                    ordinary_deferred_internal_control: accumulator.ordinary_deferred_internal_control,
+                                    ordinary_internal_fixups: accumulator.ordinary_internal_fixups,
+                                    ordinary_normalized_foreign_import_fixups: accumulator.ordinary_normalized_foreign_import_fixups + 1u64,
+                                    ordinary_image_address_fixups: accumulator.ordinary_image_address_fixups
                                 }
                             )
                     },
                 5u64 ->
-                    match acc.ordinary_image_address_fixups == MAX_U64 {
+                    match accumulator.ordinary_image_address_fixups == MAX_U64 {
                         true -> overflow_counts(),
                         false ->
                             counts_of_loop(
                                 states,
-                                idx + 1u64,
+                                index + 1u64,
                                 RowStateCounts {
                                     status: STATUS_OK,
-                                    ordinary_encoded: acc.ordinary_encoded,
-                                    ordinary_deferred_control: acc.ordinary_deferred_control,
-                                    ordinary_encoded_call_templates: acc.ordinary_encoded_call_templates,
-                                    ordinary_deferred_internal_control: acc.ordinary_deferred_internal_control,
-                                    ordinary_internal_fixups: acc.ordinary_internal_fixups,
-                                    ordinary_normalized_foreign_import_fixups: acc.ordinary_normalized_foreign_import_fixups,
-                                    ordinary_image_address_fixups: acc.ordinary_image_address_fixups + 1u64
+                                    ordinary_encoded: accumulator.ordinary_encoded,
+                                    ordinary_deferred_control: accumulator.ordinary_deferred_control,
+                                    ordinary_encoded_call_templates: accumulator.ordinary_encoded_call_templates,
+                                    ordinary_deferred_internal_control: accumulator.ordinary_deferred_internal_control,
+                                    ordinary_internal_fixups: accumulator.ordinary_internal_fixups,
+                                    ordinary_normalized_foreign_import_fixups: accumulator.ordinary_normalized_foreign_import_fixups,
+                                    ordinary_image_address_fixups: accumulator.ordinary_image_address_fixups + 1u64
                                 }
                             )
                     },

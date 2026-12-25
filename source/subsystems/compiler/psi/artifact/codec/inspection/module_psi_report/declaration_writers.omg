@@ -22,14 +22,14 @@ machine write_structural_types(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     types_table: @[|structural|::StructuralRow],
-    idx: u64
+    index: u64
 )
-    requires idx <= types_table.length
-    terminates by types_table.length - idx {
-    transition idx == types_table.length || !cursor.ok {
+    requires index <= types_table.length
+    terminates by types_table.length - index {
+    transition index == types_table.length || !cursor.ok {
         true -> {},
         false -> {
-            let row: |structural|::StructuralRow = types_table[idx];
+            let row: |structural|::StructuralRow = types_table[index];
             |fmt|::write_slice(cursor, out, "type id=type:");
             |fmt|::write_u64(cursor, out, row.header.type_id);
             |fmt|::write_slice(cursor, out, " identity=");
@@ -39,7 +39,7 @@ machine write_structural_types(
             |fmt|::write_slice(cursor, out, " copyable=");
             |fmt|::write_bool(cursor, out, row.header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED);
             |fmt|::write_byte(cursor, out, 10u8);
-            write_structural_types(cursor, out, semantic, identities, types_table, idx + 1u64)
+            write_structural_types(cursor, out, semantic, identities, types_table, index + 1u64)
         }
     }
 }
@@ -447,51 +447,51 @@ machine write_capacity_scalar_expr(
     }
 
     machine skip_strings(
-        r: @mutable |wire|::WireReader,
-        buf: @[u8],
-        rem: u64
+        reader: @mutable |wire|::WireReader,
+        buffer: @[u8],
+        remaining: u64
     ) -> u8
-        terminates by rem {
-        transition rem == 0u64 {
+        terminates by remaining {
+        transition remaining == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
-                let sp: |wire|::ReadSpanResult = |wire|::read_string_span(r, buf);
+                let sp: |wire|::ReadSpanResult = |wire|::read_string_span(reader, buffer);
                 match sp.status != |codec|::CODEC_OK {
                     true -> sp.status,
-                    false -> skip_strings(r, buf, rem - 1u64)
+                    false -> skip_strings(reader, buffer, remaining - 1u64)
                 }
             }
         }
     }
 
     machine decode_nodes(
-        s: @mutable |term_table|::TermTableStack,
-        r: @mutable |wire|::WireReader,
-        buf: @[u8],
+        state: @mutable |term_table|::TermTableStack,
+        reader: @mutable |wire|::WireReader,
+        buffer: @[u8],
         nodes: @mutable [|fmt|::CapacityScalarNode],
-        idx: u64,
+        index: u64,
         count: u64
     ) -> u8
-        requires idx <= count, count <= nodes.length
-        terminates by count - idx {
-        transition idx == count {
+        requires index <= count, count <= nodes.length
+        terminates by count - index {
+        transition index == count {
             true -> |codec|::CODEC_OK,
             false -> {
-                let tag: |wire|::ReadU8Result = |wire|::read_u8(r, buf);
+                let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, buffer);
                 match tag.status != |codec|::CODEC_OK {
                     true -> tag.status,
                     false -> {
-                        let payload_off: u64 = r.offset;
+                        let payload_off: u64 = reader.offset;
                         let body_status: u8 = match {
                             tag.value == |term_table|::CAP_SCALAR_SUBJECT_FIELD || tag.value == |term_table|::CAP_SCALAR_RUNTIME_EMBEDDING -> {
-                                let cnt: |wire|::ReadU64Result = |wire|::read_bounded_count(r, buf, 4u64);
-                                let skip_s: u8 = match cnt.status == |codec|::CODEC_OK {
-                                    true -> skip_strings(r, buf, cnt.value),
-                                    false -> cnt.status
+                                let item_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, buffer, 4u64);
+                                let skip_s: u8 = match item_count.status == |codec|::CODEC_OK {
+                                    true -> skip_strings(reader, buffer, item_count.value),
+                                    false -> item_count.status
                                 };
                                 match skip_s == |codec|::CODEC_OK {
                                     true -> {
-                                        nodes[idx] = |fmt|::CapacityScalarNode {
+                                        nodes[index] = |fmt|::CapacityScalarNode {
                                             tag: tag.value,
                                             payload_offset: payload_off,
                                             left: 0u32,
@@ -503,10 +503,10 @@ machine write_capacity_scalar_expr(
                                 }
                             },
                             tag.value == |term_table|::CAP_SCALAR_NATURAL -> {
-                                let sp: |wire|::ReadSpanResult = |wire|::read_string_span(r, buf);
+                                let sp: |wire|::ReadSpanResult = |wire|::read_string_span(reader, buffer);
                                 match sp.status == |codec|::CODEC_OK {
                                     true -> {
-                                        nodes[idx] = |fmt|::CapacityScalarNode {
+                                        nodes[index] = |fmt|::CapacityScalarNode {
                                             tag: tag.value,
                                             payload_offset: payload_off,
                                             left: 0u32,
@@ -518,10 +518,10 @@ machine write_capacity_scalar_expr(
                                 }
                             },
                             tag.value == |term_table|::CAP_SCALAR_SUCCESSOR -> {
-                                let ch: |term_table|::TakeOneHandleResult = |term_table|::term_table_take_one(s, r, buf);
+                                let ch: |term_table|::TakeOneHandleResult = |term_table|::term_table_take_one(state, reader, buffer);
                                 match ch.status == |codec|::CODEC_OK {
                                     true -> {
-                                        nodes[idx] = |fmt|::CapacityScalarNode {
+                                        nodes[index] = |fmt|::CapacityScalarNode {
                                             tag: tag.value,
                                             payload_offset: 0u64,
                                             left: ch.child,
@@ -533,10 +533,10 @@ machine write_capacity_scalar_expr(
                                 }
                             },
                             tag.value >= |term_table|::CAP_SCALAR_ADD && tag.value <= |term_table|::CAP_SCALAR_MULTIPLY -> {
-                                let pair: |term_table|::TakeTwoHandlesResult = |term_table|::term_table_take_two(s, r, buf);
+                                let pair: |term_table|::TakeTwoHandlesResult = |term_table|::term_table_take_two(state, reader, buffer);
                                 match pair.status == |codec|::CODEC_OK {
                                     true -> {
-                                        nodes[idx] = |fmt|::CapacityScalarNode {
+                                        nodes[index] = |fmt|::CapacityScalarNode {
                                             tag: tag.value,
                                             payload_offset: 0u64,
                                             left: pair.left,
@@ -552,10 +552,10 @@ machine write_capacity_scalar_expr(
                         match body_status != |codec|::CODEC_OK {
                             true -> body_status,
                             false -> {
-                                let push_s: u8 = |term_table|::term_table_push_row(s);
+                                let push_s: u8 = |term_table|::term_table_push_row(state);
                                 match push_s != |codec|::CODEC_OK {
                                     true -> push_s,
-                                    false -> decode_nodes(s, r, buf, nodes, idx + 1u64, count)
+                                    false -> decode_nodes(state, reader, buffer, nodes, index + 1u64, count)
                                 }
                             }
                         }
@@ -566,9 +566,9 @@ machine write_capacity_scalar_expr(
     }
 
     machine format_tree(
-        c: @mutable |fmt|::ReportCursor,
-        dst: @mutable [u8],
-        src: @[u8],
+        cursor: @mutable |fmt|::ReportCursor,
+        destination: @mutable [u8],
+        source: @[u8],
         nodes: @[|fmt|::CapacityScalarNode],
         node_count: u64,
         stack: @mutable [|fmt|::CapacityPrintFrame],
@@ -578,112 +578,112 @@ machine write_capacity_scalar_expr(
         requires node_count <= nodes.length, stack_len <= stack.length, stack.length >= 512u64
         terminates by fuel {
         transition {
-            stack_len == 0u64 || !c.ok -> {},
+            stack_len == 0u64 || !cursor.ok -> {},
             fuel == 0u64 -> {
-                c.ok = false;
+                cursor.ok = false;
             },
             _ -> {
                 let next_len: u64 = stack_len - 1u64;
                 let frame: |fmt|::CapacityPrintFrame = stack[next_len];
                 match {
                     frame.kind == |fmt|::CAP_PRINT_CLOSE_PAREN -> {
-                        |fmt|::write_byte(c, dst, 41u8);
-                        format_tree(c, dst, src, nodes, node_count, stack, next_len, fuel - 1u64)
+                        |fmt|::write_byte(cursor, destination, 41u8);
+                        format_tree(cursor, destination, source, nodes, node_count, stack, next_len, fuel - 1u64)
                     },
                     frame.kind == |fmt|::CAP_PRINT_COMMA_SPACE -> {
-                        |fmt|::write_slice(c, dst, ", ");
-                        format_tree(c, dst, src, nodes, node_count, stack, next_len, fuel - 1u64)
+                        |fmt|::write_slice(cursor, destination, ", ");
+                        format_tree(cursor, destination, source, nodes, node_count, stack, next_len, fuel - 1u64)
                     },
                     frame.kind == |fmt|::CAP_PRINT_NODE -> {
                         let n_idx: u64 = frame.node_index as u64;
                         match n_idx < node_count {
                             false -> {
-                                c.ok = false;
+                                cursor.ok = false;
                             },
                             true -> {
                                 let node: |fmt|::CapacityScalarNode = nodes[n_idx];
                                 match node.tag {
                                     |term_table|::CAP_SCALAR_SUBJECT_FIELD -> {
-                                        |fmt|::write_slice(c, dst, "SubjectField(");
-                                        |fmt|::write_debug_string_list_at(c, dst, src, node.payload_offset);
-                                        |fmt|::write_byte(c, dst, 41u8);
-                                        format_tree(c, dst, src, nodes, node_count, stack, next_len, fuel - 1u64)
+                                        |fmt|::write_slice(cursor, destination, "SubjectField(");
+                                        |fmt|::write_debug_string_list_at(cursor, destination, source, node.payload_offset);
+                                        |fmt|::write_byte(cursor, destination, 41u8);
+                                        format_tree(cursor, destination, source, nodes, node_count, stack, next_len, fuel - 1u64)
                                     },
                                     |term_table|::CAP_SCALAR_RUNTIME_EMBEDDING -> {
-                                        |fmt|::write_slice(c, dst, "RuntimeScalarEmbedding(");
-                                        |fmt|::write_debug_string_list_at(c, dst, src, node.payload_offset);
-                                        |fmt|::write_byte(c, dst, 41u8);
-                                        format_tree(c, dst, src, nodes, node_count, stack, next_len, fuel - 1u64)
+                                        |fmt|::write_slice(cursor, destination, "RuntimeScalarEmbedding(");
+                                        |fmt|::write_debug_string_list_at(cursor, destination, source, node.payload_offset);
+                                        |fmt|::write_byte(cursor, destination, 41u8);
+                                        format_tree(cursor, destination, source, nodes, node_count, stack, next_len, fuel - 1u64)
                                     },
                                     |term_table|::CAP_SCALAR_NATURAL -> {
-                                        |fmt|::write_slice(c, dst, "Natural(");
-                                        |fmt|::write_debug_string_at(c, dst, src, node.payload_offset);
-                                        |fmt|::write_byte(c, dst, 41u8);
-                                        format_tree(c, dst, src, nodes, node_count, stack, next_len, fuel - 1u64)
+                                        |fmt|::write_slice(cursor, destination, "Natural(");
+                                        |fmt|::write_debug_string_at(cursor, destination, source, node.payload_offset);
+                                        |fmt|::write_byte(cursor, destination, 41u8);
+                                        format_tree(cursor, destination, source, nodes, node_count, stack, next_len, fuel - 1u64)
                                     },
                                     |term_table|::CAP_SCALAR_SUCCESSOR ->
                                         match next_len <= 510u64 {
                                             false -> {
-                                                c.ok = false;
+                                                cursor.ok = false;
                                             },
                                             true -> {
-                                                |fmt|::write_slice(c, dst, "Successor(");
+                                                |fmt|::write_slice(cursor, destination, "Successor(");
                                                 stack[next_len] = |fmt|::CapacityPrintFrame { kind: |fmt|::CAP_PRINT_CLOSE_PAREN, node_index: 0u32 };
                                                 stack[next_len + 1u64] = |fmt|::CapacityPrintFrame { kind: |fmt|::CAP_PRINT_NODE, node_index: node.left };
-                                                format_tree(c, dst, src, nodes, node_count, stack, next_len + 2u64, fuel - 1u64)
+                                                format_tree(cursor, destination, source, nodes, node_count, stack, next_len + 2u64, fuel - 1u64)
                                             }
                                         },
                                     |term_table|::CAP_SCALAR_ADD ->
                                         match next_len <= 508u64 {
                                             false -> {
-                                                c.ok = false;
+                                                cursor.ok = false;
                                             },
                                             true -> {
-                                                |fmt|::write_slice(c, dst, "Add(");
+                                                |fmt|::write_slice(cursor, destination, "Add(");
                                                 stack[next_len] = |fmt|::CapacityPrintFrame { kind: |fmt|::CAP_PRINT_CLOSE_PAREN, node_index: 0u32 };
                                                 stack[next_len + 1u64] = |fmt|::CapacityPrintFrame { kind: |fmt|::CAP_PRINT_NODE, node_index: node.right };
                                                 stack[next_len + 2u64] = |fmt|::CapacityPrintFrame { kind: |fmt|::CAP_PRINT_COMMA_SPACE, node_index: 0u32 };
                                                 stack[next_len + 3u64] = |fmt|::CapacityPrintFrame { kind: |fmt|::CAP_PRINT_NODE, node_index: node.left };
-                                                format_tree(c, dst, src, nodes, node_count, stack, next_len + 4u64, fuel - 1u64)
+                                                format_tree(cursor, destination, source, nodes, node_count, stack, next_len + 4u64, fuel - 1u64)
                                             }
                                         },
                                     |term_table|::CAP_SCALAR_SUBTRACT ->
                                         match next_len <= 508u64 {
                                             false -> {
-                                                c.ok = false;
+                                                cursor.ok = false;
                                             },
                                             true -> {
-                                                |fmt|::write_slice(c, dst, "Subtract(");
+                                                |fmt|::write_slice(cursor, destination, "Subtract(");
                                                 stack[next_len] = |fmt|::CapacityPrintFrame { kind: |fmt|::CAP_PRINT_CLOSE_PAREN, node_index: 0u32 };
                                                 stack[next_len + 1u64] = |fmt|::CapacityPrintFrame { kind: |fmt|::CAP_PRINT_NODE, node_index: node.right };
                                                 stack[next_len + 2u64] = |fmt|::CapacityPrintFrame { kind: |fmt|::CAP_PRINT_COMMA_SPACE, node_index: 0u32 };
                                                 stack[next_len + 3u64] = |fmt|::CapacityPrintFrame { kind: |fmt|::CAP_PRINT_NODE, node_index: node.left };
-                                                format_tree(c, dst, src, nodes, node_count, stack, next_len + 4u64, fuel - 1u64)
+                                                format_tree(cursor, destination, source, nodes, node_count, stack, next_len + 4u64, fuel - 1u64)
                                             }
                                         },
                                     |term_table|::CAP_SCALAR_MULTIPLY ->
                                         match next_len <= 508u64 {
                                             false -> {
-                                                c.ok = false;
+                                                cursor.ok = false;
                                             },
                                             true -> {
-                                                |fmt|::write_slice(c, dst, "Multiply(");
+                                                |fmt|::write_slice(cursor, destination, "Multiply(");
                                                 stack[next_len] = |fmt|::CapacityPrintFrame { kind: |fmt|::CAP_PRINT_CLOSE_PAREN, node_index: 0u32 };
                                                 stack[next_len + 1u64] = |fmt|::CapacityPrintFrame { kind: |fmt|::CAP_PRINT_NODE, node_index: node.right };
                                                 stack[next_len + 2u64] = |fmt|::CapacityPrintFrame { kind: |fmt|::CAP_PRINT_COMMA_SPACE, node_index: 0u32 };
                                                 stack[next_len + 3u64] = |fmt|::CapacityPrintFrame { kind: |fmt|::CAP_PRINT_NODE, node_index: node.left };
-                                                format_tree(c, dst, src, nodes, node_count, stack, next_len + 4u64, fuel - 1u64)
+                                                format_tree(cursor, destination, source, nodes, node_count, stack, next_len + 4u64, fuel - 1u64)
                                             }
                                         },
                                     _ -> {
-                                        c.ok = false;
+                                        cursor.ok = false;
                                     }
                                 }
                             }
                         }
                     },
                     _ -> {
-                        c.ok = false;
+                        cursor.ok = false;
                     }
                 }
             }
@@ -705,14 +705,14 @@ machine write_content_projection_expression(
         true ->
             match expr_tag.value {
                 |domains|::CONTENT_EXPRESSION_INTERVAL_SET -> {
-                    let cnt: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-                    match cnt.status == |codec|::CODEC_OK {
+                    let item_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
+                    match item_count.status == |codec|::CODEC_OK {
                         false -> {
                             cursor.ok = false;
                         },
                         true -> {
                             |fmt|::write_slice(cursor, out, "IntervalSet([");
-                            write_interval_pairs_loop(cursor, out, reader, bytes, 0u64, cnt.value);
+                            write_interval_pairs_loop(cursor, out, reader, bytes, 0u64, item_count.value);
                             |fmt|::write_slice(cursor, out, "])");
                         }
                     };
@@ -729,28 +729,28 @@ machine write_content_projection_expression(
     }
 
     machine write_interval_pairs_loop(
-        c: @mutable |fmt|::ReportCursor,
-        dst: @mutable [u8],
+        cursor: @mutable |fmt|::ReportCursor,
+        destination: @mutable [u8],
         rd: @mutable |wire|::WireReader,
-        src: @[u8],
-        idx: u64,
+        source: @[u8],
+        index: u64,
         count: u64
     )
-        requires idx <= count
-        terminates by count - idx {
-        transition idx == count || !c.ok {
+        requires index <= count
+        terminates by count - index {
+        transition index == count || !cursor.ok {
             true -> {},
             false -> {
-                match idx > 0u64 {
-                    true -> |fmt|::write_slice(c, dst, ", "),
+                match index > 0u64 {
+                    true -> |fmt|::write_slice(cursor, destination, ", "),
                     false -> {}
                 };
-                |fmt|::write_byte(c, dst, 40u8);
-                write_capacity_scalar_expr(c, dst, rd, src);
-                |fmt|::write_slice(c, dst, ", ");
-                write_capacity_scalar_expr(c, dst, rd, src);
-                |fmt|::write_byte(c, dst, 41u8);
-                write_interval_pairs_loop(c, dst, rd, src, idx + 1u64, count)
+                |fmt|::write_byte(cursor, destination, 40u8);
+                write_capacity_scalar_expr(cursor, destination, rd, source);
+                |fmt|::write_slice(cursor, destination, ", ");
+                write_capacity_scalar_expr(cursor, destination, rd, source);
+                |fmt|::write_byte(cursor, destination, 41u8);
+                write_interval_pairs_loop(cursor, destination, rd, source, index + 1u64, count)
             }
         }
     }
@@ -883,14 +883,14 @@ machine write_structural_domains(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     domains_table: @[|domains|::StructuralDomainRow],
-    idx: u64
+    index: u64
 )
-    requires idx <= domains_table.length
-    terminates by domains_table.length - idx {
-    transition idx == domains_table.length || !cursor.ok {
+    requires index <= domains_table.length
+    terminates by domains_table.length - index {
+    transition index == domains_table.length || !cursor.ok {
         true -> {},
         false -> {
-            let row: |domains|::StructuralDomainRow = domains_table[idx];
+            let row: |domains|::StructuralDomainRow = domains_table[index];
             |fmt|::write_slice(cursor, out, "domain id=domain:");
             |fmt|::write_u64(cursor, out, row.id);
             |fmt|::write_slice(cursor, out, " identity=");
@@ -905,7 +905,7 @@ machine write_structural_domains(
                     |fmt|::write_slice(cursor, out, ")\n");
                 }
             };
-            write_structural_domains(cursor, out, semantic, identities, domains_table, idx + 1u64)
+            write_structural_domains(cursor, out, semantic, identities, domains_table, index + 1u64)
         }
     }
 }
@@ -921,14 +921,14 @@ machine write_services(
     identities: @[|prefix|::IdentitySlot],
     services: @[|service_reach|::ServiceDeclarationRow],
     service_parents: @[u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= services.length
-    terminates by services.length - idx {
-    transition idx == services.length || !cursor.ok {
+    requires index <= services.length
+    terminates by services.length - index {
+    transition index == services.length || !cursor.ok {
         true -> {},
         false -> {
-            let row: |service_reach|::ServiceDeclarationRow = services[idx];
+            let row: |service_reach|::ServiceDeclarationRow = services[index];
             match row.parents_start <= service_parents.length && row.parents_count <= service_parents.length - row.parents_start {
                 false -> {
                     cursor.ok = false;
@@ -943,7 +943,7 @@ machine write_services(
                     |fmt|::write_slice(cursor, out, "]\n");
                 }
             };
-            write_services(cursor, out, semantic, identities, services, service_parents, idx + 1u64)
+            write_services(cursor, out, semantic, identities, services, service_parents, index + 1u64)
         }
     }
 
@@ -984,14 +984,14 @@ machine write_boundary_machines(
     types_table: @[|structural|::StructuralRow],
     services: @[|service_reach|::ServiceDeclarationRow],
     boundaries: @[|access_calling|::BoundaryMachineRow],
-    idx: u64
+    index: u64
 )
-    requires idx <= boundaries.length
-    terminates by boundaries.length - idx {
-    transition idx == boundaries.length || !cursor.ok {
+    requires index <= boundaries.length
+    terminates by boundaries.length - index {
+    transition index == boundaries.length || !cursor.ok {
         true -> {},
         false -> {
-            let row: |access_calling|::BoundaryMachineRow = boundaries[idx];
+            let row: |access_calling|::BoundaryMachineRow = boundaries[index];
             match row.start <= row.end && row.end <= semantic.length {
                 false -> {
                     cursor.ok = false;
@@ -1020,7 +1020,7 @@ machine write_boundary_machines(
                     };
                 }
             };
-            write_boundary_machines(cursor, out, semantic, identities, types_table, services, boundaries, idx + 1u64)
+            write_boundary_machines(cursor, out, semantic, identities, types_table, services, boundaries, index + 1u64)
         }
     }
 }
@@ -1031,17 +1031,17 @@ machine write_boundary_machines(
 
 machine find_service_identity(
     services: @[|service_reach|::ServiceDeclarationRow],
-    idx: u64,
+    index: u64,
     target_id: u64
 ) -> u64
-    requires idx <= services.length
+    requires index <= services.length
     ensures result <= services.length
-    terminates by services.length - idx {
+    terminates by services.length - index {
     transition {
-        idx == 0u64 && target_id > 0u64 && target_id <= services.length && services[target_id - 1u64].service_id == target_id -> target_id - 1u64,
-        idx == services.length -> services.length,
-        services[idx].service_id == target_id -> idx,
-        _ -> find_service_identity(services, idx + 1u64, target_id)
+        index == 0u64 && target_id > 0u64 && target_id <= services.length && services[target_id - 1u64].service_id == target_id -> target_id - 1u64,
+        index == services.length -> services.length,
+        services[index].service_id == target_id -> index,
+        _ -> find_service_identity(services, index + 1u64, target_id)
     }
 }
 
@@ -1120,14 +1120,14 @@ machine write_service_ceiling(
         services: @[|service_reach|::ServiceDeclarationRow],
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
-        idx: u64,
+        index: u64,
         count: u64,
         has_previous: bool8,
         previous_id: u64
     )
-        requires idx <= count
-        terminates by count - idx {
-        transition idx == count || !cursor.ok {
+        requires index <= count
+        terminates by count - index {
+        transition index == count || !cursor.ok {
             true -> {},
             false -> {
                 let svc_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -1136,7 +1136,7 @@ machine write_service_ceiling(
                         cursor.ok = false;
                     },
                     true -> {
-                        match idx > 0u64 {
+                        match index > 0u64 {
                             true -> |fmt|::write_slice(cursor, out, ","),
                             false -> {}
                         };
@@ -1144,7 +1144,7 @@ machine write_service_ceiling(
                         |fmt|::write_u64(cursor, out, svc_id.value);
                         |fmt|::write_slice(cursor, out, ":");
                         write_service_name(cursor, out, semantic, identities, services, svc_id.value);
-                        write_service_ceiling_loop(cursor, out, semantic, identities, services, reader, bytes, idx + 1u64, count, true, svc_id.value)
+                        write_service_ceiling_loop(cursor, out, semantic, identities, services, reader, bytes, index + 1u64, count, true, svc_id.value)
                     }
                 }
             }
@@ -1233,12 +1233,12 @@ machine write_structural_path_debug(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         path_mode: u8,
-        idx: u64,
+        index: u64,
         count: u64
     )
-        requires idx <= count
-        terminates by count - idx {
-        transition idx == count || !cursor.ok {
+        requires index <= count
+        terminates by count - index {
+        transition index == count || !cursor.ok {
             true -> {},
             false -> {
                 let raw_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
@@ -1254,12 +1254,12 @@ machine write_structural_path_debug(
                                 cursor.ok = false;
                             },
                             true -> {
-                                match idx > 0u64 {
+                                match index > 0u64 {
                                     true -> |fmt|::write_slice(cursor, out, ", "),
                                     false -> {}
                                 };
                                 write_structural_path_segment(cursor, out, seg.value);
-                                write_segments_loop(cursor, out, reader, bytes, path_mode, idx + 1u64, count)
+                                write_segments_loop(cursor, out, reader, bytes, path_mode, index + 1u64, count)
                             }
                         }
                     }
@@ -1293,12 +1293,12 @@ machine write_boundary_requirements(
         out: @mutable [u8],
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
-        idx: u64,
+        index: u64,
         count: u64
     )
-        requires idx <= count
-        terminates by count - idx {
-        transition idx == count || !cursor.ok {
+        requires index <= count
+        terminates by count - index {
+        transition index == count || !cursor.ok {
             true -> {},
             false -> {
                 let arg_index: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
@@ -1316,7 +1316,7 @@ machine write_boundary_requirements(
                         cursor.ok = false;
                     },
                     true -> {
-                        match idx > 0u64 {
+                        match index > 0u64 {
                             true -> |fmt|::write_slice(cursor, out, ","),
                             false -> {}
                         };
@@ -1327,7 +1327,7 @@ machine write_boundary_requirements(
                         |fmt|::write_slice(cursor, out, ":path:");
                         mutable path_reader: |wire|::WireReader = |wire|::WireReader { offset: path_offset };
                         write_structural_path_debug(cursor, out, @mutable path_reader, bytes, |fmt|::PATH_MODE_QUALIFICATION);
-                        write_requirements_loop(cursor, out, reader, bytes, idx + 1u64, count)
+                        write_requirements_loop(cursor, out, reader, bytes, index + 1u64, count)
                     }
                 }
             }
@@ -1358,12 +1358,12 @@ machine write_value_declarations_reader(
         out: @mutable [u8],
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
-        idx: u64,
+        index: u64,
         count: u64
     )
-        requires idx <= count
-        terminates by count - idx {
-        transition idx == count || !cursor.ok {
+        requires index <= count
+        terminates by count - index {
+        transition index == count || !cursor.ok {
             true -> {},
             false -> {
                 let val_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -1384,7 +1384,7 @@ machine write_value_declarations_reader(
                         cursor.ok = false;
                     },
                     true -> {
-                        match idx > 0u64 {
+                        match index > 0u64 {
                             true -> |fmt|::write_slice(cursor, out, ", "),
                             false -> {}
                         };
@@ -1395,7 +1395,7 @@ machine write_value_declarations_reader(
                         |fmt|::write_slice(cursor, out, ", qualifications: ScalarQualificationSetId(");
                         |fmt|::write_u64(cursor, out, quals.value);
                         |fmt|::write_slice(cursor, out, ") }");
-                        write_values_loop(cursor, out, reader, bytes, idx + 1u64, count)
+                        write_values_loop(cursor, out, reader, bytes, index + 1u64, count)
                     }
                 }
             }
@@ -1440,12 +1440,12 @@ machine write_erased_proof_formals_reader(
         identities: @[|prefix|::IdentitySlot],
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
-        idx: u64,
+        index: u64,
         count: u64
     )
-        requires idx <= count
-        terminates by count - idx {
-        transition idx == count || !cursor.ok {
+        requires index <= count
+        terminates by count - index {
+        transition index == count || !cursor.ok {
             true -> {},
             false -> {
                 let source_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
@@ -1462,7 +1462,7 @@ machine write_erased_proof_formals_reader(
                         cursor.ok = false;
                     },
                     true -> {
-                        match idx > 0u64 {
+                        match index > 0u64 {
                             true -> |fmt|::write_slice(cursor, out, ","),
                             false -> {}
                         };
@@ -1473,7 +1473,7 @@ machine write_erased_proof_formals_reader(
                         |fmt|::write_u64(cursor, out, position.value as u64);
                         |fmt|::write_slice(cursor, out, ":");
                         |fmt|::write_identity(cursor, out, semantic, identities, type_identity.value);
-                        write_proofs_loop(cursor, out, semantic, identities, reader, bytes, idx + 1u64, count)
+                        write_proofs_loop(cursor, out, semantic, identities, reader, bytes, index + 1u64, count)
                     }
                 }
             }
@@ -1517,14 +1517,14 @@ machine write_structural_parameters(
         out: @mutable [u8],
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
-        idx: u64,
+        index: u64,
         count: u64,
         has_previous: bool8,
         previous_id: u64
     )
-        requires idx <= count
-        terminates by count - idx {
-        transition idx == count || !cursor.ok {
+        requires index <= count
+        terminates by count - index {
+        transition index == count || !cursor.ok {
             true -> {},
             false -> {
                 let dom: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -1533,13 +1533,13 @@ machine write_structural_parameters(
                         cursor.ok = false;
                     },
                     true -> {
-                        match idx > 0u64 {
+                        match index > 0u64 {
                             true -> |fmt|::write_slice(cursor, out, ","),
                             false -> {}
                         };
                         |fmt|::write_slice(cursor, out, "domain:");
                         |fmt|::write_u64(cursor, out, dom.value);
-                        write_param_domains_loop(cursor, out, reader, bytes, idx + 1u64, count, true, dom.value)
+                        write_param_domains_loop(cursor, out, reader, bytes, index + 1u64, count, true, dom.value)
                     }
                 }
             }
@@ -1551,15 +1551,15 @@ machine write_structural_parameters(
         out: @mutable [u8],
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
-        idx: u64,
+        index: u64,
         count: u64
     )
-        requires idx <= count
-        terminates by count - idx {
-        transition idx == count || !cursor.ok {
+        requires index <= count
+        terminates by count - index {
+        transition index == count || !cursor.ok {
             true -> {},
             false -> {
-                match idx > 0u64 {
+                match index > 0u64 {
                     true -> |fmt|::write_slice(cursor, out, ", "),
                     false -> {}
                 };
@@ -1577,7 +1577,7 @@ machine write_structural_parameters(
                         |fmt|::write_slice(cursor, out, ", domain: StructuralDomainId(");
                         |fmt|::write_u64(cursor, out, dom.value);
                         |fmt|::write_slice(cursor, out, ") }");
-                        write_projected_quals_loop(cursor, out, reader, bytes, idx + 1u64, count)
+                        write_projected_quals_loop(cursor, out, reader, bytes, index + 1u64, count)
                     }
                 }
             }
@@ -1593,12 +1593,12 @@ machine write_structural_parameters(
         machine_id: u64,
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
-        idx: u64,
+        index: u64,
         count: u64
     )
-        requires idx <= count
-        terminates by count - idx {
-        transition idx == count || !cursor.ok {
+        requires index <= count
+        terminates by count - index {
+        transition index == count || !cursor.ok {
             true -> {},
             false -> {
                 let place_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -1606,7 +1606,7 @@ machine write_structural_parameters(
                     true -> |wire|::read_u32(reader, bytes),
                     false -> |wire|::ReadU32Result { status: place_id.status, value: 0u32 }
                 };
-                let type_id: |wire|::ReadU64Result = match position.status == |codec|::CODEC_OK && (position.value as u64) == idx {
+                let type_id: |wire|::ReadU64Result = match position.status == |codec|::CODEC_OK && (position.value as u64) == index {
                     true -> |wire|::read_id(reader, bytes),
                     false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_NON_CANONICAL_ORDER, value: 0u64 }
                 };
@@ -1630,7 +1630,7 @@ machine write_structural_parameters(
                         |fmt|::write_slice(cursor, out, "parameter machine=machine:");
                         |fmt|::write_u64(cursor, out, machine_id);
                         |fmt|::write_slice(cursor, out, " index=");
-                        |fmt|::write_u64(cursor, out, idx);
+                        |fmt|::write_u64(cursor, out, index);
                         |fmt|::write_slice(cursor, out, " place=place:");
                         |fmt|::write_u64(cursor, out, place_id.value);
                         |fmt|::write_slice(cursor, out, " type=");
@@ -1659,7 +1659,7 @@ machine write_structural_parameters(
                                     false -> {
                                         cursor.ok = false;
                                     },
-                                    true -> write_params_loop(cursor, out, semantic, identities, types_table, machine_id, reader, bytes, idx + 1u64, count)
+                                    true -> write_params_loop(cursor, out, semantic, identities, types_table, machine_id, reader, bytes, index + 1u64, count)
                                 }
                             }
                         }
@@ -1692,14 +1692,14 @@ machine write_entry_claims(
         machine_id: u64,
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
-        idx: u64,
+        index: u64,
         count: u64,
         has_previous: bool8,
         previous_id: u64
     )
-        requires idx <= count
-        terminates by count - idx {
-        transition idx == count || !cursor.ok {
+        requires index <= count
+        terminates by count - index {
+        transition index == count || !cursor.ok {
             true -> {},
             false -> {
                 let claim_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -1723,7 +1723,7 @@ machine write_entry_claims(
                         |fmt|::write_slice(cursor, out, " input=place:");
                         |fmt|::write_u64(cursor, out, input_id.value);
                         |fmt|::write_byte(cursor, out, 10u8);
-                        write_claims_loop(cursor, out, machine_id, reader, bytes, idx + 1u64, count, true, claim_id.value)
+                        write_claims_loop(cursor, out, machine_id, reader, bytes, index + 1u64, count, true, claim_id.value)
                     }
                 }
             }

@@ -143,28 +143,28 @@ public machine checked_add_u32(
     lhs: u32,
     rhs: u32
 ) -> CheckedU32 {
-    let l: u64 = lhs as u64;
-    let r: u64 = rhs as u64;
-    match r > MAX_U32_U64 - l {
+    let length: u64 = lhs as u64;
+    let range_value: u64 = rhs as u64;
+    match range_value > MAX_U32_U64 - length {
         true -> CheckedU32 { ok: false, value: 0u32 },
-        false -> CheckedU32 { ok: true, value: (l + r) as u32 }
+        false -> CheckedU32 { ok: true, value: (length + range_value) as u32 }
     }
 }
 
 public machine widest_word(
     remaining: u32
 ) -> u8 {
-    let r: u64 = remaining as u64;
-    match r >= 8u64 {
+    let range_value: u64 = remaining as u64;
+    match range_value >= 8u64 {
         true -> 8u8,
         false -> {
-            match r >= 4u64 {
+            match range_value >= 4u64 {
                 true -> 4u8,
                 false -> {
-                    match r >= 2u64 {
+                    match range_value >= 2u64 {
                         true -> 2u8,
                         false -> {
-                            match r == 1u64 {
+                            match range_value == 1u64 {
                                 true -> 1u8,
                                 false -> 0u8
                             }
@@ -179,10 +179,10 @@ public machine widest_word(
 public machine is_pow2_u16(
     value: u16
 ) -> bool8 {
-    let v: u64 = value as u64;
-    match v == 0u64 {
+    let entry_value: u64 = value as u64;
+    match entry_value == 0u64 {
         true -> false,
-        false -> (v & (v - 1u64)) == 0u64
+        false -> (entry_value & (entry_value - 1u64)) == 0u64
     }
 }
 
@@ -253,8 +253,8 @@ machine collect_location_pieces_step(
             let loc: ValueLocationSpec = locations[cursor];
             match loc.loc_kind {
                 0u64 -> {
-                    let sz: u64 = loc.byte_size as u64;
-                    let valid_sz: bool8 = sz == 1u64 || sz == 2u64 || sz == 4u64 || sz == 8u64;
+                    let size: u64 = loc.byte_size as u64;
+                    let valid_sz: bool8 = size == 1u64 || size == 2u64 || size == 4u64 || size == 8u64;
                     match valid_sz {
                         false -> BuildPiecesResult {
                                 status: BR_STATUS_UNSUPPORTED_TRANSPORT,
@@ -269,7 +269,7 @@ machine collect_location_pieces_step(
                                         reg_id: loc.reg_id,
                                         stack_offset: 0u32,
                                         value_byte_offset: loc.value_byte_offset,
-                                        byte_size: sz as u8
+                                        byte_size: size as u8
                                     };
                                     collect_location_pieces_step(locations, cursor + 1u64, end, is_borrowed, written + 1u64, out_pieces)
                                 }
@@ -331,18 +331,18 @@ machine collect_location_pieces_step(
 machine pieces_sorted_step(
     pieces: @[ValuePiece],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= pieces.length
-    requires idx >= 1u64
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index >= 1u64
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true -> {
-            match (pieces[idx - 1u64].value_byte_offset as u64) <= (pieces[idx].value_byte_offset as u64) {
+            match (pieces[index - 1u64].value_byte_offset as u64) <= (pieces[index].value_byte_offset as u64) {
                 false -> false,
-                true -> pieces_sorted_step(pieces, count, idx + 1u64)
+                true -> pieces_sorted_step(pieces, count, index + 1u64)
             }
         }
     }
@@ -373,9 +373,9 @@ machine sift_down_pieces(
             };
             transition heap_count - best_child < heap_count - root_index && (pieces[root_index].value_byte_offset as u64) < (pieces[best_child].value_byte_offset as u64) {
                 true -> {
-                    let tmp: ValuePiece = pieces[root_index];
+                    let temporary: ValuePiece = pieces[root_index];
                     pieces[root_index] = pieces[best_child];
-                    pieces[best_child] = tmp;
+                    pieces[best_child] = temporary;
                     sift_down_pieces(pieces, heap_count, best_child)
                 },
                 false -> {}
@@ -643,12 +643,12 @@ machine find_aligned_home_step(
     match cursor < end {
         false -> FindAlignedHomeResult { found: false, home: empty_aligned_home() },
         true -> {
-            let h: AlignedHome = homes[cursor];
+            let handle: AlignedHome = homes[cursor];
             let off_u64: u64 = offset as u64;
-            let h_off: u64 = h.offset as u64;
-            let h_sz: u64 = h.byte_size as u64;
+            let h_off: u64 = handle.offset as u64;
+            let h_sz: u64 = handle.byte_size as u64;
             match off_u64 >= h_off && (off_u64 - h_off) < h_sz {
-                true -> FindAlignedHomeResult { found: true, home: h },
+                true -> FindAlignedHomeResult { found: true, home: handle },
                 false -> find_aligned_home_step(homes, cursor + 1u64, end, offset)
             }
         }
@@ -673,15 +673,15 @@ public machine validate_memory(
     offset: u32,
     size: u8
 ) -> bool8 {
-    let sz: u64 = size as u64;
+    let byte_size: u64 = size as u64;
     let is_vec: bool8 = reg_id >= REG_VECTOR_BASE;
     let valid_width: bool8 = match is_vec {
-        true -> sz == 4u64 || sz == 8u64 || sz == 16u64,
-        false -> sz == 1u64 || sz == 2u64 || sz == 4u64 || sz == 8u64
+        true -> byte_size == 4u64 || byte_size == 8u64 || byte_size == 16u64,
+        false -> byte_size == 1u64 || byte_size == 2u64 || byte_size == 4u64 || byte_size == 8u64
     };
     let arch_ok: bool8 = match arch {
         0u64 -> (offset as u64) <= MAX_I32_U64,
-        1u64 -> sz != 16u64 || ((offset as u64) % 16u64) == 0u64,
+        1u64 -> byte_size != 16u64 || ((offset as u64) % 16u64) == 0u64,
         _ -> false
     };
     valid_width && arch_ok && reg_id != REG_X86_RSP
@@ -881,10 +881,10 @@ public machine emit_copy_word(
     op_count: u64
 ) -> EmitOpsResult
     requires home_count <= homes.length {
-    let r1: EmitOpsResult = emit_memory(cfg, homes, home_count, cfg.scratch, source, size, true, ops, op_count);
-    match r1.status == BR_STATUS_OK {
-        false -> r1,
-        true -> emit_memory(cfg, homes, home_count, cfg.scratch, destination, size, false, ops, r1.op_count)
+    let second_value: EmitOpsResult = emit_memory(cfg, homes, home_count, cfg.scratch, source, size, true, ops, op_count);
+    match second_value.status == BR_STATUS_OK {
+        false -> second_value,
+        true -> emit_memory(cfg, homes, home_count, cfg.scratch, destination, size, false, ops, second_value.op_count)
     }
 }
 

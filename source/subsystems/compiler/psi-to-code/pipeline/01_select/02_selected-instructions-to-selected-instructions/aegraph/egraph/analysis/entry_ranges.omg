@@ -241,27 +241,24 @@ public machine collect_normalized_entry_ranges(
                         match src_lk.found && dst_lk.found {
                             false -> counts,
                             true -> {
-                                let src: VirtualRegisterSummary = vregs[src_lk.position];
-                                let dst: VirtualRegisterSummary = vregs[dst_lk.position];
-                                let origins_and_types_match: bool8 = src.origin_kind == VREG_ORIGIN_ENTRY_PARAMETER && dst.origin_kind == VREG_ORIGIN_INSTRUCTION_RESULT
-                                    && dst.origin_instruction_id == inst.instruction_id && dst.source_value_id == src.source_value_id && src.scalar_kind == SCALAR_KIND_INTEGER
-                                    && dst.scalar_kind == SCALAR_KIND_INTEGER && src.integer_sign == dst.integer_sign && src.integer_bits == dst.integer_bits
-                                    && src.register_class_id == dst.register_class_id && extension_matches_integer_type(
-                                    src.integer_sign,
-                                    src.integer_bits,
-                                    inst
-                                );
+                                let source: VirtualRegisterSummary = vregs[src_lk.position];
+                                let destination: VirtualRegisterSummary = vregs[dst_lk.position];
+                                let origins_and_types_match: bool8 = source.origin_kind == VREG_ORIGIN_ENTRY_PARAMETER && destination.origin_kind == VREG_ORIGIN_INSTRUCTION_RESULT
+                                    && destination.origin_instruction_id == inst.instruction_id && destination.source_value_id == source.source_value_id
+                                    && source.scalar_kind == SCALAR_KIND_INTEGER && destination.scalar_kind == SCALAR_KIND_INTEGER && source.integer_sign == destination.integer_sign
+                                    && source.integer_bits == destination.integer_bits && source.register_class_id == destination.register_class_id
+                                    && extension_matches_integer_type(source.integer_sign, source.integer_bits, inst);
                                 match origins_and_types_match {
                                     false -> counts,
                                     true -> {
-                                        let found_range: |eg|::ValueRange = lookup_parameter_range(checked_params, param_count, src.source_value_id);
+                                        let found_range: |eg|::ValueRange = lookup_parameter_range(checked_params, param_count, source.source_value_id);
                                         match found_range.has {
                                             true -> {
                                                 match counts.written_count < out_bindings.length {
                                                     true -> {
                                                         out_bindings[counts.written_count] = NormalizedEntryRangeBinding {
-                                                            source_vreg_id: src.vreg_id,
-                                                            destination_vreg_id: dst.vreg_id,
+                                                            source_vreg_id: source.vreg_id,
+                                                            destination_vreg_id: destination.vreg_id,
                                                             range: found_range
                                                         };
                                                     },
@@ -646,24 +643,24 @@ machine read_vreg_range(
     ranges: @[|eg|::ValueRange],
     vreg: u32
 ) -> |eg|::ValueRange {
-    let idx: u64 = vreg as u64;
-    transition vreg != NO_WATCH_VREG && idx < ranges.length {
-        true -> ranges[idx],
+    let index: u64 = vreg as u64;
+    transition vreg != NO_WATCH_VREG && index < ranges.length {
+        true -> ranges[index],
         false -> |eg|::range_none()
     }
 }
 
 machine clamp_i64(
-    val: i64,
+    value: i64,
     lo: i64,
     hi: i64
 ) -> i64 {
-    match val < lo {
+    match value < lo {
         true -> lo,
         false ->
-            match val > hi {
+            match value > hi {
                 true -> hi,
-                false -> val
+                false -> value
             }
     }
 }
@@ -719,12 +716,12 @@ public machine derive_inst_range(
             match inst.shift >= 1u8 && inst.shift <= 63u8 {
                 false -> |eg|::range_none(),
                 true -> {
-                    let r: |eg|::ValueRange = read_vreg_range(ranges, inst.src0_vreg);
+                    let range_value: |eg|::ValueRange = read_vreg_range(ranges, inst.src0_vreg);
                     let sh: u64 = inst.shift as u64;
-                    match r.has && r.min_v >= 0i64 && r.max_v >= r.min_v {
+                    match range_value.has && range_value.min_v >= 0i64 && range_value.max_v >= range_value.min_v {
                         true -> {
-                            let lo: i64 = ((r.min_v as u64) >> sh) as i64;
-                            let hi: i64 = ((r.max_v as u64) >> sh) as i64;
+                            let lo: i64 = ((range_value.min_v as u64) >> sh) as i64;
+                            let hi: i64 = ((range_value.max_v as u64) >> sh) as i64;
                             |eg|::range_new(lo, hi)
                         },
                         false -> {
@@ -764,20 +761,20 @@ public machine derive_inst_range(
 
 machine zero_prop_scratch_loop(
     vreg_count: u64,
-    idx: u64,
+    index: u64,
     watch_counts: @mutable [u32],
     in_worklist: @mutable [bool8],
     pop_counts: @mutable [u8]
 )
-    requires vreg_count <= watch_counts.length && vreg_count <= in_worklist.length && vreg_count <= pop_counts.length && idx <= vreg_count
-    terminates by vreg_count - idx {
-    transition idx < vreg_count {
+    requires vreg_count <= watch_counts.length && vreg_count <= in_worklist.length && vreg_count <= pop_counts.length && index <= vreg_count
+    terminates by vreg_count - index {
+    transition index < vreg_count {
         false -> {},
         true -> {
-            watch_counts[idx] = 0u32;
-            in_worklist[idx] = false;
-            pop_counts[idx] = 0u8;
-            zero_prop_scratch_loop(vreg_count, idx + 1u64, watch_counts, in_worklist, pop_counts)
+            watch_counts[index] = 0u32;
+            in_worklist[index] = false;
+            pop_counts[index] = 0u8;
+            zero_prop_scratch_loop(vreg_count, index + 1u64, watch_counts, in_worklist, pop_counts)
         }
     }
 }
@@ -966,15 +963,15 @@ machine count_watch_vreg(
     transition vreg == NO_WATCH_VREG {
         true -> true,
         false -> {
-            let idx: u64 = vreg as u64;
-            transition idx < vreg_count {
+            let index: u64 = vreg as u64;
+            transition index < vreg_count {
                 false -> false,
                 true -> {
-                    let cur: u32 = watch_counts[idx];
-                    transition cur < 4294967295u32 {
+                    let current: u32 = watch_counts[index];
+                    transition current < 4294967295u32 {
                         false -> false,
                         true -> {
-                            watch_counts[idx] = cur + 1u32;
+                            watch_counts[index] = current + 1u32;
                             true
                         }
                     }
@@ -1032,26 +1029,26 @@ data WatchPrefixOutcome [copy] {
 
 machine build_watch_offsets_loop(
     vreg_count: u64,
-    idx: u64,
+    index: u64,
     running: u64,
     watch_counts: @mutable [u32],
     watch_offsets: @mutable [u32]
 ) -> WatchPrefixOutcome
-    requires vreg_count <= watch_counts.length && vreg_count < watch_offsets.length && idx <= vreg_count && running <= 4294967295u64
+    requires vreg_count <= watch_counts.length && vreg_count < watch_offsets.length && index <= vreg_count && running <= 4294967295u64
     ensures result.total <= 4294967295u64
-    terminates by vreg_count - idx {
-    transition idx < vreg_count {
+    terminates by vreg_count - index {
+    transition index < vreg_count {
         false -> {
             watch_offsets[vreg_count] = running as u32;
             WatchPrefixOutcome { ok: true, total: running }
         },
         true -> {
-            let cnt: u64 = watch_counts[idx] as u64;
-            watch_offsets[idx] = running as u32;
-            watch_counts[idx] = running as u32;
-            transition cnt <= 4294967295u64 - running {
+            let count: u64 = watch_counts[index] as u64;
+            watch_offsets[index] = running as u32;
+            watch_counts[index] = running as u32;
+            transition count <= 4294967295u64 - running {
                 false -> WatchPrefixOutcome { ok: false, total: 0u64 },
-                true -> build_watch_offsets_loop(vreg_count, idx + 1u64, running + cnt, watch_counts, watch_offsets)
+                true -> build_watch_offsets_loop(vreg_count, index + 1u64, running + count, watch_counts, watch_offsets)
             }
         }
     }
@@ -1068,16 +1065,16 @@ machine push_watch_entry(
     transition vreg == NO_WATCH_VREG {
         true -> true,
         false -> {
-            let idx: u64 = vreg as u64;
-            transition idx < vreg_count {
+            let index: u64 = vreg as u64;
+            transition index < vreg_count {
                 false -> false,
                 true -> {
-                    let slot: u64 = watch_cursors[idx] as u64;
+                    let slot: u64 = watch_cursors[index] as u64;
                     transition slot < watch_props.length && slot < 4294967295u64 {
                         false -> false,
                         true -> {
                             watch_props[slot] = prop_u32;
-                            watch_cursors[idx] = (slot + 1u64) as u32;
+                            watch_cursors[index] = (slot + 1u64) as u32;
                             true
                         }
                     }

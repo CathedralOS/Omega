@@ -60,15 +60,15 @@ public machine parse_selected(
             _ -> {
                 let file: |custody|::SourceFile = files[index];
                 let start: u64 = file.source.start;
-                let len: u64 = file.source.len;
+                let byte_length: u64 = file.source.len;
                 let generation: u64 = (first as u64) + used;
                 transition {
                     generation > |paging|::MAX_PAGE_ID -> BatchResult::PageCapacity,
-                    start > bytes.length || len > bytes.length - start -> BatchResult::InvalidSource,
+                    start > bytes.length || byte_length > bytes.length - start -> BatchResult::InvalidSource,
                     _ -> {
                         pages[used].file = file;
                         let result: |syntax|::ParseResult = |syntax|::parse_page_reusing(
-                            @bytes[start..start + len],
+                            @bytes[start..start + byte_length],
                             index as u32,
                             generation as u32,
                             @mutable pages[used].parsed,
@@ -158,12 +158,12 @@ public machine parse_range_with_scratch(
             _ -> {
                 let file: |custody|::SourceFile = files[index];
                 let start: u64 = file.source.start;
-                let len: u64 = file.source.len;
+                let byte_length: u64 = file.source.len;
                 transition {
-                    file.source_id.index != index || start > bytes.length || len > bytes.length - start -> BatchResult::InvalidSource,
+                    file.source_id.index != index || start > bytes.length || byte_length > bytes.length - start -> BatchResult::InvalidSource,
                     _ -> {
                         let result: |syntax|::ParseResult = |syntax|::parse_page_reusing(
-                            @bytes[start..start + len],
+                            @bytes[start..start + byte_length],
                             index as u32,
                             (index + 1) as u32,
                             scratch,

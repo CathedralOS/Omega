@@ -221,22 +221,23 @@ public machine classify_address_origin(
 
 machine validate_pointer_chase_loop(
     slots: @[PointerChaseSlot],
-    idx: u64,
+    index: u64,
     total_indices: u64,
     leaf_index: u64
 ) -> PointerChaseResult
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    match idx >= slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    match index >= slots.length {
         true -> PointerChaseResult {
                 valid: true,
                 leaf_index_start: leaf_index,
                 load_count: slots.length
             },
         false ->
-            match slots[idx].scalar_descriptor || slots[idx].index_start < leaf_index || slots[idx].index_start > slots[idx].index_end || slots[idx].index_end > total_indices {
+            match slots[index].scalar_descriptor || slots[index].index_start < leaf_index || slots[index].index_start > slots[index].index_end
+                    || slots[index].index_end > total_indices {
                 true -> PointerChaseResult { valid: false, leaf_index_start: 0u64, load_count: 0u64 },
-                false -> validate_pointer_chase_loop(slots, idx + 1u64, total_indices, slots[idx].index_end)
+                false -> validate_pointer_chase_loop(slots, index + 1u64, total_indices, slots[index].index_end)
             }
     }
 }

@@ -82,22 +82,22 @@ public machine pe_dll_characteristics(
 }
 
 machine zero_range_8(
-    buf: @mutable [u8],
-    i: u64,
+    buffer: @mutable [u8],
+    index: u64,
     end: u64
 )
-    requires i <= end && end <= buf.length
-    terminates by end - i {
-    match end >= 8u64 && i <= end - 8u64 {
+    requires index <= end && end <= buffer.length
+    terminates by end - index {
+    match end >= 8u64 && index <= end - 8u64 {
         true -> {
-            |byte_obs|::store_u64_le(buf, i, 0u64);
-            zero_range_8(buf, i + 8u64, end)
+            |byte_obs|::store_u64_le(buffer, index, 0u64);
+            zero_range_8(buffer, index + 8u64, end)
         },
         false ->
-            match i < end {
+            match index < end {
                 true -> {
-                    buf[i] = 0u8;
-                    zero_range_8(buf, i + 1u64, end)
+                    buffer[index] = 0u8;
+                    zero_range_8(buffer, index + 1u64, end)
                 },
                 false -> {}
             }
@@ -105,56 +105,56 @@ machine zero_range_8(
 }
 
 machine put_u16_le(
-    buf: @mutable [u8],
-    off: u64,
-    v: u16
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u16
 )
-    requires buf.length >= 2u64 && off <= buf.length - 2u64 {
-    buf[off] = (v & 0xffu16) as u8;
-    buf[off + 1u64] = ((v >> 8u16) & 0xffu16) as u8;
+    requires buffer.length >= 2u64 && offset <= buffer.length - 2u64 {
+    buffer[offset] = (value & 0xffu16) as u8;
+    buffer[offset + 1u64] = ((value >> 8u16) & 0xffu16) as u8;
 }
 
 machine put_u32_le(
-    buf: @mutable [u8],
-    off: u64,
-    v: u32
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u32
 )
-    requires buf.length >= 4u64 && off <= buf.length - 4u64 {
-    buf[off] = (v & 0xffu32) as u8;
-    buf[off + 1u64] = ((v >> 8u32) & 0xffu32) as u8;
-    buf[off + 2u64] = ((v >> 16u32) & 0xffu32) as u8;
-    buf[off + 3u64] = ((v >> 24u32) & 0xffu32) as u8;
+    requires buffer.length >= 4u64 && offset <= buffer.length - 4u64 {
+    buffer[offset] = (value & 0xffu32) as u8;
+    buffer[offset + 1u64] = ((value >> 8u32) & 0xffu32) as u8;
+    buffer[offset + 2u64] = ((value >> 16u32) & 0xffu32) as u8;
+    buffer[offset + 3u64] = ((value >> 24u32) & 0xffu32) as u8;
 }
 
 machine put_u64_le(
-    buf: @mutable [u8],
-    off: u64,
-    v: u64
+    buffer: @mutable [u8],
+    offset: u64,
+    value: u64
 )
-    requires buf.length >= 8u64 && off <= buf.length - 8u64 {
-    buf[off] = (v & 0xffu64) as u8;
-    buf[off + 1u64] = ((v >> 8u64) & 0xffu64) as u8;
-    buf[off + 2u64] = ((v >> 16u64) & 0xffu64) as u8;
-    buf[off + 3u64] = ((v >> 24u64) & 0xffu64) as u8;
-    buf[off + 4u64] = ((v >> 32u64) & 0xffu64) as u8;
-    buf[off + 5u64] = ((v >> 40u64) & 0xffu64) as u8;
-    buf[off + 6u64] = ((v >> 48u64) & 0xffu64) as u8;
-    buf[off + 7u64] = ((v >> 56u64) & 0xffu64) as u8;
+    requires buffer.length >= 8u64 && offset <= buffer.length - 8u64 {
+    buffer[offset] = (value & 0xffu64) as u8;
+    buffer[offset + 1u64] = ((value >> 8u64) & 0xffu64) as u8;
+    buffer[offset + 2u64] = ((value >> 16u64) & 0xffu64) as u8;
+    buffer[offset + 3u64] = ((value >> 24u64) & 0xffu64) as u8;
+    buffer[offset + 4u64] = ((value >> 32u64) & 0xffu64) as u8;
+    buffer[offset + 5u64] = ((value >> 40u64) & 0xffu64) as u8;
+    buffer[offset + 6u64] = ((value >> 48u64) & 0xffu64) as u8;
+    buffer[offset + 7u64] = ((value >> 56u64) & 0xffu64) as u8;
 }
 
 // Mirrors `write_dos_header` (exact 128-byte DOS stub).
 public machine write_dos_header(
-    buf: @mutable [u8],
-    pos: u64
+    buffer: @mutable [u8],
+    position: u64
 ) -> |cb|::WriteResult {
-    match pos > 18446744073709551487u64 || buf.length < DOS_HEADER_SIZE || pos > buf.length - DOS_HEADER_SIZE {
-        true -> |cb|::WriteResult { ok: false, next_pos: pos },
+    match position > 18446744073709551487u64 || buffer.length < DOS_HEADER_SIZE || position > buffer.length - DOS_HEADER_SIZE {
+        true -> |cb|::WriteResult { ok: false, next_pos: position },
         false -> {
-            let end_pos: u64 = pos + DOS_HEADER_SIZE;
-            zero_range_8(buf, pos, end_pos);
-            buf[pos] = 77u8;
-            buf[pos + 1u64] = 90u8;
-            put_u32_le(buf, pos + 60u64, DOS_HEADER_SIZE as u32);
+            let end_pos: u64 = position + DOS_HEADER_SIZE;
+            zero_range_8(buffer, position, end_pos);
+            buffer[position] = 77u8;
+            buffer[position + 1u64] = 90u8;
+            put_u32_le(buffer, position + 60u64, DOS_HEADER_SIZE as u32);
             |cb|::WriteResult { ok: true, next_pos: end_pos }
         }
     }
@@ -162,76 +162,76 @@ public machine write_dos_header(
 
 // Mirrors `write_pe_headers` (exact 264-byte PE signature + COFF + PE32+ optional header).
 public machine write_pe_headers(
-    buf: @mutable [u8],
-    pos: u64,
+    buffer: @mutable [u8],
+    position: u64,
     input: PeHeaderInput
 ) -> |cb|::WriteResult {
     let total: u64 = 264u64;
     let valid_isa: bool8 = input.isa == PE_ISA_X86_64 || input.isa == PE_ISA_AARCH64;
-    match !valid_isa || pos > 18446744073709551351u64 || buf.length < total || pos > buf.length - total {
-        true -> |cb|::WriteResult { ok: false, next_pos: pos },
+    match !valid_isa || position > 18446744073709551351u64 || buffer.length < total || position > buffer.length - total {
+        true -> |cb|::WriteResult { ok: false, next_pos: position },
         false -> {
-            let end_pos: u64 = pos + total;
-            zero_range_8(buf, pos, end_pos);
-            write_fields(buf, pos, input, end_pos)
+            let end_pos: u64 = position + total;
+            zero_range_8(buffer, position, end_pos);
+            write_fields(buffer, position, input, end_pos)
         }
     }
 
     machine write_fields(
-        buf: @mutable [u8],
-        pos: u64,
+        buffer: @mutable [u8],
+        position: u64,
         input: PeHeaderInput,
         end_pos: u64
     ) -> |cb|::WriteResult
-        requires pos <= 18446744073709551351u64 && buf.length >= 264u64 && pos <= buf.length - 264u64 {
-        buf[pos] = 80u8;
-        buf[pos + 1u64] = 69u8;
+        requires position <= 18446744073709551351u64 && buffer.length >= 264u64 && position <= buffer.length - 264u64 {
+        buffer[position] = 80u8;
+        buffer[position + 1u64] = 69u8;
         // COFF header (+4..+24)
-        put_u16_le(buf, pos + 4u64, pe_isa_machine(input.isa));
-        put_u16_le(buf, pos + 6u64, input.section_count);
-        put_u16_le(buf, pos + 20u64, OPTIONAL_HEADER_SIZE as u16);
-        put_u16_le(buf, pos + 22u64, input.file_characteristics);
+        put_u16_le(buffer, position + 4u64, pe_isa_machine(input.isa));
+        put_u16_le(buffer, position + 6u64, input.section_count);
+        put_u16_le(buffer, position + 20u64, OPTIONAL_HEADER_SIZE as u16);
+        put_u16_le(buffer, position + 22u64, input.file_characteristics);
         // Optional header (+24..+136)
-        let opt: u64 = pos + 24u64;
-        put_u16_le(buf, opt, PE32_PLUS_MAGIC);
-        put_u32_le(buf, opt + 4u64, input.size_of_code);
-        put_u32_le(buf, opt + 8u64, input.size_of_initialized_data);
-        put_u32_le(buf, opt + 16u64, input.entry_rva);
-        put_u32_le(buf, opt + 20u64, TEXT_RVA);
-        put_u64_le(buf, opt + 24u64, IMAGE_BASE);
-        put_u32_le(buf, opt + 32u64, SECTION_ALIGNMENT as u32);
-        put_u32_le(buf, opt + 36u64, FILE_ALIGNMENT as u32);
-        put_u16_le(buf, opt + 40u64, 6u16);
-        put_u16_le(buf, opt + 48u64, 6u16);
-        put_u32_le(buf, opt + 56u64, input.size_of_image);
-        put_u32_le(buf, opt + 60u64, input.size_of_headers);
-        put_u16_le(buf, opt + 68u64, input.subsystem);
-        put_u16_le(buf, opt + 70u64, pe_dll_characteristics(input.isa, input.has_reloc));
-        put_u64_le(buf, opt + 72u64, input.stack_reserve);
-        put_u64_le(buf, opt + 80u64, 4096u64);
-        put_u64_le(buf, opt + 88u64, 1048576u64);
-        put_u64_le(buf, opt + 96u64, 4096u64);
-        put_u32_le(buf, opt + 108u64, 16u32);
+        let opt: u64 = position + 24u64;
+        put_u16_le(buffer, opt, PE32_PLUS_MAGIC);
+        put_u32_le(buffer, opt + 4u64, input.size_of_code);
+        put_u32_le(buffer, opt + 8u64, input.size_of_initialized_data);
+        put_u32_le(buffer, opt + 16u64, input.entry_rva);
+        put_u32_le(buffer, opt + 20u64, TEXT_RVA);
+        put_u64_le(buffer, opt + 24u64, IMAGE_BASE);
+        put_u32_le(buffer, opt + 32u64, SECTION_ALIGNMENT as u32);
+        put_u32_le(buffer, opt + 36u64, FILE_ALIGNMENT as u32);
+        put_u16_le(buffer, opt + 40u64, 6u16);
+        put_u16_le(buffer, opt + 48u64, 6u16);
+        put_u32_le(buffer, opt + 56u64, input.size_of_image);
+        put_u32_le(buffer, opt + 60u64, input.size_of_headers);
+        put_u16_le(buffer, opt + 68u64, input.subsystem);
+        put_u16_le(buffer, opt + 70u64, pe_dll_characteristics(input.isa, input.has_reloc));
+        put_u64_le(buffer, opt + 72u64, input.stack_reserve);
+        put_u64_le(buffer, opt + 80u64, 4096u64);
+        put_u64_le(buffer, opt + 88u64, 1048576u64);
+        put_u64_le(buffer, opt + 96u64, 4096u64);
+        put_u32_le(buffer, opt + 108u64, 16u32);
         // Data directories (16 * 8 = 128 bytes at opt + 112)
         let dd: u64 = opt + 112u64;
-        put_u32_le(buf, dd, input.export_directory_rva);
-        put_u32_le(buf, dd + 4u64, input.export_directory_size);
-        put_u32_le(buf, dd + 8u64, input.import_directory_rva);
-        put_u32_le(buf, dd + 12u64, input.import_directory_size);
-        put_u32_le(buf, dd + 24u64, input.exception_directory_rva);
-        put_u32_le(buf, dd + 28u64, input.exception_directory_size);
-        put_u32_le(buf, dd + 40u64, input.reloc_directory_rva);
-        put_u32_le(buf, dd + 44u64, input.reloc_directory_size);
-        put_u32_le(buf, dd + 96u64, input.iat_rva);
-        put_u32_le(buf, dd + 100u64, input.iat_size);
+        put_u32_le(buffer, dd, input.export_directory_rva);
+        put_u32_le(buffer, dd + 4u64, input.export_directory_size);
+        put_u32_le(buffer, dd + 8u64, input.import_directory_rva);
+        put_u32_le(buffer, dd + 12u64, input.import_directory_size);
+        put_u32_le(buffer, dd + 24u64, input.exception_directory_rva);
+        put_u32_le(buffer, dd + 28u64, input.exception_directory_size);
+        put_u32_le(buffer, dd + 40u64, input.reloc_directory_rva);
+        put_u32_le(buffer, dd + 44u64, input.reloc_directory_size);
+        put_u32_le(buffer, dd + 96u64, input.iat_rva);
+        put_u32_le(buffer, dd + 100u64, input.iat_size);
         |cb|::WriteResult { ok: true, next_pos: end_pos }
     }
 }
 
 // Mirrors `write_section_header` (exact 40-byte section header).
 public machine write_section_header(
-    buf: @mutable [u8],
-    pos: u64,
+    buffer: @mutable [u8],
+    position: u64,
     name: @[u8],
     virtual_size: u32,
     virtual_address: u32,
@@ -239,18 +239,18 @@ public machine write_section_header(
     raw_pointer: u32,
     characteristics: u32
 ) -> |cb|::WriteResult {
-    match pos > 18446744073709551575u64 || buf.length < SECTION_HEADER_SIZE || pos > buf.length - SECTION_HEADER_SIZE {
-        true -> |cb|::WriteResult { ok: false, next_pos: pos },
+    match position > 18446744073709551575u64 || buffer.length < SECTION_HEADER_SIZE || position > buffer.length - SECTION_HEADER_SIZE {
+        true -> |cb|::WriteResult { ok: false, next_pos: position },
         false -> {
-            let end_pos: u64 = pos + SECTION_HEADER_SIZE;
-            zero_range_8(buf, pos, end_pos);
-            write_sec_fields(buf, pos, name, virtual_size, virtual_address, raw_size, raw_pointer, characteristics, end_pos)
+            let end_pos: u64 = position + SECTION_HEADER_SIZE;
+            zero_range_8(buffer, position, end_pos);
+            write_sec_fields(buffer, position, name, virtual_size, virtual_address, raw_size, raw_pointer, characteristics, end_pos)
         }
     }
 
     machine write_sec_fields(
-        buf: @mutable [u8],
-        pos: u64,
+        buffer: @mutable [u8],
+        position: u64,
         name: @[u8],
         virtual_size: u32,
         virtual_address: u32,
@@ -259,33 +259,33 @@ public machine write_section_header(
         characteristics: u32,
         end_pos: u64
     ) -> |cb|::WriteResult
-        requires pos <= 18446744073709551575u64 && buf.length >= SECTION_HEADER_SIZE && pos <= buf.length - SECTION_HEADER_SIZE {
+        requires position <= 18446744073709551575u64 && buffer.length >= SECTION_HEADER_SIZE && position <= buffer.length - SECTION_HEADER_SIZE {
         let copy_len: u64 = match name.length < 8u64 {
             true -> name.length,
             false -> 8u64
         };
-        copy_prefix(buf, pos, name, 0u64, copy_len);
-        put_u32_le(buf, pos + 8u64, virtual_size);
-        put_u32_le(buf, pos + 12u64, virtual_address);
-        put_u32_le(buf, pos + 16u64, raw_size);
-        put_u32_le(buf, pos + 20u64, raw_pointer);
-        put_u32_le(buf, pos + 36u64, characteristics);
+        copy_prefix(buffer, position, name, 0u64, copy_len);
+        put_u32_le(buffer, position + 8u64, virtual_size);
+        put_u32_le(buffer, position + 12u64, virtual_address);
+        put_u32_le(buffer, position + 16u64, raw_size);
+        put_u32_le(buffer, position + 20u64, raw_pointer);
+        put_u32_le(buffer, position + 36u64, characteristics);
         |cb|::WriteResult { ok: true, next_pos: end_pos }
     }
 
     machine copy_prefix(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         dst_pos: u64,
         name: @[u8],
         byte_index: u64,
-        len: u64
+        byte_length: u64
     )
-        requires byte_index <= len && len <= name.length && dst_pos <= buf.length
-        terminates by len - byte_index {
-        transition byte_index < len && dst_pos < buf.length {
+        requires byte_index <= byte_length && byte_length <= name.length && dst_pos <= buffer.length
+        terminates by byte_length - byte_index {
+        transition byte_index < byte_length && dst_pos < buffer.length {
             true -> {
-                buf[dst_pos] = name[byte_index];
-                copy_prefix(buf, dst_pos + 1u64, name, byte_index + 1u64, len)
+                buffer[dst_pos] = name[byte_index];
+                copy_prefix(buffer, dst_pos + 1u64, name, byte_index + 1u64, byte_length)
             },
             false -> {}
         }

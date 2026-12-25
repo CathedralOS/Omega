@@ -450,40 +450,40 @@ public machine arithmetic_filter_acyclic_value_equalities_slice(
 
 public machine arithmetic_mentions_parameter_width_with_scratch(
     nodes: @[|wd|::WidthTermNode],
-    len: u64,
+    byte_length: u64,
     root: u64,
     binders: @[u64],
     stack: @mutable [u64],
     visited: @mutable [bool8]
 ) -> bool8
-    requires len <= nodes.length {
-    |wd|::mentions_parameter_width_with_scratch(nodes, len, root, binders, stack, visited)
+    requires byte_length <= nodes.length {
+    |wd|::mentions_parameter_width_with_scratch(nodes, byte_length, root, binders, stack, visited)
 }
 
 public machine arithmetic_width_goal_covered_with_scratch(
     nodes: @[|wd|::WidthTermNode],
-    len: u64,
+    byte_length: u64,
     left: u64,
     right: u64,
     binders: @[u64],
     stack: @mutable [u64],
     visited: @mutable [bool8]
 ) -> bool8
-    requires len <= nodes.length {
-    |wd|::width_goal_covered_with_scratch(nodes, len, left, right, binders, stack, visited)
+    requires byte_length <= nodes.length {
+    |wd|::width_goal_covered_with_scratch(nodes, byte_length, left, right, binders, stack, visited)
 }
 
 public machine arithmetic_isolate_offset_from_with_scratch(
     nodes: @mutable [|wd|::WidthTermNode],
-    len: u64,
+    byte_length: u64,
     term: u64,
     subject: u64,
     stack: @mutable [|wd|::FindOffsetFrame],
     steps: @mutable [|wd|::OffsetStep],
     visited: @mutable [bool8]
 ) -> |wd|::OffsetIsolationResult
-    requires len <= nodes.length {
-    |wd|::isolate_offset_from_with_scratch(nodes, len, term, subject, stack, steps, visited)
+    requires byte_length <= nodes.length {
+    |wd|::isolate_offset_from_with_scratch(nodes, byte_length, term, subject, stack, steps, visited)
 }
 
 public machine arithmetic_prove_math_remainder_zero(

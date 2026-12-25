@@ -139,12 +139,12 @@ machine err_riscv64(
 }
 
 machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a > b {
-        true -> a,
-        false -> b
+    match left > right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -160,24 +160,24 @@ machine checked_word_bytes(
 machine build_saved_register_mask_loop(
     saved: @[u8],
     saved_len: u64,
-    idx: u64,
+    index: u64,
     allowed_mask: u32,
     mask: u32
 ) -> RegisterMaskResult
     requires saved_len <= saved.length
-    requires idx <= saved_len
-    terminates by saved_len - idx {
-    match idx < saved_len {
+    requires index <= saved_len
+    terminates by saved_len - index {
+    match index < saved_len {
         false -> RegisterMaskResult { ok: true, mask: mask, invalid_register: 0u8 },
         true -> {
-            let reg: u8 = saved[idx];
-            match reg >= 32u8 {
-                true -> RegisterMaskResult { ok: false, mask: 0u32, invalid_register: reg },
+            let register: u8 = saved[index];
+            match register >= 32u8 {
+                true -> RegisterMaskResult { ok: false, mask: 0u32, invalid_register: register },
                 false -> {
-                    let bit: u32 = 1u32 << (reg as u32);
+                    let bit: u32 = 1u32 << (register as u32);
                     match (allowed_mask & bit) == 0u32 {
-                        true -> RegisterMaskResult { ok: false, mask: 0u32, invalid_register: reg },
-                        false -> build_saved_register_mask_loop(saved, saved_len, idx + 1u64, allowed_mask, mask | bit)
+                        true -> RegisterMaskResult { ok: false, mask: 0u32, invalid_register: register },
+                        false -> build_saved_register_mask_loop(saved, saved_len, index + 1u64, allowed_mask, mask | bit)
                     }
                 }
             }
@@ -216,24 +216,24 @@ machine area_reserve(
 }
 
 machine measure_saved_mask_loop(
-    reg: u32,
+    register: u32,
     saved_mask: u32,
     saves: FrameArea,
     count: u64
 ) -> SavesMeasureResult
-    requires reg <= 32u32
-    requires count <= reg as u64
-    terminates by 32u32 - reg {
-    match reg < 32u32 {
+    requires register <= 32u32
+    requires count <= register as u64
+    terminates by 32u32 - register {
+    match register < 32u32 {
         false -> SavesMeasureResult { status: SCALAR_OK, count: count, area: saves },
         true -> {
-            match (saved_mask & (1u32 << reg)) != 0u32 {
-                false -> measure_saved_mask_loop(reg + 1u32, saved_mask, saves, count),
+            match (saved_mask & (1u32 << register)) != 0u32 {
+                false -> measure_saved_mask_loop(register + 1u32, saved_mask, saves, count),
                 true -> {
-                    let res: AreaReserveResult = area_reserve(saves, WORD_BYTES, WORD_BYTES);
-                    match res.status == SCALAR_OK {
-                        false -> SavesMeasureResult { status: res.status, count: 0u64, area: saves },
-                        true -> measure_saved_mask_loop(reg + 1u32, saved_mask, res.area, count + 1u64)
+                    let outcome: AreaReserveResult = area_reserve(saves, WORD_BYTES, WORD_BYTES);
+                    match outcome.status == SCALAR_OK {
+                        false -> SavesMeasureResult { status: outcome.status, count: 0u64, area: saves },
+                        true -> measure_saved_mask_loop(register + 1u32, saved_mask, outcome.area, count + 1u64)
                     }
                 }
             }
@@ -242,7 +242,7 @@ machine measure_saved_mask_loop(
 }
 
 machine fill_word_offsets_loop(
-    idx: u64,
+    index: u64,
     count: u64,
     base: u64,
     out: @mutable [u64]
@@ -250,41 +250,41 @@ machine fill_word_offsets_loop(
     requires count <= out.length
     requires count <= MAX_SCALAR_WORDS
     requires base <= |fl|::MAX_FRAME_BYTES
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> {},
         true -> {
-            out[idx] = base + idx * WORD_BYTES;
-            fill_word_offsets_loop(idx + 1u64, count, base, out)
+            out[index] = base + index * WORD_BYTES;
+            fill_word_offsets_loop(index + 1u64, count, base, out)
         }
     }
 }
 
 machine write_saved_mask_loop(
-    reg: u32,
+    register: u32,
     saved_mask: u32,
     preservation_offset: u64,
     save_slots_written: u64,
     out_idx: u64,
     saved_out: @mutable [SavedRegisterSlot]
 ) -> WriteSavedResult
-    requires reg <= 32u32
+    requires register <= 32u32
     requires preservation_offset <= ALPHA_FRAME_LIMIT
     requires save_slots_written <= 64u64
     requires out_idx <= saved_out.length
-    terminates by 32u32 - reg {
-    match reg < 32u32 {
+    terminates by 32u32 - register {
+    match register < 32u32 {
         false -> WriteSavedResult { out_idx: out_idx, save_slots_written: save_slots_written },
         true -> {
-            match (saved_mask & (1u32 << reg)) != 0u32 && out_idx < saved_out.length && save_slots_written < 64u64 {
-                false -> write_saved_mask_loop(reg + 1u32, saved_mask, preservation_offset, save_slots_written, out_idx, saved_out),
+            match (saved_mask & (1u32 << register)) != 0u32 && out_idx < saved_out.length && save_slots_written < 64u64 {
+                false -> write_saved_mask_loop(register + 1u32, saved_mask, preservation_offset, save_slots_written, out_idx, saved_out),
                 true -> {
                     saved_out[out_idx] = SavedRegisterSlot {
-                        reg: reg as u8,
+                        reg: register as u8,
                         offset: preservation_offset + save_slots_written * WORD_BYTES
                     };
-                    write_saved_mask_loop(reg + 1u32, saved_mask, preservation_offset, save_slots_written + 1u64, out_idx + 1u64, saved_out)
+                    write_saved_mask_loop(register + 1u32, saved_mask, preservation_offset, save_slots_written + 1u64, out_idx + 1u64, saved_out)
                 }
             }
         }
@@ -292,7 +292,7 @@ machine write_saved_mask_loop(
 }
 
 machine place_extended_locals_loop(
-    idx: u64,
+    index: u64,
     local_count: u64,
     local_layouts: @[LocalLayoutSpec],
     area: FrameArea,
@@ -300,19 +300,19 @@ machine place_extended_locals_loop(
 ) -> LocalPlaceResult
     requires local_count <= local_layouts.length
     requires local_count <= local_offsets_out.length
-    requires idx <= local_count
-    terminates by local_count - idx {
-    match idx < local_count {
+    requires index <= local_count
+    terminates by local_count - index {
+    match index < local_count {
         false -> LocalPlaceResult { status: SCALAR_OK, area: area },
         true -> {
-            let spec: LocalLayoutSpec = local_layouts[idx];
+            let spec: LocalLayoutSpec = local_layouts[index];
             let align: u64 = max_u64(spec.alignment, 1u64);
-            let res: AreaReserveResult = area_reserve(area, spec.byte_size, align);
-            match res.status == SCALAR_OK {
-                false -> LocalPlaceResult { status: res.status, area: area },
+            let outcome: AreaReserveResult = area_reserve(area, spec.byte_size, align);
+            match outcome.status == SCALAR_OK {
+                false -> LocalPlaceResult { status: outcome.status, area: area },
                 true -> {
-                    local_offsets_out[idx] = res.offset;
-                    place_extended_locals_loop(idx + 1u64, local_count, local_layouts, res.area, local_offsets_out)
+                    local_offsets_out[index] = outcome.offset;
+                    place_extended_locals_loop(index + 1u64, local_count, local_layouts, outcome.area, local_offsets_out)
                 }
             }
         }

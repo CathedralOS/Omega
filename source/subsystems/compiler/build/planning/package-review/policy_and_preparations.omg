@@ -284,15 +284,15 @@ machine toolchain_sources_strictly_ascending(
 
     machine scan(
         rows: @[ToolchainSourceDigestEntry],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index >= 1u64 && index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> true,
             true ->
-                match rows[idx - 1u64].source_id < rows[idx].source_id {
-                    true -> scan(rows, idx + 1u64),
+                match rows[index - 1u64].source_id < rows[index].source_id {
+                    true -> scan(rows, index + 1u64),
                     false -> false
                 }
         }
@@ -336,17 +336,17 @@ public machine lookup_sorted_toolchain_source(
         rows: @[ToolchainSourceDigestEntry],
         target: u64,
         lo: u64,
-        len: u64
+        byte_length: u64
     ) -> u64
         requires lo <= rows.length
-        requires len <= rows.length - lo
+        requires byte_length <= rows.length - lo
         ensures result <= rows.length
-        terminates by len {
-        transition len == 0u64 {
+        terminates by byte_length {
+        transition byte_length == 0u64 {
             true -> rows.length,
             false -> {
-                let half: u64 = len / 2u64;
-                match half < len && half <= rows.length - lo {
+                let half: u64 = byte_length / 2u64;
+                match half < byte_length && half <= rows.length - lo {
                     false -> rows.length,
                     true -> {
                         let mid: u64 = lo + half;
@@ -356,9 +356,9 @@ public machine lookup_sorted_toolchain_source(
                             false ->
                                 match mid_id < target {
                                     true -> {
-                                        let rem: u64 = len - half;
-                                        match rem >= 1u64 {
-                                            true -> binary_search_inner(rows, target, mid + 1u64, rem - 1u64),
+                                        let remaining: u64 = byte_length - half;
+                                        match remaining >= 1u64 {
+                                            true -> binary_search_inner(rows, target, mid + 1u64, remaining - 1u64),
                                             false -> rows.length
                                         }
                                     },
@@ -395,11 +395,12 @@ public machine nominal_identity_from_parts(
                     match is_toolchain {
                         false -> NominalIdentityResolution { status: NOMINAL_ERR_MISSING_CUSTODY, owner_hash: 0u64 },
                         true -> {
-                            let pos: u64 = lookup_sorted_toolchain_source(toolchain_sources, source_id);
-                            match pos < toolchain_sources.length {
-                                true -> NominalIdentityResolution {
+                            let position: u64 = lookup_sorted_toolchain_source(toolchain_sources, source_id);
+                            match position < toolchain_sources.length {
+                                true ->
+                                    NominalIdentityResolution {
                                         status: NOMINAL_OWNER_TOOLCHAIN_SOURCE,
-                                        owner_hash: toolchain_sources[pos].digest_hash
+                                        owner_hash: toolchain_sources[position].digest_hash
                                     },
                                 false -> NominalIdentityResolution {
                                         status: NOMINAL_ERR_MISSING_TOOLCHAIN_SOURCE,
@@ -467,15 +468,15 @@ public machine insert_accounted_service_sorted_unique(
                     match service_id == last_val {
                         true -> AccountedServicesMergeResult { ok: true, count: current_count },
                         false -> {
-                            let pos: u64 = lower_bound_u64(@out_services[0u64..current_count], service_id, 0u64, current_count);
-                            match pos < current_count && out_services[pos] == service_id {
+                            let position: u64 = lower_bound_u64(@out_services[0u64..current_count], service_id, 0u64, current_count);
+                            match position < current_count && out_services[position] == service_id {
                                 true -> AccountedServicesMergeResult { ok: true, count: current_count },
                                 false ->
                                     match current_count >= out_services.length {
                                         true -> AccountedServicesMergeResult { ok: false, count: current_count },
                                         false -> {
-                                            shift_right(out_services, pos, current_count);
-                                            out_services[pos] = service_id;
+                                            shift_right(out_services, position, current_count);
+                                            out_services[position] = service_id;
                                             AccountedServicesMergeResult { ok: true, count: current_count + 1u64 }
                                         }
                                     }
@@ -535,20 +536,20 @@ public machine insert_accounted_service_sorted_unique(
 }
 
 machine pp_compact_sorted_u64(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64
 ) -> u64
-    requires count <= buf.length
+    requires count <= buffer.length
     ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false -> {
-            match is_nondecreasing(@buf[..], count, 1u64) {
-                true -> dedup(buf, count, 1u64, 1u64),
+            match is_nondecreasing(@buffer[..], count, 1u64) {
+                true -> dedup(buffer, count, 1u64, 1u64),
                 false -> {
-                    heapify(buf, count / 2u64, count);
-                    drain(buf, count);
-                    dedup(buf, count, 1u64, 1u64)
+                    heapify(buffer, count / 2u64, count);
+                    drain(buffer, count);
+                    dedup(buffer, count, 1u64, 1u64)
                 }
             }
         }
@@ -556,16 +557,16 @@ machine pp_compact_sorted_u64(
 
     machine is_nondecreasing(
         xs: @[u64],
-        n: u64,
-        idx: u64
+        count: u64,
+        index: u64
     ) -> bool8
-        requires n <= xs.length && idx >= 1u64 && idx <= n
-        terminates by n - idx {
-        transition idx < n {
+        requires count <= xs.length && index >= 1u64 && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> true,
             true ->
-                match xs[idx - 1u64] <= xs[idx] {
-                    true -> is_nondecreasing(xs, n, idx + 1u64),
+                match xs[index - 1u64] <= xs[index] {
+                    true -> is_nondecreasing(xs, count, index + 1u64),
                     false -> false
                 }
         }
@@ -645,22 +646,22 @@ machine pp_compact_sorted_u64(
 
     machine dedup(
         xs: @mutable [u64],
-        n: u64,
+        count: u64,
         read_idx: u64,
         write_idx: u64
     ) -> u64
-        requires n <= xs.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= n
-        ensures result <= n
-        terminates by n - read_idx {
-        transition read_idx < n {
+        requires count <= xs.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
+        ensures result <= count
+        terminates by count - read_idx {
+        transition read_idx < count {
             false -> write_idx,
             true -> {
-                let cur: u64 = xs[read_idx];
-                match cur == xs[write_idx - 1u64] {
-                    true -> dedup(xs, n, read_idx + 1u64, write_idx),
+                let current: u64 = xs[read_idx];
+                match current == xs[write_idx - 1u64] {
+                    true -> dedup(xs, count, read_idx + 1u64, write_idx),
                     false -> {
-                        xs[write_idx] = cur;
-                        dedup(xs, n, read_idx + 1u64, write_idx + 1u64)
+                        xs[write_idx] = current;
+                        dedup(xs, count, read_idx + 1u64, write_idx + 1u64)
                     }
                 }
             }
@@ -693,46 +694,46 @@ public machine merge_accounted_services_sorted_unique(
     }
 
     machine loop_add(
-        dst: @mutable [u64],
-        len: u64,
-        src: @[u64],
-        idx: u64,
+        destination: @mutable [u64],
+        byte_length: u64,
+        source: @[u64],
+        index: u64,
         dirty: bool8
     ) -> AccountedServicesMergeResult
-        requires len <= dst.length && idx <= src.length
-        ensures result.count <= dst.length
-        terminates by src.length - idx {
-        transition idx < src.length {
+        requires byte_length <= destination.length && index <= source.length
+        ensures result.count <= destination.length
+        terminates by source.length - index {
+        transition index < source.length {
             false ->
                 match dirty {
                     true -> {
-                        let final_len: u64 = pp_compact_sorted_u64(dst, len);
+                        let final_len: u64 = pp_compact_sorted_u64(destination, byte_length);
                         AccountedServicesMergeResult { ok: true, count: final_len }
                     },
-                    false -> AccountedServicesMergeResult { ok: true, count: len }
+                    false -> AccountedServicesMergeResult { ok: true, count: byte_length }
                 },
             true -> {
-                let item: u64 = src[idx];
-                match len < dst.length {
+                let item: u64 = source[index];
+                match byte_length < destination.length {
                     true -> {
-                        let next_dirty: bool8 = dirty || (len > 0u64 && item <= dst[len - 1u64]);
-                        dst[len] = item;
-                        loop_add(dst, len + 1u64, src, idx + 1u64, next_dirty)
+                        let next_dirty: bool8 = dirty || (byte_length > 0u64 && item <= destination[byte_length - 1u64]);
+                        destination[byte_length] = item;
+                        loop_add(destination, byte_length + 1u64, source, index + 1u64, next_dirty)
                     },
                     false -> {
                         let compacted: u64 = match dirty {
-                            true -> pp_compact_sorted_u64(dst, len),
-                            false -> len
+                            true -> pp_compact_sorted_u64(destination, byte_length),
+                            false -> byte_length
                         };
-                        match compacted < dst.length {
+                        match compacted < destination.length {
                             true -> {
-                                let next_dirty: bool8 = compacted > 0u64 && item <= dst[compacted - 1u64];
-                                dst[compacted] = item;
-                                loop_add(dst, compacted + 1u64, src, idx + 1u64, next_dirty)
+                                let next_dirty: bool8 = compacted > 0u64 && item <= destination[compacted - 1u64];
+                                destination[compacted] = item;
+                                loop_add(destination, compacted + 1u64, source, index + 1u64, next_dirty)
                             },
                             false ->
-                                match binary_contains_sorted_u64(@dst[0u64..compacted], item) {
-                                    true -> loop_add(dst, compacted, src, idx + 1u64, false),
+                                match binary_contains_sorted_u64(@destination[0u64..compacted], item) {
+                                    true -> loop_add(destination, compacted, source, index + 1u64, false),
                                     false -> AccountedServicesMergeResult { ok: false, count: compacted }
                                 }
                         }
@@ -757,15 +758,15 @@ machine u64_slice_strictly_ascending(
 
     machine scan(
         rows: @[u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index >= 1u64 && index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             false -> true,
             true ->
-                match rows[idx - 1u64] < rows[idx] {
-                    true -> scan(rows, idx + 1u64),
+                match rows[index - 1u64] < rows[index] {
+                    true -> scan(rows, index + 1u64),
                     false -> false
                 }
         }
@@ -827,15 +828,15 @@ machine binary_contains_u64(
 machine all_services_in_verified_sorted_set(
     services: @[u64],
     sorted_reviewed_services: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= services.length
-    terminates by services.length - idx {
-    transition idx < services.length {
+    requires index <= services.length
+    terminates by services.length - index {
+    transition index < services.length {
         false -> true,
         true ->
-            match binary_contains_sorted_u64(sorted_reviewed_services, services[idx]) {
-                true -> all_services_in_verified_sorted_set(services, sorted_reviewed_services, idx + 1u64),
+            match binary_contains_sorted_u64(sorted_reviewed_services, services[index]) {
+                true -> all_services_in_verified_sorted_set(services, sorted_reviewed_services, index + 1u64),
                 false -> false
             }
     }
@@ -1149,18 +1150,18 @@ machine u64_present(
 }
 
 machine copy_u64_prefix(
-    src: @[u64],
-    dst: @mutable [u64],
+    source: @[u64],
+    destination: @mutable [u64],
     count: u64,
     index: u64
 )
-    requires count <= src.length && count <= dst.length && index <= count
+    requires count <= source.length && count <= destination.length && index <= count
     terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
-            dst[index] = src[index];
-            copy_u64_prefix(src, dst, count, index + 1u64)
+            destination[index] = source[index];
+            copy_u64_prefix(source, destination, count, index + 1u64)
         }
     }
 }
@@ -1177,29 +1178,29 @@ machine merge_audit_loop(
     transition index < incoming.length {
         false -> AuditMergeResult { status: AUDIT_MERGE_OK, count: written, failing_index: 0u64 },
         true -> {
-            let reg: CriticalAuditRegistration = incoming[index];
-            match !reg.is_root_activation {
+            let register: CriticalAuditRegistration = incoming[index];
+            match !register.is_root_activation {
                 true -> AuditMergeResult {
                         status: AUDIT_MERGE_ERR_NOT_ROOT,
                         count: 0u64,
                         failing_index: index
                     },
                 false ->
-                    match !reg.is_resolved || reg.service_identity_id == 0u64 {
+                    match !register.is_resolved || register.service_identity_id == 0u64 {
                         true -> AuditMergeResult {
                                 status: AUDIT_MERGE_ERR_UNRESOLVED,
                                 count: 0u64,
                                 failing_index: index
                             },
                         false ->
-                            match !reg.is_boundary_trait {
+                            match !register.is_boundary_trait {
                                 true -> AuditMergeResult {
                                         status: AUDIT_MERGE_ERR_NOT_BOUNDARY_TRAIT,
                                         count: 0u64,
                                         failing_index: index
                                     },
                                 false ->
-                                    match u64_present(@out[0u64..written], written, reg.service_identity_id, 0u64) {
+                                    match u64_present(@out[0u64..written], written, register.service_identity_id, 0u64) {
                                         true -> merge_audit_loop(incoming, out, index + 1u64, written),
                                         false ->
                                             match written == out.length {
@@ -1209,7 +1210,7 @@ machine merge_audit_loop(
                                                         failing_index: index
                                                     },
                                                 false -> {
-                                                    out[written] = reg.service_identity_id;
+                                                    out[written] = register.service_identity_id;
                                                     merge_audit_loop(incoming, out, index + 1u64, written + 1u64)
                                                 }
                                             }

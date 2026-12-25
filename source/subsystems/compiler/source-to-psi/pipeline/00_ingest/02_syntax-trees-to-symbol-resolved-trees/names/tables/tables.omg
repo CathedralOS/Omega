@@ -10,10 +10,10 @@ use handle_map.omg as hm;
 use spelled_integers.omg as si;
 
 public machine tables_hkey_eq(
-    a: |hm|::HandleKey,
-    b: |hm|::HandleKey
+    left: |hm|::HandleKey,
+    right: |hm|::HandleKey
 ) -> bool8 {
-    |hm|::hkey_eq(a, b)
+    |hm|::hkey_eq(left, right)
 }
 
 public machine tables_carrier_has_fixed_roster_slot(
@@ -52,22 +52,22 @@ public machine tables_hm_finalize_in_place_slices(
 
 public machine tables_si_insert_sorted_unique_slice(
     carriers: @mutable [|si|::FixedIntCarrier],
-    len: u64,
-    c: |si|::FixedIntCarrier
+    byte_length: u64,
+    count: |si|::FixedIntCarrier
 ) -> |si|::SpelledIntInsertResult
-    requires len <= carriers.length
+    requires byte_length <= carriers.length
     ensures result.new_len <= carriers.length {
-    |si|::si_insert_sorted_unique_slice(carriers, len, c)
+    |si|::si_insert_sorted_unique_slice(carriers, byte_length, count)
 }
 
 public machine tables_si_record_name_slice(
     carriers: @mutable [|si|::FixedIntCarrier],
     carrier_len: u64,
     family_heads: bool8,
-    buf: @[u8],
-    len: u64
+    buffer: @[u8],
+    byte_length: u64
 ) -> |si|::SpelledIntRecordResult
     requires carrier_len <= carriers.length
     ensures result.new_len <= carriers.length {
-    |si|::si_record_name_slice(carriers, carrier_len, family_heads, buf, len)
+    |si|::si_record_name_slice(carriers, carrier_len, family_heads, buffer, byte_length)
 }

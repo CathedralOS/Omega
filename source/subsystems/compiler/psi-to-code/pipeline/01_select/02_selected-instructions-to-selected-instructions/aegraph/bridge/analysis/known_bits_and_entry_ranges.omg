@@ -346,12 +346,13 @@ public machine known_bits_transfer(
     facts: @[KnownBits],
     canonical_class: @[u32]
 ) -> KnownBits {
-    let op: u8 = node.op_kind;
+    let operation: u8 = node.op_kind;
     match {
-        op == KB_OP_CONST -> known_bits_constant(node.const_value),
-        op == KB_OP_ADD -> known_bits_add(lookup_class_bits(node.child0, facts, canonical_class), lookup_class_bits(node.child1, facts, canonical_class)),
-        op == KB_OP_ADD_IMM -> known_bits_add(lookup_class_bits(node.child0, facts, canonical_class), known_bits_constant(sign_extend_i32_to_u64(node.imm_u32))),
-        op == KB_OP_AND -> {
+        operation == KB_OP_CONST -> known_bits_constant(node.const_value),
+        operation == KB_OP_ADD -> known_bits_add(lookup_class_bits(node.child0, facts, canonical_class), lookup_class_bits(node.child1, facts, canonical_class)),
+        operation == KB_OP_ADD_IMM ->
+            known_bits_add(lookup_class_bits(node.child0, facts, canonical_class), known_bits_constant(sign_extend_i32_to_u64(node.imm_u32))),
+        operation == KB_OP_AND -> {
             let left: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
             let right: KnownBits = lookup_class_bits(node.child1, facts, canonical_class);
             KnownBits {
@@ -359,7 +360,7 @@ public machine known_bits_transfer(
                 known_ones: left.known_ones & right.known_ones
             }
         },
-        op == KB_OP_OR -> {
+        operation == KB_OP_OR -> {
             let left: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
             let right: KnownBits = lookup_class_bits(node.child1, facts, canonical_class);
             KnownBits {
@@ -367,7 +368,7 @@ public machine known_bits_transfer(
                 known_ones: left.known_ones | right.known_ones
             }
         },
-        op == KB_OP_XOR -> {
+        operation == KB_OP_XOR -> {
             let left: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
             let right: KnownBits = lookup_class_bits(node.child1, facts, canonical_class);
             KnownBits {
@@ -375,14 +376,14 @@ public machine known_bits_transfer(
                 known_ones: (left.known_ones & right.known_zeros) | (left.known_zeros & right.known_ones)
             }
         },
-        op == KB_OP_NOT -> {
+        operation == KB_OP_NOT -> {
             let source: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
             KnownBits {
                 known_zeros: source.known_ones,
                 known_ones: source.known_zeros
             }
         },
-        op == KB_OP_SHL_IMM ->
+        operation == KB_OP_SHL_IMM ->
             match node.shift_amount < 64u8 {
                 true -> {
                     let source: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
@@ -394,7 +395,7 @@ public machine known_bits_transfer(
                 },
                 false -> known_bits_unknown()
             },
-        op == KB_OP_SHR_U_IMM ->
+        operation == KB_OP_SHR_U_IMM ->
             match node.shift_amount < 64u8 {
                 true -> {
                     let source: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
@@ -406,7 +407,7 @@ public machine known_bits_transfer(
                 },
                 false -> known_bits_unknown()
             },
-        op == KB_OP_SHR_S_IMM ->
+        operation == KB_OP_SHR_S_IMM ->
             match node.shift_amount < 64u8 {
                 true -> {
                     let source: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
@@ -418,7 +419,7 @@ public machine known_bits_transfer(
                 },
                 false -> known_bits_unknown()
             },
-        op == KB_OP_EXTRACT_BITS -> {
+        operation == KB_OP_EXTRACT_BITS -> {
             let shift: u64 = node.shift_amount as u64;
             let width: u64 = node.bit_width as u64;
             match shift >= 1u64 && shift < 64u64 && width >= 1u64 && width <= 64u64 && shift + width <= 64u64 {
@@ -433,7 +434,7 @@ public machine known_bits_transfer(
                 false -> known_bits_unknown()
             }
         },
-        valid_projection_width(op, node.bit_width) -> {
+        valid_projection_width(operation, node.bit_width) -> {
             let width: u64 = node.bit_width as u64;
             match width >= 1u64 && width <= 64u64 {
                 true -> {
@@ -534,23 +535,23 @@ machine collect_identities_for_node(
     unions: @mutable [KnownBitsUnion],
     counts: @mutable KnownBitsResult
 ) {
-    let op: u8 = node.op_kind;
-    let is_bin: bool8 = op == KB_OP_AND || op == KB_OP_OR || op == KB_OP_XOR || op == KB_OP_ADD;
+    let operation: u8 = node.op_kind;
+    let is_bin: bool8 = operation == KB_OP_AND || operation == KB_OP_OR || operation == KB_OP_XOR || operation == KB_OP_ADD;
     match is_bin {
         true -> {
             let left: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
             let right: KnownBits = lookup_class_bits(node.child1, facts, canonical_class);
-            match is_binary_identity(op, left, right) {
+            match is_binary_identity(operation, left, right) {
                 true -> {
                     push_union(unions, counts, class_id, node.child0);
                 },
                 false -> {
-                    match is_binary_identity(op, right, left) {
+                    match is_binary_identity(operation, right, left) {
                         true -> {
                             push_union(unions, counts, class_id, node.child1);
                         },
                         false -> {
-                            let can_become_or: bool8 = (op == KB_OP_ADD || op == KB_OP_XOR) && ((left.known_zeros | right.known_zeros) == ALL_ONES_U64);
+                            let can_become_or: bool8 = (operation == KB_OP_ADD || operation == KB_OP_XOR) && ((left.known_zeros | right.known_zeros) == ALL_ONES_U64);
                             match can_become_or {
                                 true -> {
                                     push_equiv(equivs, counts, class_id, KB_OP_OR, node.child0, node.child1, 0u64);
@@ -563,7 +564,7 @@ machine collect_identities_for_node(
             };
         },
         false -> {
-            let is_mask_or_zext: bool8 = valid_projection_width(op, node.bit_width) && node.bit_width < 64u8;
+            let is_mask_or_zext: bool8 = valid_projection_width(operation, node.bit_width) && node.bit_width < 64u8;
             match is_mask_or_zext {
                 true -> {
                     let source: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
@@ -599,22 +600,22 @@ machine collect_class_nodes(
     class_id: u32,
     nodes: @[KnownBitsNode],
     canonical_class: @[u32],
-    i: u64,
+    index: u64,
     accumulated: KnownBits
 ) -> KnownBits
-    requires i <= nodes.length
-    terminates by nodes.length - i {
-    transition i < nodes.length {
+    requires index <= nodes.length
+    terminates by nodes.length - index {
+    transition index < nodes.length {
         false -> accumulated,
         true -> {
-            let node: KnownBitsNode = nodes[i];
+            let node: KnownBitsNode = nodes[index];
             let bits: KnownBits = known_bits_transfer(node, facts, canonical_class);
             collect_identities_for_node(node, class_id, canonical_class, facts, equivs, unions, counts);
             let next: KnownBits = KnownBits {
                 known_zeros: accumulated.known_zeros | bits.known_zeros,
                 known_ones: accumulated.known_ones | bits.known_ones
             };
-            collect_class_nodes(facts, equivs, unions, counts, class_id, nodes, canonical_class, i + 1, next)
+            collect_class_nodes(facts, equivs, unions, counts, class_id, nodes, canonical_class, index + 1, next)
         }
     }
 }
@@ -627,18 +628,18 @@ machine prepare_visits(
     classes: @[KnownBitsClassInfo],
     facts: @mutable [KnownBits],
     visits: @mutable [KnownBitsVisit],
-    i: u64,
+    index: u64,
     steps: u64
 ) -> u64
-    requires classes.length == facts.length && classes.length == visits.length && i <= classes.length
-    terminates by classes.length - i {
-    transition i < classes.length {
+    requires classes.length == facts.length && classes.length == visits.length && index <= classes.length
+    terminates by classes.length - index {
+    transition index < classes.length {
         false -> steps,
         true -> {
-            visits[i] = KnownBitsVisit { .. };
-            facts[i] = known_bits_unknown();
-            let cost: u64 = (classes[i].nodes_len as u64) * 3 + 1;
-            prepare_visits(classes, facts, visits, i + 1, steps +| cost)
+            visits[index] = KnownBitsVisit { .. };
+            facts[index] = known_bits_unknown();
+            let cost: u64 = (classes[index].nodes_len as u64) * 3 + 1;
+            prepare_visits(classes, facts, visits, index + 1, steps +| cost)
         }
     }
 }
@@ -684,23 +685,23 @@ machine visit_class(
     unions: @mutable [KnownBitsUnion],
     counts: @mutable KnownBitsResult,
     root: u64,
-    i: u64,
+    entry_index: u64,
     steps: u64
 ) -> bool8
     requires classes.length == facts.length && classes.length == visits.length && classes.length <= 4294967295u64
     terminates by steps {
     transition {
-        i >= classes.length || steps == 0 -> false,
+        entry_index >= classes.length || steps == 0 -> false,
         _ -> {
-            let info: KnownBitsClassInfo = classes[i];
-            let row: KnownBitsVisit = visits[i];
+            let info: KnownBitsClassInfo = classes[entry_index];
+            let row: KnownBitsVisit = visits[entry_index];
             let index: u64 = (info.nodes_start as u64) + (row.node as u64);
             transition {
                 row.node == info.nodes_len -> {
-                    let result: KnownBits = finish_class(info, i as u32, nodes, canonical_class, @facts[..], equivs, unions, counts);
-                    facts[i] = result;
+                    let result: KnownBits = finish_class(info, entry_index as u32, nodes, canonical_class, @facts[..], equivs, unions, counts);
+                    facts[entry_index] = result;
                     counts.visited = counts.visited +| 1;
-                    transition i == root {
+                    transition entry_index == root {
                         true -> true,
                         false -> visit_class(classes, nodes, canonical_class, facts, visits, equivs, unions, counts, root, row.parent, steps - 1)
                     }
@@ -710,19 +711,19 @@ machine visit_class(
                     let node: KnownBitsNode = nodes[index];
                     let next: u64 = match row.child >= node.child_count || row.child >= 2 {
                         true -> {
-                            visits[i].node = row.node +| 1;
-                            visits[i].child = 0;
-                            i
+                            visits[entry_index].node = row.node +| 1;
+                            visits[entry_index].child = 0;
+                            entry_index
                         },
                         false -> {
-                            visits[i].child = row.child +| 1;
+                            visits[entry_index].child = row.child +| 1;
                             let child: u64 = canonical_class_id(node_child_at(node, row.child), canonical_class) as u64;
                             match child < visits.length && !visits[child].seen {
                                 true -> {
-                                    visits[child] = KnownBitsVisit { seen: true, parent: i, .. };
+                                    visits[child] = KnownBitsVisit { seen: true, parent: entry_index, .. };
                                     child
                                 },
-                                false -> i
+                                false -> entry_index
                             }
                         }
                     };
@@ -744,13 +745,24 @@ public machine collect_known_bits(
     equivs: @mutable [KnownBitsEquiv],
     unions: @mutable [KnownBitsUnion]
 ) -> KnownBitsResult {
-    let n: u64 = classes.length;
+    let count: u64 = classes.length;
     transition {
-        n > 4294967295u64 || facts.length < n || visits.length < n -> KnownBitsResult { overflowed: true, .. },
+        count > 4294967295u64 || facts.length < count || visits.length < count -> KnownBitsResult { overflowed: true, .. },
         _ -> {
-            let steps: u64 = prepare_visits(classes, @mutable facts[..n], @mutable visits[..n], 0, 0);
+            let steps: u64 = prepare_visits(classes, @mutable facts[..count], @mutable visits[..count], 0, 0);
             mutable counts: KnownBitsResult = KnownBitsResult { .. };
-            let complete: bool8 = roots(classes, nodes, canonical_class, @mutable facts[..n], @mutable visits[..n], equivs, unions, @mutable counts, 0, steps);
+            let complete: bool8 = roots(
+                classes,
+                nodes,
+                canonical_class,
+                @mutable facts[..count],
+                @mutable visits[..count],
+                equivs,
+                unions,
+                @mutable counts,
+                0,
+                steps
+            );
             counts.ok = complete && !counts.overflowed;
             counts
         }
@@ -765,24 +777,24 @@ public machine collect_known_bits(
         equivs: @mutable [KnownBitsEquiv],
         unions: @mutable [KnownBitsUnion],
         counts: @mutable KnownBitsResult,
-        i: u64,
+        index: u64,
         steps: u64
     ) -> bool8
-        requires classes.length == facts.length && classes.length == visits.length && i <= classes.length && classes.length <= 4294967295u64
-        terminates by classes.length - i {
-        transition i < classes.length {
+        requires classes.length == facts.length && classes.length == visits.length && index <= classes.length && classes.length <= 4294967295u64
+        terminates by classes.length - index {
+        transition index < classes.length {
             false -> true,
             true -> {
-                let complete: bool8 = match !visits[i].seen && (canonical_class_id(i as u32, canonical_class) as u64) == i {
+                let complete: bool8 = match !visits[index].seen && (canonical_class_id(index as u32, canonical_class) as u64) == index {
                     false -> true,
                     true -> {
-                        visits[i].seen = true;
-                        visit_class(classes, nodes, canonical_class, facts, visits, equivs, unions, counts, i, i, steps)
+                        visits[index].seen = true;
+                        visit_class(classes, nodes, canonical_class, facts, visits, equivs, unions, counts, index, index, steps)
                     }
                 };
                 transition complete {
                     false -> false,
-                    true -> roots(classes, nodes, canonical_class, facts, visits, equivs, unions, counts, i + 1, steps)
+                    true -> roots(classes, nodes, canonical_class, facts, visits, equivs, unions, counts, index + 1, steps)
                 }
             }
         }

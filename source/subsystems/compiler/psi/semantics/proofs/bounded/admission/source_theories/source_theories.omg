@@ -31,21 +31,21 @@ machine check_offsets_slice_loop(
     carrier: u64,
     first_offset: u64,
     positions: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= positions.length
-    terminates by positions.length - idx {
-    transition idx >= positions.length {
+    requires index <= positions.length
+    terminates by positions.length - index {
+    transition index >= positions.length {
         true -> true,
         false -> {
-            let pos: u64 = positions[idx];
-            transition pos < carrier {
+            let position: u64 = positions[index];
+            transition position < carrier {
                 true -> false,
                 false -> {
-                    let rel: u64 = pos - carrier;
-                    transition rel < first_offset || rel - first_offset != idx {
+                    let rel: u64 = position - carrier;
+                    transition rel < first_offset || rel - first_offset != index {
                         true -> false,
-                        false -> check_offsets_slice_loop(carrier, first_offset, positions, idx + 1u64)
+                        false -> check_offsets_slice_loop(carrier, first_offset, positions, index + 1u64)
                     }
                 }
             }

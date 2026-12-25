@@ -9,10 +9,10 @@ use candidate_and_structure.omg as cs;
 use application.omg as ap;
 
 public machine pressure_remat_sat_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    |cs|::sat_add_u64(a, b)
+    |cs|::sat_add_u64(left, right)
 }
 
 public machine pressure_remat_validate_dense_instruction_ids(

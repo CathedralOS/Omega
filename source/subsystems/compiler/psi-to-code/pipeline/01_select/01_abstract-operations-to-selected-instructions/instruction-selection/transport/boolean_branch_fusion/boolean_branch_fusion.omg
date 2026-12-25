@@ -117,7 +117,7 @@ machine resolve_thread_reg_loop(
 
 public machine thread_boolean_join_predecessor(
     insts: @[InstNode],
-    len: u64,
+    byte_length: u64,
     uses: @[u64],
     arg_reg: u64,
     max_settlement_idx: u64,
@@ -125,13 +125,13 @@ public machine thread_boolean_join_predecessor(
     join_when_false: u64,
     join_pred_count: u64
 ) -> ThreadResult
-    requires len <= insts.length {
-    let after_copies: u64 = walk_thread_copy_chain_loop(insts, uses, len, arg_reg);
-    let mat_reg: u64 = resolve_thread_reg_loop(insts, uses, len, arg_reg);
-    match after_copies == 0u64 || after_copies > len {
+    requires byte_length <= insts.length {
+    let after_copies: u64 = walk_thread_copy_chain_loop(insts, uses, byte_length, arg_reg);
+    let mat_reg: u64 = resolve_thread_reg_loop(insts, uses, byte_length, arg_reg);
+    match after_copies == 0u64 || after_copies > byte_length {
         true -> ThreadResult {
                 threaded: false,
-                new_len: len,
+                new_len: byte_length,
                 new_target: 0u64,
                 join_removed: false
             },
@@ -144,7 +144,7 @@ public machine thread_boolean_join_predecessor(
                     || !mat.dst_is_inst_origin || !single_use {
                 true -> ThreadResult {
                         threaded: false,
-                        new_len: len,
+                        new_len: byte_length,
                         new_target: 0u64,
                         join_removed: false
                     },
@@ -244,14 +244,14 @@ machine invert_branch_kind(
 }
 
 machine no_fuse(
-    len: u64,
+    length: u64,
     term_kind: u64,
     when_true: u64,
     when_false: u64
 ) -> FuseResult {
     FuseResult {
         fused: false,
-        new_len: len,
+        new_len: length,
         new_term_kind: term_kind,
         taken_target: when_true,
         fallthrough_target: when_false,
@@ -263,7 +263,7 @@ machine no_fuse(
 
 public machine fuse_materialized_boolean_branch(
     insts: @mutable [InstNode],
-    len: u64,
+    byte_length: u64,
     uses: @[u64],
     term_kind: u64,
     both_semantic: bool8,
@@ -271,19 +271,19 @@ public machine fuse_materialized_boolean_branch(
     when_false: u64,
     max_settlement_idx: u64
 ) -> FuseResult
-    requires len <= insts.length {
+    requires byte_length <= insts.length {
     let is_zero_or_nz: bool8 = term_kind == TERM_COND_NONZERO || term_kind == TERM_COND_ZERO;
-    match !both_semantic || !is_zero_or_nz || len == 0u64 {
-        true -> no_fuse(len, term_kind, when_true, when_false),
+    match !both_semantic || !is_zero_or_nz || byte_length == 0u64 {
+        true -> no_fuse(byte_length, term_kind, when_true, when_false),
         false -> {
-            let cmp_zero_idx: u64 = len - 1u64;
+            let cmp_zero_idx: u64 = byte_length - 1u64;
             let cmp_zero: InstNode = insts[cmp_zero_idx];
             match cmp_zero.kind != OP_COMPARE_I64_ZERO || cmp_zero.has_fixed_or_tied || cmp_zero.has_obligations || cmp_zero.has_mem_access {
-                true -> no_fuse(len, term_kind, when_true, when_false),
+                true -> no_fuse(byte_length, term_kind, when_true, when_false),
                 false -> {
                     let walk: ChainWalk = walk_fuse_copy_chain_loop(insts, uses, cmp_zero_idx, cmp_zero.src0, 0u64, 0u64, true);
-                    match walk.scan == 0u64 || walk.scan > len {
-                        true -> no_fuse(len, term_kind, when_true, when_false),
+                    match walk.scan == 0u64 || walk.scan > byte_length {
+                        true -> no_fuse(byte_length, term_kind, when_true, when_false),
                         false -> {
                             let mat_idx: u64 = walk.scan - 1u64;
                             let settlement_blocks: bool8 = max_settlement_idx != NO_INDEX && max_settlement_idx >= mat_idx;
@@ -291,7 +291,7 @@ public machine fuse_materialized_boolean_branch(
                             let is_mat_bool: bool8 = mat.kind >= OP_MAT_BOOL_EQ && mat.kind <= OP_MAT_BOOL_I64_LE;
                             match settlement_blocks || !is_mat_bool || mat.dst != walk.cur_reg || mat.has_fixed_or_tied || mat.has_obligations
                                     || mat.has_mem_access {
-                                true -> no_fuse(len, term_kind, when_true, when_false),
+                                true -> no_fuse(byte_length, term_kind, when_true, when_false),
                                 false -> {
                                     let mat_is_dead: bool8 = walk.dead_copies == walk.copy_count && mat.dst_is_inst_origin && walk.cur_reg < uses.length
                                         && uses[walk.cur_reg] == 1u64;
@@ -386,7 +386,7 @@ public machine fuse_materialized_boolean_branch(
                                             }
                                     };
                                     match !valid_plan {
-                                        true -> no_fuse(len, term_kind, when_true, when_false),
+                                        true -> no_fuse(byte_length, term_kind, when_true, when_false),
                                         false -> {
                                             let remove_from: u64 = match mat_is_dead {
                                                 true -> mat_idx,

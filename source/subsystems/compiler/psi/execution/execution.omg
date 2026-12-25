@@ -75,63 +75,63 @@ public machine exec_invocation_summary_targets_are_resolved(
 
 public machine exec_reachable_summary_site_lookup(
     invocations: @[|cr|::ReachableInvocationSummary],
-    len: u64,
+    byte_length: u64,
     caller: u32,
     site: u64
 ) -> |cr|::LookupResult
-    requires len <= invocations.length {
-    |cr|::reachable_summary_site_lookup(invocations, len, caller, site)
+    requires byte_length <= invocations.length {
+    |cr|::reachable_summary_site_lookup(invocations, byte_length, caller, site)
 }
 
 public machine exec_reachable_summary_operation_lookup(
     invocations: @[|cr|::ReachableInvocationSummary],
-    len: u64,
+    byte_length: u64,
     caller: u32,
     operation: u32
 ) -> |cr|::LookupResult
-    requires len <= invocations.length {
-    |cr|::reachable_summary_operation_lookup(invocations, len, caller, operation)
+    requires byte_length <= invocations.length {
+    |cr|::reachable_summary_operation_lookup(invocations, byte_length, caller, operation)
 }
 
 public machine exec_catalog_contract_index(
     contracts: @[|cv|::TerminalCallableContract],
-    len: u64,
+    byte_length: u64,
     id: u32
 ) -> u64
-    requires len <= contracts.length {
-    |cv|::catalog_contract_index(contracts, len, id)
+    requires byte_length <= contracts.length {
+    |cv|::catalog_contract_index(contracts, byte_length, id)
 }
 
 public machine exec_catalog_contract_summary_index(
     contracts: @[|cv|::TerminalCallableContractSummary],
-    len: u64,
+    byte_length: u64,
     id: u32
 ) -> u64
-    requires len <= contracts.length {
-    |cv|::catalog_contract_summary_index(contracts, len, id)
+    requires byte_length <= contracts.length {
+    |cv|::catalog_contract_summary_index(contracts, byte_length, id)
 }
 
 public machine exec_catalog_indexed_envelope_summary(
     envelopes: @[|cv|::TerminalIndexedEnvelopeSummary],
-    len: u64,
+    byte_length: u64,
     owner_id: u32
 ) -> u64
-    requires len <= envelopes.length {
-    |cv|::catalog_indexed_envelope_summary(envelopes, len, owner_id)
+    requires byte_length <= envelopes.length {
+    |cv|::catalog_indexed_envelope_summary(envelopes, byte_length, owner_id)
 }
 
 public machine exec_catalog_declaration_envelope_summary_index(
     rows: @[|cv|::TerminalDeclarationEnvelopeSummary],
-    len: u64,
+    byte_length: u64,
     contract: u32
 ) -> u64
-    requires len <= rows.length {
-    |cv|::catalog_declaration_envelope_summary_index(rows, len, contract)
+    requires byte_length <= rows.length {
+    |cv|::catalog_declaration_envelope_summary_index(rows, byte_length, contract)
 }
 
 public machine exec_catalog_summary_structural_widens_from(
     contracts: @[|cv|::TerminalCallableContractSummary],
-    len: u64,
+    byte_length: u64,
     destination: u32,
     actual: u32,
     scalar_param_pool: @[u32],
@@ -139,10 +139,10 @@ public machine exec_catalog_summary_structural_widens_from(
     service_reach_pool: @[u32],
     invocations_pool: @[u64]
 ) -> bool8
-    requires len <= contracts.length {
+    requires byte_length <= contracts.length {
     |cv|::catalog_summary_structural_widens_from(
         contracts,
-        len,
+        byte_length,
         destination,
         actual,
         scalar_param_pool,
@@ -154,11 +154,11 @@ public machine exec_catalog_summary_structural_widens_from(
 
 public machine exec_find_declaration_contract(
     contracts: @[|ct|::DeclarationContractRow],
-    len: u64,
+    byte_length: u64,
     target_id: u64
 ) -> u64
-    requires len <= contracts.length {
-    |ct|::find_declaration_contract(contracts, len, target_id)
+    requires byte_length <= contracts.length {
+    |ct|::find_declaration_contract(contracts, byte_length, target_id)
 }
 
 public machine exec_collect_abstract_witnesses(
@@ -184,9 +184,9 @@ public machine exec_nominal_root_resolve(
 }
 
 public machine exec_declarations_consistent(
-    h: |sra|::ExecutionDeclarationsHeader
+    handle: |sra|::ExecutionDeclarationsHeader
 ) -> bool8 {
-    |sra|::execution_declarations_consistent(h)
+    |sra|::execution_declarations_consistent(handle)
 }
 
 public machine exec_sorted_set_insert_slice(

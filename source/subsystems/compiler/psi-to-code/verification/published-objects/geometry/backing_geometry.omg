@@ -131,12 +131,12 @@ public machine source_operation_position(
         terminates by rows.length - row_index {
         transition row_index < rows.length {
             true -> {
-                let r: SourceOpRow = rows[row_index];
-                match r.has_psi_operation && r.psi_operation == operation {
+                let row: SourceOpRow = rows[row_index];
+                match row.has_psi_operation && row.psi_operation == operation {
                     true ->
                         match found {
                             true -> SourceOpPositionResult { status: POS_DUPLICATE, block_id: 0u32, ordinal: 0u32 },
-                            false -> scan(rows, operation, row_index + 1u64, true, r.block_id, r.ordinal)
+                            false -> scan(rows, operation, row_index + 1u64, true, row.block_id, row.ordinal)
                         },
                     false -> scan(rows, operation, row_index + 1u64, found, found_block, found_ord)
                 }
@@ -168,15 +168,15 @@ public machine source_operation_position_sorted(
 
     machine is_sorted_ops(
         rows: @[SourceOpRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
             true ->
-                match idx > 0u64 && rows[idx - 1u64].psi_operation > rows[idx].psi_operation {
+                match index > 0u64 && rows[index - 1u64].psi_operation > rows[index].psi_operation {
                     true -> false,
-                    false -> is_sorted_ops(rows, idx + 1u64)
+                    false -> is_sorted_ops(rows, index + 1u64)
                 },
             false -> true
         }
@@ -185,23 +185,23 @@ public machine source_operation_position_sorted(
     machine scan_cluster(
         rows: @[SourceOpRow],
         target_op: u64,
-        idx: u64,
+        index: u64,
         found: bool8,
         found_block: u32,
         found_ord: u32
     ) -> SourceOpPositionResult
-        requires idx <= rows.length
-        terminates by rows.length - idx {
-        transition idx < rows.length && rows[idx].psi_operation == target_op {
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length && rows[index].psi_operation == target_op {
             true -> {
-                let r: SourceOpRow = rows[idx];
-                match r.has_psi_operation {
+                let row: SourceOpRow = rows[index];
+                match row.has_psi_operation {
                     true ->
                         match found {
                             true -> SourceOpPositionResult { status: POS_DUPLICATE, block_id: 0u32, ordinal: 0u32 },
-                            false -> scan_cluster(rows, target_op, idx + 1u64, true, r.block_id, r.ordinal)
+                            false -> scan_cluster(rows, target_op, index + 1u64, true, row.block_id, row.ordinal)
                         },
-                    false -> scan_cluster(rows, target_op, idx + 1u64, found, found_block, found_ord)
+                    false -> scan_cluster(rows, target_op, index + 1u64, found, found_block, found_ord)
                 }
             },
             false ->
@@ -309,8 +309,8 @@ public machine verify_resident_backing(
                 match !seen {
                     true -> BG_ERR_RESIDENT_NOT_UNIQUE,
                     false -> {
-                        let p: ResidentPlanRow = plans[found_index];
-                        match p.schema_id == schema && p.placement_commitment == commitment {
+                        let position: ResidentPlanRow = plans[found_index];
+                        match position.schema_id == schema && position.placement_commitment == commitment {
                             true -> BG_OK,
                             false -> BG_ERR_RESIDENT_MISMATCH
                         }
@@ -353,15 +353,15 @@ public machine verify_resident_backing_sorted(
 
     machine is_sorted_plans(
         plans: @[ResidentPlanRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= plans.length
-        terminates by plans.length - idx {
-        transition idx < plans.length {
+        requires index <= plans.length
+        terminates by plans.length - index {
+        transition index < plans.length {
             true ->
-                match idx > 0u64 && plans[idx - 1u64].carrier > plans[idx].carrier {
+                match index > 0u64 && plans[index - 1u64].carrier > plans[index].carrier {
                     true -> false,
-                    false -> is_sorted_plans(plans, idx + 1u64)
+                    false -> is_sorted_plans(plans, index + 1u64)
                 },
             false -> true
         }
@@ -423,8 +423,8 @@ public machine verify_ram_backing_geometry(
         terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             true -> {
-                let s: LocalAllocationSlot = slots[slot_index];
-                match s.has_structural_place && s.structural_place == check.source_place {
+                let slot: LocalAllocationSlot = slots[slot_index];
+                match slot.has_structural_place && slot.structural_place == check.source_place {
                     true ->
                         match seen {
                             true -> BG_ERR_ALLOCATION_NOT_UNIQUE,
@@ -463,17 +463,17 @@ machine bg_small_on_stack(
     stack_m: @[u32],
     stack_o: @[u32],
     top: u64,
-    m: u32,
-    o: u32,
+    mask: u32,
+    offset: u32,
     frame_index: u64
 ) -> bool8
     requires top <= stack_m.length && top <= stack_o.length && frame_index <= top
     terminates by top - frame_index {
     transition frame_index < top {
         true ->
-            match stack_m[frame_index] == m && stack_o[frame_index] == o {
+            match stack_m[frame_index] == mask && stack_o[frame_index] == offset {
                 true -> true,
-                false -> bg_small_on_stack(stack_m, stack_o, top, m, o, frame_index + 1u64)
+                false -> bg_small_on_stack(stack_m, stack_o, top, mask, offset, frame_index + 1u64)
             },
         false -> false
     }
@@ -500,21 +500,21 @@ machine bg_small_dfs(
         top == 0u64 -> BG_OK,
         steps >= 256u64 -> BG_ERR_CYCLIC_ORIGIN,
         _ -> {
-            let f: u64 = top - 1u64;
-            let cur_m: u32 = stack_m[f];
-            let cur_o: u32 = stack_o[f];
-            let e_idx: u64 = stack_edge[f];
+            let field_value: u64 = top - 1u64;
+            let cur_m: u32 = stack_m[field_value];
+            let cur_o: u32 = stack_o[field_value];
+            let e_idx: u64 = stack_edge[field_value];
             match {
                 cur_m == entry_machine -> BG_ERR_ENTRY_UNCLOSED,
-                e_idx >= edges.length && !stack_had_in[f] -> BG_ERR_NO_INCOMING_CALLERS,
-                e_idx >= edges.length -> bg_small_dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, f, steps + 1u64),
+                e_idx >= edges.length && !stack_had_in[field_value] -> BG_ERR_NO_INCOMING_CALLERS,
+                e_idx >= edges.length -> bg_small_dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, field_value, steps + 1u64),
                 _ -> {
-                    stack_edge[f] = e_idx + 1u64;
+                    stack_edge[field_value] = e_idx + 1u64;
                     let edge: IncomingOriginEdge = edges[e_idx];
                     match edge.callee == cur_m && edge.callee_origin_id == cur_o {
                         false -> bg_small_dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, top, steps + 1u64),
                         true -> {
-                            stack_had_in[f] = true;
+                            stack_had_in[field_value] = true;
                             match {
                                 edge.caller_is_backing_local ->
                                     bg_small_dfs(entry_machine, edges, stack_m, stack_o, stack_edge, stack_had_in, top, steps + 1u64),
@@ -584,35 +584,35 @@ public data OriginDfsFrame [copy] {
 }
 
 machine bg_zero_u32_step(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= buf.length && idx <= limit
+    requires limit <= buffer.length && index <= limit
     reaches none
-    terminates by limit - idx {
-    transition idx == limit {
+    terminates by limit - index {
+    transition index == limit {
         true -> {},
         false -> {
-            buf[idx] = 0u32;
-            bg_zero_u32_step(buf, limit, idx + 1u64)
+            buffer[index] = 0u32;
+            bg_zero_u32_step(buffer, limit, index + 1u64)
         }
     }
 }
 
 machine bg_zero_u8_step(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     limit: u64,
-    idx: u64
+    index: u64
 )
-    requires limit <= buf.length && idx <= limit
+    requires limit <= buffer.length && index <= limit
     reaches none
-    terminates by limit - idx {
-    transition idx == limit {
+    terminates by limit - index {
+    transition index == limit {
         true -> {},
         false -> {
-            buf[idx] = 0u8;
-            bg_zero_u8_step(buf, limit, idx + 1u64)
+            buffer[index] = 0u8;
+            bg_zero_u8_step(buffer, limit, index + 1u64)
         }
     }
 }
@@ -621,26 +621,26 @@ machine bg_count_in_degrees_step(
     edges: @[IncomingOriginEdgeU32],
     node_count: u64,
     cursors: @mutable [u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires node_count <= cursors.length && idx <= edges.length
+    requires node_count <= cursors.length && index <= edges.length
     reaches none
-    terminates by edges.length - idx {
-    transition idx == edges.length {
+    terminates by edges.length - index {
+    transition index == edges.length {
         true -> true,
         false -> {
-            let e: IncomingOriginEdgeU32 = edges[idx];
-            let callee_u: u64 = e.callee_node as u64;
-            let caller_ok: bool8 = e.caller_is_backing_local != 0u32 || (e.caller_node as u64) < node_count;
+            let edge: IncomingOriginEdgeU32 = edges[index];
+            let callee_u: u64 = edge.callee_node as u64;
+            let caller_ok: bool8 = edge.caller_is_backing_local != 0u32 || (edge.caller_node as u64) < node_count;
             match callee_u < node_count && caller_ok {
                 false -> false,
                 true -> {
-                    let cur: u32 = cursors[callee_u];
-                    match cur < 4294967294u32 {
+                    let current: u32 = cursors[callee_u];
+                    match current < 4294967294u32 {
                         false -> false,
                         true -> {
-                            cursors[callee_u] = cur + 1u32;
-                            bg_count_in_degrees_step(edges, node_count, cursors, idx + 1u64)
+                            cursors[callee_u] = current + 1u32;
+                            bg_count_in_degrees_step(edges, node_count, cursors, index + 1u64)
                         }
                     }
                 }
@@ -653,25 +653,25 @@ machine bg_prefix_sum_step(
     offsets: @mutable [u32],
     cursors: @mutable [u32],
     node_count: u64,
-    idx: u64,
+    index: u64,
     running: u64
 ) -> bool8
-    requires node_count < offsets.length && node_count <= cursors.length && idx <= node_count && running <= BG_U32_CSR_MAX
+    requires node_count < offsets.length && node_count <= cursors.length && index <= node_count && running <= BG_U32_CSR_MAX
     reaches none
-    terminates by node_count - idx {
-    transition idx == node_count {
+    terminates by node_count - index {
+    transition index == node_count {
         true -> {
             offsets[node_count] = running as u32;
             true
         },
         false -> {
-            let deg: u64 = cursors[idx] as u64;
+            let deg: u64 = cursors[index] as u64;
             match deg <= BG_U32_CSR_MAX - running {
                 false -> false,
                 true -> {
-                    offsets[idx] = running as u32;
-                    cursors[idx] = running as u32;
-                    bg_prefix_sum_step(offsets, cursors, node_count, idx + 1u64, running + deg)
+                    offsets[index] = running as u32;
+                    cursors[index] = running as u32;
+                    bg_prefix_sum_step(offsets, cursors, node_count, index + 1u64, running + deg)
                 }
             }
         }
@@ -683,26 +683,26 @@ machine bg_scatter_edges_step(
     node_count: u64,
     cursors: @mutable [u32],
     edge_order: @mutable [u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires node_count <= cursors.length && edges.length < BG_U32_CSR_MAX && idx <= edges.length
+    requires node_count <= cursors.length && edges.length < BG_U32_CSR_MAX && index <= edges.length
     reaches none
-    terminates by edges.length - idx {
-    transition idx == edges.length {
+    terminates by edges.length - index {
+    transition index == edges.length {
         true -> true,
         false -> {
-            let callee_u: u64 = edges[idx].callee_node as u64;
+            let callee_u: u64 = edges[index].callee_node as u64;
             match callee_u < node_count {
                 false -> false,
                 true -> {
                     let pos_u32: u32 = cursors[callee_u];
-                    let pos: u64 = pos_u32 as u64;
-                    match pos < edge_order.length && pos_u32 < 4294967294u32 {
+                    let position: u64 = pos_u32 as u64;
+                    match position < edge_order.length && pos_u32 < 4294967294u32 {
                         false -> false,
                         true -> {
-                            edge_order[pos] = idx as u32;
+                            edge_order[position] = index as u32;
                             cursors[callee_u] = pos_u32 + 1u32;
-                            bg_scatter_edges_step(edges, node_count, cursors, edge_order, idx + 1u64)
+                            bg_scatter_edges_step(edges, node_count, cursors, edge_order, index + 1u64)
                         }
                     }
                 }
@@ -740,28 +740,28 @@ machine bg_origin_csr_step_edge(
     edge_order: @[u32],
     state: @mutable [u8],
     stack: @mutable [OriginDfsFrame],
-    f: u64,
+    field_value: u64,
     frame: OriginDfsFrame,
     top: u64
 ) -> BgCsrStepOut
     requires node_count > 0u64 && node_count < BG_U32_CSR_MAX && node_count <= nodes.length
     requires node_count + 1u64 <= offsets.length && node_count <= state.length && node_count <= stack.length
-    requires f < top && top <= node_count
+    requires field_value < top && top <= node_count
     reaches none {
     let slot: u64 = frame.edge_cursor as u64;
     match frame.edge_cursor < 4294967294u32 && slot < edge_order.length {
         false -> bg_csr_stop(BG_ERR_NO_INCOMING_CALLERS),
         true -> {
-            stack[f].edge_cursor = frame.edge_cursor + 1u32;
-            stack[f].had_incoming = 1u32;
+            stack[field_value].edge_cursor = frame.edge_cursor + 1u32;
+            stack[field_value].had_incoming = 1u32;
             let edge_idx: u64 = edge_order[slot] as u64;
             match edge_idx < edges.length {
                 false -> bg_csr_stop(BG_ERR_NO_INCOMING_CALLERS),
                 true -> {
-                    let e: IncomingOriginEdgeU32 = edges[edge_idx];
-                    let caller_u: u64 = e.caller_node as u64;
+                    let edge: IncomingOriginEdgeU32 = edges[edge_idx];
+                    let caller_u: u64 = edge.caller_node as u64;
                     match {
-                        e.caller_is_backing_local != 0u32 -> bg_csr_continue(top),
+                        edge.caller_is_backing_local != 0u32 -> bg_csr_continue(top),
                         !(caller_u < node_count) -> bg_csr_stop(BG_ERR_NO_INCOMING_CALLERS),
                         nodes[caller_u].machine_id == entry_machine -> bg_csr_stop(BG_ERR_ENTRY_UNCLOSED),
                         state [caller_u] == 1u8 -> bg_csr_stop(BG_ERR_CYCLIC_ORIGIN),
@@ -770,7 +770,7 @@ machine bg_origin_csr_step_edge(
                         _ -> {
                             state [caller_u] = 1u8;
                             stack[top] = OriginDfsFrame {
-                                node_idx: e.caller_node,
+                                node_idx: edge.caller_node,
                                 edge_cursor: offsets[caller_u],
                                 had_incoming: 0u32
                             };
@@ -804,20 +804,20 @@ machine bg_origin_dfs_csr_step(
         top == 0u64 -> BG_OK,
         steps_left == 0u64 -> BG_ERR_CYCLIC_ORIGIN,
         _ -> {
-            let f: u64 = top - 1u64;
-            let frame: OriginDfsFrame = stack[f];
-            let u: u64 = frame.node_idx as u64;
-            match u < node_count && u + 1u64 < offsets.length {
+            let field_value: u64 = top - 1u64;
+            let frame: OriginDfsFrame = stack[field_value];
+            let unit_value: u64 = frame.node_idx as u64;
+            match unit_value < node_count && unit_value + 1u64 < offsets.length {
                 false -> BG_ERR_NO_INCOMING_CALLERS,
                 true -> {
-                    let end_edge: u32 = offsets[u + 1u64];
+                    let end_edge: u32 = offsets[unit_value + 1u64];
                     let step: BgCsrStepOut = match {
                         frame.edge_cursor >= end_edge && frame.had_incoming == 0u32 -> bg_csr_stop(BG_ERR_NO_INCOMING_CALLERS),
                         frame.edge_cursor >= end_edge -> {
-                            state [u] = 2u8;
-                            bg_csr_continue(f)
+                            state [unit_value] = 2u8;
+                            bg_csr_continue(field_value)
                         },
-                        _ -> bg_origin_csr_step_edge(entry_machine, node_count, nodes, edges, offsets, edge_order, state, stack, f, frame, top)
+                        _ -> bg_origin_csr_step_edge(entry_machine, node_count, nodes, edges, offsets, edge_order, state, stack, field_value, frame, top)
                     };
                     match {
                         step.done -> step.status,

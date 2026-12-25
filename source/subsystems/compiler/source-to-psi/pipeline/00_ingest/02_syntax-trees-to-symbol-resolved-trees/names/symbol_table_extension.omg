@@ -76,22 +76,22 @@ public machine plan_selected_machine_child_insert(
 
 machine collect_pending_callable_step(
     contract_has_valid_symbol: @[bool8],
-    idx: u64,
+    index: u64,
     out_indices: @mutable [u64],
     written: u64
 ) -> u64
     requires contract_has_valid_symbol.length <= out_indices.length
-    requires idx <= contract_has_valid_symbol.length
-    requires written <= idx
-    terminates by contract_has_valid_symbol.length - idx {
-    match idx >= contract_has_valid_symbol.length {
+    requires index <= contract_has_valid_symbol.length
+    requires written <= index
+    terminates by contract_has_valid_symbol.length - index {
+    match index >= contract_has_valid_symbol.length {
         true -> written,
         false ->
-            match contract_has_valid_symbol[idx] {
-                true -> collect_pending_callable_step(contract_has_valid_symbol, idx + 1u64, out_indices, written),
+            match contract_has_valid_symbol[index] {
+                true -> collect_pending_callable_step(contract_has_valid_symbol, index + 1u64, out_indices, written),
                 false -> {
-                    out_indices[written] = idx;
-                    collect_pending_callable_step(contract_has_valid_symbol, idx + 1u64, out_indices, written + 1u64)
+                    out_indices[written] = index;
+                    collect_pending_callable_step(contract_has_valid_symbol, index + 1u64, out_indices, written + 1u64)
                 }
             }
     }
@@ -113,16 +113,16 @@ public machine collect_pending_runtime_callable_handles(
 
 machine any_assembly_step(
     stmt_is_assembly: @[bool8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= stmt_is_assembly.length
-    terminates by stmt_is_assembly.length - idx {
-    match idx >= stmt_is_assembly.length {
+    requires index <= stmt_is_assembly.length
+    terminates by stmt_is_assembly.length - index {
+    match index >= stmt_is_assembly.length {
         true -> false,
         false ->
-            match stmt_is_assembly[idx] {
+            match stmt_is_assembly[index] {
                 true -> true,
-                false -> any_assembly_step(stmt_is_assembly, idx + 1u64)
+                false -> any_assembly_step(stmt_is_assembly, index + 1u64)
             }
     }
 }
@@ -140,17 +140,17 @@ machine contains_opening_hash_step(
     prior_name_hashes: @[u64],
     prior_len: u64,
     name_hash: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires prior_len <= prior_name_hashes.length
-    requires idx <= prior_len
-    terminates by prior_len - idx {
-    match idx >= prior_len {
+    requires index <= prior_len
+    terminates by prior_len - index {
+    match index >= prior_len {
         true -> false,
         false ->
-            match prior_name_hashes[idx] == name_hash {
+            match prior_name_hashes[index] == name_hash {
                 true -> true,
-                false -> contains_opening_hash_step(prior_name_hashes, prior_len, name_hash, idx + 1u64)
+                false -> contains_opening_hash_step(prior_name_hashes, prior_len, name_hash, index + 1u64)
             }
     }
 }

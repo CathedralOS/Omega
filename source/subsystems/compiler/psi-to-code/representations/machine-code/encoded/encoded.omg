@@ -90,18 +90,18 @@ public machine encoded_function_body_is_valid(
         items: @[|ent|::IssuedFixedActivationCall],
         target: |tp|::NativeTarget,
         control_bytes: u32,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= items.length
-        terminates by items.length - i {
-        transition i < items.length {
+        requires index <= items.length
+        terminates by items.length - index {
+        transition index < items.length {
             true -> {
-                transition !|iss|::origin_is_valid(items[i].origin) || items[i].body_fixup_offset > items[i].code_len || !|tp|::native_target_eq(
-                        items[i].target,
+                transition !|iss|::origin_is_valid(items[index].origin) || items[index].body_fixup_offset > items[index].code_len || !|tp|::native_target_eq(
+                        items[index].target,
                         target
-                    ) || items[i].control_bytes != control_bytes {
+                    ) || items[index].control_bytes != control_bytes {
                     true -> false,
-                    false -> check_activations(items, target, control_bytes, i + 1u64)
+                    false -> check_activations(items, target, control_bytes, index + 1u64)
                 }
             },
             false -> true

@@ -76,26 +76,26 @@ public machine build_block_index_table(
     machine copy_strictly_increasing(
         blocks: @[ThreadBlock],
         indices: @mutable [BlockIndexEntry],
-        i: u64,
-        n: u64,
+        entry_index: u64,
+        count: u64,
         prev_id: u64
     ) -> bool8
-        requires n <=
-        blocks.length && n <= indices.length && i >= 1u64 && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <=
+        blocks.length && count <= indices.length && entry_index >= 1u64 && entry_index <= count
+        terminates by count - entry_index {
+        transition entry_index < count {
             true -> {
-                let cur_id: u64 = blocks[i].block_id;
+                let cur_id: u64 = blocks[entry_index].block_id;
                 match cur_id > prev_id {
                     true -> {
-                        indices[i] = BlockIndexEntry { block_id: cur_id, index: i };
-                        copy_strictly_increasing(blocks, indices, i + 1u64, n, cur_id)
+                        indices[entry_index] = BlockIndexEntry { block_id: cur_id, index: entry_index };
+                        copy_strictly_increasing(blocks, indices, entry_index + 1u64, count, cur_id)
                     },
                     false -> {
-                        copy_remaining(blocks, indices, i, n);
-                        heapify_indices(indices, n, n / 2u64);
-                        extract_indices(indices, n);
-                        has_no_duplicates(indices, 1u64, n)
+                        copy_remaining(blocks, indices, entry_index, count);
+                        heapify_indices(indices, count, count / 2u64);
+                        extract_indices(indices, count);
+                        has_no_duplicates(indices, 1u64, count)
                     }
                 }
             },
@@ -106,16 +106,16 @@ public machine build_block_index_table(
     machine copy_remaining(
         blocks: @[ThreadBlock],
         indices: @mutable [BlockIndexEntry],
-        i: u64,
-        n: u64
+        entry_index: u64,
+        count: u64
     )
-        requires n <=
-        blocks.length && n <= indices.length && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <=
+        blocks.length && count <= indices.length && entry_index <= count
+        terminates by count - entry_index {
+        transition entry_index < count {
             true -> {
-                indices[i] = BlockIndexEntry { block_id: blocks[i].block_id, index: i };
-                copy_remaining(blocks, indices, i + 1u64, n)
+                indices[entry_index] = BlockIndexEntry { block_id: blocks[entry_index].block_id, index: entry_index };
+                copy_remaining(blocks, indices, entry_index + 1u64, count)
             },
             false -> {}
         }
@@ -145,9 +145,9 @@ public machine build_block_index_table(
                 };
                 transition heap_len - largest_child < heap_len - root_index && indices[largest_child].block_id > indices[root_index].block_id {
                     true -> {
-                        let tmp: BlockIndexEntry = indices[root_index];
+                        let temporary: BlockIndexEntry = indices[root_index];
                         indices[root_index] = indices[largest_child];
-                        indices[largest_child] = tmp;
+                        indices[largest_child] = temporary;
                         sift_down_indices(indices, largest_child, heap_len)
                     },
                     false -> {}
@@ -159,16 +159,16 @@ public machine build_block_index_table(
 
     machine heapify_indices(
         indices: @mutable [BlockIndexEntry],
-        n: u64,
+        count: u64,
         remaining: u64
     )
-        requires n <= indices.length && remaining <= n
+        requires count <= indices.length && remaining <= count
         terminates by remaining {
         transition remaining > 0u64 {
             true -> {
-                let idx: u64 = remaining - 1u64;
-                sift_down_indices(indices, idx, n);
-                heapify_indices(indices, n, idx)
+                let index: u64 = remaining - 1u64;
+                sift_down_indices(indices, index, count);
+                heapify_indices(indices, count, index)
             },
             false -> {}
         }
@@ -195,16 +195,16 @@ public machine build_block_index_table(
 
     machine has_no_duplicates(
         indices: @[BlockIndexEntry],
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     ) -> bool8
-        requires n <= indices.length && i >= 1u64 && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= indices.length && index >= 1u64 && index <= count
+        terminates by count - index {
+        transition index < count {
             true ->
-                match indices[i - 1u64].block_id == indices[i].block_id {
+                match indices[index - 1u64].block_id == indices[index].block_id {
                     true -> false,
-                    false -> has_no_duplicates(indices, i + 1u64, n)
+                    false -> has_no_duplicates(indices, index + 1u64, count)
                 },
             false -> true
         }
@@ -242,17 +242,17 @@ public machine lookup_block_index(
                 match half < span && half < indices.length - lo {
                     true -> {
                         let mid: u64 = lo + half;
-                        let rem: u64 = span - half;
-                        match mid < indices.length && rem >= 1u64 {
+                        let remaining: u64 = span - half;
+                        match mid < indices.length && remaining >= 1u64 {
                             true -> {
-                                let e: BlockIndexEntry = indices[mid];
-                                match e.block_id == block_id {
-                                    true -> |cb|::OptU64 { some: true, value: e.index },
+                                let entry: BlockIndexEntry = indices[mid];
+                                match entry.block_id == block_id {
+                                    true -> |cb|::OptU64 { some: true, value: entry.index },
                                     false ->
-                                        match e.block_id < block_id {
+                                        match entry.block_id < block_id {
                                             true -> {
                                                 let right_lo: u64 = mid + 1u64;
-                                                let right_span: u64 = rem - 1u64;
+                                                let right_span: u64 = remaining - 1u64;
                                                 match right_lo <= indices.length && right_span <= indices.length - right_lo && right_span < span {
                                                     true -> bsearch(indices, right_lo, right_span, block_id),
                                                     false -> |cb|::OptU64 { some: false, value: 0u64 }
@@ -364,45 +364,45 @@ public machine thread_function_jumps(
         inst_count: u64,
         indices: @[BlockIndexEntry],
         exits: @mutable [DestinationEntry],
-        i: u64,
-        n: u64
+        index: u64,
+        count: u64
     ) -> u8
-        requires n <= exits.length && n <=
-        blocks.length && n <= indices.length && inst_count <= insts.length && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= exits.length && count <=
+        blocks.length && count <= indices.length && inst_count <= insts.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                let blk: ThreadBlock = blocks[i];
-                match blk.inst_start <= inst_count && blk.inst_len <= inst_count - blk.inst_start {
+                let block: ThreadBlock = blocks[index];
+                match block.inst_start <= inst_count && block.inst_len <= inst_count - block.inst_start {
                     false -> THREAD_OVERFLOW,
                     true -> {
-                        let is_tramp: bool8 = blk.inst_len == 1u64 && blk.inst_start < inst_count && insts[blk.inst_start].branch_kind == |br|::BRANCH_JUMP
-                            && insts[blk.inst_start].is_direct_x86_jump;
+                        let is_tramp: bool8 = block.inst_len == 1u64 && block.inst_start < inst_count && insts[block.inst_start].branch_kind == |br|::BRANCH_JUMP
+                            && insts[block.inst_start].is_direct_x86_jump;
                         match is_tramp {
                             true -> {
-                                let target: u64 = insts[blk.inst_start].target_block;
-                                let found: |cb|::OptU64 = lookup_block_index(indices, n, target);
-                                match !found.some || found.value >= n {
+                                let target: u64 = insts[block.inst_start].target_block;
+                                let found: |cb|::OptU64 = lookup_block_index(indices, count, target);
+                                match !found.some || found.value >= count {
                                     true -> THREAD_MISSING_TARGET,
                                     false -> {
-                                        exits[i] = DestinationEntry {
+                                        exits[index] = DestinationEntry {
                                             state: DEST_FORWARD,
                                             forward_idx: found.value,
                                             end_block_id: 0u64,
                                             end_offset: 0u64
                                         };
-                                        init_destinations(blocks, insts, inst_count, indices, exits, i + 1u64, n)
+                                        init_destinations(blocks, insts, inst_count, indices, exits, index + 1u64, count)
                                     }
                                 }
                             },
                             false -> {
-                                exits[i] = DestinationEntry {
+                                exits[index] = DestinationEntry {
                                     state: DEST_END,
                                     forward_idx: IDX_NONE,
-                                    end_block_id: blk.block_id,
-                                    end_offset: blk.offset
+                                    end_block_id: block.block_id,
+                                    end_offset: block.offset
                                 };
-                                init_destinations(blocks, insts, inst_count, indices, exits, i + 1u64, n)
+                                init_destinations(blocks, insts, inst_count, indices, exits, index + 1u64, count)
                             }
                         }
                     }
@@ -414,27 +414,27 @@ public machine thread_function_jumps(
 
     machine walk_chain(
         exits: @mutable [DestinationEntry],
-        cur: u64,
-        n: u64,
-        rem: u64
+        current: u64,
+        count: u64,
+        remaining: u64
     ) -> DestinationEntry
-        requires n <= exits.length && cur < n
-        terminates by rem {
-        transition rem > 0u64 {
+        requires count <= exits.length && current < count
+        terminates by remaining {
+        transition remaining > 0u64 {
             true -> {
-                let st: DestinationEntry = exits[cur];
+                let st: DestinationEntry = exits[current];
                 match st.state == DEST_FORWARD {
                     true ->
-                        match st.forward_idx < n {
+                        match st.forward_idx < count {
                             true -> {
                                 let nxt: u64 = st.forward_idx;
-                                exits[cur] = DestinationEntry {
+                                exits[current] = DestinationEntry {
                                     state: DEST_VISITING,
                                     forward_idx: nxt,
                                     end_block_id: 0u64,
                                     end_offset: 0u64
                                 };
-                                walk_chain(exits, nxt, n, rem - 1u64)
+                                walk_chain(exits, nxt, count, remaining - 1u64)
                             },
                             false -> DestinationEntry {
                                     state: DEST_CYCLE,
@@ -466,22 +466,22 @@ public machine thread_function_jumps(
 
     machine compress_chain(
         exits: @mutable [DestinationEntry],
-        cur: u64,
-        n: u64,
+        current: u64,
+        count: u64,
         exit_val: DestinationEntry,
-        rem: u64
+        remaining: u64
     )
-        requires n <= exits.length && cur < n
-        terminates by rem {
-        transition rem > 0u64 {
+        requires count <= exits.length && current < count
+        terminates by remaining {
+        transition remaining > 0u64 {
             true -> {
-                let st: DestinationEntry = exits[cur];
+                let st: DestinationEntry = exits[current];
                 match st.state == DEST_VISITING {
                     true -> {
                         let nxt: u64 = st.forward_idx;
-                        exits[cur] = exit_val;
-                        match nxt < n {
-                            true -> compress_chain(exits, nxt, n, exit_val, rem - 1u64),
+                        exits[current] = exit_val;
+                        match nxt < count {
+                            true -> compress_chain(exits, nxt, count, exit_val, remaining - 1u64),
                             false -> {}
                         }
                     },
@@ -495,20 +495,20 @@ public machine thread_function_jumps(
     machine resolve_all_chains(
         exits: @mutable [DestinationEntry],
         start: u64,
-        n: u64
+        count: u64
     )
-        requires n <= exits.length && start <= n
-        terminates by n - start {
-        transition start < n {
+        requires count <= exits.length && start <= count
+        terminates by count - start {
+        transition start < count {
             true -> {
                 match exits[start].state == DEST_FORWARD {
                     true -> {
-                        let resolved: DestinationEntry = walk_chain(exits, start, n, n);
-                        compress_chain(exits, start, n, resolved, n);
+                        let resolved: DestinationEntry = walk_chain(exits, start, count, count);
+                        compress_chain(exits, start, count, resolved, count);
                     },
                     false -> {}
                 };
-                resolve_all_chains(exits, start + 1u64, n)
+                resolve_all_chains(exits, start + 1u64, count)
             },
             false -> {}
         }
@@ -516,7 +516,7 @@ public machine thread_function_jumps(
 
     machine redirect_insts(
         insts: @mutable [ThreadInst],
-        i: u64,
+        index: u64,
         inst_count: u64,
         indices: @[BlockIndexEntry],
         block_count: u64,
@@ -524,13 +524,13 @@ public machine thread_function_jumps(
         budget: |br|::RelaxWorkBudget,
         usage: |br|::RelaxWorkUsage
     ) -> ThreadOutcome
-        requires block_count <= exits.length && block_count <= indices.length && inst_count <= insts.length && i <= inst_count
-        terminates by inst_count - i {
-        transition i < inst_count {
+        requires block_count <= exits.length && block_count <= indices.length && inst_count <= insts.length && index <= inst_count
+        terminates by inst_count - index {
+        transition index < inst_count {
             true -> {
-                let row: ThreadInst = insts[i];
+                let row: ThreadInst = insts[index];
                 match row.branch_kind == |br|::BRANCH_NONE {
-                    true -> redirect_insts(insts, i + 1u64, inst_count, indices, block_count, exits, budget, usage),
+                    true -> redirect_insts(insts, index + 1u64, inst_count, indices, block_count, exits, budget, usage),
                     false ->
                         match row.branch_kind != |br|::BRANCH_JUMP && row.branch_kind != |br|::BRANCH_CONDITIONAL {
                             true -> ThreadOutcome { status: THREAD_OVERFLOW, usage: usage },
@@ -552,13 +552,13 @@ public machine thread_function_jumps(
                                                 match row.byte_len == 0u64 {
                                                     true ->
                                                         match row.branch_kind == |br|::BRANCH_JUMP && row.target_offset == row.offset && row.displacement == 0i64 {
-                                                            true -> redirect_insts(insts, i + 1u64, inst_count, indices, block_count, exits, budget, u1),
+                                                            true -> redirect_insts(insts, index + 1u64, inst_count, indices, block_count, exits, budget, u1),
                                                             false -> ThreadOutcome { status: THREAD_OVERFLOW, usage: u1 }
                                                         },
                                                     false -> {
                                                         let ex: DestinationEntry = exits[found.value];
                                                         match ex.state != DEST_END || ex.end_block_id == row.target_block {
-                                                            true -> redirect_insts(insts, i + 1u64, inst_count, indices, block_count, exits, budget, u1),
+                                                            true -> redirect_insts(insts, index + 1u64, inst_count, indices, block_count, exits, budget, u1),
                                                             false -> {
                                                                 let delta_opt: |lg|::OptI64 = |lg|::byte_displacement(ex.end_offset, row.offset);
                                                                 match !delta_opt.some {
@@ -573,7 +573,7 @@ public machine thread_function_jumps(
                                                                             true ->
                                                                                 redirect_insts(
                                                                                     insts,
-                                                                                    i + 1u64,
+                                                                                    index + 1u64,
                                                                                     inst_count,
                                                                                     indices,
                                                                                     block_count,
@@ -593,7 +593,7 @@ public machine thread_function_jumps(
                                                                                             validation_steps: u1.validation_steps + 1u64,
                                                                                             commits: u1.commits + 1u64
                                                                                         };
-                                                                                        insts[i] = ThreadInst {
+                                                                                        insts[index] = ThreadInst {
                                                                                             inst_id: row.inst_id,
                                                                                             offset: row.offset,
                                                                                             byte_len: row.byte_len,
@@ -607,7 +607,7 @@ public machine thread_function_jumps(
                                                                                         };
                                                                                         redirect_insts(
                                                                                             insts,
-                                                                                            i + 1u64,
+                                                                                            index + 1u64,
                                                                                             inst_count,
                                                                                             indices,
                                                                                             block_count,

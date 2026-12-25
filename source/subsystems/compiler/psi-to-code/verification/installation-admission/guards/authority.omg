@@ -45,35 +45,35 @@ public machine authority_matches_frame(
 }
 
 machine req_exact_eq(
-    a: |grd|::InstalledStackRequirement,
-    b: |grd|::InstalledStackRequirement
+    left: |grd|::InstalledStackRequirement,
+    right: |grd|::InstalledStackRequirement
 ) -> bool8 {
-    a.installation_machine == b.installation_machine && a.operation_id == b.operation_id && a.placement_index == b.placement_index && a.psi == b.psi
-        && a.target == b.target && a.entry_machine == b.entry_machine && a.body_bytes == b.body_bytes && a.bridge_bytes == b.bridge_bytes && a.call_stack_bias == b.call_stack_bias
-        && a.alignment == b.alignment && a.has_fault_exclusion == b.has_fault_exclusion && a.has_arrival == b.has_arrival && a.arrival_root_reserve == b.arrival_root_reserve
-        && a.arrival_domain_bytes == b.arrival_domain_bytes
+    left.installation_machine == right.installation_machine && left.operation_id == right.operation_id && left.placement_index == right.placement_index
+        && left.psi == right.psi && left.target == right.target && left.entry_machine == right.entry_machine && left.body_bytes == right.body_bytes
+        && left.bridge_bytes == right.bridge_bytes && left.call_stack_bias == right.call_stack_bias && left.alignment == right.alignment && left.has_fault_exclusion == right.has_fault_exclusion
+        && left.has_arrival == right.has_arrival && left.arrival_root_reserve == right.arrival_root_reserve && left.arrival_domain_bytes == right.arrival_domain_bytes
 }
 
 machine check_uncomposed_iter(
     actual: @[|grd|::InstalledStackRequirement],
     expected: @[|grd|::InstalledStackRequirement],
-    idx: u64
+    index: u64
 ) -> u32
-    requires actual.length == expected.length && idx <= actual.length
-    terminates by actual.length - idx {
-    transition (idx >= actual.length) {
+    requires actual.length == expected.length && index <= actual.length
+    terminates by actual.length - index {
+    transition (index >= actual.length) {
         true -> AUTH_OK,
         false -> {
-            let m: |grd|::InstalledStackRequirement = actual[idx];
-            let g: |grd|::InstalledStackRequirement = expected[idx];
-            let invalid_uncomposed: bool8 = m.has_arrival || !|grd|::own_stack_bytes_ok(m) || !|grd|::is_power_of_two_u32(m.alignment);
+            let mask: |grd|::InstalledStackRequirement = actual[index];
+            let group: |grd|::InstalledStackRequirement = expected[index];
+            let invalid_uncomposed: bool8 = mask.has_arrival || !|grd|::own_stack_bytes_ok(mask) || !|grd|::is_power_of_two_u32(mask.alignment);
             transition (invalid_uncomposed) {
                 true -> AUTH_ERR_NOT_FINITE_UNCOMPOSED,
                 false -> {
-                    let same_key: bool8 = |grd|::placement_key_eq(|grd|::req_placement_key(m), |grd|::req_placement_key(g));
+                    let same_key: bool8 = |grd|::placement_key_eq(|grd|::req_placement_key(mask), |grd|::req_placement_key(group));
                     transition (!same_key) {
                         true -> AUTH_ERR_KEY_DIFFERS,
-                        false -> check_uncomposed_iter(actual, expected, idx + 1u64)
+                        false -> check_uncomposed_iter(actual, expected, index + 1u64)
                     }
                 }
             }
@@ -84,16 +84,16 @@ machine check_uncomposed_iter(
 machine check_exact_reqs_iter(
     actual: @[|grd|::InstalledStackRequirement],
     expected: @[|grd|::InstalledStackRequirement],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires actual.length == expected.length && idx <= actual.length
-    terminates by actual.length - idx {
-    transition (idx >= actual.length) {
+    requires actual.length == expected.length && index <= actual.length
+    terminates by actual.length - index {
+    transition (index >= actual.length) {
         true -> true,
         false -> {
-            transition (!req_exact_eq(actual[idx], expected[idx])) {
+            transition (!req_exact_eq(actual[index], expected[index])) {
                 true -> false,
-                false -> check_exact_reqs_iter(actual, expected, idx + 1u64)
+                false -> check_exact_reqs_iter(actual, expected, index + 1u64)
             }
         }
     }

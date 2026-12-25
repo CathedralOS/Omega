@@ -313,30 +313,30 @@ public machine verify_supplier_dag_closure(
     machine validate_csr_spans(
         nodes: @[SupplierNode],
         target_len: u64,
-        idx: u64,
+        index: u64,
         valid_ref: @mutable bool8,
         edges_ref: @mutable u64
     )
         reaches none
-        requires idx <= nodes.length
-        terminates by nodes.length - idx {
-        match idx < nodes.length {
+        requires index <= nodes.length
+        terminates by nodes.length - index {
+        match index < nodes.length {
             false -> {},
             true -> {
-                let n: SupplierNode = nodes[idx];
-                match n.dep_start > target_len || n.dep_count > target_len - n.dep_start {
+                let count: SupplierNode = nodes[index];
+                match count.dep_start > target_len || count.dep_count > target_len - count.dep_start {
                     true -> {
                         $valid_ref = false;
                     },
                     false -> {
                         let cur_edges: u64 = $edges_ref;
-                        match cur_edges > 4611686018427387903u64 || n.dep_count > 4611686018427387903u64 - cur_edges {
+                        match cur_edges > 4611686018427387903u64 || count.dep_count > 4611686018427387903u64 - cur_edges {
                             true -> {
                                 $valid_ref = false;
                             },
                             false -> {
-                                $edges_ref = cur_edges + n.dep_count;
-                                validate_csr_spans(nodes, target_len, idx + 1u64, valid_ref, edges_ref)
+                                $edges_ref = cur_edges + count.dep_count;
+                                validate_csr_spans(nodes, target_len, index + 1u64, valid_ref, edges_ref)
                             }
                         }
                     }
@@ -348,34 +348,34 @@ public machine verify_supplier_dag_closure(
     machine clear_colors(
         colors: @mutable [u8],
         count: u64,
-        idx: u64,
+        index: u64,
         white: u8
     )
         reaches none
-        requires count <= colors.length && idx <= count
-        terminates by count - idx {
-        match idx < count {
+        requires count <= colors.length && index <= count
+        terminates by count - index {
+        match index < count {
             false -> {},
             true -> {
-                colors[idx] = white;
-                clear_colors(colors, count, idx + 1u64, white)
+                colors[index] = white;
+                clear_colors(colors, count, index + 1u64, white)
             }
         }
     }
 
     machine catalog_strictly_sorted(
         nodes: @[SupplierNode],
-        idx: u64
+        index: u64
     ) -> bool8
         reaches none
-        requires idx >= 1u64 && idx <= nodes.length
-        terminates by nodes.length - idx {
-        match idx >= nodes.length {
+        requires index >= 1u64 && index <= nodes.length
+        terminates by nodes.length - index {
+        match index >= nodes.length {
             true -> true,
             false ->
-                match nodes[idx - 1u64].package_id < nodes[idx].package_id {
+                match nodes[index - 1u64].package_id < nodes[index].package_id {
                     false -> false,
-                    true -> catalog_strictly_sorted(nodes, idx + 1u64)
+                    true -> catalog_strictly_sorted(nodes, index + 1u64)
                 }
         }
     }
@@ -406,9 +406,9 @@ public machine verify_supplier_dag_closure(
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let step: u64 = half + 1u64;
-                                        let rem: u64 = span - step;
-                                        match next_low <= nodes.length && rem <= nodes.length - next_low {
-                                            true -> binary_search_catalog(nodes, target_id, next_low, rem),
+                                        let remaining: u64 = span - step;
+                                        match next_low <= nodes.length && remaining <= nodes.length - next_low {
+                                            true -> binary_search_catalog(nodes, target_id, next_low, remaining),
                                             false -> nodes.length
                                         }
                                     },
@@ -426,22 +426,22 @@ public machine verify_supplier_dag_closure(
     machine unique_node(
         nodes: @[SupplierNode],
         target_id: u32,
-        idx: u64,
+        index: u64,
         candidate: u64
     ) -> u64
         reaches none
-        requires idx <= nodes.length && candidate <= nodes.length
+        requires index <= nodes.length && candidate <= nodes.length
         ensures result <= nodes.length
-        terminates by nodes.length - idx {
-        transition idx < nodes.length {
+        terminates by nodes.length - index {
+        transition index < nodes.length {
             false -> candidate,
             true ->
-                match nodes[idx].package_id == target_id {
-                    false -> unique_node(nodes, target_id, idx + 1u64, candidate),
+                match nodes[index].package_id == target_id {
+                    false -> unique_node(nodes, target_id, index + 1u64, candidate),
                     true ->
                         match candidate < nodes.length {
                             true -> nodes.length,
-                            false -> unique_node(nodes, target_id, idx + 1u64, idx)
+                            false -> unique_node(nodes, target_id, index + 1u64, index)
                         }
                 }
         }

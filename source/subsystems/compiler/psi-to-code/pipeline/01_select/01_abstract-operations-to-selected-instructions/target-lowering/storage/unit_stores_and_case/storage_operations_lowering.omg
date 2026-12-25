@@ -225,10 +225,10 @@ machine err_out(
 }
 
 machine shape_eq(
-    a: ValueShapeKey,
-    b: ValueShapeKey
+    left: ValueShapeKey,
+    right: ValueShapeKey
 ) -> bool8 {
-    a.valid && b.valid && a.byte_size == b.byte_size && a.alignment == b.alignment
+    left.valid && right.valid && left.byte_size == right.byte_size && left.alignment == right.alignment
 }
 
 machine is_reading_borrow(
@@ -299,25 +299,25 @@ public machine native_scalar_shape(
 // ---------------------------------------------------------------------------
 
 machine seg_eq(
-    a: PathSegment,
-    b: PathSegment
+    left: PathSegment,
+    right: PathSegment
 ) -> bool8 {
-    a.kind == b.kind && a.id == b.id
+    left.kind == right.kind && left.id == right.id
 }
 
 machine path_slice_starts_with_loop(
     haystack: @[PathSegment],
     prefix: @[PathSegment],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires prefix.length <= haystack.length && idx <= prefix.length
-    terminates by prefix.length - idx {
-    transition idx < prefix.length {
+    requires prefix.length <= haystack.length && index <= prefix.length
+    terminates by prefix.length - index {
+    transition index < prefix.length {
         false -> true,
         true ->
-            match seg_eq(haystack[idx], prefix[idx]) {
+            match seg_eq(haystack[index], prefix[index]) {
                 false -> false,
-                true -> path_slice_starts_with_loop(haystack, prefix, idx + 1u64)
+                true -> path_slice_starts_with_loop(haystack, prefix, index + 1u64)
             }
     }
 }
@@ -333,32 +333,32 @@ public machine path_starts_with(
 }
 
 public machine paths_overlap(
-    a: @[PathSegment],
-    b: @[PathSegment]
+    left_slice: @[PathSegment],
+    bytes: @[PathSegment]
 ) -> bool8 {
-    path_starts_with(a, b) || path_starts_with(b, a)
+    path_starts_with(left_slice, bytes) || path_starts_with(bytes, left_slice)
 }
 
 machine path_slice_contains_referent_from_loop(
-    p: @[PathSegment],
-    idx: u64
+    path: @[PathSegment],
+    index: u64
 ) -> bool8
-    requires idx <= p.length
-    terminates by p.length - idx {
-    transition idx < p.length {
+    requires index <= path.length
+    terminates by path.length - index {
+    transition index < path.length {
         false -> false,
         true ->
-            match p[idx].kind == SEG_REFERENT {
+            match path[index].kind == SEG_REFERENT {
                 true -> true,
-                false -> path_slice_contains_referent_from_loop(p, idx + 1u64)
+                false -> path_slice_contains_referent_from_loop(path, index + 1u64)
             }
     }
 }
 
 public machine path_contains_referent(
-    p: @[PathSegment]
+    path: @[PathSegment]
 ) -> bool8 {
-    path_slice_contains_referent_from_loop(p, 0u64)
+    path_slice_contains_referent_from_loop(path, 0u64)
 }
 
 public machine path_has_non_referent_suffix_under(
@@ -379,17 +379,17 @@ machine find_home_slice_loop(
     homes: @[HomeRequirement],
     home_count: u64,
     place: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires home_count <= homes.length && idx <= home_count
+    requires home_count <= homes.length && index <= home_count
     ensures result <= home_count
-    terminates by home_count - idx {
-    transition idx < home_count {
+    terminates by home_count - index {
+    transition index < home_count {
         false -> home_count,
         true ->
-            match homes[idx].active && homes[idx].place == place {
-                true -> idx,
-                false -> find_home_slice_loop(homes, home_count, place, idx + 1u64)
+            match homes[index].active && homes[index].place == place {
+                true -> index,
+                false -> find_home_slice_loop(homes, home_count, place, index + 1u64)
             }
     }
 }
@@ -398,17 +398,17 @@ machine find_view_slice_loop(
     views: @[LiveViewEntry],
     view_count: u64,
     place: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires view_count <= views.length && idx <= view_count
+    requires view_count <= views.length && index <= view_count
     ensures result <= view_count
-    terminates by view_count - idx {
-    transition idx < view_count {
+    terminates by view_count - index {
+    transition index < view_count {
         false -> view_count,
         true ->
-            match views[idx].active && views[idx].place == place {
-                true -> idx,
-                false -> find_view_slice_loop(views, view_count, place, idx + 1u64)
+            match views[index].active && views[index].place == place {
+                true -> index,
+                false -> find_view_slice_loop(views, view_count, place, index + 1u64)
             }
     }
 }
@@ -417,16 +417,16 @@ machine has_any_flat_ref_for_carrier_loop(
     refs: @[LiveRefEntry],
     ref_count: u64,
     carrier: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires ref_count <= refs.length && idx <= ref_count
-    terminates by ref_count - idx {
-    transition idx < ref_count {
+    requires ref_count <= refs.length && index <= ref_count
+    terminates by ref_count - index {
+    transition index < ref_count {
         false -> false,
         true ->
-            match refs[idx].active && refs[idx].carrier_place == carrier {
+            match refs[index].active && refs[index].carrier_place == carrier {
                 true -> true,
-                false -> has_any_flat_ref_for_carrier_loop(refs, ref_count, carrier, idx + 1u64)
+                false -> has_any_flat_ref_for_carrier_loop(refs, ref_count, carrier, index + 1u64)
             }
     }
 }
@@ -435,17 +435,17 @@ machine find_root_reading_flat_ref_loop(
     refs: @[LiveRefEntry],
     ref_count: u64,
     carrier: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires ref_count <= refs.length && idx <= ref_count
+    requires ref_count <= refs.length && index <= ref_count
     ensures result <= ref_count
-    terminates by ref_count - idx {
-    transition idx < ref_count {
+    terminates by ref_count - index {
+    transition index < ref_count {
         false -> ref_count,
         true ->
-            match refs[idx].active && refs[idx].carrier_place == carrier && refs[idx].path_len == 0u64 && is_reading_borrow(refs[idx].referent_access) {
-                true -> idx,
-                false -> find_root_reading_flat_ref_loop(refs, ref_count, carrier, idx + 1u64)
+            match refs[index].active && refs[index].carrier_place == carrier && refs[index].path_len == 0u64 && is_reading_borrow(refs[index].referent_access) {
+                true -> index,
+                false -> find_root_reading_flat_ref_loop(refs, ref_count, carrier, index + 1u64)
             }
     }
 }
@@ -457,26 +457,26 @@ machine has_non_referent_flat_ref_under_loop(
     path_seg_count: u64,
     carrier: u64,
     custody_path: @[PathSegment],
-    idx: u64
+    index: u64
 ) -> u8
-    requires ref_count <= refs.length && path_seg_count <= path_segs.length && idx <= ref_count
-    terminates by ref_count - idx {
-    transition idx < ref_count {
+    requires ref_count <= refs.length && path_seg_count <= path_segs.length && index <= ref_count
+    terminates by ref_count - index {
+    transition index < ref_count {
         false -> REF_SCAN_NONE,
         true -> {
-            let r: LiveRefEntry = refs[idx];
-            match !r.active {
-                true -> has_non_referent_flat_ref_under_loop(refs, ref_count, path_segs, path_seg_count, carrier, custody_path, idx + 1u64),
+            let range_value: LiveRefEntry = refs[index];
+            match !range_value.active {
+                true -> has_non_referent_flat_ref_under_loop(refs, ref_count, path_segs, path_seg_count, carrier, custody_path, index + 1u64),
                 false ->
-                    match r.path_offset <= path_seg_count && r.path_len <= path_seg_count - r.path_offset {
+                    match range_value.path_offset <= path_seg_count && range_value.path_len <= path_seg_count - range_value.path_offset {
                         false -> REF_SCAN_INVALID,
                         true ->
-                            match r.carrier_place == carrier && path_has_non_referent_suffix_under(
-                                    @path_segs[r.path_offset..r.path_offset + r.path_len],
+                            match range_value.carrier_place == carrier && path_has_non_referent_suffix_under(
+                                    @path_segs[range_value.path_offset..range_value.path_offset + range_value.path_len],
                                     custody_path
                                 ) {
                                 true -> REF_SCAN_FOUND,
-                                false -> has_non_referent_flat_ref_under_loop(refs, ref_count, path_segs, path_seg_count, carrier, custody_path, idx + 1u64)
+                                false -> has_non_referent_flat_ref_under_loop(refs, ref_count, path_segs, path_seg_count, carrier, custody_path, index + 1u64)
                             }
                     }
             }
@@ -491,30 +491,30 @@ machine discard_flat_refs_under_loop(
     path_seg_count: u64,
     carrier: u64,
     custody_path: @[PathSegment],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires ref_count <= refs.length && path_seg_count <= path_segs.length && idx <= ref_count
-    terminates by ref_count - idx {
-    transition idx < ref_count {
+    requires ref_count <= refs.length && path_seg_count <= path_segs.length && index <= ref_count
+    terminates by ref_count - index {
+    transition index < ref_count {
         false -> true,
         true -> {
-            let r: LiveRefEntry = refs[idx];
-            match !r.active {
-                true -> discard_flat_refs_under_loop(refs, ref_count, path_segs, path_seg_count, carrier, custody_path, idx + 1u64),
+            let range_value: LiveRefEntry = refs[index];
+            match !range_value.active {
+                true -> discard_flat_refs_under_loop(refs, ref_count, path_segs, path_seg_count, carrier, custody_path, index + 1u64),
                 false ->
-                    match r.path_offset <= path_seg_count && r.path_len <= path_seg_count - r.path_offset {
+                    match range_value.path_offset <= path_seg_count && range_value.path_len <= path_seg_count - range_value.path_offset {
                         false -> false,
                         true -> {
-                            match r.carrier_place == carrier && path_has_non_referent_suffix_under(
-                                    @path_segs[r.path_offset..r.path_offset + r.path_len],
+                            match range_value.carrier_place == carrier && path_has_non_referent_suffix_under(
+                                    @path_segs[range_value.path_offset..range_value.path_offset + range_value.path_len],
                                     custody_path
                                 ) {
                                 true -> {
-                                    refs[idx].active = false;
+                                    refs[index].active = false;
                                 },
                                 false -> {}
                             };
-                            discard_flat_refs_under_loop(refs, ref_count, path_segs, path_seg_count, carrier, custody_path, idx + 1u64)
+                            discard_flat_refs_under_loop(refs, ref_count, path_segs, path_seg_count, carrier, custody_path, index + 1u64)
                         }
                     }
             }
@@ -526,17 +526,17 @@ machine find_trivial_slice_loop(
     trivials: @[LiveTrivialEntry],
     trivial_count: u64,
     place: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires trivial_count <= trivials.length && idx <= trivial_count
+    requires trivial_count <= trivials.length && index <= trivial_count
     ensures result <= trivial_count
-    terminates by trivial_count - idx {
-    transition idx < trivial_count {
+    terminates by trivial_count - index {
+    transition index < trivial_count {
         false -> trivial_count,
         true ->
-            match trivials[idx].active && trivials[idx].place == place {
-                true -> idx,
-                false -> find_trivial_slice_loop(trivials, trivial_count, place, idx + 1u64)
+            match trivials[index].active && trivials[index].place == place {
+                true -> index,
+                false -> find_trivial_slice_loop(trivials, trivial_count, place, index + 1u64)
             }
     }
 }
@@ -570,10 +570,10 @@ machine remove_home_slice_if_present(
     place: u64
 )
     requires home_count <= homes.length {
-    let idx: u64 = find_home_slice_loop(homes, home_count, place, 0u64);
-    match idx < home_count {
+    let index: u64 = find_home_slice_loop(homes, home_count, place, 0u64);
+    match index < home_count {
         true -> {
-            homes[idx].active = false;
+            homes[index].active = false;
         },
         false -> {}
     }
@@ -1212,23 +1212,23 @@ public machine lower_primitive_local_store(
     match counts.home_count <= homes.length {
         false -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
         true -> {
-            let idx: u64 = find_home_slice_loop(homes, counts.home_count, destination, 0u64);
-            match idx >= counts.home_count || !type_matches_scalar || !source_scalar_matches {
+            let index: u64 = find_home_slice_loop(homes, counts.home_count, destination, 0u64);
+            match index >= counts.home_count || !type_matches_scalar || !source_scalar_matches {
                 true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
                 false ->
                     StorageLoweringOut {
                         err: SOL_OK,
                         emitted_op_id: op_id,
                         result_place: destination,
-                        selected_type: homes[idx].structural_type,
-                        multiplicity: homes[idx].multiplicity,
+                        selected_type: homes[index].structural_type,
+                        multiplicity: homes[index].multiplicity,
                         access: |usc|::ACCESS_OWNED,
                         through_reference: false,
                         has_case: false,
                         case_id: 0u64,
                         byte_offset: 0u64,
-                        shape: homes[idx].shape,
-                        home_layout_kind: homes[idx].layout_kind,
+                        shape: homes[index].shape,
+                        home_layout_kind: homes[index].layout_kind,
                         consumed_count: 0u64,
                         relocated_count: 0u64,
                         native_window_consumed: false
@@ -1414,20 +1414,20 @@ machine flat_consumed_overlaps_loop(
     operand_path_segs: @[PathSegment],
     place: u64,
     path: @[PathSegment],
-    idx: u64
+    index: u64
 ) -> u8
-    requires consumed_count <= consumed.length && idx <= consumed_count
-    terminates by consumed_count - idx {
-    transition idx < consumed_count {
+    requires consumed_count <= consumed.length && index <= consumed_count
+    terminates by consumed_count - index {
+    transition index < consumed_count {
         false -> REF_SCAN_NONE,
         true -> {
-            let c: ConsumedPlace = consumed[idx];
-            match c.path_offset <= operand_path_segs.length && c.path_len <= operand_path_segs.length - c.path_offset {
+            let count: ConsumedPlace = consumed[index];
+            match count.path_offset <= operand_path_segs.length && count.path_len <= operand_path_segs.length - count.path_offset {
                 false -> REF_SCAN_INVALID,
                 true ->
-                    match c.place == place && paths_overlap(@operand_path_segs[c.path_offset..c.path_offset + c.path_len], path) {
+                    match count.place == place && paths_overlap(@operand_path_segs[count.path_offset..count.path_offset + count.path_len], path) {
                         true -> REF_SCAN_FOUND,
-                        false -> flat_consumed_overlaps_loop(consumed, consumed_count, operand_path_segs, place, path, idx + 1u64)
+                        false -> flat_consumed_overlaps_loop(consumed, consumed_count, operand_path_segs, place, path, index + 1u64)
                     }
             }
         }
@@ -1435,15 +1435,15 @@ machine flat_consumed_overlaps_loop(
 }
 
 machine record_acc_err(
-    acc: RecordAcc,
-    err: u8
+    accumulator: RecordAcc,
+    error: u8
 ) -> RecordAcc
-    ensures result.consumed_count == acc.consumed_count
-    ensures result.reloc_count == acc.reloc_count {
+    ensures result.consumed_count == accumulator.consumed_count
+    ensures result.reloc_count == accumulator.reloc_count {
     RecordAcc {
-        consumed_count: acc.consumed_count,
-        reloc_count: acc.reloc_count,
-        err: err
+        consumed_count: accumulator.consumed_count,
+        reloc_count: accumulator.reloc_count,
+        err: error
     }
 }
 
@@ -1451,70 +1451,70 @@ machine check_one_structural_flat_operand(
     counts: @LiveStorageCounts,
     homes: @[HomeRequirement],
     views: @[LiveViewEntry],
-    op: RecordOperandSpec,
+    operation: RecordOperandSpec,
     operand_path_segs: @[PathSegment],
     consumed_scratch: @mutable [ConsumedPlace],
-    acc: RecordAcc
+    accumulator: RecordAcc
 ) -> RecordAcc
-    requires acc.consumed_count <= consumed_scratch.length && acc.reloc_count < 18446744073709551615u64
+    requires accumulator.consumed_count <= consumed_scratch.length && accumulator.reloc_count < 18446744073709551615u64
     ensures result.consumed_count <= consumed_scratch.length
-    ensures result.reloc_count <= acc.reloc_count + 1u64 {
-    let is_desc: bool8 = op.field_category == FIELD_CAT_BORROWED_DESCRIPTOR;
-    let is_atomic: bool8 = op.field_category == FIELD_CAT_ATOMIC_CELL;
-    let is_bounded_bytes: bool8 = op.field_category == FIELD_CAT_BOUNDED_OWNED_BYTES;
+    ensures result.reloc_count <= accumulator.reloc_count + 1u64 {
+    let is_desc: bool8 = operation.field_category == FIELD_CAT_BORROWED_DESCRIPTOR;
+    let is_atomic: bool8 = operation.field_category == FIELD_CAT_ATOMIC_CELL;
+    let is_bounded_bytes: bool8 = operation.field_category == FIELD_CAT_BOUNDED_OWNED_BYTES;
     match {
-        is_desc && !op.descriptor_presentation_unchanged -> record_acc_err(acc, SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT),
-        !op.carrier_matches -> record_acc_err(acc, SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-        op.arg_path_offset <= operand_path_segs.length && op.arg_path_len <= operand_path_segs.length - op.arg_path_offset -> {
-            let vi: StorageLoweringOut = resolve_value_input(counts, homes, views, op.val_input);
+        is_desc && !operation.descriptor_presentation_unchanged -> record_acc_err(accumulator, SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT),
+        !operation.carrier_matches -> record_acc_err(accumulator, SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
+        operation.arg_path_offset <= operand_path_segs.length && operation.arg_path_len <= operand_path_segs.length - operation.arg_path_offset -> {
+            let vi: StorageLoweringOut = resolve_value_input(counts, homes, views, operation.val_input);
             let mult: u8 = vi.multiplicity;
-            let bad_basic: bool8 = vi.selected_type != op.expected_nested_type || (is_atomic && mult == |usc|::MULT_UNRESTRICTED) || op.arg_access != |usc|::ACCESS_OWNED
+            let bad_basic: bool8 = vi.selected_type != operation.expected_nested_type || (is_atomic && mult == |usc|::MULT_UNRESTRICTED) || operation.arg_access != |usc|::ACCESS_OWNED
                 || (is_bounded_bytes && mult != |usc|::MULT_UNRESTRICTED);
             match {
-                vi.err != SOL_OK -> record_acc_err(acc, vi.err),
-                bad_basic -> record_acc_err(acc, SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
+                vi.err != SOL_OK -> record_acc_err(accumulator, vi.err),
+                bad_basic -> record_acc_err(accumulator, SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
                 _ -> {
                     let overlap: u8 = match mult != |usc|::MULT_UNRESTRICTED {
                         true ->
                             flat_consumed_overlaps_loop(
                                 consumed_scratch,
-                                acc.consumed_count,
+                                accumulator.consumed_count,
                                 operand_path_segs,
-                                op.arg_place,
-                                @operand_path_segs[op.arg_path_offset..op.arg_path_offset + op.arg_path_len],
+                                operation.arg_place,
+                                @operand_path_segs[operation.arg_path_offset..operation.arg_path_offset + operation.arg_path_len],
                                 0u64
                             ),
                         false -> REF_SCAN_NONE
                     };
-                    let next_reloc: u64 = match op.reference_bearing && !is_desc {
-                        true -> acc.reloc_count + 1u64,
-                        false -> acc.reloc_count
+                    let next_reloc: u64 = match operation.reference_bearing && !is_desc {
+                        true -> accumulator.reloc_count + 1u64,
+                        false -> accumulator.reloc_count
                     };
                     match {
-                        overlap != REF_SCAN_NONE -> record_acc_err(acc, SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
+                        overlap != REF_SCAN_NONE -> record_acc_err(accumulator, SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
                         mult == |usc|::MULT_UNRESTRICTED -> RecordAcc {
-                                consumed_count: acc.consumed_count,
+                                consumed_count: accumulator.consumed_count,
                                 reloc_count: next_reloc,
                                 err: SOL_OK
                             },
-                        acc.consumed_count < consumed_scratch.length -> {
-                            consumed_scratch[acc.consumed_count] = ConsumedPlace {
-                                place: op.arg_place,
-                                path_offset: op.arg_path_offset,
-                                path_len: op.arg_path_len
+                        accumulator.consumed_count < consumed_scratch.length -> {
+                            consumed_scratch[accumulator.consumed_count] = ConsumedPlace {
+                                place: operation.arg_place,
+                                path_offset: operation.arg_path_offset,
+                                path_len: operation.arg_path_len
                             };
                             RecordAcc {
-                                consumed_count: acc.consumed_count + 1u64,
+                                consumed_count: accumulator.consumed_count + 1u64,
                                 reloc_count: next_reloc,
                                 err: SOL_OK
                             }
                         },
-                        _ -> record_acc_err(acc, SOL_ERR_UNSUPPORTED_CONTROL_FLOW)
+                        _ -> record_acc_err(accumulator, SOL_ERR_UNSUPPORTED_CONTROL_FLOW)
                     }
                 }
             }
         },
-        _ -> record_acc_err(acc, SOL_ERR_UNSUPPORTED_CONTROL_FLOW)
+        _ -> record_acc_err(accumulator, SOL_ERR_UNSUPPORTED_CONTROL_FLOW)
     }
 }
 
@@ -1525,31 +1525,31 @@ machine check_flat_operands_loop(
     operands: @[RecordOperandSpec],
     operand_path_segs: @[PathSegment],
     consumed_scratch: @mutable [ConsumedPlace],
-    acc: RecordAcc,
-    idx: u64
+    accumulator: RecordAcc,
+    index: u64
 ) -> RecordAcc
-    requires acc.consumed_count <= consumed_scratch.length && acc.reloc_count <= idx && idx <= operands.length
+    requires accumulator.consumed_count <= consumed_scratch.length && accumulator.reloc_count <= index && index <= operands.length
     ensures result.consumed_count <= consumed_scratch.length
-    terminates by operands.length - idx {
-    transition idx < operands.length {
-        false -> acc,
+    terminates by operands.length - index {
+    transition index < operands.length {
+        false -> accumulator,
         true -> {
-            let op: RecordOperandSpec = operands[idx];
-            let scalar_ok: bool8 = (op.field_scalar_kind == op.source_scalar_kind || (op.field_scalar_kind == SCALAR_CALLABLE && op.source_scalar_kind == SCALAR_CALLABLE))
-                && op.field_requires_evidence == op.has_range_obligation;
+            let operation: RecordOperandSpec = operands[index];
+            let scalar_ok: bool8 = (operation.field_scalar_kind == operation.source_scalar_kind || (operation.field_scalar_kind == SCALAR_CALLABLE
+                && operation.source_scalar_kind == SCALAR_CALLABLE)) && operation.field_requires_evidence == operation.has_range_obligation;
             let next_acc: RecordAcc = match {
-                !op.field_id_matches || op.field_is_erased -> record_acc_err(acc, SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-                op.kind == OPVAL_UNINITIALIZED -> acc,
-                op.kind == OPVAL_SCALAR || op.kind == OPVAL_PENDING_SCALAR ->
+                !operation.field_id_matches || operation.field_is_erased -> record_acc_err(accumulator, SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
+                operation.kind == OPVAL_UNINITIALIZED -> accumulator,
+                operation.kind == OPVAL_SCALAR || operation.kind == OPVAL_PENDING_SCALAR ->
                     match scalar_ok {
-                        true -> acc,
-                        false -> record_acc_err(acc, SOL_ERR_UNSUPPORTED_CONTROL_FLOW)
+                        true -> accumulator,
+                        false -> record_acc_err(accumulator, SOL_ERR_UNSUPPORTED_CONTROL_FLOW)
                     },
-                _ -> check_one_structural_flat_operand(counts, homes, views, op, operand_path_segs, consumed_scratch, acc)
+                _ -> check_one_structural_flat_operand(counts, homes, views, operation, operand_path_segs, consumed_scratch, accumulator)
             };
             transition next_acc.err != SOL_OK {
                 true -> next_acc,
-                false -> check_flat_operands_loop(counts, homes, views, operands, operand_path_segs, consumed_scratch, next_acc, idx + 1u64)
+                false -> check_flat_operands_loop(counts, homes, views, operands, operand_path_segs, consumed_scratch, next_acc, index + 1u64)
             }
         }
     }
@@ -1560,18 +1560,18 @@ machine remove_flat_consumed_homes_loop(
     home_count: u64,
     consumed: @[ConsumedPlace],
     consumed_count: u64,
-    idx: u64
+    index: u64
 )
-    requires home_count <= homes.length && consumed_count <= consumed.length && idx <= consumed_count
-    terminates by consumed_count - idx {
-    transition idx < consumed_count {
+    requires home_count <= homes.length && consumed_count <= consumed.length && index <= consumed_count
+    terminates by consumed_count - index {
+    transition index < consumed_count {
         false -> {},
         true -> {
-            match consumed[idx].path_len == 0u64 {
-                true -> remove_home_slice_if_present(homes, home_count, consumed[idx].place),
+            match consumed[index].path_len == 0u64 {
+                true -> remove_home_slice_if_present(homes, home_count, consumed[index].place),
                 false -> {}
             };
-            remove_flat_consumed_homes_loop(homes, home_count, consumed, consumed_count, idx + 1u64)
+            remove_flat_consumed_homes_loop(homes, home_count, consumed, consumed_count, index + 1u64)
         }
     }
 }
@@ -1595,10 +1595,10 @@ machine commit_establish_structural(
     header: @EstablishStructuralHeader,
     hl: HomeLayoutOut,
     consumed_scratch: @[ConsumedPlace],
-    acc: RecordAcc
+    accumulator: RecordAcc
 ) -> StorageLoweringOut
-    requires counts.home_count < homes.length && acc.consumed_count <= consumed_scratch.length {
-    remove_flat_consumed_homes_loop(homes, counts.home_count, consumed_scratch, acc.consumed_count, 0u64);
+    requires counts.home_count < homes.length && accumulator.consumed_count <= consumed_scratch.length {
+    remove_flat_consumed_homes_loop(homes, counts.home_count, consumed_scratch, accumulator.consumed_count, 0u64);
     let req: HomeRequirement = HomeRequirement {
         active: true,
         place: header.result_place,
@@ -1629,8 +1629,8 @@ machine commit_establish_structural(
                 byte_offset: 0u64,
                 shape: hl.shape,
                 home_layout_kind: hl.layout_kind,
-                consumed_count: acc.consumed_count,
-                relocated_count: acc.reloc_count,
+                consumed_count: accumulator.consumed_count,
+                relocated_count: accumulator.reloc_count,
                 native_window_consumed: false
             }
     }
@@ -1656,7 +1656,7 @@ public machine lower_establish_structural(
                 !establish_shape_matches(header) || header.declared_field_count != header.provided_field_count || existing_home < counts.home_count ->
                     err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
                 _ -> {
-                    let acc: RecordAcc = check_flat_operands_loop(
+                    let accumulator: RecordAcc = check_flat_operands_loop(
                         counts,
                         homes,
                         views,
@@ -1667,9 +1667,9 @@ public machine lower_establish_structural(
                         0u64
                     );
                     match {
-                        acc.err != SOL_OK -> err_out(acc.err),
+                        accumulator.err != SOL_OK -> err_out(accumulator.err),
                         has_any_flat_ref_for_carrier_loop(refs, counts.ref_count, header.result_place, 0u64) -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
-                        counts.home_count < homes.length -> commit_establish_structural(counts, homes, header, hl, @consumed_scratch[..], acc),
+                        counts.home_count < homes.length -> commit_establish_structural(counts, homes, header, hl, @consumed_scratch[..], accumulator),
                         _ -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW)
                     }
                 }
@@ -1763,14 +1763,14 @@ public machine lower_establish_structural_local(
                         false ->
                             match is_descriptor {
                                 true -> {
-                                    let v: LiveViewEntry = LiveViewEntry {
+                                    let value: LiveViewEntry = LiveViewEntry {
                                         active: true,
                                         place: place,
                                         producer_op: op_id,
                                         structural_type: layout_spec.structural_type,
                                         multiplicity: multiplicity
                                     };
-                                    match !insert_view_into(counts, views, v) {
+                                    match !insert_view_into(counts, views, value) {
                                         true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
                                         false -> out
                                     }
@@ -1832,9 +1832,9 @@ public machine validate_window_root(
         true ->
             match root.root_kind == WROOT_OWNED_BLOCK_PARAM {
                 true -> {
-                    let idx: u64 = find_home_slice_loop(homes, counts.home_count, root.place, 0u64);
-                    idx < counts.home_count && homes[idx].origin_kind == HOME_ORIGIN_BLOCK_PARAM && homes[idx].origin_id == root.block_or_producer_id
-                        && homes[idx].structural_type == root.structural_type && root.access == |usc|::ACCESS_OWNED
+                    let index: u64 = find_home_slice_loop(homes, counts.home_count, root.place, 0u64);
+                    index < counts.home_count && homes[index].origin_kind == HOME_ORIGIN_BLOCK_PARAM && homes[index].origin_id == root.block_or_producer_id
+                        && homes[index].structural_type == root.structural_type && root.access == |usc|::ACCESS_OWNED
                 },
                 false ->
                     match root.root_kind == WROOT_PARAMETER {
@@ -1844,9 +1844,9 @@ public machine validate_window_root(
                         false ->
                             match root.root_kind == WROOT_OWNED_RESULT {
                                 true -> {
-                                    let idx: u64 = find_home_slice_loop(homes, counts.home_count, root.place, 0u64);
-                                    idx < counts.home_count && homes[idx].origin_kind == HOME_ORIGIN_OP_RESULT && homes[idx].origin_id == root.block_or_producer_id
-                                        && homes[idx].structural_type == root.structural_type
+                                    let entry_index: u64 = find_home_slice_loop(homes, counts.home_count, root.place, 0u64);
+                                    entry_index < counts.home_count && homes[entry_index].origin_kind == HOME_ORIGIN_OP_RESULT && homes[entry_index].origin_id == root.block_or_producer_id
+                                        && homes[entry_index].structural_type == root.structural_type
                                 },
                                 false -> false
                             }
@@ -1860,24 +1860,24 @@ machine check_window_origins_slice_loop(
     disposition: u8,
     has_omega: bool8,
     has_native: bool8,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= origins.length
-    terminates by origins.length - idx {
-    transition idx < origins.length {
+    requires index <= origins.length
+    terminates by origins.length - index {
+    transition index < origins.length {
         false -> has_omega || has_native,
         true -> {
-            let o: WindowOriginSpec = origins[idx];
-            match !o.is_native_address {
+            let offset: WindowOriginSpec = origins[index];
+            match !offset.is_native_address {
                 true ->
-                    match !o.omega_origin_admitted {
+                    match !offset.omega_origin_admitted {
                         true -> false,
-                        false -> check_window_origins_slice_loop(origins, disposition, true, has_native, idx + 1u64)
+                        false -> check_window_origins_slice_loop(origins, disposition, true, has_native, index + 1u64)
                     },
                 false ->
-                    match disposition != DISP_REPLACE_DISCARDABLE || !o.native_discardable {
+                    match disposition != DISP_REPLACE_DISCARDABLE || !offset.native_discardable {
                         true -> false,
-                        false -> check_window_origins_slice_loop(origins, disposition, has_omega, true, idx + 1u64)
+                        false -> check_window_origins_slice_loop(origins, disposition, has_omega, true, index + 1u64)
                     }
             }
         }

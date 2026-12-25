@@ -38,11 +38,11 @@ public machine state_write_frames_is_extent_access_view_origin(
 }
 
 public machine state_write_frames_dest_path_cmp_slices(
-    a: @[u64],
-    b: @[u64]
+    left_slice: @[u64],
+    bytes: @[u64]
 ) -> i8
     reaches none {
-    |rd|::dest_path_cmp_slices(a, b)
+    |rd|::dest_path_cmp_slices(left_slice, bytes)
 }
 
 public machine state_write_frames_dest_path_starts_with_slices(

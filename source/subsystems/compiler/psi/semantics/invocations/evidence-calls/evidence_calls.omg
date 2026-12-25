@@ -88,37 +88,37 @@ machine validate_subjects_loop(
     lane_kind: u8,
     scalar_param_count: u64,
     structural_param_count: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= subjects.length
-    terminates by subjects.length - idx {
-    match idx < subjects.length {
+    requires index <= subjects.length
+    terminates by subjects.length - index {
+    match index < subjects.length {
         false -> ROSTER_OK,
         true -> {
-            let s: SubjectSpec = subjects[idx];
-            match (s.argument_position as u64) != idx {
+            let state: SubjectSpec = subjects[index];
+            match (state.argument_position as u64) != index {
                 true -> ROSTER_ERR_INCOMPLETE_SUBJECTS,
                 false -> {
-                    match s.kind {
+                    match state.kind {
                         2u8 -> {
-                            match (s.parameter_position as u64) < scalar_param_count {
+                            match (state.parameter_position as u64) < scalar_param_count {
                                 false -> ROSTER_ERR_ABSENT_FORMAL,
-                                true -> validate_subjects_loop(subjects, lane_kind, scalar_param_count, structural_param_count, idx + 1u64)
+                                true -> validate_subjects_loop(subjects, lane_kind, scalar_param_count, structural_param_count, index + 1u64)
                             }
                         },
                         3u8 -> {
-                            match (s.parameter_position as u64) < structural_param_count {
+                            match (state.parameter_position as u64) < structural_param_count {
                                 false -> ROSTER_ERR_ABSENT_FORMAL,
-                                true -> validate_subjects_loop(subjects, lane_kind, scalar_param_count, structural_param_count, idx + 1u64)
+                                true -> validate_subjects_loop(subjects, lane_kind, scalar_param_count, structural_param_count, index + 1u64)
                             }
                         },
                         4u8 -> {
                             match lane_kind == LANE_REQUIRES {
                                 true -> ROSTER_ERR_REQUIRES_RESULT,
-                                false -> validate_subjects_loop(subjects, lane_kind, scalar_param_count, structural_param_count, idx + 1u64)
+                                false -> validate_subjects_loop(subjects, lane_kind, scalar_param_count, structural_param_count, index + 1u64)
                             }
                         },
-                        _ -> validate_subjects_loop(subjects, lane_kind, scalar_param_count, structural_param_count, idx + 1u64)
+                        _ -> validate_subjects_loop(subjects, lane_kind, scalar_param_count, structural_param_count, index + 1u64)
                     }
                 }
             }
@@ -191,39 +191,39 @@ machine validate_outputs_loop(
     outputs: @[CallOutputSpec],
     ensures_lanes: @[OutputLaneSpec],
     requires_lanes: @[OutputLaneSpec],
-    idx: u64
+    index: u64
 ) -> bool8
     requires outputs.length == ensures_lanes.length
-    requires idx <= outputs.length
-    terminates by outputs.length - idx {
-    match idx < outputs.length {
+    requires index <= outputs.length
+    terminates by outputs.length - index {
+    match index < outputs.length {
         false -> true,
         true -> {
-            let o: CallOutputSpec = outputs[idx];
-            let lane: OutputLaneSpec = ensures_lanes[idx];
-            let header_ok: bool8 = (lane.position as u64) == idx && o.output_position == lane.position && o.field_hash == lane.field_hash && o.callee_proposition == lane.proposition_id
-                && o.same_head_ok;
+            let offset: CallOutputSpec = outputs[index];
+            let lane: OutputLaneSpec = ensures_lanes[index];
+            let header_ok: bool8 = (lane.position as u64) == index && offset.output_position == lane.position && offset.field_hash == lane.field_hash
+                && offset.callee_proposition == lane.proposition_id && offset.same_head_ok;
             match header_ok {
                 false -> false,
                 true -> {
-                    let producer_ok: bool8 = match o.has_forwarded_input {
+                    let producer_ok: bool8 = match offset.has_forwarded_input {
                         true -> {
-                            let fi: u64 = o.forwarded_input_idx as u64;
+                            let fi: u64 = offset.forwarded_input_idx as u64;
                             match fi < requires_lanes.length {
                                 false -> false,
                                 true -> {
                                     let inp: OutputLaneSpec = requires_lanes[fi];
-                                    !o.has_callee_output && inp.proposition_id == lane.proposition_id && inp.interface_id == lane.interface_id
+                                    !offset.has_callee_output && inp.proposition_id == lane.proposition_id && inp.interface_id == lane.interface_id
                                         && inp.subjects_hash == lane.subjects_hash
                                 }
                             }
                         },
-                        false -> o.has_callee_output && o.callee_output_term == lane.term_id
+                        false -> offset.has_callee_output && offset.callee_output_term == lane.term_id
                     };
-                    let recv_ok: bool8 = !o.has_receiving_term || (o.receiving_prop_matches && o.receiving_iface_matches);
+                    let recv_ok: bool8 = !offset.has_receiving_term || (offset.receiving_prop_matches && offset.receiving_iface_matches);
                     match producer_ok && recv_ok {
                         false -> false,
-                        true -> validate_outputs_loop(outputs, ensures_lanes, requires_lanes, idx + 1u64)
+                        true -> validate_outputs_loop(outputs, ensures_lanes, requires_lanes, index + 1u64)
                     }
                 }
             }
@@ -260,39 +260,40 @@ public data CorrespondenceResult [copy] {
 machine match_arg_values_loop(
     sources: @[ObservedArgValue],
     targets: @[ObservedArgValue],
-    idx: u64,
+    index: u64,
     captures: u64
 ) -> CorrespondenceResult
     requires sources.length == targets.length
-    requires idx <= sources.length
-    requires captures <= idx
-    terminates by sources.length - idx {
-    match idx < sources.length {
+    requires index <= sources.length
+    requires captures <= index
+    terminates by sources.length - index {
+    match index < sources.length {
         false -> CorrespondenceResult { status: CORR_OK, needs_capture_count: captures },
         true -> {
-            let s: ObservedArgValue = sources[idx];
-            let t: ObservedArgValue = targets[idx];
-            match s.kind == t.kind {
+            let state: ObservedArgValue = sources[index];
+            let target: ObservedArgValue = targets[index];
+            match state.kind == target.kind {
                 false -> CorrespondenceResult { status: CORR_ERR_SNAPSHOT_KIND, needs_capture_count: 0u64 },
                 true -> {
-                    match s.kind {
+                    match state.kind {
                         0u8 -> {
-                            match s.closed_hash == t.closed_hash {
-                                true -> match_arg_values_loop(sources, targets, idx + 1u64, captures),
+                            match state.closed_hash == target.closed_hash {
+                                true -> match_arg_values_loop(sources, targets, index + 1u64, captures),
                                 false -> CorrespondenceResult { status: CORR_ERR_SNAPSHOT_KIND, needs_capture_count: 0u64 }
                             }
                         },
                         1u8 -> {
-                            let entry_eq: bool8 = s.has_entry && t.has_entry && s.entry_hash == t.entry_hash;
-                            let value_eq: bool8 = s.has_value && t.has_value && s.value_hash == t.value_hash;
+                            let entry_eq: bool8 = state.has_entry && target.has_entry && state.entry_hash == target.entry_hash;
+                            let value_eq: bool8 = state.has_value && target.has_value && state.value_hash == target.value_hash;
                             match !entry_eq && !value_eq {
                                 true -> CorrespondenceResult { status: CORR_ERR_VALUE_MISMATCH, needs_capture_count: 0u64 },
                                 false -> {
-                                    let next_cap: u64 = match !entry_eq && s.has_value {
-                                        true -> captures + 1u64,
-                                        false -> captures
-                                    };
-                                    match_arg_values_loop(sources, targets, idx + 1u64, next_cap)
+                                    let next_cap: u64 = match !entry_eq &&
+                                    state.has_value {
+                                        true -> captures + 1u64, false -> captures
+                                    }
+                                    ;
+                                    match_arg_values_loop(sources, targets, index + 1u64, next_cap)
                                 }
                             }
                         },

@@ -66,7 +66,7 @@ machine classify_judgment_loop(
     witness_start: u64,
     witness_end: u64,
     failing_witnesses: @mutable [u64],
-    pos: u64,
+    position: u64,
     has_root: bool8,
     additional_count: u64,
     signature_count: u64,
@@ -75,16 +75,16 @@ machine classify_judgment_loop(
     defect_count: u64,
     any_diagnostic: bool8
 ) -> JudgmentOutcome
-    requires pos <= limit, limit <= verdicts.length, failing_count <= failing_witnesses.length
-    terminates by limit - pos {
-    transition pos < limit {
+    requires position <= limit, limit <= verdicts.length, failing_count <= failing_witnesses.length
+    terminates by limit - position {
+    transition position < limit {
         true -> {
-            let row: VerdictRow = verdicts[pos];
-            let next_has_root: bool8 = match row.kind == VERDICT_ACCEPTED && pos == 0u64 {
+            let row: VerdictRow = verdicts[position];
+            let next_has_root: bool8 = match row.kind == VERDICT_ACCEPTED && position == 0u64 {
                 true -> true,
                 _ -> has_root
             };
-            let next_additional: u64 = match row.kind == VERDICT_ACCEPTED && pos > 0u64 && additional_count < limit {
+            let next_additional: u64 = match row.kind == VERDICT_ACCEPTED && position > 0u64 && additional_count < limit {
                 true -> additional_count + 1u64,
                 _ -> additional_count
             };
@@ -103,11 +103,11 @@ machine classify_judgment_loop(
             };
             let always_emits: bool8 = row.kind == VERDICT_FALLBACK || row.kind == VERDICT_ELAB_UNPROVED || row.kind == VERDICT_ELAB_CONFLICT || row.kind == VERDICT_DEFECT;
             let emitted_any: bool8 = row.emitted_diagnostics > 0u64 || added_defect || always_emits;
-            let in_witness_range: bool8 = pos >= witness_start && pos < witness_end;
+            let in_witness_range: bool8 = position >= witness_start && position < witness_end;
             let next_any_diag: bool8 = any_diagnostic || emitted_any;
             let next_non_witness: bool8 = non_witness_failed || (emitted_any && !in_witness_range);
             let next_failing: u64 = match emitted_any && in_witness_range {
-                true -> record_failing_witness(failing_witnesses, failing_count, pos - witness_start),
+                true -> record_failing_witness(failing_witnesses, failing_count, position - witness_start),
                 _ -> failing_count
             };
             classify_judgment_loop(
@@ -116,7 +116,7 @@ machine classify_judgment_loop(
                 witness_start,
                 witness_end,
                 failing_witnesses,
-                pos + 1u64,
+                position + 1u64,
                 next_has_root,
                 next_additional,
                 next_sig,
@@ -219,16 +219,16 @@ machine span_diag_seen(
     diagnostics: @[SpanDiagnostic],
     write: u64,
     candidate: SpanDiagnostic,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= write, write <= diagnostics.length
-    terminates by write - idx {
-    transition idx < write {
+    requires index <= write, write <= diagnostics.length
+    terminates by write - index {
+    transition index < write {
         true -> {
-            let existing: SpanDiagnostic = diagnostics[idx];
+            let existing: SpanDiagnostic = diagnostics[index];
             transition {
                 existing.has_span && span_diag_eq(existing, candidate) -> true,
-                _ -> span_diag_seen(diagnostics, write, candidate, idx + 1u64)
+                _ -> span_diag_seen(diagnostics, write, candidate, index + 1u64)
             }
         },
         _ -> false
@@ -382,17 +382,17 @@ machine copy_advisory_group(
     part: @[AdvisoryEntry],
     start: u64,
     end: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires start <= idx, idx <= end, end <= part.length, written <= out.length
+    requires start <= index, index <= end, end <= part.length, written <= out.length
     ensures result <= out.length
-    terminates by end - idx {
-    transition idx < end {
+    terminates by end - index {
+    transition index < end {
         true -> {
             transition written < out.length {
                 true -> {
-                    out[written] = part[idx];
-                    copy_advisory_group(out, written + 1u64, part, start, end, idx + 1u64)
+                    out[written] = part[index];
+                    copy_advisory_group(out, written + 1u64, part, start, end, index + 1u64)
                 },
                 _ -> written
             }
@@ -428,21 +428,21 @@ machine append_part_advisories_scan(
     part: @[AdvisoryEntry],
     limit: u64,
     group_start: u64,
-    cur: u64
+    current: u64
 ) -> u64
-    requires group_start < cur, cur <= limit, limit <= part.length, written <= out.length
-    terminates by limit - cur {
-    transition cur < limit {
+    requires group_start < current, current <= limit, limit <= part.length, written <= out.length
+    terminates by limit - current {
+    transition current < limit {
         true -> {
-            transition part[cur].is_note {
-                true -> append_part_advisories_scan(out, written, part, limit, group_start, cur + 1u64),
+            transition part[current].is_note {
+                true -> append_part_advisories_scan(out, written, part, limit, group_start, current + 1u64),
                 _ -> {
-                    let next_written: u64 = emit_advisory_group(out, written, part, group_start, cur);
-                    append_part_advisories_scan(out, next_written, part, limit, cur, cur + 1u64)
+                    let next_written: u64 = emit_advisory_group(out, written, part, group_start, current);
+                    append_part_advisories_scan(out, next_written, part, limit, current, current + 1u64)
                 }
             }
         },
-        _ -> emit_advisory_group(out, written, part, group_start, cur)
+        _ -> emit_advisory_group(out, written, part, group_start, current)
     }
 }
 
@@ -485,16 +485,16 @@ public data MathPublishResult [copy] {
 machine carriers_sorted_loop(
     rows: @[MathCarrierRow],
     limit: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64, idx <= limit, limit <= rows.length
-    terminates by limit - idx {
-    transition idx < limit {
+    requires index >= 1u64, index <= limit, limit <= rows.length
+    terminates by limit - index {
+    transition index < limit {
         true -> {
-            let prev: u64 = idx - 1u64;
-            transition rows[prev].type_identity > rows[idx].type_identity {
+            let prev: u64 = index - 1u64;
+            transition rows[prev].type_identity > rows[index].type_identity {
                 true -> false,
-                _ -> carriers_sorted_loop(rows, limit, idx + 1u64)
+                _ -> carriers_sorted_loop(rows, limit, index + 1u64)
             }
         },
         false -> true
@@ -598,20 +598,20 @@ machine find_carrier_status(
     rows: @[MathCarrierRow],
     count: u64,
     candidate: MathCarrierRow,
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= count, count <= rows.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count, count <= rows.length
+    terminates by count - index {
+    transition index < count {
         true -> {
-            transition rows[idx].type_identity == candidate.type_identity {
+            transition rows[index].type_identity == candidate.type_identity {
                 true -> {
-                    transition rows[idx].carrier_key == candidate.carrier_key {
+                    transition rows[index].carrier_key == candidate.carrier_key {
                         true -> 1u8,
                         _ -> 2u8
                     }
                 },
-                _ -> find_carrier_status(rows, count, candidate, idx + 1u64)
+                _ -> find_carrier_status(rows, count, candidate, index + 1u64)
             }
         },
         false -> 0u8
@@ -623,23 +623,23 @@ machine publish_carriers_loop(
     count: u64,
     incoming: @[MathCarrierRow],
     in_limit: u64,
-    pos: u64,
+    position: u64,
     added: bool8
 ) -> MathPublishResult
-    requires pos <= in_limit, in_limit <= incoming.length, count <= rows.length
-    terminates by in_limit - pos {
-    transition pos < in_limit {
+    requires position <= in_limit, in_limit <= incoming.length, count <= rows.length
+    terminates by in_limit - position {
+    transition position < in_limit {
         true -> {
-            let candidate: MathCarrierRow = incoming[pos];
+            let candidate: MathCarrierRow = incoming[position];
             let status: u8 = find_carrier_status(@rows[..], count, candidate, 0u64);
             transition {
-                status == 1u8 -> publish_carriers_loop(rows, count, incoming, in_limit, pos + 1u64, added),
+                status == 1u8 -> publish_carriers_loop(rows, count, incoming, in_limit, position + 1u64, added),
                 status == 2u8 -> MathPublishResult { ok: false, row_count: count, sorted_needed: false },
                 _ -> {
                     transition count < rows.length {
                         true -> {
                             rows[count] = candidate;
-                            publish_carriers_loop(rows, count + 1u64, incoming, in_limit, pos + 1u64, true)
+                            publish_carriers_loop(rows, count + 1u64, incoming, in_limit, position + 1u64, true)
                         },
                         _ -> MathPublishResult { ok: false, row_count: count, sorted_needed: false }
                     }

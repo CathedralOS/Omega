@@ -770,12 +770,12 @@ machine range_fact(
         |ranking|::Result::Expected { code, site } -> Result::Expected { code: code, site: site },
         |ranking|::Result::Expression { error, site } -> Result::Expression { error: error, site: site },
         |ranking|::Result::Parsed { rest } -> {
-            let op: |values|::BinaryOperator = match bounds.end_inclusive {
+            let operation: |values|::BinaryOperator = match bounds.end_inclusive {
                 true -> |values|::BinaryOperator::LessOrEqual,
                 false -> |values|::BinaryOperator::Less
             };
             let lower: |spans|::PageHandle = binary(@mutable table.expressions, value, |values|::BinaryOperator::GreaterOrEqual, bounds.start);
-            let upper: |spans|::PageHandle = binary(@mutable table.expressions, value, op, bounds.end);
+            let upper: |spans|::PageHandle = binary(@mutable table.expressions, value, operation, bounds.end);
             let root: |spans|::PageHandle = binary(@mutable table.expressions, lower, |values|::BinaryOperator::And, upper);
             transition root.arena_index == 0 {
                 true -> Result::Incomplete,

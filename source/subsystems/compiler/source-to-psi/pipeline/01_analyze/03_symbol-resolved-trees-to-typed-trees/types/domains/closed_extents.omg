@@ -295,8 +295,8 @@ machine record_operations(
 
 machine combine(
     operator: |exprs|::BinaryOperator,
-    a: u64,
-    b: u64,
+    left: u64,
+    right: u64,
     left_landed: bool8,
     landed: bool8,
     width: u32
@@ -306,19 +306,19 @@ machine combine(
         // original count before shifting, including when the value is zero.
         operator in |exprs|::BinaryOperator::ShiftLeft || operator in |exprs|::BinaryOperator::ShiftRight -> {
             transition {
-                !left_landed || b >= (width as u64) || b >= 64 -> |tside|::IndexValue::Unknown,
-                operator in |exprs|::BinaryOperator::ShiftRight -> |tside|::IndexValue::Literal { value: a >> b },
-                a <= (18446744073709551615u64 >> b) -> |tside|::IndexValue::Literal { value: a <<% b },
+                !left_landed || right >= (width as u64) || right >= 64 -> |tside|::IndexValue::Unknown,
+                operator in |exprs|::BinaryOperator::ShiftRight -> |tside|::IndexValue::Literal { value: left >> right },
+                left <= (18446744073709551615u64 >> right) -> |tside|::IndexValue::Literal { value: left <<% right },
                 _ -> |tside|::IndexValue::Unknown
             }
         },
-        operator in |exprs|::BinaryOperator::Add && a <= 18446744073709551615u64 - b -> |tside|::IndexValue::Literal { value: a +| b },
-        operator in |exprs|::BinaryOperator::Subtract && a >= b -> |tside|::IndexValue::Literal { value: a -| b },
-        operator in |exprs|::BinaryOperator::Multiply && b == 0 -> |tside|::IndexValue::Literal { value: 0 },
-        b == 0 -> |tside|::IndexValue::Unknown,
-        operator in |exprs|::BinaryOperator::Multiply && a <= 18446744073709551615u64 / b -> |tside|::IndexValue::Literal { value: a *| b },
-        operator in |exprs|::BinaryOperator::Divide && (landed || a % b == 0) -> |tside|::IndexValue::Literal { value: a / b },
-        operator in |exprs|::BinaryOperator::Modulo && landed -> |tside|::IndexValue::Literal { value: a % b },
+        operator in |exprs|::BinaryOperator::Add && left <= 18446744073709551615u64 - right -> |tside|::IndexValue::Literal { value: left +| right },
+        operator in |exprs|::BinaryOperator::Subtract && left >= right -> |tside|::IndexValue::Literal { value: left -| right },
+        operator in |exprs|::BinaryOperator::Multiply && right == 0 -> |tside|::IndexValue::Literal { value: 0 },
+        right == 0 -> |tside|::IndexValue::Unknown,
+        operator in |exprs|::BinaryOperator::Multiply && left <= 18446744073709551615u64 / right -> |tside|::IndexValue::Literal { value: left *| right },
+        operator in |exprs|::BinaryOperator::Divide && (landed || left % right == 0) -> |tside|::IndexValue::Literal { value: left / right },
+        operator in |exprs|::BinaryOperator::Modulo && landed -> |tside|::IndexValue::Literal { value: left % right },
         _ -> |tside|::IndexValue::Unknown
     }
 }

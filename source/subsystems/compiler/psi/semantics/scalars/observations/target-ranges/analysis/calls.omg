@@ -39,10 +39,10 @@ public data SubstPropResult [copy] {
 }
 
 public machine terms_equal(
-    a: ScalarTermRow,
-    b: ScalarTermRow
+    left: ScalarTermRow,
+    right: ScalarTermRow
 ) -> bool8 {
-    a.kind == b.kind && a.id_or_val == b.id_or_val
+    left.kind == right.kind && left.id_or_val == right.id_or_val
 }
 
 // Mirrors `calls::is_reflexive_tautology`.
@@ -63,22 +63,22 @@ public machine is_reflexive_tautology(
 machine find_substitution_loop(
     subs: @[SubstitutionRow],
     sub_len: u64,
-    idx: u64,
+    index: u64,
     formal_id: u64
 ) -> SubstTermResult
     requires sub_len <= subs.length
-    requires idx <= sub_len
-    terminates by sub_len - idx {
-    transition (idx >= sub_len) {
+    requires index <= sub_len
+    terminates by sub_len - index {
+    transition (index >= sub_len) {
         true -> SubstTermResult {
                 ok: false,
                 term: ScalarTermRow { kind: TERM_INT, id_or_val: 0u64 }
             },
         false -> {
-            let row: SubstitutionRow = subs[idx];
+            let row: SubstitutionRow = subs[index];
             transition (row.formal_id == formal_id) {
                 true -> SubstTermResult { ok: true, term: row.replacement },
-                false -> find_substitution_loop(subs, sub_len, idx + 1u64, formal_id)
+                false -> find_substitution_loop(subs, sub_len, index + 1u64, formal_id)
             }
         }
     }
@@ -107,13 +107,17 @@ public machine substitute_atomic_prop(
     transition (prop.kind == PROP_TRUTH || prop.kind == PROP_FALSEHOOD) {
         true -> SubstPropResult { ok: true, prop: prop },
         false -> {
-            let l: SubstTermResult = substitute_scalar_term(prop.left, subs, sub_len);
-            let r: SubstTermResult = substitute_scalar_term(prop.right, subs, sub_len);
-            transition (!l.ok || !r.ok) {
+            let left_bound: SubstTermResult = substitute_scalar_term(prop.left, subs, sub_len);
+            let range_value: SubstTermResult = substitute_scalar_term(prop.right, subs, sub_len);
+            transition (!left_bound.ok || !range_value.ok) {
                 true -> SubstPropResult { ok: false, prop: prop },
                 false -> SubstPropResult {
                         ok: true,
-                        prop: AtomicProp { kind: prop.kind, left: l.term, right: r.term }
+                        prop: AtomicProp {
+                            kind: prop.kind,
+                            left: left_bound.term,
+                            right: range_value.term
+                        }
                     }
             }
         }
@@ -123,18 +127,18 @@ public machine substitute_atomic_prop(
 // Checks whether a sorted slice of obligation IDs has any duplicates.
 machine has_dup_sorted_loop(
     ids: @[u64],
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= ids.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (len < 2u64 || idx >= len - 1u64) {
+    requires byte_length <= ids.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (byte_length < 2u64 || index >= byte_length - 1u64) {
         true -> false,
         false -> {
-            transition (ids[idx] == ids[idx + 1u64]) {
+            transition (ids[index] == ids[index + 1u64]) {
                 true -> true,
-                false -> has_dup_sorted_loop(ids, len, idx + 1u64)
+                false -> has_dup_sorted_loop(ids, byte_length, index + 1u64)
             }
         }
     }
@@ -142,8 +146,8 @@ machine has_dup_sorted_loop(
 
 public machine has_duplicate_obligation_id(
     sorted_ids: @[u64],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= sorted_ids.length {
-    has_dup_sorted_loop(sorted_ids, len, 0u64)
+    requires byte_length <= sorted_ids.length {
+    has_dup_sorted_loop(sorted_ids, byte_length, 0u64)
 }

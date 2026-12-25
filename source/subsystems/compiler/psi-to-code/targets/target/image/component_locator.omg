@@ -27,10 +27,10 @@ machine target_supports_component_linkage(
 }
 
 machine digest_is_zero(
-    d: @[u8; 32]
+    depth: @[u8; 32]
 ) -> bool8 {
     let zero: [u8; 32] = |af|::digest32_zero();
-    |af|::digest32_eq(d, @zero)
+    |af|::digest32_eq(depth, @zero)
 }
 
 public machine component_locator_new(

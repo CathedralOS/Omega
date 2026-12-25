@@ -54,16 +54,16 @@ public machine displayed_list_contains_loop(
     list: @[DisplayedDomain],
     count: u64,
     target: DisplayedDomain,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= list.length
-    terminates by list.length - idx {
-    transition (idx >= count || idx >= list.length) {
+    requires index <= list.length
+    terminates by list.length - index {
+    transition (index >= count || index >= list.length) {
         true -> false,
         false -> {
-            transition (displayed_domain_eq(list[idx], target)) {
+            transition (displayed_domain_eq(list[index], target)) {
                 true -> true,
-                false -> displayed_list_contains_loop(list, count, target, idx + 1u64)
+                false -> displayed_list_contains_loop(list, count, target, index + 1u64)
             }
         }
     }
@@ -74,20 +74,20 @@ public machine count_added_loop(
     held_count: u64,
     shown: @[DisplayedDomain],
     shown_count: u64,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= shown.length
-    terminates by shown.length - idx {
-    transition (idx >= shown_count || idx >= shown.length) {
-        true -> acc,
+    requires index <= shown.length
+    terminates by shown.length - index {
+    transition (index >= shown_count || index >= shown.length) {
+        true -> accumulator,
         false -> {
-            transition (displayed_list_contains_loop(held, held_count, shown[idx], 0u64)) {
-                true -> count_added_loop(held, held_count, shown, shown_count, idx + 1u64, acc),
+            transition (displayed_list_contains_loop(held, held_count, shown[index], 0u64)) {
+                true -> count_added_loop(held, held_count, shown, shown_count, index + 1u64, accumulator),
                 false -> {
-                    transition (acc < 1000000u64) {
-                        true -> count_added_loop(held, held_count, shown, shown_count, idx + 1u64, acc + 1u64),
-                        false -> acc
+                    transition (accumulator < 1000000u64) {
+                        true -> count_added_loop(held, held_count, shown, shown_count, index + 1u64, accumulator + 1u64),
+                        false -> accumulator
                     }
                 }
             }
@@ -100,16 +100,16 @@ public machine any_removed_loop(
     held_count: u64,
     shown: @[DisplayedDomain],
     shown_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= held.length
-    terminates by held.length - idx {
-    transition (idx >= held_count || idx >= held.length) {
+    requires index <= held.length
+    terminates by held.length - index {
+    transition (index >= held_count || index >= held.length) {
         true -> false,
         false -> {
-            transition (!displayed_list_contains_loop(shown, shown_count, held[idx], 0u64)) {
+            transition (!displayed_list_contains_loop(shown, shown_count, held[index], 0u64)) {
                 true -> true,
-                false -> any_removed_loop(held, held_count, shown, shown_count, idx + 1u64)
+                false -> any_removed_loop(held, held_count, shown, shown_count, index + 1u64)
             }
         }
     }
@@ -122,23 +122,23 @@ public machine any_removed_has_access_rules_loop(
     held_count: u64,
     shown: @[DisplayedDomain],
     shown_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= held.length
-    terminates by held.length - idx {
-    transition (idx >= held_count || idx >= held.length) {
+    requires index <= held.length
+    terminates by held.length - index {
+    transition (index >= held_count || index >= held.length) {
         true -> false,
         false -> {
-            let entry: DisplayedDomain = held[idx];
+            let entry: DisplayedDomain = held[index];
             transition (!displayed_list_contains_loop(shown, shown_count, entry, 0u64)) {
                 true -> {
-                    let pos: u64 = |dr|::find_domain_row(domains, domain_count, entry.domain);
-                    transition (pos < domain_count && pos < domains.length && domains[pos].has_access_rules) {
+                    let position: u64 = |dr|::find_domain_row(domains, domain_count, entry.domain);
+                    transition (position < domain_count && position < domains.length && domains[position].has_access_rules) {
                         true -> true,
-                        false -> any_removed_has_access_rules_loop(domains, domain_count, held, held_count, shown, shown_count, idx + 1u64)
+                        false -> any_removed_has_access_rules_loop(domains, domain_count, held, held_count, shown, shown_count, index + 1u64)
                     }
                 },
-                false -> any_removed_has_access_rules_loop(domains, domain_count, held, held_count, shown, shown_count, idx + 1u64)
+                false -> any_removed_has_access_rules_loop(domains, domain_count, held, held_count, shown, shown_count, index + 1u64)
             }
         }
     }
@@ -157,14 +157,14 @@ public machine validate_added_domains_loop(
     established_count: u64,
     authorized_domains: @[u64],
     authorized_count: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= shown.length
-    terminates by shown.length - idx {
-    transition (idx >= shown_count || idx >= shown.length) {
+    requires index <= shown.length
+    terminates by shown.length - index {
+    transition (index >= shown_count || index >= shown.length) {
         true -> CHANGE_OK,
         false -> {
-            let entry: DisplayedDomain = shown[idx];
+            let entry: DisplayedDomain = shown[index];
             transition (displayed_list_contains_loop(held, held_count, entry, 0u64)) {
                 true ->
                     validate_added_domains_loop(
@@ -180,14 +180,14 @@ public machine validate_added_domains_loop(
                         established_count,
                         authorized_domains,
                         authorized_count,
-                        idx + 1u64
+                        index + 1u64
                     ),
                 false -> {
-                    let pos: u64 = |dr|::find_domain_row(domains, domain_count, entry.domain);
-                    transition (pos >= domain_count || pos >= domains.length) {
+                    let position: u64 = |dr|::find_domain_row(domains, domain_count, entry.domain);
+                    transition (position >= domain_count || position >= domains.length) {
                         true -> CHANGE_ABSENT_DOMAIN,
                         false -> {
-                            let decl: |dr|::DomainDeclRow = domains[pos];
+                            let decl: |dr|::DomainDeclRow = domains[position];
                             let has_est: bool8 = |sq|::u64_slice_contains(established_domains, 0u64, established_count, entry.domain);
                             let is_fwd: bool8 = |sq|::u64_slice_contains(forwarded_domains, 0u64, forwarded_count, entry.domain);
                             transition (!decl.has_establishment_routes) {
@@ -208,7 +208,7 @@ public machine validate_added_domains_loop(
                                                 established_count,
                                                 authorized_domains,
                                                 authorized_count,
-                                                idx + 1u64
+                                                index + 1u64
                                             )
                                     }
                                 },
@@ -230,7 +230,7 @@ public machine validate_added_domains_loop(
                                                         established_count,
                                                         authorized_domains,
                                                         authorized_count,
-                                                        idx + 1u64
+                                                        index + 1u64
                                                     ),
                                                 false -> CHANGE_MISSING_ISSUER_ROUTE
                                             }
@@ -252,7 +252,7 @@ public machine validate_added_domains_loop(
                                                         established_count,
                                                         authorized_domains,
                                                         authorized_count,
-                                                        idx + 1u64
+                                                        index + 1u64
                                                     )
                                             }
                                         }
@@ -273,17 +273,17 @@ public machine added_contains_domain_loop(
     shown: @[DisplayedDomain],
     shown_count: u64,
     target_domain: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= shown.length
-    terminates by shown.length - idx {
-    transition (idx >= shown_count || idx >= shown.length) {
+    requires index <= shown.length
+    terminates by shown.length - index {
+    transition (index >= shown_count || index >= shown.length) {
         true -> false,
         false -> {
-            let entry: DisplayedDomain = shown[idx];
+            let entry: DisplayedDomain = shown[index];
             transition (entry.domain == target_domain && !displayed_list_contains_loop(held, held_count, entry, 0u64)) {
                 true -> true,
-                false -> added_contains_domain_loop(held, held_count, shown, shown_count, target_domain, idx + 1u64)
+                false -> added_contains_domain_loop(held, held_count, shown, shown_count, target_domain, index + 1u64)
             }
         }
     }
@@ -296,16 +296,16 @@ public machine any_extra_establishment_loop(
     shown_count: u64,
     established_domains: @[u64],
     established_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= established_domains.length
-    terminates by established_domains.length - idx {
-    transition (idx >= established_count || idx >= established_domains.length) {
+    requires index <= established_domains.length
+    terminates by established_domains.length - index {
+    transition (index >= established_count || index >= established_domains.length) {
         true -> false,
         false -> {
-            transition (!added_contains_domain_loop(held, held_count, shown, shown_count, established_domains[idx], 0u64)) {
+            transition (!added_contains_domain_loop(held, held_count, shown, shown_count, established_domains[index], 0u64)) {
                 true -> true,
-                false -> any_extra_establishment_loop(held, held_count, shown, shown_count, established_domains, established_count, idx + 1u64)
+                false -> any_extra_establishment_loop(held, held_count, shown, shown_count, established_domains, established_count, index + 1u64)
             }
         }
     }
@@ -404,10 +404,10 @@ public machine cast_requires_denied_establishment(
 
 machine mask_for_pos(
     required_masks: @[u64],
-    pos: u64
+    position: u64
 ) -> u64 {
-    transition (pos < required_masks.length) {
-        true -> required_masks[pos],
+    transition (position < required_masks.length) {
+        true -> required_masks[position],
         false -> 0u64
     }
 }
@@ -421,16 +421,16 @@ public machine byte_change_judgment_loop(
     shown: @[DisplayedDomain],
     shown_count: u64,
     supplied_mask: u64,
-    idx: u64,
+    index: u64,
     has_byte: bool8,
     established: bool8
 ) -> ByteJudgmentResult
-    requires idx <= shown.length
-    terminates by shown.length - idx {
-    transition (idx >= shown_count || idx >= shown.length) {
+    requires index <= shown.length
+    terminates by shown.length - index {
+    transition (index >= shown_count || index >= shown.length) {
         true -> ByteJudgmentResult { has_byte_domain: has_byte, established: established },
         false -> {
-            let entry: DisplayedDomain = shown[idx];
+            let entry: DisplayedDomain = shown[index];
             transition (displayed_list_contains_loop(held, held_count, entry, 0u64)) {
                 true ->
                     byte_change_judgment_loop(
@@ -442,15 +442,15 @@ public machine byte_change_judgment_loop(
                         shown,
                         shown_count,
                         supplied_mask,
-                        idx + 1u64,
+                        index + 1u64,
                         has_byte,
                         established
                     ),
                 false -> {
-                    let pos: u64 = |dr|::find_domain_row(domains, domain_count, entry.domain);
-                    transition (pos < domain_count && pos < domains.length && domains[pos].has_byte_predicate) {
+                    let position: u64 = |dr|::find_domain_row(domains, domain_count, entry.domain);
+                    transition (position < domain_count && position < domains.length && domains[position].has_byte_predicate) {
                         true -> {
-                            let req_mask: u64 = mask_for_pos(required_masks, pos);
+                            let req_mask: u64 = mask_for_pos(required_masks, position);
                             let implies: bool8 = (supplied_mask & req_mask) == req_mask;
                             byte_change_judgment_loop(
                                 domains,
@@ -461,7 +461,7 @@ public machine byte_change_judgment_loop(
                                 shown,
                                 shown_count,
                                 supplied_mask,
-                                idx + 1u64,
+                                index + 1u64,
                                 true,
                                 established && implies
                             )
@@ -476,7 +476,7 @@ public machine byte_change_judgment_loop(
                                 shown,
                                 shown_count,
                                 supplied_mask,
-                                idx + 1u64,
+                                index + 1u64,
                                 has_byte,
                                 established
                             )
@@ -504,16 +504,16 @@ public machine find_provisional_loop(
     provisional: @[ProvisionalZeroRow],
     count: u64,
     place: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= provisional.length
-    terminates by provisional.length - idx {
-    transition (idx >= count || idx >= provisional.length) {
+    requires index <= provisional.length
+    terminates by provisional.length - index {
+    transition (index >= count || index >= provisional.length) {
         true -> count,
         false -> {
-            transition (provisional[idx].place == place) {
-                true -> idx,
-                false -> find_provisional_loop(provisional, count, place, idx + 1u64)
+            transition (provisional[index].place == place) {
+                true -> index,
+                false -> find_provisional_loop(provisional, count, place, index + 1u64)
             }
         }
     }
@@ -525,27 +525,28 @@ public machine validate_provisional_uses_loop(
     uses: @[StorageUseRow],
     use_count: u64,
     delivered: @mutable [bool8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= uses.length
-    terminates by uses.length - idx {
-    transition (idx >= use_count || idx >= uses.length) {
+    requires index <= uses.length
+    terminates by uses.length - index {
+    transition (index >= use_count || index >= uses.length) {
         true -> true,
         false -> {
-            let u: StorageUseRow = uses[idx];
-            let pos: u64 = find_provisional_loop(provisional, prov_count, u.root, 0u64);
-            transition (pos >= prov_count || pos >= provisional.length || pos >= delivered.length) {
-                true -> validate_provisional_uses_loop(provisional, prov_count, uses, use_count, delivered, idx + 1u64),
+            let unit_value: StorageUseRow = uses[index];
+            let position: u64 = find_provisional_loop(provisional, prov_count, unit_value.root, 0u64);
+            transition (position >= prov_count || position >= provisional.length || position >= delivered.length) {
+                true -> validate_provisional_uses_loop(provisional, prov_count, uses, use_count, delivered, index + 1u64),
                 false -> {
-                    transition (u.is_terminator) {
+                    transition (unit_value.is_terminator) {
                         true -> false,
                         false -> {
-                            let p: ProvisionalZeroRow = provisional[pos];
-                            transition (!u.is_owned_aggregate_init || p.block_id != u.block_id || p.op_id >= u.op_id || delivered[pos]) {
+                            let pointer: ProvisionalZeroRow = provisional[position];
+                            transition (!unit_value.is_owned_aggregate_init || pointer.block_id != unit_value.block_id || pointer.op_id >= unit_value.op_id
+                                    || delivered[position]) {
                                 true -> false,
                                 false -> {
-                                    delivered[pos] = true;
-                                    validate_provisional_uses_loop(provisional, prov_count, uses, use_count, delivered, idx + 1u64)
+                                    delivered[position] = true;
+                                    validate_provisional_uses_loop(provisional, prov_count, uses, use_count, delivered, index + 1u64)
                                 }
                             }
                         }
@@ -559,16 +560,16 @@ public machine validate_provisional_uses_loop(
 public machine all_delivered_loop(
     delivered: @[bool8],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= delivered.length
-    terminates by delivered.length - idx {
-    transition (idx >= count || idx >= delivered.length) {
+    requires index <= delivered.length
+    terminates by delivered.length - index {
+    transition (index >= count || index >= delivered.length) {
         true -> true,
         false -> {
-            transition (!delivered[idx]) {
+            transition (!delivered[index]) {
                 true -> false,
-                false -> all_delivered_loop(delivered, count, idx + 1u64)
+                false -> all_delivered_loop(delivered, count, index + 1u64)
             }
         }
     }

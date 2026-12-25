@@ -84,17 +84,17 @@ public machine is_f64_zero(
 
 // Exact IEEE-754 f64 literal comparison (`-1` if a < b, `0` if a == b, `1` if a > b, `2` if unordered/NaN).
 public machine cmp_f64_ieee(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> i8 {
-    match is_f64_nan(a) || is_f64_nan(b) {
+    match is_f64_nan(left) || is_f64_nan(right) {
         true -> 2i8,
         false ->
-            match is_f64_zero(a) && is_f64_zero(b) {
+            match is_f64_zero(left) && is_f64_zero(right) {
                 true -> 0i8,
                 false -> {
-                    let a_neg: bool8 = (a & F64_SIGN_MASK) != 0u64;
-                    let b_neg: bool8 = (b & F64_SIGN_MASK) != 0u64;
+                    let a_neg: bool8 = (left & F64_SIGN_MASK) != 0u64;
+                    let b_neg: bool8 = (right & F64_SIGN_MASK) != 0u64;
                     match a_neg != b_neg {
                         true ->
                             match a_neg {
@@ -102,17 +102,17 @@ public machine cmp_f64_ieee(
                                 false -> 1i8
                             },
                         false ->
-                            match a == b {
+                            match left == right {
                                 true -> 0i8,
                                 false ->
                                     match a_neg {
                                         true ->
-                                            match a > b {
+                                            match left > right {
                                                 true -> -1i8,
                                                 false -> 1i8
                                             },
                                         false ->
-                                            match a < b {
+                                            match left < right {
                                                 true -> -1i8,
                                                 false -> 1i8
                                             }
@@ -167,35 +167,43 @@ machine push_edge(
 }
 
 machine emit_fact_order_edges(
-    i: u64,
+    index: u64,
     fact_count: u64,
     format: u8,
     edge_cursor: u64,
     facts: @[FloatFactRow],
     out_edges: @mutable [OrderEdge]
 ) -> u64
-    requires i <= fact_count
+    requires index <= fact_count
     requires fact_count <= facts.length
     requires edge_cursor <= out_edges.length
-    terminates by fact_count - i {
-    match i >= fact_count {
+    terminates by fact_count - index {
+    match index >= fact_count {
         true -> edge_cursor,
         false -> {
-            let f: FloatFactRow = facts[i];
-            let next_c: u64 = match f.format != format {
+            let field_value: FloatFactRow = facts[index];
+            let next_c: u64 = match field_value.format != format {
                 true -> edge_cursor,
                 false ->
-                    match f.kind == CMP_LT {
-                        true -> push_edge(f.left_term, f.right_term, true, STEP_FACT, i, edge_cursor, out_edges),
+                    match field_value.kind == CMP_LT {
+                        true -> push_edge(field_value.left_term, field_value.right_term, true, STEP_FACT, index, edge_cursor, out_edges),
                         false ->
-                            match f.kind == CMP_LE {
-                                true -> push_edge(f.left_term, f.right_term, false, STEP_FACT, i, edge_cursor, out_edges),
+                            match field_value.kind == CMP_LE {
+                                true -> push_edge(field_value.left_term, field_value.right_term, false, STEP_FACT, index, edge_cursor, out_edges),
                                 false ->
-                                    match f.kind == CMP_EQ {
+                                    match field_value.kind == CMP_EQ {
                                         true -> {
-                                            let c1: u64 = push_edge(f.left_term, f.right_term, false, STEP_FACT, i, edge_cursor, out_edges);
+                                            let c1: u64 = push_edge(
+                                                field_value.left_term,
+                                                field_value.right_term,
+                                                false,
+                                                STEP_FACT,
+                                                index,
+                                                edge_cursor,
+                                                out_edges
+                                            );
                                             match c1 <= out_edges.length {
-                                                true -> push_edge(f.right_term, f.left_term, false, STEP_FACT, i, c1, out_edges),
+                                                true -> push_edge(field_value.right_term, field_value.left_term, false, STEP_FACT, index, c1, out_edges),
                                                 false -> c1
                                             }
                                         },
@@ -205,7 +213,7 @@ machine emit_fact_order_edges(
                     }
             };
             match next_c <= out_edges.length {
-                true -> emit_fact_order_edges(i + 1u64, fact_count, format, next_c, facts, out_edges),
+                true -> emit_fact_order_edges(index + 1u64, fact_count, format, next_c, facts, out_edges),
                 false -> edge_cursor
             }
         }
@@ -213,37 +221,37 @@ machine emit_fact_order_edges(
 }
 
 machine emit_literal_order_bridges_inner(
-    j: u64,
+    inner_index: u64,
     term_count: u64,
-    i: u64,
+    index: u64,
     a_bits: u64,
     edge_cursor: u64,
     terms: @[FloatTermInfo],
     out_edges: @mutable [OrderEdge]
 ) -> u64
-    requires j <= term_count
+    requires inner_index <= term_count
     requires term_count <= terms.length
     requires edge_cursor <= out_edges.length
-    terminates by term_count - j {
-    match j >= term_count {
+    terminates by term_count - inner_index {
+    match inner_index >= term_count {
         true -> edge_cursor,
         false -> {
-            let tb: FloatTermInfo = terms[j];
+            let tb: FloatTermInfo = terms[inner_index];
             let next_c: u64 = match tb.kind == TERM_F64_LIT && !is_f64_nan(tb.f64_bits) {
                 false -> edge_cursor,
                 true -> {
                     let ord: i8 = cmp_f64_ieee(a_bits, tb.f64_bits);
                     match ord == -1i8 {
-                        true -> push_edge(i, j, true, STEP_CLOSED_BRIDGE, 0u64, edge_cursor, out_edges),
+                        true -> push_edge(index, inner_index, true, STEP_CLOSED_BRIDGE, 0u64, edge_cursor, out_edges),
                         false ->
                             match ord == 1i8 {
-                                true -> push_edge(j, i, true, STEP_CLOSED_BRIDGE, 0u64, edge_cursor, out_edges),
+                                true -> push_edge(inner_index, index, true, STEP_CLOSED_BRIDGE, 0u64, edge_cursor, out_edges),
                                 false ->
                                     match ord == 0i8 {
                                         true -> {
-                                            let c1: u64 = push_edge(i, j, false, STEP_CLOSED_BRIDGE, 0u64, edge_cursor, out_edges);
+                                            let c1: u64 = push_edge(index, inner_index, false, STEP_CLOSED_BRIDGE, 0u64, edge_cursor, out_edges);
                                             match c1 <= out_edges.length {
-                                                true -> push_edge(j, i, false, STEP_CLOSED_BRIDGE, 0u64, c1, out_edges),
+                                                true -> push_edge(inner_index, index, false, STEP_CLOSED_BRIDGE, 0u64, c1, out_edges),
                                                 false -> c1
                                             }
                                         },
@@ -254,7 +262,7 @@ machine emit_literal_order_bridges_inner(
                 }
             };
             match next_c <= out_edges.length {
-                true -> emit_literal_order_bridges_inner(j + 1u64, term_count, i, a_bits, next_c, terms, out_edges),
+                true -> emit_literal_order_bridges_inner(inner_index + 1u64, term_count, index, a_bits, next_c, terms, out_edges),
                 false -> edge_cursor
             }
         }
@@ -262,26 +270,26 @@ machine emit_literal_order_bridges_inner(
 }
 
 machine emit_literal_order_bridges(
-    i: u64,
+    index: u64,
     term_count: u64,
     edge_cursor: u64,
     terms: @[FloatTermInfo],
     out_edges: @mutable [OrderEdge]
 ) -> u64
-    requires i <= term_count
+    requires index <= term_count
     requires term_count <= terms.length
     requires edge_cursor <= out_edges.length
-    terminates by term_count - i {
-    match i >= term_count {
+    terminates by term_count - index {
+    match index >= term_count {
         true -> edge_cursor,
         false -> {
-            let ta: FloatTermInfo = terms[i];
+            let ta: FloatTermInfo = terms[index];
             let next_c: u64 = match ta.kind == TERM_F64_LIT && !is_f64_nan(ta.f64_bits) {
-                true -> emit_literal_order_bridges_inner(i + 1u64, term_count, i, ta.f64_bits, edge_cursor, terms, out_edges),
+                true -> emit_literal_order_bridges_inner(index + 1u64, term_count, index, ta.f64_bits, edge_cursor, terms, out_edges),
                 false -> edge_cursor
             };
             match next_c <= out_edges.length {
-                true -> emit_literal_order_bridges(i + 1u64, term_count, next_c, terms, out_edges),
+                true -> emit_literal_order_bridges(index + 1u64, term_count, next_c, terms, out_edges),
                 false -> edge_cursor
             }
         }
@@ -307,18 +315,18 @@ public machine build_order_graph(
 }
 
 machine clear_seen(
-    i: u64,
+    index: u64,
     count: u64,
     seen: @mutable [bool8]
 )
-    requires i <= count
+    requires index <= count
     requires count <= seen.length
-    terminates by count - i {
-    match i >= count {
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            seen[i] = false;
-            clear_seen(i + 1u64, count, seen)
+            seen[index] = false;
+            clear_seen(index + 1u64, count, seen)
         }
     }
 }
@@ -332,12 +340,12 @@ machine count_chain_steps(
     match slot >= reached.length {
         true -> steps,
         false -> {
-            let n: BfsNode = reached[slot];
-            match !n.has_prev {
+            let count: BfsNode = reached[slot];
+            match !count.has_prev {
                 true -> steps,
                 false ->
-                    match n.prev_slot < slot && steps < 18446744073709551615u64 {
-                        true -> count_chain_steps(n.prev_slot, steps + 1u64, reached),
+                    match count.prev_slot < slot && steps < 18446744073709551615u64 {
+                        true -> count_chain_steps(count.prev_slot, steps + 1u64, reached),
                         false -> steps
                     }
             }
@@ -354,7 +362,7 @@ data ExpandOrderRes [copy] {
 machine expand_order_edges(
     e_idx: u64,
     edge_count: u64,
-    pos: u64,
+    position: u64,
     cur_term: u64,
     cur_strict: bool8,
     target_term: u64,
@@ -372,15 +380,28 @@ machine expand_order_edges(
     match e_idx >= edge_count {
         true -> ExpandOrderRes { found: false, chain_len: 0u64, q_tail: q_tail },
         false -> {
-            let e: OrderEdge = edges[e_idx];
-            match e.from_term != cur_term || e.to_term >= term_count {
+            let edge: OrderEdge = edges[e_idx];
+            match edge.from_term != cur_term || edge.to_term >= term_count {
                 true ->
-                    expand_order_edges(e_idx + 1u64, edge_count, pos, cur_term, cur_strict, target_term, want_strict, term_count, q_tail, edges, seen, reached),
+                    expand_order_edges(
+                        e_idx + 1u64,
+                        edge_count,
+                        position,
+                        cur_term,
+                        cur_strict,
+                        target_term,
+                        want_strict,
+                        term_count,
+                        q_tail,
+                        edges,
+                        seen,
+                        reached
+                    ),
                 false -> {
-                    let next_strict: bool8 = cur_strict || e.strict;
-                    match e.to_term == target_term && (!want_strict || next_strict) {
+                    let next_strict: bool8 = cur_strict || edge.strict;
+                    match edge.to_term == target_term && (!want_strict || next_strict) {
                         true -> {
-                            let prev_len: u64 = count_chain_steps(pos, 0u64, reached);
+                            let prev_len: u64 = count_chain_steps(position, 0u64, reached);
                             let total: u64 = match prev_len < 18446744073709551615u64 {
                                 true -> prev_len + 1u64,
                                 false -> prev_len
@@ -388,9 +409,9 @@ machine expand_order_edges(
                             ExpandOrderRes { found: true, chain_len: total, q_tail: q_tail }
                         },
                         false -> {
-                            let seen_slot: u64 = match e.to_term <= 9223372036854775806u64 {
+                            let seen_slot: u64 = match edge.to_term <= 9223372036854775806u64 {
                                 true ->
-                                    (e.to_term * 2u64) + (
+                                    (edge.to_term * 2u64) + (
                                         match next_strict {
                                             true -> 1u64,
                                             false -> 0u64
@@ -406,12 +427,12 @@ machine expand_order_edges(
                                 true -> {
                                     seen[seen_slot] = true;
                                     reached[q_tail] = BfsNode {
-                                        term: e.to_term,
+                                        term: edge.to_term,
                                         strict: next_strict,
                                         has_prev: true,
-                                        prev_slot: pos,
-                                        step_kind: e.step_kind,
-                                        fact_index: e.fact_index
+                                        prev_slot: position,
+                                        step_kind: edge.step_kind,
+                                        fact_index: edge.fact_index
                                     };
                                     q_tail + 1u64
                                 },
@@ -420,7 +441,7 @@ machine expand_order_edges(
                             expand_order_edges(
                                 e_idx + 1u64,
                                 edge_count,
-                                pos,
+                                position,
                                 cur_term,
                                 cur_strict,
                                 target_term,
@@ -457,13 +478,13 @@ machine bfs_order_loop(
     match q_head >= q_tail {
         true -> ChainResult { proved: false, step_count: 0u64 },
         false -> {
-            let cur: BfsNode = reached[q_head];
+            let current: BfsNode = reached[q_head];
             let exp: ExpandOrderRes = expand_order_edges(
                 0u64,
                 edge_count,
                 q_head,
-                cur.term,
-                cur.strict,
+                current.term,
+                current.strict,
                 target_term,
                 want_strict,
                 term_count,
@@ -526,33 +547,33 @@ public machine prove_order_from_graph(
 
 // Build undirected equality graph from `CMP_EQ` facts + kernel-decided literal equalities (`-0.0 == +0.0`, `x == x` for non-NaN).
 machine emit_eq_fact_edges(
-    i: u64,
+    index: u64,
     fact_count: u64,
     format: u8,
     edge_cursor: u64,
     facts: @[FloatFactRow],
     out_edges: @mutable [OrderEdge]
 ) -> u64
-    requires i <= fact_count
+    requires index <= fact_count
     requires fact_count <= facts.length
     requires edge_cursor <= out_edges.length
-    terminates by fact_count - i {
-    match i >= fact_count {
+    terminates by fact_count - index {
+    match index >= fact_count {
         true -> edge_cursor,
         false -> {
-            let f: FloatFactRow = facts[i];
-            let next_c: u64 = match f.format == format && f.kind == CMP_EQ {
+            let field_value: FloatFactRow = facts[index];
+            let next_c: u64 = match field_value.format == format && field_value.kind == CMP_EQ {
                 true -> {
-                    let c1: u64 = push_edge(f.left_term, f.right_term, false, STEP_FACT, i, edge_cursor, out_edges);
+                    let c1: u64 = push_edge(field_value.left_term, field_value.right_term, false, STEP_FACT, index, edge_cursor, out_edges);
                     match c1 <= out_edges.length {
-                        true -> push_edge(f.right_term, f.left_term, false, STEP_FACT, i, c1, out_edges),
+                        true -> push_edge(field_value.right_term, field_value.left_term, false, STEP_FACT, index, c1, out_edges),
                         false -> c1
                     }
                 },
                 false -> edge_cursor
             };
             match next_c <= out_edges.length {
-                true -> emit_eq_fact_edges(i + 1u64, fact_count, format, next_c, facts, out_edges),
+                true -> emit_eq_fact_edges(index + 1u64, fact_count, format, next_c, facts, out_edges),
                 false -> edge_cursor
             }
         }
@@ -560,34 +581,34 @@ machine emit_eq_fact_edges(
 }
 
 machine emit_eq_lit_bridges_inner(
-    j: u64,
+    inner_index: u64,
     term_count: u64,
-    i: u64,
+    index: u64,
     a_bits: u64,
     edge_cursor: u64,
     terms: @[FloatTermInfo],
     out_edges: @mutable [OrderEdge]
 ) -> u64
-    requires j <= term_count
+    requires inner_index <= term_count
     requires term_count <= terms.length
     requires edge_cursor <= out_edges.length
-    terminates by term_count - j {
-    match j >= term_count {
+    terminates by term_count - inner_index {
+    match inner_index >= term_count {
         true -> edge_cursor,
         false -> {
-            let tb: FloatTermInfo = terms[j];
+            let tb: FloatTermInfo = terms[inner_index];
             let next_c: u64 = match tb.kind == TERM_F64_LIT && cmp_f64_ieee(a_bits, tb.f64_bits) == 0i8 {
                 true -> {
-                    let c1: u64 = push_edge(i, j, false, STEP_CLOSED_BRIDGE, 0u64, edge_cursor, out_edges);
+                    let c1: u64 = push_edge(index, inner_index, false, STEP_CLOSED_BRIDGE, 0u64, edge_cursor, out_edges);
                     match c1 <= out_edges.length {
-                        true -> push_edge(j, i, false, STEP_CLOSED_BRIDGE, 0u64, c1, out_edges),
+                        true -> push_edge(inner_index, index, false, STEP_CLOSED_BRIDGE, 0u64, c1, out_edges),
                         false -> c1
                     }
                 },
                 false -> edge_cursor
             };
             match next_c <= out_edges.length {
-                true -> emit_eq_lit_bridges_inner(j + 1u64, term_count, i, a_bits, next_c, terms, out_edges),
+                true -> emit_eq_lit_bridges_inner(inner_index + 1u64, term_count, index, a_bits, next_c, terms, out_edges),
                 false -> edge_cursor
             }
         }
@@ -595,26 +616,26 @@ machine emit_eq_lit_bridges_inner(
 }
 
 machine emit_eq_lit_bridges(
-    i: u64,
+    index: u64,
     term_count: u64,
     edge_cursor: u64,
     terms: @[FloatTermInfo],
     out_edges: @mutable [OrderEdge]
 ) -> u64
-    requires i <= term_count
+    requires index <= term_count
     requires term_count <= terms.length
     requires edge_cursor <= out_edges.length
-    terminates by term_count - i {
-    match i >= term_count {
+    terminates by term_count - index {
+    match index >= term_count {
         true -> edge_cursor,
         false -> {
-            let ta: FloatTermInfo = terms[i];
+            let ta: FloatTermInfo = terms[index];
             let next_c: u64 = match ta.kind == TERM_F64_LIT && !is_f64_nan(ta.f64_bits) {
-                true -> emit_eq_lit_bridges_inner(i + 1u64, term_count, i, ta.f64_bits, edge_cursor, terms, out_edges),
+                true -> emit_eq_lit_bridges_inner(index + 1u64, term_count, index, ta.f64_bits, edge_cursor, terms, out_edges),
                 false -> edge_cursor
             };
             match next_c <= out_edges.length {
-                true -> emit_eq_lit_bridges(i + 1u64, term_count, next_c, terms, out_edges),
+                true -> emit_eq_lit_bridges(index + 1u64, term_count, next_c, terms, out_edges),
                 false -> edge_cursor
             }
         }
@@ -648,7 +669,7 @@ public machine prove_ieee_equality(
 }
 
 machine scan_refutations(
-    i: u64,
+    index: u64,
     fact_count: u64,
     format: u8,
     term_count: u64,
@@ -660,12 +681,12 @@ machine scan_refutations(
     seen: @mutable [bool8],
     reached: @mutable [BfsNode]
 ) -> RefuteResult
-    requires i <= fact_count
+    requires index <= fact_count
     requires fact_count <= facts.length
     requires term_count <= terms.length
     requires order_edge_count <= order_edges.length
-    terminates by fact_count - i {
-    match i >= fact_count {
+    terminates by fact_count - index {
+    match index >= fact_count {
         true -> RefuteResult {
                 kind: REFUTE_NONE,
                 witness_fact: 0u64,
@@ -673,20 +694,51 @@ machine scan_refutations(
                 chain_len: 0u64
             },
         false -> {
-            let f: FloatFactRow = facts[i];
-            match f.is_axiom || f.format != format {
-                true -> scan_refutations(i + 1u64, fact_count, format, term_count, order_edge_count, terms, facts, order_edges, eq_edges, seen, reached),
+            let field_value: FloatFactRow = facts[index];
+            match field_value.is_axiom || field_value.format != format {
+                true -> scan_refutations(index + 1u64, fact_count, format, term_count, order_edge_count, terms, facts, order_edges, eq_edges, seen, reached),
                 false -> {
-                    let neg_pos: u8 = cmp_negated(f.kind);
+                    let neg_pos: u8 = cmp_negated(field_value.kind);
                     let comp_chain: ChainResult = match neg_pos == CMP_EQ {
-                        true -> prove_ieee_equality(format, f.left_term, f.right_term, term_count, fact_count, terms, facts, eq_edges, seen, reached),
+                        true ->
+                            prove_ieee_equality(
+                                format,
+                                field_value.left_term,
+                                field_value.right_term,
+                                term_count,
+                                fact_count,
+                                terms,
+                                facts,
+                                eq_edges,
+                                seen,
+                                reached
+                            ),
                         false ->
                             match neg_pos == CMP_LT {
-                                true -> prove_order_from_graph(f.left_term, f.right_term, true, term_count, order_edge_count, order_edges, seen, reached),
+                                true ->
+                                    prove_order_from_graph(
+                                        field_value.left_term,
+                                        field_value.right_term,
+                                        true,
+                                        term_count,
+                                        order_edge_count,
+                                        order_edges,
+                                        seen,
+                                        reached
+                                    ),
                                 false ->
                                     match neg_pos == CMP_LE {
                                         true ->
-                                            prove_order_from_graph(f.left_term, f.right_term, false, term_count, order_edge_count, order_edges, seen, reached),
+                                            prove_order_from_graph(
+                                                field_value.left_term,
+                                                field_value.right_term,
+                                                false,
+                                                term_count,
+                                                order_edge_count,
+                                                order_edges,
+                                                seen,
+                                                reached
+                                            ),
                                         false -> ChainResult { proved: false, step_count: 0u64 }
                                     }
                             }
@@ -694,22 +746,32 @@ machine scan_refutations(
                     match comp_chain.proved {
                         true -> RefuteResult {
                                 kind: REFUTE_COMPLEMENT,
-                                witness_fact: i,
+                                witness_fact: index,
                                 cycle_term: 0u64,
                                 chain_len: comp_chain.step_count
                             },
                         false -> {
                             // Check strict self-cycle on a non-NaN literal endpoint of this fact.
-                            let left_is_lit: bool8 = match f.left_term < term_count {
-                                true -> terms[f.left_term].kind == TERM_F64_LIT && !is_f64_nan(terms[f.left_term].f64_bits),
+                            let left_is_lit: bool8 = match field_value.left_term < term_count {
+                                true -> terms[field_value.left_term].kind == TERM_F64_LIT && !is_f64_nan(terms[field_value.left_term].f64_bits),
                                 false -> false
                             };
-                            let right_is_lit: bool8 = match f.right_term < term_count {
-                                true -> terms[f.right_term].kind == TERM_F64_LIT && !is_f64_nan(terms[f.right_term].f64_bits),
+                            let right_is_lit: bool8 = match field_value.right_term < term_count {
+                                true -> terms[field_value.right_term].kind == TERM_F64_LIT && !is_f64_nan(terms[field_value.right_term].f64_bits),
                                 false -> false
                             };
                             let left_res: ChainResult = match left_is_lit {
-                                true -> prove_order_from_graph(f.left_term, f.left_term, true, term_count, order_edge_count, order_edges, seen, reached),
+                                true ->
+                                    prove_order_from_graph(
+                                        field_value.left_term,
+                                        field_value.left_term,
+                                        true,
+                                        term_count,
+                                        order_edge_count,
+                                        order_edges,
+                                        seen,
+                                        reached
+                                    ),
                                 false -> ChainResult { proved: false, step_count: 0u64 }
                             };
                             let lit_res: ChainResult = match left_res.proved {
@@ -717,24 +779,33 @@ machine scan_refutations(
                                 false ->
                                     match right_is_lit {
                                         true ->
-                                            prove_order_from_graph(f.right_term, f.right_term, true, term_count, order_edge_count, order_edges, seen, reached),
+                                            prove_order_from_graph(
+                                                field_value.right_term,
+                                                field_value.right_term,
+                                                true,
+                                                term_count,
+                                                order_edge_count,
+                                                order_edges,
+                                                seen,
+                                                reached
+                                            ),
                                         false -> ChainResult { proved: false, step_count: 0u64 }
                                     }
                             };
                             let lit_term: u64 = match left_res.proved {
-                                true -> f.left_term,
-                                false -> f.right_term
+                                true -> field_value.left_term,
+                                false -> field_value.right_term
                             };
                             match lit_res.proved {
                                 true -> RefuteResult {
                                         kind: REFUTE_STRICT_CYCLE,
-                                        witness_fact: i,
+                                        witness_fact: index,
                                         cycle_term: lit_term,
                                         chain_len: lit_res.step_count
                                     },
                                 false ->
                                     scan_refutations(
-                                        i + 1u64,
+                                        index + 1u64,
                                         fact_count,
                                         format,
                                         term_count,
@@ -782,18 +853,18 @@ public machine refute_ieee_relations(
 }
 
 machine zero_order_u64_slice(
-    i: u64,
+    index: u64,
     count: u64,
-    buf: @mutable [u64]
+    buffer: @mutable [u64]
 )
-    requires i <= count
-    requires count <= buf.length
-    terminates by count - i {
-    match i >= count {
+    requires index <= count
+    requires count <= buffer.length
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            buf[i] = 0u64;
-            zero_order_u64_slice(i + 1u64, count, buf)
+            buffer[index] = 0u64;
+            zero_order_u64_slice(index + 1u64, count, buffer)
         }
     }
 }
@@ -855,20 +926,20 @@ machine prefix_sum_order_offsets(
 }
 
 machine copy_order_cursors(
-    i: u64,
+    index: u64,
     count: u64,
-    src: @[u64],
-    dst: @mutable [u64]
+    source: @[u64],
+    destination: @mutable [u64]
 )
-    requires i <= count
-    requires count <= src.length
-    requires count <= dst.length
-    terminates by count - i {
-    match i >= count {
+    requires index <= count
+    requires count <= source.length
+    requires count <= destination.length
+    terminates by count - index {
+    match index >= count {
         true -> {},
         false -> {
-            dst[i] = src[i];
-            copy_order_cursors(i + 1u64, count, src, dst)
+            destination[index] = source[index];
+            copy_order_cursors(index + 1u64, count, source, destination)
         }
     }
 }
@@ -890,14 +961,14 @@ machine scatter_order_csr_edges(
     match edge_index >= edge_count {
         true -> written,
         false -> {
-            let e: OrderEdge = raw_edges[edge_index];
-            let next_written: u64 = match e.from_term < term_count && e.from_term < write_cursors.length {
+            let edge: OrderEdge = raw_edges[edge_index];
+            let next_written: u64 = match edge.from_term < term_count && edge.from_term < write_cursors.length {
                 true -> {
-                    let pos: u64 = write_cursors[e.from_term];
-                    match pos < csr_edges.length && pos < 1048576u64 && written < 1048576u64 {
+                    let position: u64 = write_cursors[edge.from_term];
+                    match position < csr_edges.length && position < 1048576u64 && written < 1048576u64 {
                         true -> {
-                            csr_edges[pos] = e;
-                            write_cursors[e.from_term] = pos + 1u64;
+                            csr_edges[position] = edge;
+                            write_cursors[edge.from_term] = position + 1u64;
                             written + 1u64
                         },
                         false -> written
@@ -933,7 +1004,7 @@ public machine build_order_csr_from_edges(
 machine expand_csr_order_edges(
     edge_index: u64,
     edge_end: u64,
-    pos: u64,
+    position: u64,
     cur_strict: bool8,
     target_term: u64,
     want_strict: bool8,
@@ -950,15 +1021,27 @@ machine expand_csr_order_edges(
     match edge_index >= edge_end {
         true -> ExpandOrderRes { found: false, chain_len: 0u64, q_tail: q_tail },
         false -> {
-            let e: OrderEdge = csr_edges[edge_index];
-            match e.to_term >= term_count {
+            let edge: OrderEdge = csr_edges[edge_index];
+            match edge.to_term >= term_count {
                 true ->
-                    expand_csr_order_edges(edge_index + 1u64, edge_end, pos, cur_strict, target_term, want_strict, term_count, q_tail, csr_edges, seen, reached),
+                    expand_csr_order_edges(
+                        edge_index + 1u64,
+                        edge_end,
+                        position,
+                        cur_strict,
+                        target_term,
+                        want_strict,
+                        term_count,
+                        q_tail,
+                        csr_edges,
+                        seen,
+                        reached
+                    ),
                 false -> {
-                    let next_strict: bool8 = cur_strict || e.strict;
-                    match e.to_term == target_term && (!want_strict || next_strict) {
+                    let next_strict: bool8 = cur_strict || edge.strict;
+                    match edge.to_term == target_term && (!want_strict || next_strict) {
                         true -> {
-                            let prev_len: u64 = count_chain_steps(pos, 0u64, reached);
+                            let prev_len: u64 = count_chain_steps(position, 0u64, reached);
                             let total: u64 = match prev_len < 18446744073709551615u64 {
                                 true -> prev_len + 1u64,
                                 false -> prev_len
@@ -966,9 +1049,9 @@ machine expand_csr_order_edges(
                             ExpandOrderRes { found: true, chain_len: total, q_tail: q_tail }
                         },
                         false -> {
-                            let seen_slot: u64 = match e.to_term <= 9223372036854775806u64 {
+                            let seen_slot: u64 = match edge.to_term <= 9223372036854775806u64 {
                                 true ->
-                                    (e.to_term * 2u64) + (
+                                    (edge.to_term * 2u64) + (
                                         match next_strict {
                                             true -> 1u64,
                                             false -> 0u64
@@ -984,12 +1067,12 @@ machine expand_csr_order_edges(
                                 true -> {
                                     seen[seen_slot] = true;
                                     reached[q_tail] = BfsNode {
-                                        term: e.to_term,
+                                        term: edge.to_term,
                                         strict: next_strict,
                                         has_prev: true,
-                                        prev_slot: pos,
-                                        step_kind: e.step_kind,
-                                        fact_index: e.fact_index
+                                        prev_slot: position,
+                                        step_kind: edge.step_kind,
+                                        fact_index: edge.fact_index
                                     };
                                     q_tail + 1u64
                                 },
@@ -998,7 +1081,7 @@ machine expand_csr_order_edges(
                             expand_csr_order_edges(
                                 edge_index + 1u64,
                                 edge_end,
-                                pos,
+                                position,
                                 cur_strict,
                                 target_term,
                                 want_strict,
@@ -1034,18 +1117,18 @@ machine bfs_order_csr_loop(
     match q_head >= q_tail {
         true -> ChainResult { proved: false, step_count: 0u64 },
         false -> {
-            let cur: BfsNode = reached[q_head];
-            let step: ExpandOrderRes = match cur.term < term_count {
+            let current: BfsNode = reached[q_head];
+            let step: ExpandOrderRes = match current.term < term_count {
                 true -> {
-                    let edge_start: u64 = edge_offsets[cur.term];
-                    let edge_end: u64 = edge_offsets[cur.term + 1u64];
+                    let edge_start: u64 = edge_offsets[current.term];
+                    let edge_end: u64 = edge_offsets[current.term + 1u64];
                     match edge_start <= edge_end && edge_end <= csr_edges.length {
                         true ->
                             expand_csr_order_edges(
                                 edge_start,
                                 edge_end,
                                 q_head,
-                                cur.strict,
+                                current.strict,
                                 target_term,
                                 want_strict,
                                 term_count,

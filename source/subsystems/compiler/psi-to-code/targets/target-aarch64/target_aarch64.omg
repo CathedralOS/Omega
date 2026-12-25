@@ -75,10 +75,10 @@ public machine a64_inspect_memory_transfers(
 }
 
 public machine a64_digests_equal(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    |ce|::digests_equal(a, b)
+    |ce|::digests_equal(left_slice, bytes)
 }
 
 public machine a64_float_result_policy_size(

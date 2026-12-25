@@ -54,28 +54,28 @@ public machine carrier_bounded_owned(
 }
 
 public machine carrier_eq(
-    a: ByteSequenceCarrier,
-    b: ByteSequenceCarrier
+    left: ByteSequenceCarrier,
+    buffer: ByteSequenceCarrier
 ) -> bool8 {
-    a.kind == b.kind && a.access == b.access && a.capacity == b.capacity
+    left.kind == buffer.kind && left.access == buffer.access && left.capacity == buffer.capacity
 }
 
 public machine carrier_is_borrowed(
-    c: ByteSequenceCarrier
+    count: ByteSequenceCarrier
 ) -> bool8 {
-    c.kind == CARRIER_BORROWED_VIEW || c.kind == CARRIER_BOUNDED_VIEW
+    count.kind == CARRIER_BORROWED_VIEW || count.kind == CARRIER_BOUNDED_VIEW
 }
 
 public machine carrier_is_shared_readable_view(
-    c: ByteSequenceCarrier
+    count: ByteSequenceCarrier
 ) -> bool8 {
-    c.kind == CARRIER_BORROWED_VIEW && (c.access == ACCESS_NONE || c.access == ACCESS_SHARED_BORROW)
+    count.kind == CARRIER_BORROWED_VIEW && (count.access == ACCESS_NONE || count.access == ACCESS_SHARED_BORROW)
 }
 
 public machine carrier_is_owned_or_shared(
-    c: ByteSequenceCarrier
+    count: ByteSequenceCarrier
 ) -> bool8 {
-    c.kind == CARRIER_BOUNDED_OWNED || carrier_is_shared_readable_view(c)
+    count.kind == CARRIER_BOUNDED_OWNED || carrier_is_shared_readable_view(count)
 }
 
 public const FIELD_SCALAR: u8 = 0u8;
@@ -134,10 +134,11 @@ public machine field_type_byte_sequence(
 }
 
 public machine field_type_eq(
-    a: StructuralFieldType,
-    b: StructuralFieldType
+    left: StructuralFieldType,
+    right: StructuralFieldType
 ) -> bool8 {
-    a.kind == b.kind && a.scalar_tag == b.scalar_tag && a.structural_id == b.structural_id && carrier_eq(a.carrier, b.carrier) && a.byte_predicates == b.byte_predicates
+    left.kind == right.kind && left.scalar_tag == right.scalar_tag && left.structural_id == right.structural_id && carrier_eq(left.carrier, right.carrier)
+        && left.byte_predicates == right.byte_predicates
 }
 
 public machine field_byte_sequence_carrier(

@@ -33,58 +33,58 @@ public data CatalogLookup [copy] {
 }
 
 public machine catalog_key_eq(
-    a: CatalogSliceKey,
-    b: CatalogSliceKey
+    left: CatalogSliceKey,
+    right: CatalogSliceKey
 ) -> bool8 {
-    a.decl_ptr == b.decl_ptr && a.decl_len == b.decl_len && a.seq_ptr == b.seq_ptr && a.seq_len == b.seq_len && a.pkg_ptr == b.pkg_ptr && a.pkg_len == b.pkg_len
-        && a.exec_ptr == b.exec_ptr && a.exec_len == b.exec_len && a.disable_x86_vec128 == b.disable_x86_vec128
+    left.decl_ptr == right.decl_ptr && left.decl_len == right.decl_len && left.seq_ptr == right.seq_ptr && left.seq_len == right.seq_len && left.pkg_ptr == right.pkg_ptr
+        && left.pkg_len == right.pkg_len && left.exec_ptr == right.exec_ptr && left.exec_len == right.exec_len && left.disable_x86_vec128 == right.disable_x86_vec128
 }
 
 public machine catalog_key_lt(
-    a: CatalogSliceKey,
-    b: CatalogSliceKey
+    left: CatalogSliceKey,
+    right: CatalogSliceKey
 ) -> bool8 {
-    transition a.decl_ptr != b.decl_ptr {
+    transition left.decl_ptr != right.decl_ptr {
         true -> {
-            a.decl_ptr < b.decl_ptr
+            left.decl_ptr < right.decl_ptr
         },
         false -> {
-            transition a.decl_len != b.decl_len {
+            transition left.decl_len != right.decl_len {
                 true -> {
-                    a.decl_len < b.decl_len
+                    left.decl_len < right.decl_len
                 },
                 false -> {
-                    transition a.seq_ptr != b.seq_ptr {
+                    transition left.seq_ptr != right.seq_ptr {
                         true -> {
-                            a.seq_ptr < b.seq_ptr
+                            left.seq_ptr < right.seq_ptr
                         },
                         false -> {
-                            transition a.seq_len != b.seq_len {
+                            transition left.seq_len != right.seq_len {
                                 true -> {
-                                    a.seq_len < b.seq_len
+                                    left.seq_len < right.seq_len
                                 },
                                 false -> {
-                                    transition a.pkg_ptr != b.pkg_ptr {
+                                    transition left.pkg_ptr != right.pkg_ptr {
                                         true -> {
-                                            a.pkg_ptr < b.pkg_ptr
+                                            left.pkg_ptr < right.pkg_ptr
                                         },
                                         false -> {
-                                            transition a.pkg_len != b.pkg_len {
+                                            transition left.pkg_len != right.pkg_len {
                                                 true -> {
-                                                    a.pkg_len < b.pkg_len
+                                                    left.pkg_len < right.pkg_len
                                                 },
                                                 false -> {
-                                                    transition a.exec_ptr != b.exec_ptr {
+                                                    transition left.exec_ptr != right.exec_ptr {
                                                         true -> {
-                                                            a.exec_ptr < b.exec_ptr
+                                                            left.exec_ptr < right.exec_ptr
                                                         },
                                                         false -> {
-                                                            transition a.exec_len != b.exec_len {
+                                                            transition left.exec_len != right.exec_len {
                                                                 true -> {
-                                                                    a.exec_len < b.exec_len
+                                                                    left.exec_len < right.exec_len
                                                                 },
                                                                 false -> {
-                                                                    !a.disable_x86_vec128 && b.disable_x86_vec128
+                                                                    !left.disable_x86_vec128 && right.disable_x86_vec128
                                                                 }
                                                             }
                                                         }
@@ -106,23 +106,23 @@ public machine catalog_key_lt(
 // Mirrors `NativeGeometries::get` with an O(1) single-catalog fast path.
 public machine find_catalog_key(
     keys: @[CatalogSliceKey],
-    len: u64,
+    byte_length: u64,
     target: CatalogSliceKey
 ) -> CatalogLookup
-    requires len <= keys.length {
-    transition len == 0u64 {
+    requires byte_length <= keys.length {
+    transition byte_length == 0u64 {
         true -> CatalogLookup { found: false, index: 0u64 },
         false -> {
-            transition len == 1u64 {
+            transition byte_length == 1u64 {
                 true ->
                     match catalog_key_eq(keys[0u64], target) {
                         true -> CatalogLookup { found: true, index: 0u64 },
                         false -> CatalogLookup { found: false, index: 0u64 }
                     },
                 false -> {
-                    transition keys_strictly_sorted(keys, len, 1u64) {
+                    transition keys_strictly_sorted(keys, byte_length, 1u64) {
                         false -> CatalogLookup { found: false, index: 0u64 },
-                        true -> search(keys, 0u64, len, target)
+                        true -> search(keys, 0u64, byte_length, target)
                     }
                 }
             }
@@ -131,16 +131,16 @@ public machine find_catalog_key(
 
     machine keys_strictly_sorted(
         keys: @[CatalogSliceKey],
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires len <= keys.length && i >= 1u64 && i <= len
-        terminates by len - i {
-        transition i < len {
+        requires byte_length <= keys.length && index >= 1u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                transition catalog_key_lt(keys[i - 1u64], keys[i]) {
+                transition catalog_key_lt(keys[index - 1u64], keys[index]) {
                     false -> false,
-                    true -> keys_strictly_sorted(keys, len, i + 1u64)
+                    true -> keys_strictly_sorted(keys, byte_length, index + 1u64)
                 }
             },
             false -> true
@@ -162,11 +162,11 @@ public machine find_catalog_key(
                     false -> CatalogLookup { found: false, index: 0u64 },
                     true -> {
                         let mid: u64 = low_index + half_span;
-                        let k: CatalogSliceKey = keys[mid];
-                        transition catalog_key_eq(k, target) {
+                        let key: CatalogSliceKey = keys[mid];
+                        transition catalog_key_eq(key, target) {
                             true -> CatalogLookup { found: true, index: mid },
                             false -> {
-                                transition catalog_key_lt(k, target) {
+                                transition catalog_key_lt(key, target) {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
@@ -201,17 +201,17 @@ public machine exact_cast_has_native_carriers(
 // Sort `producers[0..len]` by `place_id` (skipping sort if already non-decreasing).
 public machine sort_structural_producers(
     rows: @mutable [StructuralProducer],
-    len: u64
+    byte_length: u64
 )
-    requires len <= rows.length {
-    transition len <= 1u64 {
+    requires byte_length <= rows.length {
+    transition byte_length <= 1u64 {
         true -> {},
         false -> {
-            transition is_sorted(rows, len, 1u64) {
+            transition is_sorted(rows, byte_length, 1u64) {
                 true -> {},
                 false -> {
-                    heap_build(rows, len, len / 2u64);
-                    heap_extract(rows, len);
+                    heap_build(rows, byte_length, byte_length / 2u64);
+                    heap_extract(rows, byte_length);
                 }
             }
         }
@@ -219,16 +219,16 @@ public machine sort_structural_producers(
 
     machine is_sorted(
         rows: @[StructuralProducer],
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires len <= rows.length && i >= 1u64 && i <= len
-        terminates by len - i {
-        transition i < len {
+        requires byte_length <= rows.length && index >= 1u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                transition rows[i - 1u64].place_id > rows[i].place_id {
+                transition rows[index - 1u64].place_id > rows[index].place_id {
                     true -> false,
-                    false -> is_sorted(rows, len, i + 1u64)
+                    false -> is_sorted(rows, byte_length, index + 1u64)
                 }
             },
             false -> true
@@ -260,9 +260,9 @@ public machine sort_structural_producers(
                 };
                 transition best_child > root_index && heap_len - best_child < heap_len - root_index && rows[root_index].place_id < rows[best_child].place_id {
                     true -> {
-                        let tmp: StructuralProducer = rows[root_index];
+                        let temporary: StructuralProducer = rows[root_index];
                         rows[root_index] = rows[best_child];
-                        rows[best_child] = tmp;
+                        rows[best_child] = temporary;
                         heap_sift_down(rows, best_child, heap_len)
                     },
                     false -> {}
@@ -273,17 +273,17 @@ public machine sort_structural_producers(
 
     machine heap_build(
         rows: @mutable [StructuralProducer],
-        len: u64,
+        byte_length: u64,
         remaining_parents: u64
     )
-        requires len <= rows.length && remaining_parents <= len
+        requires byte_length <= rows.length && remaining_parents <= byte_length
         terminates by remaining_parents {
         match remaining_parents == 0u64 {
             true -> {},
             false -> {
                 let parent_index: u64 = remaining_parents - 1u64;
-                heap_sift_down(rows, parent_index, len);
-                heap_build(rows, len, parent_index)
+                heap_sift_down(rows, parent_index, byte_length);
+                heap_build(rows, byte_length, parent_index)
             }
         }
     }
@@ -311,32 +311,32 @@ public machine sort_structural_producers(
 // Mirrors `NativeFunction::structural_result_instructions`: `partition_point` + contiguous span.
 public machine find_structural_producers_range(
     rows: @[StructuralProducer],
-    len: u64,
+    byte_length: u64,
     place_id: u64
 ) -> ProducerRange
-    requires len <= rows.length {
-    transition len <= 1u64 || rows_nondecreasing(rows, len, 1u64) {
+    requires byte_length <= rows.length {
+    transition byte_length <= 1u64 || rows_nondecreasing(rows, byte_length, 1u64) {
         false -> ProducerRange { start: 0u64, len: 0u64 },
         true -> {
-            let first: u64 = lower_bound(rows, len, 0u64, len, place_id);
-            let count: u64 = count_matching(rows, len, place_id, first, 0u64);
+            let first: u64 = lower_bound(rows, byte_length, 0u64, byte_length, place_id);
+            let count: u64 = count_matching(rows, byte_length, place_id, first, 0u64);
             ProducerRange { start: first, len: count }
         }
     }
 
     machine rows_nondecreasing(
         rows: @[StructuralProducer],
-        len: u64,
-        i: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires len <= rows.length && i >= 1u64 && i <= len
-        terminates by len - i {
-        transition i < len {
+        requires byte_length <= rows.length && index >= 1u64 && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true -> {
-                transition rows[i - 1u64].place_id > rows[i].place_id {
+                transition rows[index - 1u64].place_id > rows[index].place_id {
                     true -> false,
-                    false -> rows_nondecreasing(rows, len, i + 1u64)
+                    false -> rows_nondecreasing(rows, byte_length, index + 1u64)
                 }
             }
         }
@@ -373,21 +373,21 @@ public machine find_structural_producers_range(
 
     machine count_matching(
         rows: @[StructuralProducer],
-        len: u64,
+        byte_length: u64,
         target: u64,
-        i: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires len <= rows.length && i <= len && acc <= i
-        terminates by len - i {
-        transition i < len {
+        requires byte_length <= rows.length && index <= byte_length && accumulator <= index
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                transition rows[i].place_id == target {
-                    true -> count_matching(rows, len, target, i + 1u64, acc + 1u64),
-                    false -> acc
+                transition rows[index].place_id == target {
+                    true -> count_matching(rows, byte_length, target, index + 1u64, accumulator + 1u64),
+                    false -> accumulator
                 }
             },
-            false -> acc
+            false -> accumulator
         }
     }
 }

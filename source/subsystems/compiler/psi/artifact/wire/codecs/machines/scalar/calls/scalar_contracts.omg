@@ -32,28 +32,33 @@ use codecs/machines/scalar/calls/scalar_range_evidence.omg as range_evidence;
 // publication when present, including their order and multiplicity.
 machine service_list(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     start: u64,
     optional: bool8
 ) -> bool8 {
     let tag: |cursor|::ReadU8Result = match optional {
-        true -> |cursor|::cursor_byte(bytes, pos),
+        true -> |cursor|::cursor_byte(bytes, cursor_position),
         false -> |cursor|::ReadU8Result { ok: true, value: 1 }
     };
     mutable expected: |cursor|::Cursor = |cursor|::Cursor { offset: start };
     transition {
         !tag.ok || tag.value > 1 -> false,
         tag.value == 0 -> true,
-        start == 0 -> |row_fields|::count_is(bytes, pos, 0),
+        start == 0 -> |row_fields|::count_is(bytes, cursor_position, 0),
         _ -> {
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable expected);
-            count.ok && count.value != 0 && |row_fields|::count_is(bytes, pos, count.value as u64) && ids(bytes, pos, @mutable expected, count.value as u64)
+            count.ok && count.value != 0 && |row_fields|::count_is(bytes, cursor_position, count.value as u64) && ids(
+                bytes,
+                cursor_position,
+                @mutable expected,
+                count.value as u64
+            )
         }
     }
 
     machine ids(
         bytes: @[u8],
-        pos: @mutable |cursor|::Cursor,
+        cursor_position: @mutable |cursor|::Cursor,
         expected: @mutable |cursor|::Cursor,
         left: u64
     ) -> bool8
@@ -61,11 +66,11 @@ machine service_list(
         transition left == 0 {
             true -> true,
             false -> {
-                let x: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-                let y: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, expected);
-                transition x.ok && y.ok && x.value != 0 && x.value == y.value {
+                let first_value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+                let second_value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, expected);
+                transition first_value.ok && second_value.ok && first_value.value != 0 && first_value.value == second_value.value {
                     false -> false,
-                    true -> ids(bytes, pos, expected, left - 1)
+                    true -> ids(bytes, cursor_position, expected, left - 1)
                 }
             }
         }
@@ -74,57 +79,57 @@ machine service_list(
 
 machine published_writes(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     locals: @|local_records|::Locals,
     body: @mutable |scalar|::ScalarBodyResult
 ) -> bool8 {
-    let ok: bool8 = |frames|::read(bytes, pos, locals, @mutable body.frame);
+    let ok: bool8 = |frames|::read(bytes, cursor_position, locals, @mutable body.frame);
     body.has_empty_write_frame = ok && body.frame.precise && body.frame.fields == 0;
     ok
 }
 
 machine termination_promise(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     body: @mutable |scalar|::ScalarBodyResult
 ) -> bool8 {
-    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
     body.termination_guaranteed = tag.ok && tag.value == |contract|::TERMINATION_TERMINATES;
     tag.ok && (tag.value == |contract|::TERMINATION_TERMINATES || tag.value == |contract|::TERMINATION_NO_GUARANTEE)
 }
 
 machine crash_promise(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     body: @mutable |scalar|::ScalarBodyResult
 ) -> bool8 {
-    let flag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    let flag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
     body.declared_must_crash = flag.ok && flag.value == 1;
     flag.ok && flag.value <= 1
 }
 
 machine typed(
     params: @[|scalar|::ScalarValue],
-    n: u64,
+    count: u64,
     term: |conditions|::Term,
     ty: |scalar|::ScalarType
 ) -> bool8 {
     match term {
-        |conditions|::Term::Additive { left, right,.. } -> valid(params, n, left, ty) && valid(params, n, right, ty),
+        |conditions|::Term::Additive { left, right,.. } -> valid(params, count, left, ty) && valid(params, count, right, ty),
         _ -> {
             let id: u64 = |conditions|::formal_id(term);
-            id == 0 || |scalar|::same_type(|value_checks|::parameter_type(params, n, id), |conditions|::input_type(term, ty))
+            id == 0 || |scalar|::same_type(|value_checks|::parameter_type(params, count, id), |conditions|::input_type(term, ty))
         }
     }
 
     machine valid(
         params: @[|scalar|::ScalarValue],
-        n: u64,
+        count: u64,
         operand: |conditions|::Operand,
         ty: |scalar|::ScalarType
     ) -> bool8 {
         match operand {
-            |conditions|::Operand::Value { id } -> id != 0 && |scalar|::same_type(|value_checks|::parameter_type(params, n, id), ty),
+            |conditions|::Operand::Value { id } -> id != 0 && |scalar|::same_type(|value_checks|::parameter_type(params, count, id), ty),
             |conditions|::Operand::Constant { bits } -> |range_evidence|::literal_range(bits, ty).valid,
             // The predicate reader checked the shared formal and its layout.
             |conditions|::Operand::Field { place, width,.. } -> place != 0 && width != 0 && width <= ty.width && |scalar|::fixed_integer(ty),
@@ -137,10 +142,10 @@ machine typed(
 // proofs can then use the already checked local values on each exit.
 public machine begin_clauses(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     bound: @mutable |scalar|::ResultBound
 ) -> bool8 {
-    let clauses: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    let clauses: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
     bound.count = clauses.value as u64;
     bound.present = clauses.value != 0;
     clauses.ok
@@ -153,7 +158,7 @@ public machine normal_clauses(
     params: @[|scalar|::ScalarValue],
     ops: @mutable [|scalar|::ScalarOperation],
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     body: @mutable |scalar|::ScalarBodyResult
 ) -> bool8 {
     let count: u64 = body.result_bound.count;
@@ -163,15 +168,15 @@ public machine normal_clauses(
         count == 0 -> true,
         body.record_result.reference -> false,
         body.record_result.storage != 0 -> {
-            let start: u64 = pos.offset;
+            let start: u64 = cursor_position.offset;
             |range_evidence|::local_ranges(bytes, body, table, arguments, params, @ops[..], 0);
-            structural_returns(bytes, pos, locals, table, arguments, params, ops, body, start, 0, false)
+            structural_returns(bytes, cursor_position, locals, table, arguments, params, ops, body, start, 0, false)
         },
         !body.declared_must_crash && result.id != 0 && !full.valid -> false,
         _ -> {
             mutable bound: |scalar|::ResultBound = |scalar|::ResultBound { present: true, count: count, range: full, .. };
             transition {
-                !intersect(bytes, pos, locals, result, body.declared_must_crash, @mutable table.choices, @mutable bound, count) -> false,
+                !intersect(bytes, cursor_position, locals, result, body.declared_must_crash, @mutable table.choices, @mutable bound, count) -> false,
                 !typed(params, body.parameter_count, bound.expression, result.scalar_type) -> false,
                 _ -> {
                     match !(bound.expression in |conditions|::Term::Invalid) {
@@ -190,7 +195,7 @@ public machine normal_clauses(
 
     machine intersect(
         bytes: @[u8],
-        pos: @mutable |cursor|::Cursor,
+        cursor_position: @mutable |cursor|::Cursor,
         locals: @|local_records|::Locals,
         result: |scalar|::ScalarValue,
         no_return: bool8,
@@ -202,15 +207,15 @@ public machine normal_clauses(
         transition remaining == 0 {
             true -> true,
             false -> {
-                let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-                mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+                let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+                mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
                 let row: |proposition|::Statement = |tables|::read(@mutable reader, bytes, |tables|::Mode::Framed);
-                pos.offset = reader.offset;
+                cursor_position.offset = reader.offset;
                 transition {
                     !id.ok || id.value != (bound.count -| remaining) +| 1 || row.status != |err|::CODEC_OK -> false,
                     row.tag == |proposition|::DISJUNCTION && (no_return || !|choices|::intersect(bytes, row, locals, result, alternatives, bound)) -> false,
                     row.tag != |proposition|::DISJUNCTION && !include(bytes, row, locals, result, no_return, bound) -> false,
-                    _ -> intersect(bytes, pos, locals, result, no_return, alternatives, bound, remaining - 1)
+                    _ -> intersect(bytes, cursor_position, locals, result, no_return, alternatives, bound, remaining - 1)
                 }
             }
         }
@@ -307,7 +312,7 @@ public machine normal_clauses(
 // contract before releasing the local places, independently of callee ranges.
 machine structural_returns(
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     locals: @|local_records|::Locals,
     table: @mutable |scalar|::ScalarBlocks,
     arguments: @[u64],
@@ -339,15 +344,15 @@ machine structural_returns(
                         expected: fact.expected,
                         ..
                     };
-                    pos.offset = start;
+                    cursor_position.offset = start;
                     let stop: u64 = row.first_op +| row.op_count;
                     let proved: bool8 = match {
                         source == 0 || source > locals.slots.length || stop > ops.length -> false,
-                        locals.slots[source - 1].case_count != 0 -> |guarantees|::proves(bytes, pos, locals, edge, body.result_bound.count),
+                        locals.slots[source - 1].case_count != 0 -> |guarantees|::proves(bytes, cursor_position, locals, edge, body.result_bound.count),
                         _ -> {
                             let fields: |returns|::Span = |returns|::prove(
                                 bytes,
-                                pos,
+                                cursor_position,
                                 locals,
                                 table,
                                 params,
@@ -363,10 +368,10 @@ machine structural_returns(
                     };
                     transition proved {
                         false -> false,
-                        true -> structural_returns(bytes, pos, locals, table, arguments, params, ops, body, start, slot + 1, true)
+                        true -> structural_returns(bytes, cursor_position, locals, table, arguments, params, ops, body, start, slot + 1, true)
                     }
                 },
-                _ -> structural_returns(bytes, pos, locals, table, arguments, params, ops, body, start, slot + 1, witnessed)
+                _ -> structural_returns(bytes, cursor_position, locals, table, arguments, params, ops, body, start, slot + 1, witnessed)
             }
         }
     }
@@ -383,10 +388,10 @@ machine result_operand(
         slot >= ops.length -> identity,
         ops[slot].kind == |scalar|::INTEGER_CONSTANT -> |conditions|::Operand::Constant { bits: ops[slot].constant },
         _ -> {
-            let op: |scalar|::ScalarOperation = ops[slot];
-            let cast: bool8 = op.kind == |scalar|::INTEGER_WIDEN || |leaf_checks|::normal_return_kind(@op) == |structural|::OP_INTEGER_EXACT_CAST;
+            let operation: |scalar|::ScalarOperation = ops[slot];
+            let cast: bool8 = operation.kind == |scalar|::INTEGER_WIDEN || |leaf_checks|::normal_return_kind(@operation) == |structural|::OP_INTEGER_EXACT_CAST;
             let source: u64 = match cast {
-                true -> |crash_guards|::producer(ops, slot, op.left),
+                true -> |crash_guards|::producer(ops, slot, operation.left),
                 false -> slot
             };
             transition {
@@ -394,7 +399,7 @@ machine result_operand(
                 _ -> {
                     let field: |scalar|::ScalarOperation = ops[source];
                     let input: |scalar|::ScalarType = field.result.scalar_type;
-                    let output: |scalar|::ScalarType = op.result.scalar_type;
+                    let output: |scalar|::ScalarType = operation.result.scalar_type;
                     transition |scalar|::fixed_integer(input) && |scalar|::fixed_integer(output) && input.signed == output.signed && input.width <= output.width {
                         true -> |conditions|::Operand::Field { place: field.left, slot: field.constant, width: input.width },
                         false -> identity
@@ -418,18 +423,18 @@ machine returns_affine(
     transition {
         slot >= ops.length -> false,
         _ -> {
-            let op: |scalar|::ScalarOperation = ops[slot];
-            let source: u64 = |crash_guards|::producer(ops, slot, op.left);
-            let other: u64 = |crash_guards|::producer(ops, slot, op.right);
+            let operation: |scalar|::ScalarOperation = ops[slot];
+            let source: u64 = |crash_guards|::producer(ops, slot, operation.left);
+            let other: u64 = |crash_guards|::producer(ops, slot, operation.right);
             transition {
-                op.kind == |structural|::OP_INTEGER_EXACT_CAST && source < slot -> returns_affine(ops, source, id, width, scale, offset),
-                !|scalar|::same_type(op.result.scalar_type, ty) -> false,
-                op.kind == |structural|::OP_EXACT_INTEGER_ADD && source < slot && literal(ops, slot, op.right, offset) ->
+                operation.kind == |structural|::OP_INTEGER_EXACT_CAST && source < slot -> returns_affine(ops, source, id, width, scale, offset),
+                !|scalar|::same_type(operation.result.scalar_type, ty) -> false,
+                operation.kind == |structural|::OP_EXACT_INTEGER_ADD && source < slot && literal(ops, slot, operation.right, offset) ->
                     returns_affine(ops, source, id, width, scale, 0),
-                op.kind == |structural|::OP_EXACT_INTEGER_ADD && other < slot && literal(ops, slot, op.left, offset) ->
+                operation.kind == |structural|::OP_EXACT_INTEGER_ADD && other < slot && literal(ops, slot, operation.left, offset) ->
                     returns_affine(ops, other, id, width, scale, 0),
-                op.kind == |structural|::OP_EXACT_INTEGER_MULTIPLY && offset == 0 ->
-                    (op.left == id && literal(ops, slot, op.right, scale)) || (op.right == id && literal(ops, slot, op.left, scale)),
+                operation.kind == |structural|::OP_EXACT_INTEGER_MULTIPLY && offset == 0 ->
+                    (operation.left == id && literal(ops, slot, operation.right, scale)) || (operation.right == id && literal(ops, slot, operation.left, scale)),
                 _ -> false
             }
         }
@@ -441,8 +446,8 @@ machine returns_affine(
         value: u64,
         bits: u64
     ) -> bool8 {
-        let i: u64 = |crash_guards|::producer(ops, end, value);
-        i < end && i < ops.length && ops[i].kind == |scalar|::INTEGER_CONSTANT && ops[i].constant == bits
+        let index: u64 = |crash_guards|::producer(ops, end, value);
+        index < end && index < ops.length && ops[index].kind == |scalar|::INTEGER_CONSTANT && ops[index].constant == bits
     }
 }
 
@@ -652,23 +657,23 @@ public machine entry_requirements(
     locals: @mutable |local_records|::Locals,
     body: @mutable |scalar|::ScalarBodyResult
 ) -> bool8 {
-    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: span.start };
-    let size: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable pos);
+    mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: span.start };
+    let size: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable cursor_position);
     let count: u64 = size.value as u64;
     let formals: u64 = body.layout.parameters.span.count as u64;
-    let start: u64 = pos.offset;
+    let start: u64 = cursor_position.offset;
     transition {
         span.start == 0 -> span.end == 0,
         !size.ok || count > body.requirements.rows.length || span.end > bytes.length || start > span.end -> false,
         _ -> {
             body.requirements.count = count;
-            clauses(bytes, @mutable pos, locals, formals, @mutable body.requirements.rows[..], 0, count, start) && pos.offset == span.end
+            clauses(bytes, @mutable cursor_position, locals, formals, @mutable body.requirements.rows[..], 0, count, start) && cursor_position.offset == span.end
         }
     }
 
     machine clauses(
         bytes: @[u8],
-        pos: @mutable |cursor|::Cursor,
+        cursor_position: @mutable |cursor|::Cursor,
         locals: @mutable |local_records|::Locals,
         formals: u64,
         rows: @mutable [|conditions|::Comparison],
@@ -681,13 +686,13 @@ public machine entry_requirements(
             remaining == 0 -> true,
             index >= rows.length -> false,
             _ -> {
-                let start: u64 = pos.offset;
-                let c: |conditions|::Comparison = |conditions|::read_entry(bytes, locals, formals, pos);
+                let start: u64 = cursor_position.offset;
+                let count: |conditions|::Comparison = |conditions|::read_entry(bytes, locals, formals, cursor_position);
                 transition {
-                    c.relation == 0 || (previous != start && !|conditions|::before(bytes, previous, start, pos.offset)) -> false,
+                    count.relation == 0 || (previous != start && !|conditions|::before(bytes, previous, start, cursor_position.offset)) -> false,
                     _ -> {
-                        rows[index] = c;
-                        clauses(bytes, pos, locals, formals, rows, index + 1, remaining - 1, start)
+                        rows[index] = count;
+                        clauses(bytes, cursor_position, locals, formals, rows, index + 1, remaining - 1, start)
                     }
                 }
             }
@@ -700,22 +705,22 @@ public machine entry_requirements(
 machine requirements(
     span: |inputs|::RequirementSpan,
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     params: @[|scalar|::ScalarValue],
     body: @|scalar|::ScalarBodyResult
 ) -> bool8 {
     transition {
-        span.start == 0 -> |row_fields|::count_is(bytes, pos, 0),
-        pos.offset != span.start || !check(params, body.parameter_count, @body.requirements, body.requirements.count) -> false,
+        span.start == 0 -> |row_fields|::count_is(bytes, cursor_position, 0),
+        cursor_position.offset != span.start || !check(params, body.parameter_count, @body.requirements, body.requirements.count) -> false,
         _ -> {
-            pos.offset = span.end;
+            cursor_position.offset = span.end;
             true
         }
     }
 
     machine check(
         params: @[|scalar|::ScalarValue],
-        n: u64,
+        total_count: u64,
         clauses: @|conditions|::Conditions,
         count: u64
     ) -> bool8
@@ -724,10 +729,10 @@ machine requirements(
             count == 0 -> true,
             count > clauses.rows.length -> false,
             _ -> {
-                let c: |conditions|::Comparison = clauses.rows[count - 1];
-                transition typed(params, n, c.left, c.ty) && typed(params, n, c.right, c.ty) {
+                let third: |conditions|::Comparison = clauses.rows[count - 1];
+                transition typed(params, total_count, third.left, third.ty) && typed(params, total_count, third.right, third.ty) {
                     false -> false,
-                    true -> check(params, n, clauses, count - 1)
+                    true -> check(params, total_count, clauses, count - 1)
                 }
             }
         }
@@ -758,7 +763,7 @@ public machine contract_tail(
     operations: @mutable [|scalar|::ScalarOperation],
     contract: |scalar|::ContractSpans,
     bytes: @[u8],
-    pos: @mutable |cursor|::Cursor,
+    cursor_position: @mutable |cursor|::Cursor,
     params: @[|scalar|::ScalarValue],
     locals: @|local_records|::Locals,
     body: @mutable |scalar|::ScalarBodyResult
@@ -775,37 +780,41 @@ public machine contract_tail(
     // Explicit crash routes with checked guards and explicit
     // non-suspending promises. The blocking ceiling must match publication.
     transition {
-        !|row_fields|::byte_is(bytes, pos, 0) || !|row_fields|::count_is(bytes, pos, 0) -> false,
-        !service_list(bytes, pos, contract.services, true) || !service_list(bytes, pos, contract.synchronous, true) -> false,
-        !|row_fields|::byte_is(bytes, pos, 1) -> false,
+        !|row_fields|::byte_is(bytes, cursor_position, 0) || !|row_fields|::count_is(bytes, cursor_position, 0) -> false,
+        !service_list(bytes, cursor_position, contract.services, true) || !service_list(bytes, cursor_position, contract.synchronous, true) -> false,
+        !|row_fields|::byte_is(bytes, cursor_position, 1) -> false,
         _ -> {
             mutable declared: |crash_routes|::RoutePredicates;
-            let declared_mask: u8 = |crash_routes|::read(bytes, pos, locals, @mutable declared);
+            let declared_mask: u8 = |crash_routes|::read(bytes, cursor_position, locals, @mutable declared);
             transition {
                 declared_mask == 255u8 -> false,
-                !|row_fields|::byte_is(bytes, pos, 1) || !|row_fields|::byte_is(bytes, pos, 0) || !|row_fields|::byte_is(bytes, pos, 1) || !|row_fields|::byte_is(bytes, pos, blocking) ->
+                !|row_fields|::byte_is(bytes, cursor_position, 1) || !|row_fields|::byte_is(bytes, cursor_position, 0) || !|row_fields|::byte_is(bytes, cursor_position, 1) || !|row_fields|::byte_is(bytes, cursor_position, blocking) ->
                     false,
                 // Only the crash axis may carry a guarantee in this profile.
-                !|row_fields|::byte_is(bytes, pos, 0) || !|row_fields|::byte_is(bytes, pos, 0) || !crash_promise(bytes, pos, body) -> false,
+                !|row_fields|::byte_is(bytes, cursor_position, 0) || !|row_fields|::byte_is(bytes, cursor_position, 0) || !crash_promise(bytes, cursor_position, body) ->
+                    false,
                 // Published suspension and blocking, then the retained application.
-                !|row_fields|::byte_is(bytes, pos, 0) || !|row_fields|::byte_is(bytes, pos, blocking) || !|callbacks|::read(bytes, pos, header, operations, body, table, selections, @mutable effects) ->
+                !|row_fields|::byte_is(bytes, cursor_position, 0) || !|row_fields|::byte_is(bytes, cursor_position, blocking) || !|callbacks|::read(bytes, cursor_position, header, operations, body, table, selections, @mutable effects) ->
                     false,
                 // Checked service reach and synchronous entries, then optional writes.
-                !service_list(bytes, pos, contract.services, false) || !service_list(bytes, pos, contract.synchronous, false) || !published_writes(bytes, pos, locals, body) ->
+                !service_list(bytes, cursor_position, contract.services, false) || !service_list(bytes, cursor_position, contract.synchronous, false) || !published_writes(bytes, cursor_position, locals, body) ->
                     false,
-                !termination_promise(bytes, pos, body) -> false,
+                !termination_promise(bytes, cursor_position, body) -> false,
                 header.has_specialization && (!|callbacks|::published(effects.writes, body) || body.termination_guaranteed != effects.terminates || declared_mask != effects.crashes) ->
                     false,
                 // Content claims (empty), then published crash_routes, then the erased and membership lists, requirements and guarantees.
-                !|row_fields|::empty_lists(bytes, pos, 1) -> false,
+                !|row_fields|::empty_lists(bytes, cursor_position, 1) -> false,
                 _ -> {
-                    let published_mask: u8 = |crash_routes|::read(bytes, pos, locals, @mutable body.routes);
+                    let published_mask: u8 = |crash_routes|::read(bytes, cursor_position, locals, @mutable body.routes);
                     body.crash_mask = published_mask;
                     published_mask != 255u8 && published_mask == declared_mask && |crash_routes|::same(declared.trap, body.routes.trap) && |crash_routes|::same(
                         declared.abort,
                         body.routes.abort
-                    ) && valid_route(body, params, declared.trap) && valid_route(body, params, declared.abort) && |row_fields|::empty_lists(bytes, pos, 5)
-                        && requirements(contract.requirements, bytes, pos, params, body) && |row_fields|::count_is(bytes, pos, 0)
+                    ) && valid_route(body, params, declared.trap) && valid_route(body, params, declared.abort) && |row_fields|::empty_lists(
+                        bytes,
+                        cursor_position,
+                        5
+                    ) && requirements(contract.requirements, bytes, cursor_position, params, body) && |row_fields|::count_is(bytes, cursor_position, 0)
                 }
             }
         }

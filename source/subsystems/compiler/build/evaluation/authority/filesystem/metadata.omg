@@ -50,9 +50,9 @@ public machine row_logical_byte_length(
 }
 
 machine has_nul_or_backslash(
-    s: @[u8]
+    slice: @[u8]
 ) -> bool8 {
-    scan(s, 0)
+    scan(slice, 0)
 
     machine scan(
         bytes: @[u8],
@@ -94,34 +94,34 @@ public machine canonical_filesystem_metadata_path_is_canonical(
 }
 
 machine cmp_bytes(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> i8 {
-    scan(a, b, 0)
+    scan(left_slice, bytes, 0)
 
     machine scan(
-        x: @[u8],
-        y: @[u8],
+        first_value: @[u8],
+        second_value: @[u8],
         byte_index: u64
     ) -> i8
-        requires byte_index <= x.length
-        requires byte_index <= y.length
-        terminates by x.length - byte_index {
-        transition byte_index < x.length && byte_index < y.length {
+        requires byte_index <= first_value.length
+        requires byte_index <= second_value.length
+        terminates by first_value.length - byte_index {
+        transition byte_index < first_value.length && byte_index < second_value.length {
             true ->
-                match x[byte_index] < y[byte_index] {
+                match first_value[byte_index] < second_value[byte_index] {
                     true -> -1i8,
                     false ->
-                        match x[byte_index] > y[byte_index] {
+                        match first_value[byte_index] > second_value[byte_index] {
                             true -> 1i8,
-                            false -> scan(x, y, byte_index + 1)
+                            false -> scan(first_value, second_value, byte_index + 1)
                         }
                 },
             false ->
-                match x.length < y.length {
+                match first_value.length < second_value.length {
                     true -> -1i8,
                     false ->
-                        match x.length > y.length {
+                        match first_value.length > second_value.length {
                             true -> 1i8,
                             false -> 0i8
                         }
@@ -131,19 +131,19 @@ machine cmp_bytes(
 }
 
 machine rfind_slash(
-    s: @[u8]
+    slice: @[u8]
 ) -> u64 {
-    scan(s, s.length)
+    scan(slice, slice.length)
 
     machine scan(
         bytes: @[u8],
-        rem: u64
+        remaining: u64
     ) -> u64
-        requires rem <= bytes.length
-        terminates by rem {
-        transition rem > 0 {
+        requires remaining <= bytes.length
+        terminates by remaining {
+        transition remaining > 0 {
             true -> {
-                let byte_index: u64 = rem - 1;
+                let byte_index: u64 = remaining - 1;
                 match bytes[byte_index] == 47u8 {
                     true -> byte_index,
                     false -> scan(bytes, byte_index)
@@ -157,29 +157,29 @@ machine rfind_slash(
 machine metadata_rows_strictly_sorted(
     rows: @[MetadataRowRef],
     paths: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match idx < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match index < rows.length {
         false -> true,
         true -> {
-            let cur: MetadataRowRef = rows[idx];
-            match cur.path_start <= paths.length && cur.path_len <= paths.length - cur.path_start && cur.path_start <= U64_MAX - cur.path_len {
+            let current: MetadataRowRef = rows[index];
+            match current.path_start <= paths.length && current.path_len <= paths.length - current.path_start && current.path_start <= U64_MAX - current.path_len {
                 false -> false,
                 true ->
-                    match idx == 0 {
-                        true -> metadata_rows_strictly_sorted(rows, paths, idx + 1),
+                    match index == 0 {
+                        true -> metadata_rows_strictly_sorted(rows, paths, index + 1),
                         false -> {
-                            let prev: MetadataRowRef = rows[idx - 1];
+                            let prev: MetadataRowRef = rows[index - 1];
                             match prev.path_start <= paths.length && prev.path_len <= paths.length - prev.path_start && prev.path_start <= U64_MAX - prev.path_len {
                                 false -> false,
                                 true ->
                                     match cmp_bytes(
                                             @paths[prev.path_start..prev.path_start + prev.path_len],
-                                            @paths[cur.path_start..cur.path_start + cur.path_len]
+                                            @paths[current.path_start..current.path_start + current.path_len]
                                         ) < 0i8 {
-                                        true -> metadata_rows_strictly_sorted(rows, paths, idx + 1),
+                                        true -> metadata_rows_strictly_sorted(rows, paths, index + 1),
                                         false -> false
                                     }
                             }
@@ -255,10 +255,10 @@ public machine lookup_metadata_row(
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2;
-                let r: MetadataRowRef = rs[mid];
-                match r.path_start <= ps.length && r.path_len <= ps.length - r.path_start && r.path_start <= U64_MAX - r.path_len {
+                let row: MetadataRowRef = rs[mid];
+                match row.path_start <= ps.length && row.path_len <= ps.length - row.path_start && row.path_start <= U64_MAX - row.path_len {
                     true -> {
-                        let cmp: i8 = cmp_bytes(@ps[r.path_start..r.path_start + r.path_len], target);
+                        let cmp: i8 = cmp_bytes(@ps[row.path_start..row.path_start + row.path_len], target);
                         match cmp == 0i8 {
                             true -> RowLookupResult { found: true, index: mid },
                             false ->
@@ -323,9 +323,9 @@ public machine validate_metadata_index(
         requires row_index <= rs.length {
         match has_cached && cached_idx < row_index {
             true -> {
-                let c: MetadataRowRef = rs[cached_idx];
-                match c.path_start <= ps.length && c.path_len <= ps.length - c.path_start && c.path_start <= U64_MAX - c.path_len {
-                    true -> cmp_bytes(@ps[c.path_start..c.path_start + c.path_len], parent) == 0i8,
+                let count: MetadataRowRef = rs[cached_idx];
+                match count.path_start <= ps.length && count.path_len <= ps.length - count.path_start && count.path_start <= U64_MAX - count.path_len {
+                    true -> cmp_bytes(@ps[count.path_start..count.path_start + count.path_len], parent) == 0i8,
                     false -> false
                 }
             },
@@ -337,15 +337,15 @@ public machine validate_metadata_index(
         rs: @[MetadataRowRef],
         ps: @[u8],
         row_index: u64,
-        p: @[u8],
+        position: @[u8],
         has_cached: bool8,
         cached_idx: u64
     ) -> ParentCheckResult
         requires row_index <= rs.length {
-        let sep: u64 = rfind_slash(p);
-        match sep < p.length {
+        let sep: u64 = rfind_slash(position);
+        match sep < position.length {
             true -> {
-                let parent: @[u8] = @p[0..sep];
+                let parent: @[u8] = @position[0..sep];
                 match parent_matches_cached(rs, ps, row_index, has_cached, cached_idx, parent) {
                     true -> ParentCheckResult { code: META_OK, has_parent: true, parent_idx: cached_idx },
                     false -> {
@@ -390,24 +390,24 @@ public machine validate_metadata_index(
         terminates by rs.length - row_index {
         transition row_index < rs.length {
             true -> {
-                let r: MetadataRowRef = rs[row_index];
-                match r.kind > ROW_SYMLINK {
+                let row: MetadataRowRef = rs[row_index];
+                match row.kind > ROW_SYMLINK {
                     true -> META_INVALID_ROW_KIND,
                     false ->
-                        match r.path_start <= ps.length && r.path_len <= ps.length - r.path_start && r.path_start <= U64_MAX - r.path_len {
+                        match row.path_start <= ps.length && row.path_len <= ps.length - row.path_start && row.path_start <= U64_MAX - row.path_len {
                             true -> {
-                                let p: @[u8] = @ps[r.path_start..r.path_start + r.path_len];
-                                match canonical_filesystem_metadata_path_is_canonical(p, true) {
+                                let position: @[u8] = @ps[row.path_start..row.path_start + row.path_len];
+                                match canonical_filesystem_metadata_path_is_canonical(position, true) {
                                     true ->
-                                        match total_path_bytes <= |gr|::FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT && p.length <= |gr|::FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT - total_path_bytes {
+                                        match total_path_bytes <= |gr|::FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT && position.length <= |gr|::FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT - total_path_bytes {
                                             true ->
-                                                match row_logical_byte_length(r) <= I64_MAX_AS_U64 {
+                                                match row_logical_byte_length(row) <= I64_MAX_AS_U64 {
                                                     true ->
                                                         match row_index == 0 {
                                                             true ->
-                                                                match p.length == 0 {
+                                                                match position.length == 0 {
                                                                     true ->
-                                                                        match r.kind == ROW_DIRECTORY {
+                                                                        match row.kind == ROW_DIRECTORY {
                                                                             true -> check_rows(rs, ps, 1, total_path_bytes, false, 0),
                                                                             false -> META_ROOT_IS_NOT_DIRECTORY
                                                                         },
@@ -418,13 +418,13 @@ public machine validate_metadata_index(
                                                                 match prev.path_start <= ps.length && prev.path_len <= ps.length - prev.path_start
                                                                         && prev.path_start <= U64_MAX - prev.path_len {
                                                                     true ->
-                                                                        match cmp_bytes(@ps[prev.path_start..prev.path_start + prev.path_len], p) < 0i8 {
+                                                                        match cmp_bytes(@ps[prev.path_start..prev.path_start + prev.path_len], position) < 0i8 {
                                                                             true -> {
                                                                                 let pr: ParentCheckResult = verify_parent(
                                                                                     rs,
                                                                                     ps,
                                                                                     row_index,
-                                                                                    p,
+                                                                                    position,
                                                                                     has_cached_parent,
                                                                                     cached_parent_idx
                                                                                 );
@@ -434,7 +434,7 @@ public machine validate_metadata_index(
                                                                                             rs,
                                                                                             ps,
                                                                                             row_index + 1,
-                                                                                            total_path_bytes + p.length,
+                                                                                            total_path_bytes + position.length,
                                                                                             pr.has_parent,
                                                                                             pr.parent_idx
                                                                                         ),

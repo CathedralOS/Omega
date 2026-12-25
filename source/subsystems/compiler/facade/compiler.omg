@@ -682,19 +682,19 @@ machine sift_down_digests(
 
 machine digests_ordered_slice(
     values: @[|consent|::Digest32],
-    idx: u64,
+    index: u64,
     count: u64,
     descending: bool8
 ) -> bool8
-    requires idx >= 1u64 && idx <= count && count <= values.length
+    requires index >= 1u64 && index <= count && count <= values.length
     reaches none
-    terminates by count - idx {
-    match idx < count {
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match digest_heap_less(values[idx], values[idx - 1u64], descending) {
+            match digest_heap_less(values[index], values[index - 1u64], descending) {
                 true -> false,
-                false -> digests_ordered_slice(values, idx + 1u64, count, descending)
+                false -> digests_ordered_slice(values, index + 1u64, count, descending)
             }
     }
 }
@@ -771,25 +771,25 @@ machine dedup_sorted_digests_slice(
     }
 
     machine dedup_loop(
-        arr: @mutable [|consent|::Digest32],
+        array: @mutable [|consent|::Digest32],
         read_idx: u64,
         write_idx: u64,
         total: u64
     ) -> u64
-        requires total <= arr.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= total
+        requires total <= array.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= total
         reaches none
         ensures result <= total
         terminates by total - read_idx {
         match read_idx < total {
             false -> write_idx,
             true -> {
-                let prev: |consent|::Digest32 = arr[write_idx - 1u64];
-                let cur: |consent|::Digest32 = arr[read_idx];
-                match |consent|::digest32_equals(prev, cur) {
-                    true -> dedup_loop(arr, read_idx + 1u64, write_idx, total),
+                let prev: |consent|::Digest32 = array[write_idx - 1u64];
+                let current: |consent|::Digest32 = array[read_idx];
+                match |consent|::digest32_equals(prev, current) {
+                    true -> dedup_loop(array, read_idx + 1u64, write_idx, total),
                     false -> {
-                        arr[write_idx] = cur;
-                        dedup_loop(arr, read_idx + 1u64, write_idx + 1u64, total)
+                        array[write_idx] = current;
+                        dedup_loop(array, read_idx + 1u64, write_idx + 1u64, total)
                     }
                 }
             }
@@ -944,12 +944,12 @@ public machine review_package_providers(
         match remaining > 0u64 {
             false -> {},
             true -> {
-                let idx: u64 = remaining - 1u64;
+                let index: u64 = remaining - 1u64;
                 let write_slot: u64 = $stack_count;
                 match write_slot < stack.length {
                     false -> {},
                     true -> {
-                        let item: |consent|::Digest32 = suppliers[idx];
+                        let item: |consent|::Digest32 = suppliers[index];
                         match write_slot > 0u64 && $stack_strictly_desc {
                             true -> {
                                 match |consent|::compare_digest32(stack[write_slot - 1u64], item) == |consent|::ORDERING_GREATER {
@@ -963,7 +963,7 @@ public machine review_package_providers(
                         };
                         stack[write_slot] = item;
                         $stack_count = write_slot + 1u64;
-                        seed_reverse_pending_slice(suppliers, idx, stack, stack_count, stack_strictly_desc)
+                        seed_reverse_pending_slice(suppliers, index, stack, stack_count, stack_strictly_desc)
                     }
                 }
             }
@@ -981,17 +981,17 @@ public machine review_package_providers(
 
         machine scan_sorted(
             entries: @[ExportedComponentDescription],
-            idx: u64
+            index: u64
         ) -> bool8
-            requires idx >= 1u64 && idx <= entries.length
+            requires index >= 1u64 && index <= entries.length
             reaches none
-            terminates by entries.length - idx {
-            match idx < entries.length {
+            terminates by entries.length - index {
+            match index < entries.length {
                 false -> true,
                 true ->
-                    match |consent|::compare_digest32(entries[idx - 1u64].package_identity, entries[idx].package_identity) == |consent|::ORDERING_LESS {
+                    match |consent|::compare_digest32(entries[index - 1u64].package_identity, entries[index].package_identity) == |consent|::ORDERING_LESS {
                         false -> false,
-                        true -> scan_sorted(entries, idx + 1u64)
+                        true -> scan_sorted(entries, index + 1u64)
                     }
             }
         }
@@ -1063,31 +1063,31 @@ public machine review_package_providers(
         entry: ImportedPackageEntry
     ) -> bool8
         reaches none {
-        let cur: u64 = $table_count;
-        match cur < table.length && insert_slot <= cur {
+        let current: u64 = $table_count;
+        match current < table.length && insert_slot <= current {
             false -> false,
             true -> {
-                shift_right_slice(table, cur, insert_slot);
+                shift_right_slice(table, current, insert_slot);
                 table[insert_slot] = entry;
-                $table_count = cur + 1u64;
+                $table_count = current + 1u64;
                 true
             }
         }
 
         machine shift_right_slice(
-            arr: @mutable [ImportedPackageEntry],
+            array: @mutable [ImportedPackageEntry],
             cursor: u64,
             stop_idx: u64
         )
-            requires stop_idx <= cursor && cursor < arr.length
+            requires stop_idx <= cursor && cursor < array.length
             reaches none
             terminates by cursor - stop_idx {
             match cursor > stop_idx {
                 false -> {},
                 true -> {
                     let prev: u64 = cursor - 1u64;
-                    arr[cursor] = arr[prev];
-                    shift_right_slice(arr, prev, stop_idx)
+                    array[cursor] = array[prev];
+                    shift_right_slice(array, prev, stop_idx)
                 }
             }
         }
@@ -1442,7 +1442,7 @@ public machine review_package_providers_via_side_tables(
         selections: @[SideTableProviderSelectionRow],
         requested_target: u64,
         sel_idx: u64,
-        dst: @mutable [|consent|::Digest32],
+        destination: @mutable [|consent|::Digest32],
         dst_count: @mutable u64
     ) -> u32
         requires sel_idx <= selections.length
@@ -1453,18 +1453,18 @@ public machine review_package_providers_via_side_tables(
             true -> {
                 let sel: SideTableProviderSelectionRow = selections[sel_idx];
                 match sel.target_profile_id == requested_target && sel.is_independent_composition {
-                    false -> collect_direct_suppliers_slice(selections, requested_target, sel_idx + 1u64, dst, dst_count),
+                    false -> collect_direct_suppliers_slice(selections, requested_target, sel_idx + 1u64, destination, dst_count),
                     true ->
                         match sel.has_provider_package {
                             false -> COMPILER_ERROR_SUPPLIER_REQUIRES_PACKAGE_OWNER,
                             true -> {
                                 let write_slot: u64 = $dst_count;
-                                match write_slot < dst.length {
+                                match write_slot < destination.length {
                                     false -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
                                     true -> {
-                                        dst[write_slot] = sel.provider_package;
+                                        destination[write_slot] = sel.provider_package;
                                         $dst_count = write_slot + 1u64;
-                                        collect_direct_suppliers_slice(selections, requested_target, sel_idx + 1u64, dst, dst_count)
+                                        collect_direct_suppliers_slice(selections, requested_target, sel_idx + 1u64, destination, dst_count)
                                     }
                                 }
                             }

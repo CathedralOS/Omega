@@ -50,10 +50,10 @@ public data CutEdge [copy] {
 }
 
 public machine bit_u64(
-    idx: u64
+    index: u64
 ) -> u64 {
-    match idx < 64u64 {
-        true -> 1u64 << idx,
+    match index < 64u64 {
+        true -> 1u64 << index,
         false -> 0u64
     }
 }
@@ -107,17 +107,17 @@ public machine require_acyclic_relevant_into(
     }
 
     machine zero_u64(
-        buf: @mutable [u64],
-        len: u64,
-        idx: u64
+        buffer: @mutable [u64],
+        byte_length: u64,
+        index: u64
     )
-        requires len <= buf.length && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires byte_length <= buffer.length && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> {},
             true -> {
-                buf[idx] = 0u64;
-                zero_u64(buf, len, idx + 1u64)
+                buffer[index] = 0u64;
+                zero_u64(buffer, byte_length, index + 1u64)
             }
         }
     }
@@ -125,21 +125,21 @@ public machine require_acyclic_relevant_into(
     machine count_relevant(
         node_count: u64,
         relevant_nodes: @[bool8],
-        idx: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
         requires node_count <= relevant_nodes.length
-        requires idx <= node_count
-        requires acc <= idx
-        terminates by node_count - idx {
-        transition idx < node_count {
-            false -> acc,
+        requires index <= node_count
+        requires accumulator <= index
+        terminates by node_count - index {
+        transition index < node_count {
+            false -> accumulator,
             true -> {
-                let next_acc: u64 = match relevant_nodes[idx] {
-                    true -> acc + 1u64,
-                    false -> acc
+                let next_acc: u64 = match relevant_nodes[index] {
+                    true -> accumulator + 1u64,
+                    false -> accumulator
                 };
-                count_relevant(node_count, relevant_nodes, idx + 1u64, next_acc)
+                count_relevant(node_count, relevant_nodes, index + 1u64, next_acc)
             }
         }
     }
@@ -163,17 +163,17 @@ public machine require_acyclic_relevant_into(
                 match !relevant_edges[ei] {
                     true -> count_indegrees(node_count, relevant_nodes, edges, relevant_edges, indegree, ei + 1u64),
                     false -> {
-                        let e: CutEdge = edges[ei];
-                        match e.src >= node_count || !relevant_nodes[e.src] {
+                        let edge: CutEdge = edges[ei];
+                        match edge.src >= node_count || !relevant_nodes[edge.src] {
                             true -> count_indegrees(node_count, relevant_nodes, edges, relevant_edges, indegree, ei + 1u64),
                             false ->
-                                match e.dst < node_count && relevant_nodes[e.dst] {
+                                match edge.dst < node_count && relevant_nodes[edge.dst] {
                                     false -> false,
                                     true -> {
-                                        let cur: u64 = indegree[e.dst];
-                                        match cur < edges.length {
+                                        let current: u64 = indegree[edge.dst];
+                                        match current < edges.length {
                                             true -> {
-                                                indegree[e.dst] = cur + 1u64;
+                                                indegree[edge.dst] = current + 1u64;
                                                 count_indegrees(node_count, relevant_nodes, edges, relevant_edges, indegree, ei + 1u64)
                                             },
                                             false -> false
@@ -188,7 +188,7 @@ public machine require_acyclic_relevant_into(
 
     machine relax_outgoing(
         node_count: u64,
-        pos: u64,
+        position: u64,
         edges: @[CutEdge],
         relevant_edges: @[bool8],
         indegree: @mutable [u64],
@@ -206,17 +206,17 @@ public machine require_acyclic_relevant_into(
         transition ei < edges.length {
             false -> work_len,
             true -> {
-                let e: CutEdge = edges[ei];
-                let next_len: u64 = match relevant_edges[ei] && e.src == pos && e.dst < node_count {
+                let edge: CutEdge = edges[ei];
+                let next_len: u64 = match relevant_edges[ei] && edge.src == position && edge.dst < node_count {
                     true -> {
-                        let deg: u64 = indegree[e.dst];
+                        let deg: u64 = indegree[edge.dst];
                         match deg > 0u64 {
                             true -> {
-                                let rem: u64 = deg - 1u64;
-                                indegree[e.dst] = rem;
-                                match rem == 0u64 && work_len < node_count {
+                                let remaining: u64 = deg - 1u64;
+                                indegree[edge.dst] = remaining;
+                                match remaining == 0u64 && work_len < node_count {
                                     true -> {
-                                        worklist[work_len] = e.dst;
+                                        worklist[work_len] = edge.dst;
                                         work_len + 1u64
                                     },
                                     false -> work_len
@@ -227,7 +227,7 @@ public machine require_acyclic_relevant_into(
                     },
                     false -> work_len
                 };
-                relax_outgoing(node_count, pos, edges, relevant_edges, indegree, worklist, ei + 1u64, next_len)
+                relax_outgoing(node_count, position, edges, relevant_edges, indegree, worklist, ei + 1u64, next_len)
             }
         }
     }
@@ -250,8 +250,8 @@ public machine require_acyclic_relevant_into(
         transition head < work_len {
             false -> head,
             true -> {
-                let pos: u64 = worklist[head];
-                let next_len: u64 = relax_outgoing(node_count, pos, edges, relevant_edges, indegree, worklist, 0u64, work_len);
+                let position: u64 = worklist[head];
+                let next_len: u64 = relax_outgoing(node_count, position, edges, relevant_edges, indegree, worklist, 0u64, work_len);
                 let next_head: u64 = head + 1u64;
                 match next_head <= next_len && next_len <= node_count {
                     true -> kahn_pop(node_count, edges, relevant_edges, indegree, worklist, next_head, next_len),
@@ -345,28 +345,28 @@ public machine check_value_identity_into(
         loc_types: @[u32],
         relevant_nodes: @[bool8],
         observation: u64,
-        idx: u64
+        index: u64
     ) -> u8
         requires steps.length <= relevant_nodes.length
-        requires idx <= steps.length
-        terminates by steps.length - idx {
-        transition idx < steps.length {
+        requires index <= steps.length
+        terminates by steps.length - index {
+        transition index < steps.length {
             false -> ID_OK,
             true ->
-                match !relevant_nodes[idx] || idx == observation {
-                    true -> validate_steps(steps, loc_types, relevant_nodes, observation, idx + 1u64),
+                match !relevant_nodes[index] || index == observation {
+                    true -> validate_steps(steps, loc_types, relevant_nodes, observation, index + 1u64),
                     false -> {
-                        let s: PositionStep = steps[idx];
-                        match s.unresolved_write || s.op_kind > OP_STORE_STRUCTURAL_FIELD {
+                        let state: PositionStep = steps[index];
+                        match state.unresolved_write || state.op_kind > OP_STORE_STRUCTURAL_FIELD {
                             true -> ID_UNRESOLVED_WRITE,
                             false ->
-                                match is_identity_operation(s.op_kind) && s.has_derivation {
+                                match is_identity_operation(state.op_kind) && state.has_derivation {
                                     true ->
-                                        match s.deriv_src_loc >= loc_types.length || s.deriv_dst_loc >= loc_types.length || loc_types[s.deriv_src_loc] != loc_types[s.deriv_dst_loc] {
+                                        match state.deriv_src_loc >= loc_types.length || state.deriv_dst_loc >= loc_types.length || loc_types[state.deriv_src_loc] != loc_types[state.deriv_dst_loc] {
                                             true -> ID_TYPE_MISMATCH,
-                                            false -> validate_steps(steps, loc_types, relevant_nodes, observation, idx + 1u64)
+                                            false -> validate_steps(steps, loc_types, relevant_nodes, observation, index + 1u64)
                                         },
-                                    false -> validate_steps(steps, loc_types, relevant_nodes, observation, idx + 1u64)
+                                    false -> validate_steps(steps, loc_types, relevant_nodes, observation, index + 1u64)
                                 }
                         }
                     }
@@ -386,10 +386,10 @@ public machine check_value_identity_into(
         transition ei < edges.length {
             false -> ID_OK,
             true -> {
-                let e: CutEdge = edges[ei];
-                match relevant_edges[ei] && e.has_binding {
+                let edge: CutEdge = edges[ei];
+                match relevant_edges[ei] && edge.has_binding {
                     true ->
-                        match e.bind_src_loc >= loc_types.length || e.bind_dst_loc >= loc_types.length || loc_types[e.bind_src_loc] != loc_types[e.bind_dst_loc] {
+                        match edge.bind_src_loc >= loc_types.length || edge.bind_dst_loc >= loc_types.length || loc_types[edge.bind_src_loc] != loc_types[edge.bind_dst_loc] {
                             true -> ID_TYPE_MISMATCH,
                             false -> validate_edge_bindings(edges, loc_types, relevant_edges, ei + 1u64)
                         },
@@ -433,17 +433,17 @@ public machine check_value_identity_into(
     machine init_prop_buffers(
         before_masks: @mutable [u64],
         initialized: @mutable [bool8],
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     )
-        requires len <= before_masks.length && len <= initialized.length && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires byte_length <= before_masks.length && byte_length <= initialized.length && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> {},
             true -> {
-                before_masks[idx] = 0u64;
-                initialized[idx] = false;
-                init_prop_buffers(before_masks, initialized, len, idx + 1u64)
+                before_masks[index] = 0u64;
+                initialized[index] = false;
+                init_prop_buffers(before_masks, initialized, byte_length, index + 1u64)
             }
         }
     }
@@ -468,25 +468,25 @@ public machine check_value_identity_into(
         transition ei < edges.length {
             false -> changed,
             true -> {
-                let e: CutEdge = edges[ei];
-                let next_changed: bool8 = match relevant_edges[ei] && e.src < steps.length && e.dst < steps.length && initialized[e.src] {
+                let edge: CutEdge = edges[ei];
+                let next_changed: bool8 = match relevant_edges[ei] && edge.src < steps.length && edge.dst < steps.length && initialized[edge.src] {
                     true -> {
-                        let after_src_raw: u64 = step_after_locs(steps[e.src], before_masks[e.src]);
-                        let after_src: u64 = match seed_kind == SEED_RESULT && e.src == establishment {
+                        let after_src_raw: u64 = step_after_locs(steps[edge.src], before_masks[edge.src]);
+                        let after_src: u64 = match seed_kind == SEED_RESULT && edge.src == establishment {
                             true -> after_src_raw | bit_u64(seed_loc),
                             false -> after_src_raw
                         };
-                        let arrived: u64 = edge_transport_locs(e, after_src);
-                        match !initialized[e.dst] {
+                        let arrived: u64 = edge_transport_locs(edge, after_src);
+                        match !initialized[edge.dst] {
                             true -> {
-                                before_masks[e.dst] = arrived;
-                                initialized[e.dst] = true;
+                                before_masks[edge.dst] = arrived;
+                                initialized[edge.dst] = true;
                                 true
                             },
                             false -> {
-                                let prev: u64 = before_masks[e.dst];
+                                let prev: u64 = before_masks[edge.dst];
                                 let merged: u64 = prev & arrived;
-                                before_masks[e.dst] = merged;
+                                before_masks[edge.dst] = merged;
                                 changed || (merged != prev)
                             }
                         }

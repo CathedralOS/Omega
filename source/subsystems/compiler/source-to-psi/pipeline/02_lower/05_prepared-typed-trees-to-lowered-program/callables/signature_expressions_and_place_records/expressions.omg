@@ -290,16 +290,16 @@ public machine record_obligation_dedup(
     owner: u64,
     statement_term: u64
 ) -> ObligationResult {
-    let cur: u64 = $law_count;
-    let found: u64 = find_existing_law_loop(@laws[..], cur, 0u64, owner, statement_term);
+    let current: u64 = $law_count;
+    let found: u64 = find_existing_law_loop(@laws[..], current, 0u64, owner, statement_term);
     match found < laws.length {
         true -> ObligationResult {
                 reused: true,
                 entry_id: laws[found].entry_id,
-                total_laws: cur
+                total_laws: current
             },
         false ->
-            match cur < laws.length {
+            match current < laws.length {
                 true -> {
                     let id: u64 = $next_entry_id;
                     match id < 1000000u64 {
@@ -308,16 +308,16 @@ public machine record_obligation_dedup(
                         },
                         false -> {}
                     };
-                    laws[cur] = LawRecord {
+                    laws[current] = LawRecord {
                         is_internal_helper: true,
                         owner: owner,
                         statement_term: statement_term,
                         entry_id: id
                     };
-                    $law_count = cur + 1u64;
-                    ObligationResult { reused: false, entry_id: id, total_laws: cur + 1u64 }
+                    $law_count = current + 1u64;
+                    ObligationResult { reused: false, entry_id: id, total_laws: current + 1u64 }
                 },
-                false -> ObligationResult { reused: false, entry_id: 0u64, total_laws: cur }
+                false -> ObligationResult { reused: false, entry_id: 0u64, total_laws: current }
             }
     }
 }

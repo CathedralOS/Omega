@@ -189,15 +189,15 @@ public machine recipe_index_for_runtime_position(
     machine scan(
         rps: @[u32],
         ord: u64,
-        i: u64
+        entry_index: u64
     ) -> RecipeLookup
-        requires i <= rps.length
-        terminates by rps.length - i {
-        transition i < rps.length {
+        requires entry_index <= rps.length
+        terminates by rps.length - entry_index {
+        transition entry_index < rps.length {
             true ->
-                match (rps[i] as u64) == ord {
-                    true -> RecipeLookup { found: true, index: i },
-                    _ -> scan(rps, ord, i + 1)
+                match (rps[entry_index] as u64) == ord {
+                    true -> RecipeLookup { found: true, index: entry_index },
+                    _ -> scan(rps, ord, entry_index + 1)
                 },
             _ -> RecipeLookup { found: false, index: 0 }
         }

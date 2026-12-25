@@ -100,19 +100,19 @@ public machine empty_point_refutation(
 }
 
 machine point_equal(
-    a: ProgramPoint,
-    b: ProgramPoint
+    left: ProgramPoint,
+    right: ProgramPoint
 ) -> bool8 {
-    a.kind == b.kind && a.id == b.id
+    left.kind == right.kind && left.id == right.id
 }
 
 machine point_less(
-    a: ProgramPoint,
-    b: ProgramPoint
+    left: ProgramPoint,
+    right: ProgramPoint
 ) -> bool8 {
-    match a.kind != b.kind {
-        true -> a.kind < b.kind,
-        false -> a.id < b.id
+    match left.kind != right.kind {
+        true -> left.kind < right.kind,
+        false -> left.id < right.id
     }
 }
 
@@ -125,11 +125,11 @@ public machine resolve_point(
     match block_id == 0u64 {
         true -> ResolvedPoint { found: false, point: empty_point() },
         false -> {
-            let pos: u64 = block_id - 1u64;
-            match pos < blocks.length {
+            let position: u64 = block_id - 1u64;
+            match position < blocks.length {
                 false -> ResolvedPoint { found: false, point: empty_point() },
                 true -> {
-                    let row: BlockTail = blocks[pos];
+                    let row: BlockTail = blocks[position];
                     match row.block_id == block_id {
                         false -> ResolvedPoint { found: false, point: empty_point() },
                         true ->
@@ -244,13 +244,13 @@ machine sort_points_heapsort(
 
 machine dedup_points_step(
     points: @mutable [PointRefutation],
-    len: u64,
+    byte_length: u64,
     read_idx: u64,
     write_idx: u64
 ) -> u64
     requires read_idx <= points.length
     terminates by points.length - read_idx {
-    match read_idx < len && read_idx < points.length {
+    match read_idx < byte_length && read_idx < points.length {
         false -> write_idx,
         true -> {
             let item: PointRefutation = points[read_idx];
@@ -265,9 +265,9 @@ machine dedup_points_step(
             match keep && write_idx < points.length {
                 true -> {
                     points[write_idx] = item;
-                    dedup_points_step(points, len, read_idx + 1u64, write_idx + 1u64)
+                    dedup_points_step(points, byte_length, read_idx + 1u64, write_idx + 1u64)
                 },
-                false -> dedup_points_step(points, len, read_idx + 1u64, write_idx)
+                false -> dedup_points_step(points, byte_length, read_idx + 1u64, write_idx)
             }
         }
     }
@@ -276,17 +276,17 @@ machine dedup_points_step(
 machine collect_branch_points_step(
     blocks: @[BlockTail],
     branches: @[BranchRow],
-    idx: u64,
+    index: u64,
     out: @mutable [PointRefutation],
     written: u64
 ) -> u64
-    requires idx <= branches.length
-    terminates by branches.length - idx {
-    match idx < branches.length {
+    requires index <= branches.length
+    terminates by branches.length - index {
+    match index < branches.length {
         false -> written,
         true -> {
-            let b: BranchRow = branches[idx];
-            let r_before: ResolvedPoint = resolve_point(blocks, b.decided_in, true);
+            let right: BranchRow = branches[index];
+            let r_before: ResolvedPoint = resolve_point(blocks, right.decided_in, true);
             let w1: u64 = match r_before.found && written < out.length {
                 true -> {
                     out[written] = PointRefutation {
@@ -300,7 +300,7 @@ machine collect_branch_points_step(
                 },
                 false -> written
             };
-            let r_entry: ResolvedPoint = resolve_point(blocks, b.block, false);
+            let r_entry: ResolvedPoint = resolve_point(blocks, right.block, false);
             let w2: u64 = match r_entry.found && w1 < out.length {
                 true -> {
                     out[w1] = PointRefutation {
@@ -314,7 +314,7 @@ machine collect_branch_points_step(
                 },
                 false -> w1
             };
-            collect_branch_points_step(blocks, branches, idx + 1u64, out, w2)
+            collect_branch_points_step(blocks, branches, index + 1u64, out, w2)
         }
     }
 }
@@ -362,11 +362,11 @@ machine find_query_point_step(
             match lo <= mid && mid < hi && next_lo <= hi && hi - next_lo < hi - lo && mid - lo < hi - lo {
                 false -> not_found,
                 true -> {
-                    let cur: ProgramPoint = points[mid].point;
-                    match point_equal(cur, target) {
+                    let current: ProgramPoint = points[mid].point;
+                    match point_equal(current, target) {
                         true -> mid,
                         false ->
-                            match point_less(cur, target) {
+                            match point_less(current, target) {
                                 true -> find_query_point_step(points, target, next_lo, hi, not_found),
                                 false -> find_query_point_step(points, target, lo, mid, not_found)
                             }
@@ -379,11 +379,11 @@ machine find_query_point_step(
 
 public machine find_query_point(
     points: @[PointRefutation],
-    len: u64,
+    byte_length: u64,
     target: ProgramPoint
 ) -> u64 {
-    let clamped: u64 = match len <= points.length {
-        true -> len,
+    let clamped: u64 = match byte_length <= points.length {
+        true -> byte_length,
         false -> points.length
     };
     find_query_point_step(points, target, 0u64, clamped, clamped)
@@ -392,31 +392,31 @@ public machine find_query_point(
 machine find_oracle_step(
     oracles: @[OracleOutcome],
     target: ProgramPoint,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= oracles.length
-    terminates by oracles.length - idx {
-    match idx < oracles.length {
+    requires index <= oracles.length
+    terminates by oracles.length - index {
+    match index < oracles.length {
         false -> oracles.length,
         true ->
-            match point_equal(oracles[idx].point, target) {
-                true -> idx,
-                false -> find_oracle_step(oracles, target, idx + 1u64)
+            match point_equal(oracles[index].point, target) {
+                true -> index,
+                false -> find_oracle_step(oracles, target, index + 1u64)
             }
     }
 }
 
 machine clear_bools_step(
-    buf: @mutable [bool8],
-    len: u64,
-    idx: u64
+    buffer: @mutable [bool8],
+    byte_length: u64,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    match idx < len && idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    match index < byte_length && index < buffer.length {
         true -> {
-            buf[idx] = false;
-            clear_bools_step(buf, len, idx + 1u64)
+            buffer[index] = false;
+            clear_bools_step(buffer, byte_length, index + 1u64)
         },
         false -> {}
     }
@@ -427,22 +427,22 @@ machine mark_citations_step(
     cited_indices: @[u64],
     cited_hashes: @[u64],
     used: @mutable [bool8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= cited_indices.length
-    terminates by cited_indices.length - idx {
-    match idx < cited_indices.length && idx < cited_hashes.length {
+    requires index <= cited_indices.length
+    terminates by cited_indices.length - index {
+    match index < cited_indices.length && index < cited_hashes.length {
         false -> true,
         true -> {
-            let pos: u64 = cited_indices[idx];
-            match pos < assumption_hashes.length && pos < used.length {
+            let position: u64 = cited_indices[index];
+            match position < assumption_hashes.length && position < used.length {
                 false -> false,
                 true ->
-                    match assumption_hashes[pos] == cited_hashes[idx] {
+                    match assumption_hashes[position] == cited_hashes[index] {
                         false -> false,
                         true -> {
-                            used[pos] = true;
-                            mark_citations_step(assumption_hashes, cited_indices, cited_hashes, used, idx + 1u64)
+                            used[position] = true;
+                            mark_citations_step(assumption_hashes, cited_indices, cited_hashes, used, index + 1u64)
                         }
                     }
             }
@@ -453,22 +453,22 @@ machine mark_citations_step(
 machine collect_used_rows_step(
     assumption_rows: @[u64],
     used: @[bool8],
-    idx: u64,
+    index: u64,
     out: @mutable [u64],
     written: u64
 ) -> CitationResult
-    requires idx <= assumption_rows.length
-    terminates by assumption_rows.length - idx {
-    match idx < assumption_rows.length && idx < used.length {
+    requires index <= assumption_rows.length
+    terminates by assumption_rows.length - index {
+    match index < assumption_rows.length && index < used.length {
         false -> CitationResult { valid: true, retained_len: written },
         true ->
-            match used[idx] {
-                false -> collect_used_rows_step(assumption_rows, used, idx + 1u64, out, written),
+            match used[index] {
+                false -> collect_used_rows_step(assumption_rows, used, index + 1u64, out, written),
                 true ->
                     match written < out.length {
                         true -> {
-                            out[written] = assumption_rows[idx];
-                            collect_used_rows_step(assumption_rows, used, idx + 1u64, out, written + 1u64)
+                            out[written] = assumption_rows[index];
+                            collect_used_rows_step(assumption_rows, used, index + 1u64, out, written + 1u64)
                         },
                         false -> CitationResult { valid: false, retained_len: 0u64 }
                     }
@@ -502,16 +502,16 @@ public machine verify_and_retain_citations(
 machine find_justification_step(
     justifications: @[KnowledgeJustification],
     knowledge_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= justifications.length
-    terminates by justifications.length - idx {
-    match idx < justifications.length {
+    requires index <= justifications.length
+    terminates by justifications.length - index {
+    match index < justifications.length {
         false -> justifications.length,
         true ->
-            match justifications[idx].knowledge_id == knowledge_id {
-                true -> idx,
-                false -> find_justification_step(justifications, knowledge_id, idx + 1u64)
+            match justifications[index].knowledge_id == knowledge_id {
+                true -> index,
+                false -> find_justification_step(justifications, knowledge_id, index + 1u64)
             }
     }
 }
@@ -538,9 +538,9 @@ machine filter_branch_premises_step(
             let keep: bool8 = match j_idx < justifications.length {
                 false -> false,
                 true -> {
-                    let j: KnowledgeJustification = justifications[j_idx];
-                    match j.kind == JUST_BRANCH_CONDITION {
-                        true -> j.edge_dest_block != branch_block,
+                    let inner_index: KnowledgeJustification = justifications[j_idx];
+                    match inner_index.kind == JUST_BRANCH_CONDITION {
+                        true -> inner_index.edge_dest_block != branch_block,
                         false -> true
                     }
                 }
@@ -557,11 +557,11 @@ machine filter_branch_premises_step(
 }
 
 machine sat_inc_u64(
-    x: u64
+    first_value: u64
 ) -> u64 {
-    match x < 18446744073709551615u64 {
-        true -> x + 1u64,
-        false -> x
+    match first_value < 18446744073709551615u64 {
+        true -> first_value + 1u64,
+        false -> first_value
     }
 }
 
@@ -575,31 +575,34 @@ machine query_refuted_entry(
     match point_idx < points.length {
         false -> QueryStepResult { refuted: false, searches: searches },
         true -> {
-            let cur: PointRefutation = points[point_idx];
-            match cur.state == REFUTATION_UNQUERIED {
-                false -> QueryStepResult { refuted: cur.state == REFUTATION_REFUTED, searches: searches },
+            let current: PointRefutation = points[point_idx];
+            match current.state == REFUTATION_UNQUERIED {
+                false -> QueryStepResult {
+                        refuted: current.state == REFUTATION_REFUTED,
+                        searches: searches
+                    },
                 true -> {
                     let next_searches: u64 = sat_inc_u64(searches);
-                    let o_idx: u64 = find_oracle_step(oracles, cur.point, 0u64);
+                    let o_idx: u64 = find_oracle_step(oracles, current.point, 0u64);
                     match o_idx < oracles.length {
                         true -> {
-                            let o: OracleOutcome = oracles[o_idx];
-                            let new_state: u64 = match o.narrow_refuted {
+                            let offset: OracleOutcome = oracles[o_idx];
+                            let new_state: u64 = match offset.narrow_refuted {
                                 true -> REFUTATION_REFUTED,
                                 false -> REFUTATION_CLEAR
                             };
                             points[point_idx] = PointRefutation {
-                                point: cur.point,
+                                point: current.point,
                                 state: new_state,
-                                full_checked: o.narrow_is_full,
-                                rows_off: o.rows_off,
-                                rows_len: o.rows_len
+                                full_checked: offset.narrow_is_full,
+                                rows_off: offset.rows_off,
+                                rows_len: offset.rows_len
                             };
-                            QueryStepResult { refuted: o.narrow_refuted, searches: next_searches }
+                            QueryStepResult { refuted: offset.narrow_refuted, searches: next_searches }
                         },
                         false -> {
                             points[point_idx] = PointRefutation {
-                                point: cur.point,
+                                point: current.point,
                                 state: REFUTATION_CLEAR,
                                 full_checked: true,
                                 rows_off: 0u64,
@@ -625,34 +628,34 @@ machine query_refuted_before(
     match point_idx < points.length {
         false -> QueryStepResult { refuted: false, searches: searches },
         true -> {
-            let cur: PointRefutation = points[point_idx];
-            match cur.state == REFUTATION_REFUTED {
+            let current: PointRefutation = points[point_idx];
+            match current.state == REFUTATION_REFUTED {
                 true -> QueryStepResult { refuted: true, searches: searches },
                 false ->
-                    match cur.state == REFUTATION_UNQUERIED || !cur.full_checked {
+                    match current.state == REFUTATION_UNQUERIED || !current.full_checked {
                         false -> QueryStepResult { refuted: false, searches: searches },
                         true -> {
                             let next_searches: u64 = sat_inc_u64(searches);
-                            let o_idx: u64 = find_oracle_step(oracles, cur.point, 0u64);
+                            let o_idx: u64 = find_oracle_step(oracles, current.point, 0u64);
                             match o_idx < oracles.length {
                                 true -> {
-                                    let o: OracleOutcome = oracles[o_idx];
-                                    let new_state: u64 = match o.full_refuted {
+                                    let offset: OracleOutcome = oracles[o_idx];
+                                    let new_state: u64 = match offset.full_refuted {
                                         true -> REFUTATION_REFUTED,
                                         false -> REFUTATION_CLEAR
                                     };
                                     points[point_idx] = PointRefutation {
-                                        point: cur.point,
+                                        point: current.point,
                                         state: new_state,
                                         full_checked: true,
-                                        rows_off: o.rows_off,
-                                        rows_len: o.rows_len
+                                        rows_off: offset.rows_off,
+                                        rows_len: offset.rows_len
                                     };
-                                    QueryStepResult { refuted: o.full_refuted, searches: next_searches }
+                                    QueryStepResult { refuted: offset.full_refuted, searches: next_searches }
                                 },
                                 false -> {
                                     points[point_idx] = PointRefutation {
-                                        point: cur.point,
+                                        point: current.point,
                                         state: REFUTATION_CLEAR,
                                         full_checked: true,
                                         rows_off: 0u64,

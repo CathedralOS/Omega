@@ -106,11 +106,12 @@ public machine interrupt_entry_plan_fatal_context(
 }
 
 public machine interrupt_entry_plan_eq(
-    a: InstalledInterruptEntryPlan,
-    b: InstalledInterruptEntryPlan
+    left: InstalledInterruptEntryPlan,
+    right: InstalledInterruptEntryPlan
 ) -> bool8 {
-    a.frame == b.frame && a.protocol == b.protocol && a.anchor_gate_byte_offset == b.anchor_gate_byte_offset && a.entry_gate_byte_offset == b.entry_gate_byte_offset
-        && a.table_bytes == b.table_bytes && a.root_slot_from_top == b.root_slot_from_top && a.return_frame_bytes == b.return_frame_bytes && a.saved_register_bytes == b.saved_register_bytes
+    left.frame == right.frame && left.protocol == right.protocol && left.anchor_gate_byte_offset == right.anchor_gate_byte_offset && left.entry_gate_byte_offset == right.entry_gate_byte_offset
+        && left.table_bytes == right.table_bytes && left.root_slot_from_top == right.root_slot_from_top && left.return_frame_bytes == right.return_frame_bytes
+        && left.saved_register_bytes == right.saved_register_bytes
 }
 
 public machine interrupt_entry_plan_has_canonical_geometry(

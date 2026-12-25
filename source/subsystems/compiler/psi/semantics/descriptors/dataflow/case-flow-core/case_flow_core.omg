@@ -28,42 +28,42 @@ public machine seg_field(
 
 public machine case_set_contains_slice(
     items: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64
 ) -> bool8
-    requires len <= items.length {
-    |cs|::case_set_contains_slice(items, len, target)
+    requires byte_length <= items.length {
+    |cs|::case_set_contains_slice(items, byte_length, target)
 }
 
 public machine case_set_unique_slice(
     items: @[u64],
-    len: u64
+    byte_length: u64
 ) -> |cs|::UniqueCase
-    requires len <= items.length {
-    |cs|::case_set_unique_slice(items, len)
+    requires byte_length <= items.length {
+    |cs|::case_set_unique_slice(items, byte_length)
 }
 
 public machine case_set_union_slices(
-    a: @[u64],
+    left_slice: @[u64],
     a_len: u64,
-    b: @[u64],
+    bytes: @[u64],
     b_len: u64,
     out: @mutable [u64]
 ) -> |cs|::CaseSetUnionResult
-    requires a_len <= a.length
-    requires b_len <= b.length
+    requires a_len <= left_slice.length
+    requires b_len <= bytes.length
     ensures result.len <= out.length {
-    |cs|::case_set_union_slices(a, a_len, b, b_len, out)
+    |cs|::case_set_union_slices(left_slice, a_len, bytes, b_len, out)
 }
 
 public machine membership_feasibility_slice(
     has_known_cases: bool8,
     items: @[u64],
-    len: u64,
+    byte_length: u64,
     predicate_case: u64
 ) -> u64
-    requires len <= items.length {
-    |cs|::membership_feasibility_slice(has_known_cases, items, len, predicate_case)
+    requires byte_length <= items.length {
+    |cs|::membership_feasibility_slice(has_known_cases, items, byte_length, predicate_case)
 }
 
 public machine loc_equal_slices(
@@ -94,11 +94,11 @@ public machine loc_overlaps_slices(
 
 public machine derivation_is_disjoint_csr(
     pairs: @[|doi|::DerivationSpan],
-    len: u64,
+    byte_length: u64,
     segs: @[|doi|::PathSeg],
     index: u64
 ) -> bool8
-    requires len <= pairs.length
-    requires index < len {
-    |doi|::derivation_is_disjoint_csr(pairs, len, segs, index)
+    requires byte_length <= pairs.length
+    requires index < byte_length {
+    |doi|::derivation_is_disjoint_csr(pairs, byte_length, segs, index)
 }

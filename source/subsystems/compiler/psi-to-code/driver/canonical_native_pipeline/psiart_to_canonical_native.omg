@@ -538,7 +538,7 @@ machine emit_inspected_program(
             let ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_fns);
             let ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_blks);
             let ad_ops: @mutable [|abstract_ir|::AdmittedOpInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_ops);
-            let res: |driver|::CanonicalNativeResult = match ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+            let outcome: |driver|::CanonicalNativeResult = match ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
                     && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
                     && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
                 false -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, selected_profile),
@@ -565,7 +565,7 @@ machine emit_inspected_program(
                     )
             };
             ad_release(move ad_bufs);
-            res
+            outcome
         }
     }
 }
@@ -721,7 +721,7 @@ machine compile_saved_psi_wasm_with_bufs(
                                         ad_ops
                                     )
                             };
-                            let res: |driver|::CanonicalNativeResult = match lowered.ok {
+                            let outcome: |driver|::CanonicalNativeResult = match lowered.ok {
                                 false -> failed_bridge(lowered.error_code, lowered.error_site, request.selected_profile),
                                 true ->
                                     |driver|::run_wasm_pipeline(
@@ -740,7 +740,7 @@ machine compile_saved_psi_wasm_with_bufs(
                                     )
                             };
                             ad_release(move ad_bufs);
-                            res
+                            outcome
                         }
                     }
                 }
@@ -880,7 +880,7 @@ public machine compile_program_wasm(
                                 ad_ops
                             )
                     };
-                    let res: |driver|::CanonicalNativeResult = match lowered.ok {
+                    let outcome: |driver|::CanonicalNativeResult = match lowered.ok {
                         false -> failed_bridge(lowered.error_code, lowered.error_site, selected_profile),
                         true ->
                             |driver|::run_wasm_pipeline(
@@ -899,7 +899,7 @@ public machine compile_program_wasm(
                             )
                     };
                     ad_release(move ad_bufs);
-                    res
+                    outcome
                 }
             }
         }

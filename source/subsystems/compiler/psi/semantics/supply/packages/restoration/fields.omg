@@ -72,42 +72,42 @@ public machine enters_package_fast_skip(
 
 machine check_uses_loop(
     uses: @[StorageUseRow],
-    idx: u64,
+    index: u64,
     event_kind: u8,
     has_checked_store_type: bool8
 ) -> u8
-    requires idx <= uses.length
-    terminates by uses.length - idx {
-    transition idx < uses.length {
+    requires index <= uses.length
+    terminates by uses.length - index {
+    transition index < uses.length {
         true -> {
-            let u: StorageUseRow = uses[idx];
-            transition u.kind {
+            let unit_value: StorageUseRow = uses[index];
+            transition unit_value.kind {
                 0u8 -> {
-                    transition u.enters_package {
-                        false -> check_uses_loop(uses, idx + 1u64, event_kind, has_checked_store_type),
+                    transition unit_value.enters_package {
+                        false -> check_uses_loop(uses, index + 1u64, event_kind, has_checked_store_type),
                         true -> {
                             let allowed: bool8 = event_kind == EVENT_PROJECT || (event_kind == EVENT_STORE && has_checked_store_type) || (event_kind == EVENT_INVOKE
-                                && u.matches_tested_invoke_arg);
+                                && unit_value.matches_tested_invoke_arg);
                             transition allowed {
-                                true -> check_uses_loop(uses, idx + 1u64, event_kind, has_checked_store_type),
+                                true -> check_uses_loop(uses, index + 1u64, event_kind, has_checked_store_type),
                                 false -> ACCESS_CHECK_ERR_UNOPENED_PROJECTION
                             }
                         }
                     }
                 },
                 1u8 -> {
-                    transition u.enters_package {
+                    transition unit_value.enters_package {
                         true -> ACCESS_CHECK_ERR_UNOPENED_ELEMENT,
-                        false -> check_uses_loop(uses, idx + 1u64, event_kind, has_checked_store_type)
+                        false -> check_uses_loop(uses, index + 1u64, event_kind, has_checked_store_type)
                     }
                 },
                 2u8 -> {
-                    transition u.canonical_enters_opening_field {
+                    transition unit_value.canonical_enters_opening_field {
                         true -> ACCESS_CHECK_ERR_UNOPENED_CANONICAL,
-                        false -> check_uses_loop(uses, idx + 1u64, event_kind, has_checked_store_type)
+                        false -> check_uses_loop(uses, index + 1u64, event_kind, has_checked_store_type)
                     }
                 },
-                _ -> check_uses_loop(uses, idx + 1u64, event_kind, has_checked_store_type)
+                _ -> check_uses_loop(uses, index + 1u64, event_kind, has_checked_store_type)
             }
         },
         false -> ACCESS_CHECK_OK

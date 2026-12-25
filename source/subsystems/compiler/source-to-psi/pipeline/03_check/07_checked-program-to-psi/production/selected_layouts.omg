@@ -418,20 +418,20 @@ machine insert(
 
 machine compare(
     names: @[u8],
-    a: |writer|::RecordRealization,
-    b: |writer|::RecordRealization,
+    first: |writer|::RecordRealization,
+    second: |writer|::RecordRealization,
     index: u64
 ) -> u8
-    terminates by a.target_len -| index {
-    let left: u64 = a.target_start +| index;
-    let right: u64 = b.target_start +| index;
+    terminates by first.target_len -| index {
+    let left: u64 = first.target_start +| index;
+    let right: u64 = second.target_start +| index;
     transition {
-        index == a.target_len && index == b.target_len -> 0,
-        index >= a.target_len -> 1,
-        index >= b.target_len -> 2,
+        index == first.target_len && index == second.target_len -> 0,
+        index >= first.target_len -> 1,
+        index >= second.target_len -> 2,
         left >= names.length || right >= names.length -> 0,
         names[left] < names[right] -> 1,
         names[left] > names[right] -> 2,
-        _ -> compare(names, a, b, index + 1)
+        _ -> compare(names, first, second, index + 1)
     }
 }

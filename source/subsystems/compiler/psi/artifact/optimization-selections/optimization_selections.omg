@@ -99,10 +99,10 @@ public machine psi_opt_sel_contains(
 }
 
 public machine psi_opt_sel_eq(
-    a: PsiOptimizationSelections,
-    b: PsiOptimizationSelections
+    left: PsiOptimizationSelections,
+    right: PsiOptimizationSelections
 ) -> bool8 {
-    a.mask == b.mask
+    left.mask == right.mask
 }
 
 // Materializes canonical ascending-tag selections from a valid bitmask.
@@ -239,11 +239,11 @@ public machine psi_opt_sel_encode(
     out.bytes[9] = ver[1];
     out.bytes[10] = ver[2];
     out.bytes[11] = ver[3];
-    let cnt: [u8; 4] = |cb|::u32_to_le_bytes(tag_count as u32);
-    out.bytes[12] = cnt[0];
-    out.bytes[13] = cnt[1];
-    out.bytes[14] = cnt[2];
-    out.bytes[15] = cnt[3];
+    let count: [u8; 4] = |cb|::u32_to_le_bytes(tag_count as u32);
+    out.bytes[12] = count[0];
+    out.bytes[13] = count[1];
+    out.bytes[14] = count[2];
+    out.bytes[15] = count[3];
     copy_tags(@mutable out, sel, 0u64, tag_count);
     out.len = PSI_OPT_HEADER_LEN + tag_count;
     out
@@ -405,11 +405,11 @@ public machine psi_opt_sel_identity(
 ) -> [u8; 32] {
     let domain: [u8; 31] = "psi.optimization-selections.v1\0";
     let wire: PsiOptEncodeResult = psi_opt_sel_encode(sel);
-    let len: u64 = match wire.len <= PSI_OPT_MAX_ENCODED_LEN {
+    let length: u64 = match wire.len <= PSI_OPT_MAX_ENCODED_LEN {
         true -> wire.len,
         false -> PSI_OPT_MAX_ENCODED_LEN
     };
     |de|::dde_init(enc, @domain[..]);
-    |de|::dde_bytes(enc, @wire.bytes[0u64..len]);
+    |de|::dde_bytes(enc, @wire.bytes[0u64..length]);
     |de|::dde_finish(enc)
 }

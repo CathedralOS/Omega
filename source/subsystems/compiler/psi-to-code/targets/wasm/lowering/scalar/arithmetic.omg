@@ -71,10 +71,10 @@ public machine is_binary_arithmetic_op(
 }
 
 machine sat_add_u8(
-    a: u8,
-    b: u8
+    first_byte: u8,
+    byte: u8
 ) -> u8 {
-    let sum: u64 = (a as u64) + (b as u64);
+    let sum: u64 = (first_byte as u64) + (byte as u64);
     transition sum >= 255u64 {
         true -> 255u8,
         false -> sum as u8
@@ -83,43 +83,43 @@ machine sat_add_u8(
 
 machine init_locals_none(
     locals: @mutable [u8],
-    idx: u64,
+    index: u64,
     count: u64
 )
-    requires count <= locals.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires count <= locals.length && index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> {},
         false -> {
-            locals[idx] = NODE_NONE;
-            init_locals_none(locals, idx + 1u64, count)
+            locals[index] = NODE_NONE;
+            init_locals_none(locals, index + 1u64, count)
         }
     }
 }
 
 machine is_safe_shift_guard(
     ops: @[|am|::WasmOp],
-    idx: u64,
+    index: u64,
     body_len: u64,
     local_total: u64,
     locals: @[u8],
     nodes: @[ExprNode],
     node_count: u64
 ) -> bool8
-    requires body_len <= ops.length && idx <= body_len
+    requires body_len <= ops.length && index <= body_len
     requires local_total <= locals.length && node_count <= nodes.length {
     transition body_len >= 6u64 {
         false -> false,
         true -> {
-            transition idx <= body_len - 6u64 {
+            transition index <= body_len - 6u64 {
                 false -> false,
                 true -> {
-                    let o0: |am|::WasmOp = ops[idx];
-                    let o1: |am|::WasmOp = ops[idx + 1u64];
-                    let o2: |am|::WasmOp = ops[idx + 2u64];
-                    let o3: |am|::WasmOp = ops[idx + 3u64];
-                    let o4: |am|::WasmOp = ops[idx + 4u64];
-                    let o5: |am|::WasmOp = ops[idx + 5u64];
+                    let o0: |am|::WasmOp = ops[index];
+                    let o1: |am|::WasmOp = ops[index + 1u64];
+                    let o2: |am|::WasmOp = ops[index + 2u64];
+                    let o3: |am|::WasmOp = ops[index + 3u64];
+                    let o4: |am|::WasmOp = ops[index + 4u64];
+                    let o5: |am|::WasmOp = ops[index + 5u64];
                     let shape_ok: bool8 = o0.kind == |am|::OP_LOCAL_GET && o1.kind == |am|::OP_I64_CONST && o1.imm_u64 == 64u64 && o2.kind == |am|::OP_I64_GE_U
                         && o3.kind == |am|::OP_IF && o3.block_type == |am|::BLOCK_EMPTY && o4.kind == |am|::OP_UNREACHABLE && o5.kind == |am|::OP_END;
                     transition shape_ok {
@@ -183,7 +183,7 @@ machine resolve_binary_op(
 
 machine sim_body_loop(
     ops: @[|am|::WasmOp],
-    idx: u64,
+    index: u64,
     body_len: u64,
     local_total: u64,
     ranges: @[|ia|::WasmHelperRange],
@@ -197,13 +197,13 @@ machine sim_body_loop(
     nodes: @mutable [ExprNode],
     node_count: u64
 ) -> SimResult
-    requires body_len <= ops.length && idx <= body_len
+    requires body_len <= ops.length && index <= body_len
     requires local_total <= locals.length && sp <= stack.length
     requires node_count <= nodes.length && nodes.length <= MAX_NODES
     requires pool_len <= pool.length
     ensures result.node_count <= nodes.length
-    terminates by body_len - idx {
-    transition idx >= body_len {
+    terminates by body_len - index {
+    transition index >= body_len {
         true -> {
             transition sp == 1u64 {
                 true -> SimResult { ok: true, root_node: stack[0u64], node_count: node_count },
@@ -211,17 +211,17 @@ machine sim_body_loop(
             }
         },
         false -> {
-            transition is_safe_shift_guard(ops, idx, body_len, local_total, @locals[..], @nodes[..], node_count) {
+            transition is_safe_shift_guard(ops, index, body_len, local_total, @locals[..], @nodes[..], node_count) {
                 true -> {
                     transition body_len >= 6u64 {
                         false -> SimResult { ok: false, root_node: NODE_NONE, node_count: node_count },
                         true -> {
-                            transition idx <= body_len - 6u64 {
+                            transition index <= body_len - 6u64 {
                                 false -> SimResult { ok: false, root_node: NODE_NONE, node_count: node_count },
                                 true ->
                                     sim_body_loop(
                                         ops,
-                                        idx + 6u64,
+                                        index + 6u64,
                                         body_len,
                                         local_total,
                                         ranges,
@@ -240,7 +240,7 @@ machine sim_body_loop(
                     }
                 },
                 false -> {
-                    let inst: |am|::WasmOp = ops[idx];
+                    let inst: |am|::WasmOp = ops[index];
                     transition inst.kind == |am|::OP_LOCAL_GET {
                         true -> {
                             let loc_idx: u64 = inst.imm_u32 as u64;
@@ -255,7 +255,7 @@ machine sim_body_loop(
                                             stack[sp] = val_node;
                                             sim_body_loop(
                                                 ops,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 body_len,
                                                 local_total,
                                                 ranges,
@@ -287,7 +287,7 @@ machine sim_body_loop(
                                                     locals[loc_idx] = stack[sp - 1u64];
                                                     sim_body_loop(
                                                         ops,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         body_len,
                                                         local_total,
                                                         ranges,
@@ -322,7 +322,7 @@ machine sim_body_loop(
                                                     stack[sp] = node_count as u8;
                                                     sim_body_loop(
                                                         ops,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         body_len,
                                                         local_total,
                                                         ranges,
@@ -371,7 +371,7 @@ machine sim_body_loop(
                                                                             stack[sp - 2u64] = node_count as u8;
                                                                             sim_body_loop(
                                                                                 ops,
-                                                                                idx + 1u64,
+                                                                                index + 1u64,
                                                                                 body_len,
                                                                                 local_total,
                                                                                 ranges,
@@ -422,17 +422,17 @@ machine flatten_expr(
         nc: u64,
         st: @mutable [FlattenFrame],
         sp: u64,
-        rem: u64,
+        remaining: u64,
         out: @mutable [|am|::WasmOp],
         written: u64
     ) -> FlattenResult
         requires nc <= ns.length && sp <= st.length && written <= out.length
         ensures result.len <= out.length
-        terminates by rem {
+        terminates by remaining {
         transition sp == 0u64 {
             true -> FlattenResult { ok: true, len: written },
             false -> {
-                transition rem == 0u64 {
+                transition remaining == 0u64 {
                     true -> FlattenResult { ok: false, len: written },
                     false -> {
                         let top_idx: u64 = sp - 1u64;
@@ -448,7 +448,7 @@ machine flatten_expr(
                                             false -> FlattenResult { ok: false, len: written },
                                             true -> {
                                                 out[written] = node.op;
-                                                step(ns, nc, st, top_idx, rem - 1u64, out, written + 1u64)
+                                                step(ns, nc, st, top_idx, remaining - 1u64, out, written + 1u64)
                                             }
                                         }
                                     },
@@ -462,7 +462,7 @@ machine flatten_expr(
                                                         st[top_idx] = FlattenFrame { node_id: frame.node_id, emit_op_only: true };
                                                         st[top_idx + 1u64] = FlattenFrame { node_id: node.right_node, emit_op_only: false };
                                                         st[top_idx + 2u64] = FlattenFrame { node_id: node.left_node, emit_op_only: false };
-                                                        step(ns, nc, st, top_idx + 3u64, rem - 1u64, out, written)
+                                                        step(ns, nc, st, top_idx + 3u64, remaining - 1u64, out, written)
                                                     }
                                                 }
                                             }
@@ -513,23 +513,23 @@ machine verify_and_copy_summary(
     }
 
     machine check_and_copy(
-        src: @[|am|::WasmOp],
+        source: @[|am|::WasmOp],
         base: u64,
         count: u64,
-        dst: @mutable [|am|::WasmOp],
+        destination: @mutable [|am|::WasmOp],
         offset: u64
     ) -> bool8
-        requires base <= src.length && count <= src.length - base && count <= dst.length && offset <= count
+        requires base <= source.length && count <= source.length - base && count <= destination.length && offset <= count
         terminates by count - offset {
         transition offset >= count {
             true -> true,
             false -> {
-                let op: |am|::WasmOp = src[base + offset];
-                transition op.kind == |am|::OP_LOCAL_GET {
+                let operation: |am|::WasmOp = source[base + offset];
+                transition operation.kind == |am|::OP_LOCAL_GET {
                     true -> false,
                     false -> {
-                        dst[offset] = op;
-                        check_and_copy(src, base, count, dst, offset + 1u64)
+                        destination[offset] = operation;
+                        check_and_copy(source, base, count, destination, offset + 1u64)
                     }
                 }
             }
@@ -632,7 +632,7 @@ public machine summarize_arithmetic_helper(
 machine push_op(
     out_ops: @mutable [|am|::WasmOp],
     state: |am|::EmitStreamResult,
-    op: |am|::WasmOp
+    operation: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires state.count <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -642,7 +642,7 @@ machine push_op(
             transition state.count < out_ops.length {
                 false -> |am|::EmitStreamResult { ok: false, count: state.count },
                 true -> {
-                    out_ops[state.count] = op;
+                    out_ops[state.count] = operation;
                     |am|::EmitStreamResult { ok: true, count: state.count + 1u64 }
                 }
             }
@@ -651,13 +651,13 @@ machine push_op(
 }
 
 machine copy_slice(
-    src: @[|am|::WasmOp],
+    source: @[|am|::WasmOp],
     start: u64,
     end: u64,
     out_ops: @mutable [|am|::WasmOp],
     state: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
-    requires start <= end && end <= src.length && state.count <= out_ops.length
+    requires start <= end && end <= source.length && state.count <= out_ops.length
     ensures result.count <= out_ops.length
     terminates by end - start {
     transition !state.ok {
@@ -666,8 +666,8 @@ machine copy_slice(
             transition start < end {
                 false -> state,
                 true -> {
-                    let next: |am|::EmitStreamResult = push_op(out_ops, state, src[start]);
-                    copy_slice(src, start + 1u64, end, out_ops, next)
+                    let next: |am|::EmitStreamResult = push_op(out_ops, state, source[start]);
+                    copy_slice(source, start + 1u64, end, out_ops, next)
                 }
             }
         }
@@ -690,52 +690,52 @@ public machine rewrite_arithmetic_calls_into(
     step(ops, op_count, ranges, func_count, imported, pool, pool_len, out_ops, 0u64, 0u64, init_state)
 
     machine step(
-        src: @[|am|::WasmOp],
+        source: @[|am|::WasmOp],
         limit: u64,
         rgs: @[|ia|::WasmHelperRange],
         fc: u64,
         imp: u32,
         pl: @[|am|::WasmOp],
         pl_len: u64,
-        dst: @mutable [|am|::WasmOp],
-        pos: u64,
+        destination: @mutable [|am|::WasmOp],
+        position: u64,
         copied: u64,
-        cur: |am|::EmitStreamResult
+        current: |am|::EmitStreamResult
     ) -> ArithmeticRewriteOutcome
-        requires limit <= src.length && pos <= limit && copied <= pos
-        requires pl_len <= pl.length && cur.count <= dst.length
-        ensures result.written <= dst.length
-        terminates by limit - pos {
-        transition !cur.ok {
-            true -> ArithmeticRewriteOutcome { ok: false, written: cur.count, rewritten: copied != 0u64 },
+        requires limit <= source.length && position <= limit && copied <= position
+        requires pl_len <= pl.length && current.count <= destination.length
+        ensures result.written <= destination.length
+        terminates by limit - position {
+        transition !current.ok {
+            true -> ArithmeticRewriteOutcome { ok: false, written: current.count, rewritten: copied != 0u64 },
             false -> {
-                transition pos >= limit {
+                transition position >= limit {
                     true -> {
                         transition copied == 0u64 {
                             true -> ArithmeticRewriteOutcome { ok: true, written: 0u64, rewritten: false },
                             false -> {
-                                let tail: |am|::EmitStreamResult = copy_slice(src, copied, limit, dst, cur);
+                                let tail: |am|::EmitStreamResult = copy_slice(source, copied, limit, destination, current);
                                 ArithmeticRewriteOutcome { ok: tail.ok, written: tail.count, rewritten: true }
                             }
                         }
                     },
                     false -> {
-                        let op: |am|::WasmOp = src[pos];
-                        transition op.kind == |am|::OP_CALL {
-                            false -> step(src, limit, rgs, fc, imp, pl, pl_len, dst, pos + 1u64, copied, cur),
+                        let operation: |am|::WasmOp = source[position];
+                        transition operation.kind == |am|::OP_CALL {
+                            false -> step(source, limit, rgs, fc, imp, pl, pl_len, destination, position + 1u64, copied, current),
                             true -> {
-                                let found: |ia|::WasmHelperLookupOutcome = |ia|::wasm_helper_ranges_lookup(rgs, fc, imp, op.imm_u32);
+                                let found: |ia|::WasmHelperLookupOutcome = |ia|::wasm_helper_ranges_lookup(rgs, fc, imp, operation.imm_u32);
                                 transition found.found {
-                                    false -> step(src, limit, rgs, fc, imp, pl, pl_len, dst, pos + 1u64, copied, cur),
+                                    false -> step(source, limit, rgs, fc, imp, pl, pl_len, destination, position + 1u64, copied, current),
                                     true -> {
                                         let h_start: u64 = found.start as u64;
                                         let h_end: u64 = found.end as u64;
                                         transition h_start <= h_end && h_end <= pl_len {
-                                            false -> step(src, limit, rgs, fc, imp, pl, pl_len, dst, pos + 1u64, copied, cur),
+                                            false -> step(source, limit, rgs, fc, imp, pl, pl_len, destination, position + 1u64, copied, current),
                                             true -> {
-                                                let s1: |am|::EmitStreamResult = copy_slice(src, copied, pos, dst, cur);
-                                                let s2: |am|::EmitStreamResult = copy_slice(pl, h_start, h_end, dst, s1);
-                                                step(src, limit, rgs, fc, imp, pl, pl_len, dst, pos + 1u64, pos + 1u64, s2)
+                                                let s1: |am|::EmitStreamResult = copy_slice(source, copied, position, destination, current);
+                                                let s2: |am|::EmitStreamResult = copy_slice(pl, h_start, h_end, destination, s1);
+                                                step(source, limit, rgs, fc, imp, pl, pl_len, destination, position + 1u64, position + 1u64, s2)
                                             }
                                         }
                                     }

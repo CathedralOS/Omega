@@ -112,12 +112,12 @@ const REG_BITS: [u32; 31] = [
 ];
 
 public machine slot_overlaps(
-    a: SlotKey,
+    left: SlotKey,
     other_offset: i64,
     other_size: u8
 ) -> bool8 {
-    let a_start: i64 = a.offset as i64;
-    let a_end: i64 = a_start + (a.size as i64);
+    let a_start: i64 = left.offset as i64;
+    let a_end: i64 = a_start + (left.size as i64);
     let b_start: i64 = other_offset;
     let b_end: i64 = match b_start > 9223372036854775551i64 {
         true -> 9223372036854775807i64,
@@ -149,19 +149,19 @@ public machine slot_state_clear(
 
 public machine slot_state_set(
     st: @mutable SlotState,
-    reg: u8,
+    register: u8,
     key: SlotKey
 ) {
-    transition (reg as u64) < MAX_REGS && key.size > 0u8 {
+    transition (register as u64) < MAX_REGS && key.size > 0u8 {
         true -> {
-            st.offsets[reg as u64] = key.offset;
-            st.sizes[reg as u64] = key.size;
-            st.occupied = st.occupied | REG_BITS[reg as u64];
+            st.offsets[register as u64] = key.offset;
+            st.sizes[register as u64] = key.size;
+            st.occupied = st.occupied | REG_BITS[register as u64];
         },
         false -> {
-            transition (reg as u64) < MAX_REGS {
+            transition (register as u64) < MAX_REGS {
                 true -> {
-                    st.occupied = st.occupied & ~REG_BITS[reg as u64];
+                    st.occupied = st.occupied & ~REG_BITS[register as u64];
                 },
                 false -> {}
             }
@@ -171,11 +171,11 @@ public machine slot_state_set(
 
 public machine slot_state_clear_reg(
     st: @mutable SlotState,
-    reg: u8
+    register: u8
 ) {
-    transition (reg as u64) < MAX_REGS {
+    transition (register as u64) < MAX_REGS {
         true -> {
-            st.occupied = st.occupied & ~REG_BITS[reg as u64];
+            st.occupied = st.occupied & ~REG_BITS[register as u64];
         },
         false -> {}
     }
@@ -190,19 +190,19 @@ public machine slot_state_clear_mask(
 
 public machine slot_state_copy_reg(
     st: @mutable SlotState,
-    src: u8,
-    dst: u8
+    source: u8,
+    destination: u8
 ) {
-    transition (dst as u64) < MAX_REGS {
+    transition (destination as u64) < MAX_REGS {
         true -> {
-            let dst_bit: u32 = REG_BITS[dst as u64];
-            transition (src as u64) < MAX_REGS {
+            let dst_bit: u32 = REG_BITS[destination as u64];
+            transition (source as u64) < MAX_REGS {
                 true -> {
-                    let src_bit: u32 = REG_BITS[src as u64];
+                    let src_bit: u32 = REG_BITS[source as u64];
                     transition (st.occupied & src_bit) != 0u32 {
                         true -> {
-                            st.offsets[dst as u64] = st.offsets[src as u64];
-                            st.sizes[dst as u64] = st.sizes[src as u64];
+                            st.offsets[destination as u64] = st.offsets[source as u64];
+                            st.sizes[destination as u64] = st.sizes[source as u64];
                             st.occupied = st.occupied | dst_bit;
                         },
                         false -> {
@@ -221,48 +221,48 @@ public machine slot_state_copy_reg(
 
 public machine slot_state_has_key(
     st: @SlotState,
-    reg: u8,
+    register: u8,
     key: SlotKey
 ) -> bool8 {
-    transition (reg as u64) < MAX_REGS {
+    transition (register as u64) < MAX_REGS {
         true -> {
-            let bit: u32 = REG_BITS[reg as u64];
-            (st.occupied & bit) != 0u32 && st.offsets[reg as u64] == key.offset && st.sizes[reg as u64] == key.size
+            let bit: u32 = REG_BITS[register as u64];
+            (st.occupied & bit) != 0u32 && st.offsets[register as u64] == key.offset && st.sizes[register as u64] == key.size
         },
         false -> false
     }
 }
 
 public machine slot_state_eq(
-    a: @SlotState,
-    b: @SlotState,
+    left: @SlotState,
+    right: @SlotState,
     reg_count: u64
 ) -> bool8
     requires reg_count <= MAX_REGS {
-    transition a.occupied != b.occupied {
+    transition left.occupied != right.occupied {
         true -> false,
-        false -> check(a, b, reg_count, 0u64)
+        false -> check(left, right, reg_count, 0u64)
     }
 
     machine check(
-        x: @SlotState,
-        y: @SlotState,
-        n: u64,
-        idx: u64
+        first_value: @SlotState,
+        second_value: @SlotState,
+        count: u64,
+        index: u64
     ) -> bool8
-        requires n <= MAX_REGS && idx <= n
-        terminates by n - idx {
-        transition idx < n {
+        requires count <= MAX_REGS && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                let bit: u32 = REG_BITS[idx];
-                transition (x.occupied & bit) != 0u32 {
+                let bit: u32 = REG_BITS[index];
+                transition (first_value.occupied & bit) != 0u32 {
                     true -> {
-                        transition x.offsets[idx] == y.offsets[idx] && x.sizes[idx] == y.sizes[idx] {
-                            true -> check(x, y, n, idx + 1u64),
+                        transition first_value.offsets[index] == second_value.offsets[index] && first_value.sizes[index] == second_value.sizes[index] {
+                            true -> check(first_value, second_value, count, index + 1u64),
                             false -> false
                         }
                     },
-                    false -> check(x, y, n, idx + 1u64)
+                    false -> check(first_value, second_value, count, index + 1u64)
                 }
             },
             false -> true
@@ -282,19 +282,19 @@ public machine slot_state_find_reg_holding(
     }
 
     machine scan(
-        s: @SlotState,
-        k: SlotKey,
-        n: u64,
-        idx: u64
+        state: @SlotState,
+        key: SlotKey,
+        count: u64,
+        index: u64
     ) -> u8
-        requires n <= MAX_REGS && idx <= n
-        terminates by n - idx {
-        transition idx < n {
+        requires count <= MAX_REGS && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                let bit: u32 = REG_BITS[idx];
-                transition (s.occupied & bit) != 0u32 && s.offsets[idx] == k.offset && s.sizes[idx] == k.size {
-                    true -> idx as u8,
-                    false -> scan(s, k, n, idx + 1u64)
+                let bit: u32 = REG_BITS[index];
+                transition (state.occupied & bit) != 0u32 && state.offsets[index] == key.offset && state.sizes[index] == key.size {
+                    true -> index as u8,
+                    false -> scan(state, key, count, index + 1u64)
                 }
             },
             false -> 255u8
@@ -313,29 +313,29 @@ public machine slot_state_invalidate_overlapping(
     }
 
     machine walk(
-        s: @mutable SlotState,
-        off: i64,
-        sz: u8,
-        idx: u64
+        state: @mutable SlotState,
+        byte_offset: i64,
+        byte_size: u8,
+        index: u64
     )
-        requires idx <= MAX_REGS
-        terminates by MAX_REGS - idx {
-        transition idx < MAX_REGS {
+        requires index <= MAX_REGS
+        terminates by MAX_REGS - index {
+        transition index < MAX_REGS {
             true -> {
-                let bit: u32 = REG_BITS[idx];
-                match (s.occupied & bit) != 0u32 {
+                let bit: u32 = REG_BITS[index];
+                match (state.occupied & bit) != 0u32 {
                     true -> {
-                        let k: SlotKey = SlotKey { offset: s.offsets[idx], size: s.sizes[idx] };
-                        match slot_overlaps(k, off, sz) {
+                        let key: SlotKey = SlotKey { offset: state.offsets[index], size: state.sizes[index] };
+                        match slot_overlaps(key, byte_offset, byte_size) {
                             true -> {
-                                s.occupied = s.occupied & ~bit;
+                                state.occupied = state.occupied & ~bit;
                             },
                             false -> {}
                         };
                     },
                     false -> {}
                 };
-                walk(s, off, sz, idx + 1u64)
+                walk(state, byte_offset, byte_size, index + 1u64)
             },
             false -> {}
         }
@@ -351,26 +351,26 @@ public machine is_slot_non_escaping(
         !esc.any_escape -> true,
         esc.unknown_escape -> false,
         _ -> {
-            let s: i64 = key.offset as i64;
-            let e: i64 = s + (key.size as i64);
-            scan(ranges, s, e, 0u64)
+            let state: i64 = key.offset as i64;
+            let entry: i64 = state + (key.size as i64);
+            scan(ranges, state, entry, 0u64)
         }
     }
 
     machine scan(
         rs: @[EscapeRange],
-        s: i64,
-        e: i64,
-        idx: u64
+        state: i64,
+        entry: i64,
+        index: u64
     ) -> bool8
-        requires idx <= rs.length
-        terminates by rs.length - idx {
-        transition idx < rs.length {
+        requires index <= rs.length
+        terminates by rs.length - index {
+        transition index < rs.length {
             true -> {
-                let r: EscapeRange = rs[idx];
-                transition s >= r.lo && e <= r.hi {
+                let range_value: EscapeRange = rs[index];
+                transition state >= range_value.lo && entry <= range_value.hi {
                     true -> true,
-                    false -> scan(rs, s, e, idx + 1u64)
+                    false -> scan(rs, state, entry, index + 1u64)
                 }
             },
             false -> false
@@ -670,29 +670,29 @@ public machine slot_state_keep_only_non_escaping(
     }
 
     machine walk(
-        s: @mutable SlotState,
-        e: StackEscapeSummary,
+        state: @mutable SlotState,
+        entry: StackEscapeSummary,
         rs: @[EscapeRange],
-        idx: u64
+        index: u64
     )
-        requires idx <= MAX_REGS
-        terminates by MAX_REGS - idx {
-        transition idx < MAX_REGS {
+        requires index <= MAX_REGS
+        terminates by MAX_REGS - index {
+        transition index < MAX_REGS {
             true -> {
-                let bit: u32 = REG_BITS[idx];
-                match (s.occupied & bit) != 0u32 {
+                let bit: u32 = REG_BITS[index];
+                match (state.occupied & bit) != 0u32 {
                     true -> {
-                        let k: SlotKey = SlotKey { offset: s.offsets[idx], size: s.sizes[idx] };
-                        match !is_slot_non_escaping(e, rs, k) {
+                        let key: SlotKey = SlotKey { offset: state.offsets[index], size: state.sizes[index] };
+                        match !is_slot_non_escaping(entry, rs, key) {
                             true -> {
-                                s.occupied = s.occupied & ~bit;
+                                state.occupied = state.occupied & ~bit;
                             },
                             false -> {}
                         };
                     },
                     false -> {}
                 };
-                walk(s, e, rs, idx + 1u64)
+                walk(state, entry, rs, index + 1u64)
             },
             false -> {}
         }
@@ -717,43 +717,43 @@ public machine slot_state_keep_only_mask_and_non_escaping(
 }
 
 public machine slot_state_intersect(
-    a: @SlotState,
-    b: @SlotState,
+    left: @SlotState,
+    right: @SlotState,
     reg_count: u64
 ) -> SlotState
     requires reg_count <= MAX_REGS {
     mutable out: SlotState = slot_state_empty();
-    let common: u32 = a.occupied & b.occupied;
+    let common: u32 = left.occupied & right.occupied;
     transition common == 0u32 {
         true -> out,
         false -> {
-            walk(a, b, common, reg_count, 0u64, @mutable out);
+            walk(left, right, common, reg_count, 0u64, @mutable out);
             out
         }
     }
 
     machine walk(
-        x: @SlotState,
-        y: @SlotState,
+        first_value: @SlotState,
+        second_value: @SlotState,
         common: u32,
-        n: u64,
-        idx: u64,
-        dst: @mutable SlotState
+        count: u64,
+        index: u64,
+        destination: @mutable SlotState
     )
-        requires n <= MAX_REGS && idx <= n
-        terminates by n - idx {
-        transition idx < n {
+        requires count <= MAX_REGS && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                let bit: u32 = REG_BITS[idx];
-                match (common & bit) != 0u32 && x.offsets[idx] == y.offsets[idx] && x.sizes[idx] == y.sizes[idx] {
+                let bit: u32 = REG_BITS[index];
+                match (common & bit) != 0u32 && first_value.offsets[index] == second_value.offsets[index] && first_value.sizes[index] == second_value.sizes[index] {
                     true -> {
-                        dst.offsets[idx] = x.offsets[idx];
-                        dst.sizes[idx] = x.sizes[idx];
-                        dst.occupied = dst.occupied | bit;
+                        destination.offsets[index] = first_value.offsets[index];
+                        destination.sizes[index] = first_value.sizes[index];
+                        destination.occupied = destination.occupied | bit;
                     },
                     false -> {}
                 };
-                walk(x, y, common, n, idx + 1u64, dst)
+                walk(first_value, second_value, common, count, index + 1u64, destination)
             },
             false -> {}
         }
@@ -770,22 +770,22 @@ public machine match_x86_64_rsp64_mem(
         true -> none,
         false -> {
             let rex: u8 = bytes[0u64];
-            let op: u8 = bytes[1u64];
+            let operation: u8 = bytes[1u64];
             let modrm: u8 = bytes[2u64];
             let sib: u8 = bytes[3u64];
             let mode: u8 = modrm >> 6u8;
-            let reg: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) << 3u8);
-            transition (rex == 0x48u8 || rex == 0x4cu8) && op == opcode && mode != 3u8 && (modrm & 7u8) == 4u8 && sib == 0x24u8 && reg != X86_RSP {
+            let register: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) << 3u8);
+            transition (rex == 0x48u8 || rex == 0x4cu8) && operation == opcode && mode != 3u8 && (modrm & 7u8) == 4u8 && sib == 0x24u8 && register != X86_RSP {
                 true -> {
                     transition {
-                        mode == 0u8 && bytes.length == 4u64 -> X86MemMatch { matched: true, reg: reg, disp: 0i64 },
+                        mode == 0u8 && bytes.length == 4u64 -> X86MemMatch { matched: true, reg: register, disp: 0i64 },
                         mode == 1u8 && bytes.length == 5u64 -> {
                             let b4: u8 = bytes[4u64];
                             let d8: i64 = match b4 < 128u8 {
                                 true -> b4 as i64,
                                 false -> (b4 as i64) - 256i64
                             };
-                            X86MemMatch { matched: true, reg: reg, disp: d8 }
+                            X86MemMatch { matched: true, reg: register, disp: d8 }
                         },
                         mode == 2u8 && bytes.length == 8u64 -> {
                             let raw: u32 = (bytes[4u64] as u32) | ((bytes[5u64] as u32) << 8u32) | ((bytes[6u64] as u32) << 16u32) | ((bytes[7u64] as u32) << 24u32);
@@ -793,7 +793,7 @@ public machine match_x86_64_rsp64_mem(
                                 true -> raw as i64,
                                 false -> (raw as i64) - 4294967296i64
                             };
-                            X86MemMatch { matched: true, reg: reg, disp: d32 }
+                            X86MemMatch { matched: true, reg: register, disp: d32 }
                         },
                         _ -> none
                     }
@@ -824,15 +824,15 @@ public machine match_x86_64_mov_r64_r64(
     transition bytes.length == 3u64 {
         true -> {
             let rex: u8 = bytes[0u64];
-            let op: u8 = bytes[1u64];
+            let operation: u8 = bytes[1u64];
             let modrm: u8 = bytes[2u64];
             transition (rex & 0xfau8) == 0x48u8 && (modrm >> 6u8) == 3u8 {
                 true -> {
-                    let reg: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) << 3u8);
+                    let register: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) << 3u8);
                     let rm: u8 = (modrm & 7u8) | ((rex & 1u8) << 3u8);
                     transition {
-                        op == 0x89u8 -> MovRegMatch { matched: true, src: reg, dst: rm },
-                        op == 0x8bu8 -> MovRegMatch { matched: true, src: rm, dst: reg },
+                        operation == 0x89u8 -> MovRegMatch { matched: true, src: register, dst: rm },
+                        operation == 0x8bu8 -> MovRegMatch { matched: true, src: rm, dst: register },
                         _ -> none
                     }
                 },
@@ -845,11 +845,11 @@ public machine match_x86_64_mov_r64_r64(
 
 // Encode 3-byte `mov r64_dst, r64_src` (`REX.W 0x89 /r`, `reg = src`, `rm = dst`).
 public machine encode_x86_64_mov_r64_r64(
-    src: u8,
-    dst: u8
+    source: u8,
+    destination: u8
 ) -> [u8; 3] {
-    let rex: u8 = 0x48u8 | (((src >> 3u8) & 1u8) << 2u8) | ((dst >> 3u8) & 1u8);
-    let modrm: u8 = 0xc0u8 | ((src & 7u8) << 3u8) | (dst & 7u8);
+    let rex: u8 = 0x48u8 | (((source >> 3u8) & 1u8) << 2u8) | ((destination >> 3u8) & 1u8);
+    let modrm: u8 = 0xc0u8 | ((source & 7u8) << 3u8) | (destination & 7u8);
     [rex, 0x89u8, modrm]
 }
 
@@ -872,11 +872,11 @@ public machine match_x86_64_reg_only_write(
                 b0 == 0x0fu8 && b1 >= 0x40u8 && b1 <= 0x4fu8 && (b2 >> 6u8) == 3u8 -> RegOnlyWriteMatch { matched: true, dst: (b2 >> 3u8) & 7u8 },
                 b0 == 0x0fu8 && b1 >= 0x90u8 && b1 <= 0x9fu8 && (b2 >> 6u8) == 3u8 && ((b2 >> 3u8) & 7u8) == 0u8 -> {
                     let rm: u8 = b2 & 7u8;
-                    let dst: u8 = match rm < 4u8 {
+                    let destination: u8 = match rm < 4u8 {
                         true -> rm,
                         false -> rm - 4u8
                     };
-                    RegOnlyWriteMatch { matched: true, dst: dst }
+                    RegOnlyWriteMatch { matched: true, dst: destination }
                 },
                 _ -> none
             }
@@ -933,10 +933,10 @@ public machine match_aarch64_mov_x(
 ) -> MovRegMatch {
     transition (word & 0xffe0_ffe0u32) == 0xaa00_03e0u32 {
         true -> {
-            let dst: u8 = (word & 0x1fu32) as u8;
-            let src: u8 = ((word >> 16u32) & 0x1fu32) as u8;
-            transition dst < 31u8 && src < 31u8 {
-                true -> MovRegMatch { matched: true, src: src, dst: dst },
+            let destination: u8 = (word & 0x1fu32) as u8;
+            let source: u8 = ((word >> 16u32) & 0x1fu32) as u8;
+            transition destination < 31u8 && source < 31u8 {
+                true -> MovRegMatch { matched: true, src: source, dst: destination },
                 false -> MovRegMatch { matched: false, src: 0u8, dst: 0u8 }
             }
         },
@@ -946,10 +946,10 @@ public machine match_aarch64_mov_x(
 
 // Encode AArch64 `mov xDst, xSrc` (`orr xDst, xzr, xSrc`).
 public machine encode_aarch64_mov_x(
-    dst: u8,
-    src: u8
+    destination: u8,
+    source: u8
 ) -> u32 {
-    0xaa00_03e0u32 | (((src as u32) & 0x1fu32) << 16u32) | ((dst as u32) & 0x1fu32)
+    0xaa00_03e0u32 | (((source as u32) & 0x1fu32) << 16u32) | ((destination as u32) & 0x1fu32)
 }
 
 public machine apply_call_effect(
@@ -1087,20 +1087,20 @@ public machine run_spill_reload_dataflow(
     }
 
     machine init_arrays(
-        n: u64,
+        count: u64,
         init_f: @mutable [bool8],
         states: @mutable [SlotState],
         inq: @mutable [bool8],
-        idx: u64
+        index: u64
     )
-        requires n <= init_f.length && n <= states.length && n <= inq.length && idx <= n
-        terminates by n - idx {
-        transition idx < n {
+        requires count <= init_f.length && count <= states.length && count <= inq.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true -> {
-                init_f[idx] = false;
-                states[idx] = slot_state_empty();
-                inq[idx] = false;
-                init_arrays(n, init_f, states, inq, idx + 1u64)
+                init_f[index] = false;
+                states[index] = slot_state_empty();
+                inq[index] = false;
+                init_arrays(count, init_f, states, inq, index + 1u64)
             },
             false -> {}
         }
@@ -1159,8 +1159,8 @@ public machine run_spill_reload_dataflow(
                         let was_init: bool8 = in_init[succ];
                         let merged: SlotState = match was_init {
                             true -> {
-                                let cur: SlotState = in_states[succ];
-                                slot_state_intersect(@cur, @out_st, reg_count)
+                                let current: SlotState = in_states[succ];
+                                slot_state_intersect(@current, @out_st, reg_count)
                             },
                             false -> out_st
                         };
@@ -1247,11 +1247,11 @@ public machine run_spill_reload_dataflow(
                     true -> {
                         inq[bidx] = false;
                         mutable st: SlotState = in_states[bidx];
-                        let blk: SpillBlockSpec = blocks[bidx];
-                        let rs: u64 = blk.row_start;
-                        let rl: u64 = blk.row_len;
-                        let ss: u64 = blk.succ_start;
-                        let sl: u64 = blk.succ_len;
+                        let block: SpillBlockSpec = blocks[bidx];
+                        let rs: u64 = block.row_start;
+                        let rl: u64 = block.row_len;
+                        let ss: u64 = block.succ_start;
+                        let sl: u64 = block.succ_len;
                         transition rs <= rows.length && rl <= rows.length - rs && ss <= succs.length && sl <= succs.length - ss {
                             true -> {
                                 let row_end: u64 = rs + rl;
@@ -1305,7 +1305,7 @@ public machine run_spill_reload_dataflow(
         arch: u8,
         reg_count: u64,
         rows: @[SpillRowSpec],
-        idx: u64,
+        index: u64,
         end: u64,
         esc: StackEscapeSummary,
         ranges: @[EscapeRange],
@@ -1314,52 +1314,52 @@ public machine run_spill_reload_dataflow(
         del_cnt: u64,
         fwd_cnt: u64
     ) -> SpillDataflowResult
-        requires reg_count <= MAX_REGS && idx <= end && end <= rows.length && rows.length <= out_rewrites.length
-        terminates by end - idx {
-        transition idx < end {
+        requires reg_count <= MAX_REGS && index <= end && end <= rows.length && rows.length <= out_rewrites.length
+        terminates by end - index {
+        transition index < end {
             true -> {
-                let r: SpillRowSpec = rows[idx];
+                let row: SpillRowSpec = rows[index];
                 let sp_reg: u8 = match arch == |tp|::ARCH_X86_64 {
                     true -> X86_RSP,
                     false -> AARCH64_SP
                 };
-                transition r.rewritable && r.kind == SR_ROW_LOAD_SP && r.slot_size > 0u8 && r.reg_a != sp_reg && (r.reg_a as u64) < reg_count {
+                transition row.rewritable && row.kind == SR_ROW_LOAD_SP && row.slot_size > 0u8 && row.reg_a != sp_reg && (row.reg_a as u64) < reg_count {
                     true -> {
-                        let key: SlotKey = SlotKey { offset: r.slot_offset, size: r.slot_size };
-                        transition slot_state_has_key(st, r.reg_a, key) {
+                        let key: SlotKey = SlotKey { offset: row.slot_offset, size: row.slot_size };
+                        transition slot_state_has_key(st, row.reg_a, key) {
                             true -> {
-                                out_rewrites[idx] = SpillRewriteOut { kind: REWRITE_DELETE, src_reg: r.reg_a, dst_reg: r.reg_a };
+                                out_rewrites[index] = SpillRewriteOut { kind: REWRITE_DELETE, src_reg: row.reg_a, dst_reg: row.reg_a };
                                 let next_del: u64 = match del_cnt < 18446744073709551615u64 {
                                     true -> del_cnt + 1u64,
                                     false -> del_cnt
                                 };
-                                rewrite_rows(arch, reg_count, rows, idx + 1u64, end, esc, ranges, st, out_rewrites, next_del, fwd_cnt)
+                                rewrite_rows(arch, reg_count, rows, index + 1u64, end, esc, ranges, st, out_rewrites, next_del, fwd_cnt)
                             },
                             false -> {
                                 let holder: u8 = slot_state_find_reg_holding(st, key, reg_count);
                                 transition holder != 255u8 {
                                     true -> {
-                                        out_rewrites[idx] = SpillRewriteOut { kind: REWRITE_MOV_REG, src_reg: holder, dst_reg: r.reg_a };
-                                        slot_state_set(st, r.reg_a, key);
+                                        out_rewrites[index] = SpillRewriteOut { kind: REWRITE_MOV_REG, src_reg: holder, dst_reg: row.reg_a };
+                                        slot_state_set(st, row.reg_a, key);
                                         let next_fwd: u64 = match fwd_cnt < 18446744073709551615u64 {
                                             true -> fwd_cnt + 1u64,
                                             false -> fwd_cnt
                                         };
-                                        rewrite_rows(arch, reg_count, rows, idx + 1u64, end, esc, ranges, st, out_rewrites, del_cnt, next_fwd)
+                                        rewrite_rows(arch, reg_count, rows, index + 1u64, end, esc, ranges, st, out_rewrites, del_cnt, next_fwd)
                                     },
                                     false -> {
-                                        out_rewrites[idx] = SpillRewriteOut { kind: REWRITE_NONE, src_reg: 0u8, dst_reg: 0u8 };
-                                        slot_state_set(st, r.reg_a, key);
-                                        rewrite_rows(arch, reg_count, rows, idx + 1u64, end, esc, ranges, st, out_rewrites, del_cnt, fwd_cnt)
+                                        out_rewrites[index] = SpillRewriteOut { kind: REWRITE_NONE, src_reg: 0u8, dst_reg: 0u8 };
+                                        slot_state_set(st, row.reg_a, key);
+                                        rewrite_rows(arch, reg_count, rows, index + 1u64, end, esc, ranges, st, out_rewrites, del_cnt, fwd_cnt)
                                     }
                                 }
                             }
                         }
                     },
                     false -> {
-                        out_rewrites[idx] = SpillRewriteOut { kind: REWRITE_NONE, src_reg: 0u8, dst_reg: 0u8 };
-                        step_spill_row_analyze(r, st, arch, esc, ranges);
-                        rewrite_rows(arch, reg_count, rows, idx + 1u64, end, esc, ranges, st, out_rewrites, del_cnt, fwd_cnt)
+                        out_rewrites[index] = SpillRewriteOut { kind: REWRITE_NONE, src_reg: 0u8, dst_reg: 0u8 };
+                        step_spill_row_analyze(row, st, arch, esc, ranges);
+                        rewrite_rows(arch, reg_count, rows, index + 1u64, end, esc, ranges, st, out_rewrites, del_cnt, fwd_cnt)
                     }
                 }
             },
@@ -1394,9 +1394,9 @@ public machine run_spill_reload_dataflow(
         blocks.length - bidx {
         transition bidx < blocks.length {
             true -> {
-                let blk: SpillBlockSpec = blocks[bidx];
-                let rs: u64 = blk.row_start;
-                let rl: u64 = blk.row_len;
+                let block: SpillBlockSpec = blocks[bidx];
+                let rs: u64 = block.row_start;
+                let rl: u64 = block.row_len;
                 transition rs <= rows.length && rl <= rows.length - rs {
                     true -> {
                         let row_end: u64 = rs + rl;
@@ -1499,18 +1499,18 @@ public machine aarch64_row_has_extended_sp_escape(
     }
 
     machine scan_words(
-        buf: @[u8],
+        buffer: @[u8],
         offset: u64
     ) -> bool8
-        requires offset <= buf.length
-        terminates by buf.length - offset {
-        transition buf.length >= 4u64 && offset <= buf.length - 4u64 {
+        requires offset <= buffer.length
+        terminates by buffer.length - offset {
+        transition buffer.length >= 4u64 && offset <= buffer.length - 4u64 {
             false -> false,
             true -> {
-                let word: u32 = (buf[offset] as u32) | ((buf[offset + 1u64] as u32) << 8u32) | ((buf[offset + 2u64] as u32) << 16u32) | ((buf[offset + 3u64] as u32) << 24u32);
+                let word: u32 = (buffer[offset] as u32) | ((buffer[offset + 1u64] as u32) << 8u32) | ((buffer[offset + 2u64] as u32) << 16u32) | ((buffer[offset + 3u64] as u32) << 24u32);
                 match aarch64_word_escapes_sp_extended(word) {
                     true -> true,
-                    false -> scan_words(buf, offset + 4u64)
+                    false -> scan_words(buffer, offset + 4u64)
                 }
             }
         }

@@ -95,16 +95,16 @@ public data EntrySignatureHeader [copy] {
 }
 
 public machine shape_eq(
-    a: ValueShape,
-    b: ValueShape
+    left: ValueShape,
+    right: ValueShape
 ) -> bool8 {
-    a.byte_size == b.byte_size && a.alignment == b.alignment
+    left.byte_size == right.byte_size && left.alignment == right.alignment
 }
 
 public machine is_power_of_two_u16(
-    v: u16
+    value: u16
 ) -> bool8 {
-    v != 0u16 && (v & (v - 1u16)) == 0u16
+    value != 0u16 && (value & (value - 1u16)) == 0u16
 }
 
 public machine canonical_extent_layout(
@@ -130,10 +130,10 @@ public machine validate_extent_value_layout(
 }
 
 machine span_in_bounds(
-    s: TextSpan,
+    span: TextSpan,
     buf_len: u64
 ) -> bool8 {
-    s.start <= buf_len && s.len <= buf_len - s.start && s.start <= U64_MAX - s.len
+    span.start <= buf_len && span.len <= buf_len - span.start && span.start <= U64_MAX - span.len
 }
 
 public machine validate_entry_signature(
@@ -177,34 +177,38 @@ public machine validate_entry_signature(
         schema: u8,
         exp: @[ExpectedSlotParam],
         ps: @[VisibleParameterSig],
-        t: @[u8],
-        i: u64
+        target: @[u8],
+        index: u64
     ) -> u8
         requires exp.length == ps.length
-        requires i <= ps.length
-        terminates by ps.length - i {
-        transition i < ps.length {
+        requires index <= ps.length
+        terminates by ps.length - index {
+        transition index < ps.length {
             true -> {
-                let p: VisibleParameterSig = ps[i];
-                let e: ExpectedSlotParam = exp[i];
-                match p.visible_parameter_index != i || p.role != e.role {
+                let parameter: VisibleParameterSig = ps[index];
+                let entry: ExpectedSlotParam = exp[index];
+                match parameter.visible_parameter_index != index || parameter.role != entry.role {
                     true -> SIG_ARGUMENTS_MISMATCH,
                     false -> {
-                        let role_ok: bool8 = p.role >= ROLE_IMAGE && p.role <= ROLE_PROCESS_ARGUMENTS;
+                        let role_ok: bool8 = parameter.role >= ROLE_IMAGE && parameter.role <= ROLE_PROCESS_ARGUMENTS;
                         let s8: ValueShape = ValueShape { byte_size: 8u32, alignment: 8u16 };
                         let s16: ValueShape = ValueShape { byte_size: 16u32, alignment: 8u16 };
                         let layout_ok: bool8 = match schema == |tp|::ENTRY_SCHEMA_LINUX_CLI_APP {
-                            true -> !p.has_extent && shape_eq(p.value_shape, s16),
+                            true -> !parameter.has_extent && shape_eq(parameter.value_shape, s16),
                             false ->
                                 match schema == |tp|::ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE {
-                                    true -> !p.has_extent && shape_eq(p.value_shape, s8),
-                                    false -> p.has_extent && validate_extent_value_layout(p.extent) == SIG_OK && shape_eq(p.extent.shape, p.value_shape)
+                                    true -> !parameter.has_extent && shape_eq(parameter.value_shape, s8),
+                                    false ->
+                                        parameter.has_extent && validate_extent_value_layout(parameter.extent) == SIG_OK && shape_eq(
+                                            parameter.extent.shape,
+                                            parameter.value_shape
+                                        )
                                 }
                         };
-                        match !role_ok || p.type_identity.len == 0 || !span_in_bounds(p.type_identity, t.length) || p.value_shape.byte_size == 0u32
-                                || !is_power_of_two_u16(p.value_shape.alignment) || p.is_const || p.is_mutable || !layout_ok {
+                        match !role_ok || parameter.type_identity.len == 0 || !span_in_bounds(parameter.type_identity, target.length) || parameter.value_shape.byte_size == 0u32
+                                || !is_power_of_two_u16(parameter.value_shape.alignment) || parameter.is_const || parameter.is_mutable || !layout_ok {
                             true -> SIG_INVALID_PARAMETER,
-                            false -> check_params(schema, exp, ps, t, i + 1)
+                            false -> check_params(schema, exp, ps, target, index + 1)
                         }
                     }
                 }
@@ -224,11 +228,11 @@ machine signature_schema_domain(
 
 machine dde_span(
     enc: @mutable |de|::DomainDigestEncoder,
-    s: TextSpan,
+    span: TextSpan,
     text: @[u8]
 ) {
-    match s.start <= text.length && s.len <= text.length - s.start && s.start <= U64_MAX - s.len {
-        true -> |de|::dde_bytes(enc, @text[s.start..s.start + s.len]),
+    match span.start <= text.length && span.len <= text.length - span.start && span.start <= U64_MAX - span.len {
+        true -> |de|::dde_bytes(enc, @text[span.start..span.start + span.len]),
         false -> |de|::dde_u64(enc, 0)
     }
 }
@@ -236,13 +240,13 @@ machine dde_span(
 machine dde_optional_span(
     enc: @mutable |de|::DomainDigestEncoder,
     is_some: bool8,
-    s: TextSpan,
+    span: TextSpan,
     text: @[u8]
 ) {
     match is_some {
         true -> {
             |de|::dde_byte(enc, 1u8);
-            dde_span(enc, s, text);
+            dde_span(enc, span, text);
         },
         false -> |de|::dde_byte(enc, 0u8)
     }
@@ -277,14 +281,14 @@ machine expected_params_are_identity_projection(
 
     machine scan(
         es: @[ExpectedSlotParam],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= es.length
-        terminates by es.length - i {
-        transition i < es.length {
+        requires index <= es.length
+        terminates by es.length - index {
+        transition index < es.length {
             true ->
-                match es[i].requirement_parameter == i {
-                    true -> scan(es, i + 1),
+                match es[index].requirement_parameter == index {
+                    true -> scan(es, index + 1),
                     false -> false
                 },
             false -> true
@@ -345,51 +349,51 @@ public machine compute_signature_identity(
     |de|::dde_finish(@enc)
 
     machine hash_expected_ordinals(
-        e: @mutable |de|::DomainDigestEncoder,
+        entry: @mutable |de|::DomainDigestEncoder,
         exp: @[ExpectedSlotParam],
-        i: u64
+        index: u64
     )
-        requires i <= exp.length
-        terminates by exp.length - i {
-        transition i < exp.length {
+        requires index <= exp.length
+        terminates by exp.length - index {
+        transition index < exp.length {
             true -> {
-                |de|::dde_u64(e, exp[i].requirement_parameter);
-                hash_expected_ordinals(e, exp, i + 1)
+                |de|::dde_u64(entry, exp[index].requirement_parameter);
+                hash_expected_ordinals(entry, exp, index + 1)
             },
             false -> {}
         }
     }
 
     machine hash_params(
-        e: @mutable |de|::DomainDigestEncoder,
+        entry: @mutable |de|::DomainDigestEncoder,
         ps: @[VisibleParameterSig],
-        t: @[u8],
-        i: u64
+        target: @[u8],
+        index: u64
     )
-        requires i <= ps.length
-        terminates by ps.length - i {
-        transition i < ps.length {
+        requires index <= ps.length
+        terminates by ps.length - index {
+        transition index < ps.length {
             true -> {
-                let p: VisibleParameterSig = ps[i];
-                |de|::dde_byte(e, p.role);
-                |de|::dde_u64(e, p.visible_parameter_index);
-                dde_span(e, p.type_identity, t);
-                dde_shape(e, p.value_shape);
-                |de|::dde_bool(e, p.is_const == true);
-                |de|::dde_bool(e, p.is_mutable == true);
-                match p.has_extent {
+                let parameter: VisibleParameterSig = ps[index];
+                |de|::dde_byte(entry, parameter.role);
+                |de|::dde_u64(entry, parameter.visible_parameter_index);
+                dde_span(entry, parameter.type_identity, target);
+                dde_shape(entry, parameter.value_shape);
+                |de|::dde_bool(entry, parameter.is_const == true);
+                |de|::dde_bool(entry, parameter.is_mutable == true);
+                match parameter.has_extent {
                     true -> {
-                        dde_shape(e, p.extent.shape);
-                        |de|::dde_byte(e, p.extent.base.role);
-                        |de|::dde_u16(e, p.extent.base.byte_offset);
-                        dde_shape(e, p.extent.base.shape);
-                        |de|::dde_byte(e, p.extent.length.role);
-                        |de|::dde_u16(e, p.extent.length.byte_offset);
-                        dde_shape(e, p.extent.length.shape);
+                        dde_shape(entry, parameter.extent.shape);
+                        |de|::dde_byte(entry, parameter.extent.base.role);
+                        |de|::dde_u16(entry, parameter.extent.base.byte_offset);
+                        dde_shape(entry, parameter.extent.base.shape);
+                        |de|::dde_byte(entry, parameter.extent.length.role);
+                        |de|::dde_u16(entry, parameter.extent.length.byte_offset);
+                        dde_shape(entry, parameter.extent.length.shape);
                     },
                     false -> {}
                 };
-                hash_params(e, ps, t, i + 1)
+                hash_params(entry, ps, target, index + 1)
             },
             false -> {}
         }

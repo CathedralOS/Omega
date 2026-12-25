@@ -224,17 +224,17 @@ machine find_forwarded_call_loop(
     site_kind: u64,
     site_id: u64,
     callee: u64,
-    idx: u64
+    index: u64
 ) -> LookupU64
-    requires idx <= forwarded.length
-    terminates by forwarded.length - idx {
-    match idx >= forwarded.length {
+    requires index <= forwarded.length
+    terminates by forwarded.length - index {
+    match index >= forwarded.length {
         true -> LookupU64 { found: false, value: 0u64 },
         false -> {
-            let row: ForwardedCallRow = forwarded[idx];
+            let row: ForwardedCallRow = forwarded[index];
             match row.site_kind == site_kind && row.site_id == site_id && row.callee == callee {
-                true -> LookupU64 { found: true, value: idx },
-                false -> find_forwarded_call_loop(forwarded, site_kind, site_id, callee, idx + 1u64)
+                true -> LookupU64 { found: true, value: index },
+                false -> find_forwarded_call_loop(forwarded, site_kind, site_id, callee, index + 1u64)
             }
         }
     }
@@ -357,18 +357,18 @@ machine normalize_binders(
 
 public machine normalize_dep(
     concrete: bool8,
-    buf: @mutable [u64],
-    len: u64
+    buffer: @mutable [u64],
+    byte_length: u64
 ) -> u64 {
-    transition concrete || len == 0u64 {
+    transition concrete || byte_length == 0u64 {
         true -> 0u64,
         false -> {
             mutable dependency: AxisDependency;
-            let count: u64 = match len <= buf.length {
-                true -> len,
-                false -> buf.length
+            let count: u64 = match byte_length <= buffer.length {
+                true -> byte_length,
+                false -> buffer.length
             };
-            normalize_binders(@mutable dependency, @mutable buf[..count], 0u64);
+            normalize_binders(@mutable dependency, @mutable buffer[..count], 0u64);
             dependency.count
         }
     }
@@ -606,16 +606,16 @@ machine direct_calls_axis_loop(
 machine find_forwarded_boundary_loop(
     forwarded: @[ForwardedBoundaryCallRow],
     boundary_index: u64,
-    idx: u64
+    index: u64
 ) -> LookupU64
-    requires idx <= forwarded.length
-    terminates by forwarded.length - idx {
-    match idx >= forwarded.length {
+    requires index <= forwarded.length
+    terminates by forwarded.length - index {
+    match index >= forwarded.length {
         true -> LookupU64 { found: false, value: 0u64 },
         false ->
-            match forwarded[idx].boundary_index == boundary_index {
-                true -> LookupU64 { found: true, value: idx },
-                false -> find_forwarded_boundary_loop(forwarded, boundary_index, idx + 1u64)
+            match forwarded[index].boundary_index == boundary_index {
+                true -> LookupU64 { found: true, value: index },
+                false -> find_forwarded_boundary_loop(forwarded, boundary_index, index + 1u64)
             }
     }
 }
@@ -626,17 +626,17 @@ machine forwarded_boundary_params_loop(
     caller_binders: @[BinderRow],
     axis: u64,
     fallback_flag: bool8,
-    pos: u64,
+    position: u64,
     end: u64,
     dependency: @mutable AxisDependency,
     output: @mutable [u64]
 ) -> u64
-    requires pos <= end && end <= boundary_dep_params.length
-    terminates by end - pos {
-    transition pos >= end {
+    requires position <= end && end <= boundary_dep_params.length
+    terminates by end - position {
+    transition position >= end {
         true -> STATUS_OK,
         false -> {
-            let boundary_arg: u64 = boundary_dep_params[pos];
+            let boundary_arg: u64 = boundary_dep_params[position];
             let mapped: LookupU64 = find_forwarded_binding(bindings, boundary_arg, 0u64);
             let step_status: u64 = match mapped.found {
                 true -> {
@@ -657,7 +657,8 @@ machine forwarded_boundary_params_loop(
             };
             transition step_status == STATUS_OK {
                 false -> step_status,
-                true -> forwarded_boundary_params_loop(boundary_dep_params, bindings, caller_binders, axis, fallback_flag, pos + 1u64, end, dependency, output)
+                true ->
+                    forwarded_boundary_params_loop(boundary_dep_params, bindings, caller_binders, axis, fallback_flag, position + 1u64, end, dependency, output)
             }
         }
     }
@@ -998,21 +999,21 @@ public data AggregateWorkItem [copy] {
 machine find_unique_type_by_identity_loop(
     types: @[AggregateTypeRow],
     identity: u64,
-    idx: u64,
+    index: u64,
     found: bool8,
     found_idx: u64
 ) -> LookupU64
-    requires idx <= types.length
-    terminates by types.length - idx {
-    match idx >= types.length {
+    requires index <= types.length
+    terminates by types.length - index {
+    match index >= types.length {
         true -> LookupU64 { found: found, value: found_idx },
         false ->
-            match types[idx].identity == identity {
-                false -> find_unique_type_by_identity_loop(types, identity, idx + 1u64, found, found_idx),
+            match types[index].identity == identity {
+                false -> find_unique_type_by_identity_loop(types, identity, index + 1u64, found, found_idx),
                 true ->
                     match found {
                         true -> LookupU64 { found: false, value: 0u64 },
-                        false -> find_unique_type_by_identity_loop(types, identity, idx + 1u64, true, idx)
+                        false -> find_unique_type_by_identity_loop(types, identity, index + 1u64, true, index)
                     }
             }
     }
@@ -1021,16 +1022,16 @@ machine find_unique_type_by_identity_loop(
 machine find_type_by_id_loop(
     types: @[AggregateTypeRow],
     id: u64,
-    idx: u64
+    index: u64
 ) -> LookupU64
-    requires idx <= types.length
-    terminates by types.length - idx {
-    match idx >= types.length {
+    requires index <= types.length
+    terminates by types.length - index {
+    match index >= types.length {
         true -> LookupU64 { found: false, value: 0u64 },
         false ->
-            match types[idx].id == id {
-                true -> LookupU64 { found: true, value: idx },
-                false -> find_type_by_id_loop(types, id, idx + 1u64)
+            match types[index].id == id {
+                true -> LookupU64 { found: true, value: index },
+                false -> find_type_by_id_loop(types, id, index + 1u64)
             }
     }
 }
@@ -1041,23 +1042,23 @@ public const MAX_UNBOUNDED_AGGREGATE_PAIRS: u64 = 65536u64;
 machine push_array_elements_loop(
     elem_terms: @[u64],
     start: u64,
-    len: u64,
+    byte_length: u64,
     elem_type_idx: u64,
-    off: u64,
+    offset: u64,
     stack: @mutable [AggregateWorkItem],
     finish_flags: @mutable [u8],
     stack_len: @mutable [u64]
 ) -> bool8
-    requires off <= len
+    requires offset <= byte_length
     requires stack.length <= finish_flags.length
-    terminates by len - off {
-    match off < len {
+    terminates by byte_length - offset {
+    match offset < byte_length {
         false -> true,
         true ->
-            match start <= elem_terms.length && off < elem_terms.length - start && stack_len.length > 0u64 && stack_len[0u64] < stack.length {
+            match start <= elem_terms.length && offset < elem_terms.length - start && stack_len.length > 0u64 && stack_len[0u64] < stack.length {
                 false -> false,
                 true -> {
-                    let elem_cursor: u64 = start + off;
+                    let elem_cursor: u64 = start + offset;
                     let stack_pointer: u64 = stack_len[0u64];
                     stack[stack_pointer] = AggregateWorkItem {
                         type_index: elem_type_idx,
@@ -1065,7 +1066,7 @@ machine push_array_elements_loop(
                     };
                     finish_flags[stack_pointer] = 0u8;
                     stack_len[0u64] = stack_pointer + 1u64;
-                    push_array_elements_loop(elem_terms, start, len, elem_type_idx, off + 1u64, stack, finish_flags, stack_len)
+                    push_array_elements_loop(elem_terms, start, byte_length, elem_type_idx, offset + 1u64, stack, finish_flags, stack_len)
                 }
             }
     }

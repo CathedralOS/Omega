@@ -73,18 +73,18 @@ public machine dominance_forest(
 machine clear(
     nodes: @mutable [DominanceNode],
     count: u64,
-    i: u64
+    index: u64
 )
-    requires count < nodes.length && i <= count
-    terminates by count - i {
-    nodes[i] = DominanceNode {
+    requires count < nodes.length && index <= count
+    terminates by count - index {
+    nodes[index] = DominanceNode {
         rank: 0,
         parent: NO_PARENT,
         first_child: NO_PARENT,
         next_sibling: NO_PARENT
     };
-    transition i < count {
-        true -> clear(nodes, count, i + 1u64),
+    transition index < count {
+        true -> clear(nodes, count, index + 1u64),
         false -> {}
     }
 }
@@ -92,16 +92,16 @@ machine clear(
 machine valid_predecessors(
     preds: @[u32],
     count: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= preds.length
-    terminates by preds.length - i {
-    transition i < preds.length {
+    requires index <= preds.length
+    terminates by preds.length - index {
+    transition index < preds.length {
         false -> true,
         true ->
-            match (preds[i] as u64) < count {
+            match (preds[index] as u64) < count {
                 false -> false,
-                true -> valid_predecessors(preds, count, i + 1u64)
+                true -> valid_predecessors(preds, count, index + 1u64)
             }
     }
 }
@@ -112,30 +112,30 @@ machine rank_and_validate(
     ordered: @[u32],
     roots: @[bool8],
     nodes: @mutable [DominanceNode],
-    i: u64
+    index: u64
 ) -> bool8
     requires ordered.length < 4294967294u64 && ordered.length + 1u64 <= offsets.length
     requires ordered.length == roots.length && ordered.length < nodes.length
-    requires i <= ordered.length
-    terminates by ordered.length - i {
-    transition i < ordered.length {
+    requires index <= ordered.length
+    terminates by ordered.length - index {
+    transition index < ordered.length {
         false -> valid_predecessors(preds, ordered.length, 0),
         true -> {
-            let block: u64 = ordered[i] as u64;
-            transition block >= ordered.length || offsets[i] > offsets[i + 1u64] {
+            let block: u64 = ordered[index] as u64;
+            transition block >= ordered.length || offsets[index] > offsets[index + 1u64] {
                 true -> false,
                 false -> {
                     transition nodes[block].rank != 0u32 {
                         true -> false,
                         false -> {
-                            nodes[block].rank = (i + 1u64) as u32;
+                            nodes[block].rank = (index + 1u64) as u32;
                             match roots[block] {
                                 true -> {
                                     nodes[block].parent = ordered.length as u32;
                                 },
                                 false -> {}
                             };
-                            rank_and_validate(offsets, preds, ordered, roots, nodes, i + 1u64)
+                            rank_and_validate(offsets, preds, ordered, roots, nodes, index + 1u64)
                         }
                     }
                 }
@@ -148,25 +148,25 @@ machine rank_and_validate(
 // at most count steps are needed to find a common ancestor.
 machine intersect(
     nodes: @[DominanceNode],
-    a: u32,
-    b: u32,
+    left: u32,
+    right: u32,
     count: u64,
     remaining: u64
 ) -> u32
     requires count < nodes.length
     terminates by remaining {
-    transition (a as u64) > count || (b as u64) > count {
+    transition (left as u64) > count || (right as u64) > count {
         true -> NO_PARENT,
         false -> {
-            transition a == b {
-                true -> a,
+            transition left == right {
+                true -> left,
                 false -> {
                     transition remaining > 0u64 {
                         false -> NO_PARENT,
                         true ->
-                            match nodes[a as u64].rank > nodes[b as u64].rank {
-                                true -> intersect(nodes, nodes[a as u64].parent, b, count, remaining - 1u64),
-                                false -> intersect(nodes, a, nodes[b as u64].parent, count, remaining - 1u64)
+                            match nodes[left as u64].rank > nodes[right as u64].rank {
+                                true -> intersect(nodes, nodes[left as u64].parent, right, count, remaining - 1u64),
+                                false -> intersect(nodes, left, nodes[right as u64].parent, count, remaining - 1u64)
                             }
                     }
                 }
@@ -179,16 +179,16 @@ machine meet_predecessors(
     preds: @[u32],
     nodes: @[DominanceNode],
     count: u64,
-    i: u64,
+    index: u64,
     end_pos: u64,
     common: u32
 ) -> u32
-    requires count < nodes.length && i <= end_pos && end_pos <= preds.length
-    terminates by end_pos - i {
-    transition i < end_pos {
+    requires count < nodes.length && index <= end_pos && end_pos <= preds.length
+    terminates by end_pos - index {
+    transition index < end_pos {
         false -> common,
         true -> {
-            let pred: u32 = preds[i];
+            let pred: u32 = preds[index];
             transition (pred as u64) < count {
                 false -> NO_PARENT,
                 true -> {
@@ -200,7 +200,7 @@ machine meet_predecessors(
                                 false -> intersect(nodes, common, pred, count, count)
                             }
                     };
-                    meet_predecessors(preds, nodes, count, i + 1u64, end_pos, next)
+                    meet_predecessors(preds, nodes, count, index + 1u64, end_pos, next)
                 }
             }
         }
@@ -219,23 +219,23 @@ machine sweep(
     ordered: @[u32],
     roots: @[bool8],
     nodes: @mutable [DominanceNode],
-    i: u64,
+    index: u64,
     changed: bool8
 ) -> Pass
     requires ordered.length < offsets.length && ordered.length == roots.length
-    requires ordered.length < nodes.length && i <= ordered.length
-    terminates by ordered.length - i {
-    transition i < ordered.length {
+    requires ordered.length < nodes.length && index <= ordered.length
+    terminates by ordered.length - index {
+    transition index < ordered.length {
         false ->
             match changed {
                 true -> Pass::Changed,
                 false -> Pass::Stable
             },
         true -> {
-            let block: u64 = ordered[i] as u64;
+            let block: u64 = ordered[index] as u64;
             transition {
                 block >= ordered.length || block + 1u64 >= offsets.length -> Pass::Invalid,
-                roots[block] -> sweep(offsets, preds, ordered, roots, nodes, i + 1u64, changed),
+                roots[block] -> sweep(offsets, preds, ordered, roots, nodes, index + 1u64, changed),
                 _ -> {
                     let start: u64 = offsets[block] as u64;
                     let end_pos: u64 = offsets[block + 1u64] as u64;
@@ -246,13 +246,13 @@ machine sweep(
                             transition {
                                 // Defer a block until a predecessor is reachable. Linking
                                 // still refuses any unresolved row after convergence.
-                                common == NO_PARENT -> sweep(offsets, preds, ordered, roots, nodes, i + 1u64, changed),
+                                common == NO_PARENT -> sweep(offsets, preds, ordered, roots, nodes, index + 1u64, changed),
                                 (common as u64) > ordered.length -> Pass::Invalid,
                                 nodes[common as u64].rank >= nodes[block].rank -> Pass::Invalid,
                                 _ -> {
                                     let update: bool8 = nodes[block].parent != common;
                                     nodes[block].parent = common;
-                                    sweep(offsets, preds, ordered, roots, nodes, i + 1u64, changed || update)
+                                    sweep(offsets, preds, ordered, roots, nodes, index + 1u64, changed || update)
                                 }
                             }
                         }
@@ -288,14 +288,14 @@ machine solve(
 machine link_tree(
     ordered: @[u32],
     nodes: @mutable [DominanceNode],
-    i: u64
+    index: u64
 ) -> bool8
-    requires ordered.length < nodes.length && i <= ordered.length
-    terminates by ordered.length - i {
-    transition i < ordered.length {
+    requires ordered.length < nodes.length && index <= ordered.length
+    terminates by ordered.length - index {
+    transition index < ordered.length {
         false -> true,
         true -> {
-            let block: u64 = ordered[i] as u64;
+            let block: u64 = ordered[index] as u64;
             transition block < ordered.length {
                 false -> false,
                 true -> {
@@ -305,8 +305,8 @@ machine link_tree(
                         true -> {
                             let sibling: u32 = nodes[parent].first_child;
                             nodes[block].next_sibling = sibling;
-                            nodes[parent].first_child = ordered[i];
-                            link_tree(ordered, nodes, i + 1u64)
+                            nodes[parent].first_child = ordered[index];
+                            link_tree(ordered, nodes, index + 1u64)
                         }
                     }
                 }

@@ -93,19 +93,19 @@ public machine scalar_type_atom(
 }
 
 machine copy_u64_loop(
-    src: @[u64],
+    source: @[u64],
     count: u64,
-    idx: u64,
-    dst: @mutable [u64]
+    index: u64,
+    destination: @mutable [u64]
 )
-    requires count <= src.length
-    requires count <= dst.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= source.length
+    requires count <= destination.length
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            dst[idx] = src[idx];
-            copy_u64_loop(src, count, idx + 1u64, dst)
+            destination[index] = source[index];
+            copy_u64_loop(source, count, index + 1u64, destination)
         },
         false -> {}
     }
@@ -113,19 +113,19 @@ machine copy_u64_loop(
 
 machine member_case_seen_before_loop(
     members: @[SchemaMemberRow],
-    idx: u64,
+    index: u64,
     limit: u64,
     target: u64
 ) -> bool8
-    requires idx <= limit
+    requires index <= limit
     requires limit <= members.length
-    terminates by limit - idx {
-    transition idx < limit {
+    terminates by limit - index {
+    transition index < limit {
         true -> {
-            let m: SchemaMemberRow = members[idx];
-            transition m.kind == MEMBER_CASE && m.identity == target {
+            let mask: SchemaMemberRow = members[index];
+            transition mask.kind == MEMBER_CASE && mask.identity == target {
                 true -> true,
-                false -> member_case_seen_before_loop(members, idx + 1u64, limit, target)
+                false -> member_case_seen_before_loop(members, index + 1u64, limit, target)
             }
         },
         false -> false
@@ -134,30 +134,30 @@ machine member_case_seen_before_loop(
 
 machine verify_schema_case_members_loop(
     members: @[SchemaMemberRow],
-    idx: u64,
+    index: u64,
     sorted_cases: @[u64],
     case_count: u64,
     matched_count: u64
 ) -> bool8
-    requires idx <= members.length
+    requires index <= members.length
     requires case_count <= sorted_cases.length
-    requires matched_count <= idx
-    terminates by members.length - idx {
-    transition idx < members.length {
+    requires matched_count <= index
+    terminates by members.length - index {
+    transition index < members.length {
         true -> {
-            let m: SchemaMemberRow = members[idx];
+            let mask: SchemaMemberRow = members[index];
             transition {
-                m.kind == MEMBER_CASE -> {
-                    transition !member_case_seen_before_loop(members, 0u64, idx, m.identity) && |slice_ordering|::binary_search_u64_prefix(
+                mask.kind == MEMBER_CASE -> {
+                    transition !member_case_seen_before_loop(members, 0u64, index, mask.identity) && |slice_ordering|::binary_search_u64_prefix(
                             sorted_cases,
                             case_count,
-                            m.identity
+                            mask.identity
                         ) {
-                        true -> verify_schema_case_members_loop(members, idx + 1u64, sorted_cases, case_count, matched_count + 1u64),
+                        true -> verify_schema_case_members_loop(members, index + 1u64, sorted_cases, case_count, matched_count + 1u64),
                         false -> false
                     }
                 },
-                m.kind == MEMBER_OTHER -> verify_schema_case_members_loop(members, idx + 1u64, sorted_cases, case_count, matched_count),
+                mask.kind == MEMBER_OTHER -> verify_schema_case_members_loop(members, index + 1u64, sorted_cases, case_count, matched_count),
                 _ -> false
             }
         },
@@ -256,15 +256,15 @@ public machine validate_scalar_policy_coordinates(
 
 machine all_whole_root_loop(
     coords: @[RegionCoordinate],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= coords.length
-    terminates by coords.length - idx {
-    transition idx < coords.length {
+    requires index <= coords.length
+    terminates by coords.length - index {
+    transition index < coords.length {
         true -> {
-            let c: RegionCoordinate = coords[idx];
-            transition c.is_root && c.path_kind == PATH_EMPTY && !c.in_governed_fields && !c.is_erased && !c.has_owner_case {
-                true -> all_whole_root_loop(coords, idx + 1u64),
+            let count: RegionCoordinate = coords[index];
+            transition count.is_root && count.path_kind == PATH_EMPTY && !count.in_governed_fields && !count.is_erased && !count.has_owner_case {
+                true -> all_whole_root_loop(coords, index + 1u64),
                 false -> false
             }
         },

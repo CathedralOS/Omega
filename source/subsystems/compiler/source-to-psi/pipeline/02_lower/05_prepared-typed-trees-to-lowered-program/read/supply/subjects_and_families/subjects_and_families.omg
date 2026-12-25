@@ -29,9 +29,9 @@ public machine empty_family_record(
 }
 
 public machine family_arity(
-    rec: @|families|::FamilyRecord
+    record: @|families|::FamilyRecord
 ) -> u64 {
-    |families|::family_arity(rec)
+    |families|::family_arity(record)
 }
 
 public machine empty_selection_state(

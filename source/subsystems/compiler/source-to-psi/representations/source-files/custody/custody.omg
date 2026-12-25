@@ -118,30 +118,30 @@ public data RetainedDeclarationResult [copy] {
 
 machine zero_digest(
 ) -> [u8; 32] {
-    mutable z: [u8; 32];
-    z
+    mutable third_value: [u8; 32];
+    third_value
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    match a.length == b.length {
-        true -> cmp_loop(a, b, 0u64),
+    match left_slice.length == bytes.length {
+        true -> cmp_loop(left_slice, bytes, 0u64),
         _ -> false
     }
 
     machine cmp_loop(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires i <= a.length && a.length == b.length
-        terminates by a.length - i {
-        transition i < a.length {
+        requires index <= left_slice.length && left_slice.length == bytes.length
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             true ->
-                match a[i] == b[i] {
-                    true -> cmp_loop(a, b, i + 1u64),
+                match left_slice[index] == bytes[index] {
+                    true -> cmp_loop(left_slice, bytes, index + 1u64),
                     _ -> false
                 },
             false -> true
@@ -170,54 +170,54 @@ public machine text_span_eq(
 }
 
 machine is_ascii_alnum_or_underscore(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    (b >= 0x30u8 && b <= 0x39u8) || (b >= 0x41u8 && b <= 0x5au8) || (b >= 0x61u8 && b <= 0x7au8) || b == 0x5fu8
+    (byte >= 0x30u8 && byte <= 0x39u8) || (byte >= 0x41u8 && byte <= 0x5au8) || (byte >= 0x61u8 && byte <= 0x7au8) || byte == 0x5fu8
 }
 
 machine is_logical_dir_byte(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    is_ascii_alnum_or_underscore(b) || b == 0x2du8
+    is_ascii_alnum_or_underscore(byte) || byte == 0x2du8
 }
 
 machine is_sep(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b == 0x2fu8 || b == 0x5cu8
+    byte == 0x2fu8 || byte == 0x5cu8
 }
 
 machine trim_trailing_seps(
-    s: @[u8],
-    len: u64
+    slice: @[u8],
+    byte_length: u64
 ) -> u64
-    requires len <= s.length
-    ensures result <= len && result <= s.length
-    terminates by len {
-    transition len > 0u64 {
+    requires byte_length <= slice.length
+    ensures result <= byte_length && result <= slice.length
+    terminates by byte_length {
+    transition byte_length > 0u64 {
         true ->
-            match is_sep(s[len - 1u64]) {
-                true -> trim_trailing_seps(s, len - 1u64),
-                _ -> len
+            match is_sep(slice[byte_length - 1u64]) {
+                true -> trim_trailing_seps(slice, byte_length - 1u64),
+                _ -> byte_length
             },
         _ -> 0u64
     }
 }
 
 machine skip_leading_seps(
-    s: @[u8],
-    pos: u64
+    slice: @[u8],
+    position: u64
 ) -> u64
-    requires pos <= s.length
-    ensures pos <= result && result <= s.length
-    terminates by s.length - pos {
-    transition pos < s.length {
+    requires position <= slice.length
+    ensures position <= result && result <= slice.length
+    terminates by slice.length - position {
+    transition position < slice.length {
         true ->
-            match is_sep(s[pos]) {
-                true -> skip_leading_seps(s, pos + 1u64),
-                _ -> pos
+            match is_sep(slice[position]) {
+                true -> skip_leading_seps(slice, position + 1u64),
+                _ -> position
             },
-        _ -> pos
+        _ -> position
     }
 }
 
@@ -259,50 +259,50 @@ public machine strip_path_prefix(
 
 // Finds index of the last separator in `s`, or `s.length` if none.
 machine find_last_sep(
-    s: @[u8],
-    i: u64,
+    slice: @[u8],
+    index: u64,
     found: u64
 ) -> u64
-    requires i <= s.length && found <= s.length
-    ensures result <= s.length
-    terminates by s.length - i {
-    transition i < s.length {
+    requires index <= slice.length && found <= slice.length
+    ensures result <= slice.length
+    terminates by slice.length - index {
+    transition index < slice.length {
         true ->
-            match is_sep(s[i]) {
-                true -> find_last_sep(s, i + 1u64, i),
-                _ -> find_last_sep(s, i + 1u64, found)
+            match is_sep(slice[index]) {
+                true -> find_last_sep(slice, index + 1u64, index),
+                _ -> find_last_sep(slice, index + 1u64, found)
             },
         _ -> found
     }
 }
 
 machine find_next_sep(
-    s: @[u8],
-    i: u64
+    slice: @[u8],
+    index: u64
 ) -> u64
-    requires i <= s.length
-    ensures i <= result && result <= s.length
-    terminates by s.length - i {
-    transition i < s.length {
+    requires index <= slice.length
+    ensures index <= result && result <= slice.length
+    terminates by slice.length - index {
+    transition index < slice.length {
         true ->
-            match is_sep(s[i]) {
-                true -> i,
-                _ -> find_next_sep(s, i + 1u64)
+            match is_sep(slice[index]) {
+                true -> index,
+                _ -> find_next_sep(slice, index + 1u64)
             },
-        _ -> s.length
+        _ -> slice.length
     }
 }
 
 machine check_logical_dir_bytes(
-    s: @[u8],
-    i: u64
+    slice: @[u8],
+    index: u64
 ) -> bool8
-    requires i <= s.length
-    terminates by s.length - i {
-    transition i < s.length {
+    requires index <= slice.length
+    terminates by slice.length - index {
+    transition index < slice.length {
         true ->
-            match is_logical_dir_byte(s[i]) {
-                true -> check_logical_dir_bytes(s, i + 1u64),
+            match is_logical_dir_byte(slice[index]) {
+                true -> check_logical_dir_bytes(slice, index + 1u64),
                 _ -> false
             },
         false -> true
@@ -336,17 +336,17 @@ machine directory_namespace_from_relative(
     machine scan_dir_comps(
         parent: @[u8],
         base: u64,
-        pos: u64,
+        position: u64,
         out_starts: @mutable [u64],
         out_lens: @mutable [u64],
         count: u64
     ) -> ComponentListResult
-        requires pos <= parent.length
+        requires position <= parent.length
         requires out_starts.length == out_lens.length
         requires count <= out_starts.length
         requires base <= MAX_BYTES_LEN && parent.length <= MAX_BYTES_LEN
         terminates by out_starts.length - count {
-        let start: u64 = skip_leading_seps(parent, pos);
+        let start: u64 = skip_leading_seps(parent, position);
         transition start < parent.length {
             true -> {
                 let end: u64 = find_next_sep(parent, start);
@@ -442,17 +442,17 @@ public machine canonical_path_components(
     machine scan_comps(
         rel: @[u8],
         base: u64,
-        pos: u64,
+        position: u64,
         out_starts: @mutable [u64],
         out_lens: @mutable [u64],
         count: u64
     ) -> ComponentListResult
-        requires pos <= rel.length
+        requires position <= rel.length
         requires out_starts.length == out_lens.length
         requires count <= out_starts.length
         requires base <= MAX_BYTES_LEN && rel.length <= MAX_BYTES_LEN
         terminates by out_starts.length - count {
-        let start: u64 = skip_leading_seps(rel, pos);
+        let start: u64 = skip_leading_seps(rel, position);
         transition start < rel.length {
             true -> {
                 let end: u64 = find_next_sep(rel, start);
@@ -562,23 +562,23 @@ public machine logical_filename(
     }
 
     machine copy_slice(
-        src: @[u8],
+        source: @[u8],
         src_start: u64,
-        len: u64,
-        dst: @mutable [u8],
+        byte_length: u64,
+        destination: @mutable [u8],
         dst_pos: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires src_start <= MAX_BYTES_LEN && len <= MAX_BYTES_LEN && src_start + len <= src.length
-        requires dst_pos <= dst.length
-        requires i <= len
-        terminates by len - i {
-        transition i < len {
+        requires src_start <= MAX_BYTES_LEN && byte_length <= MAX_BYTES_LEN && src_start + byte_length <= source.length
+        requires dst_pos <= destination.length
+        requires index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true ->
-                match dst_pos < dst.length {
+                match dst_pos < destination.length {
                     true -> {
-                        dst[dst_pos] = src[src_start + i];
-                        copy_slice(src, src_start, len, dst, dst_pos + 1u64, i + 1u64)
+                        destination[dst_pos] = source[src_start + index];
+                        copy_slice(source, src_start, byte_length, destination, dst_pos + 1u64, index + 1u64)
                     },
                     _ -> false
                 },
@@ -590,41 +590,41 @@ public machine logical_filename(
         rel: @[u8],
         starts: @[u64],
         lens: @[u64],
-        idx: u64,
+        index: u64,
         out_buf: @mutable [u8],
-        pos: u64
+        position: u64
     ) -> LogicalFilenameResult
-        requires idx <= starts.length && starts.length == lens.length && pos <= out_buf.length
-        terminates by starts.length - idx {
-        transition idx < starts.length {
+        requires index <= starts.length && starts.length == lens.length && position <= out_buf.length
+        terminates by starts.length - index {
+        transition index < starts.length {
             true -> {
-                let s: u64 = starts[idx];
-                let l: u64 = lens[idx];
-                match s <= MAX_BYTES_LEN && l <= MAX_BYTES_LEN && s + l <= rel.length {
+                let state: u64 = starts[index];
+                let left_bound: u64 = lens[index];
+                match state <= MAX_BYTES_LEN && left_bound <= MAX_BYTES_LEN && state + left_bound <= rel.length {
                     true -> {
-                        let sep_ok: bool8 = match idx > 0u64 {
+                        let sep_ok: bool8 = match index > 0u64 {
                             true ->
-                                match pos < out_buf.length {
+                                match position < out_buf.length {
                                     true -> {
-                                        out_buf[pos] = 0x2fu8;
+                                        out_buf[position] = 0x2fu8;
                                         true
                                     },
                                     _ -> false
                                 },
                             false -> true
                         };
-                        let after_sep: u64 = match idx > 0u64 {
+                        let after_sep: u64 = match index > 0u64 {
                             true ->
-                                match pos < out_buf.length {
-                                    true -> pos + 1u64,
-                                    _ -> pos
+                                match position < out_buf.length {
+                                    true -> position + 1u64,
+                                    _ -> position
                                 },
-                            _ -> pos
+                            _ -> position
                         };
-                        match sep_ok && after_sep <= out_buf.length && out_buf.length - after_sep >= l {
+                        match sep_ok && after_sep <= out_buf.length && out_buf.length - after_sep >= left_bound {
                             true -> {
-                                _ = copy_slice(rel, s, l, out_buf, after_sep, 0u64);
-                                write_joined(rel, starts, lens, idx + 1u64, out_buf, after_sep + l)
+                                _ = copy_slice(rel, state, left_bound, out_buf, after_sep, 0u64);
+                                write_joined(rel, starts, lens, index + 1u64, out_buf, after_sep + left_bound)
                             },
                             _ -> LogicalFilenameResult { status: CUSTODY_ERR_CAPACITY, written: 0u64 }
                         }
@@ -632,7 +632,7 @@ public machine logical_filename(
                     _ -> LogicalFilenameResult { status: CUSTODY_ERR_NONCANONICAL_DIR, written: 0u64 }
                 }
             },
-            _ -> LogicalFilenameResult { status: CUSTODY_OK, written: pos }
+            _ -> LogicalFilenameResult { status: CUSTODY_OK, written: position }
         }
     }
 }
@@ -680,15 +680,15 @@ public machine retained_declaration_from_retained_parts(
 // --- source_identity --------------------------------------------------------
 
 machine check_prelude_namespace(
-    s: @[u8],
-    i: u64
+    slice: @[u8],
+    index: u64
 ) -> bool8
-    requires i <= s.length
-    terminates by s.length - i {
-    transition i < s.length {
+    requires index <= slice.length
+    terminates by slice.length - index {
+    transition index < slice.length {
         true ->
-            match is_ascii_alnum_or_underscore(s[i]) {
-                true -> check_prelude_namespace(s, i + 1u64),
+            match is_ascii_alnum_or_underscore(slice[index]) {
+                true -> check_prelude_namespace(slice, index + 1u64),
                 _ -> false
             },
         false -> true
@@ -696,10 +696,10 @@ machine check_prelude_namespace(
 }
 
 machine is_mod_omg(
-    s: @[u8]
+    slice: @[u8]
 ) -> bool8 {
-    s.length == 7u64 && s[0u64] == 0x6du8 && s[1u64] == 0x6fu8 && s[2u64] == 0x64u8 && s[3u64] == 0x2eu8 && s[4u64] == 0x6fu8 && s[5u64] == 0x6du8
-        && s[6u64] == 0x67u8
+    slice.length == 7u64 && slice[0u64] == 0x6du8 && slice[1u64] == 0x6fu8 && slice[2u64] == 0x64u8 && slice[3u64] == 0x2eu8 && slice[4u64] == 0x6fu8
+        && slice[5u64] == 0x6du8 && slice[6u64] == 0x67u8
 }
 
 // Exact virtual source coordinates generated by the compiler for its Build vocabulary.
@@ -759,13 +759,13 @@ public machine is_virtual_toolchain_path(
 
 // Returns the final path component (`file_name`) as a TextSpan relative to `s`.
 public machine path_file_name(
-    s: @[u8]
+    slice: @[u8]
 ) -> TextSpan {
-    let trimmed_len: u64 = trim_trailing_seps(s, s.length);
+    let trimmed_len: u64 = trim_trailing_seps(slice, slice.length);
     match trimmed_len == 0u64 {
         true -> TextSpan { start: 0u64, len: 0u64 },
         _ -> {
-            let trimmed: @[u8] = @s[0u64..trimmed_len];
+            let trimmed: @[u8] = @slice[0u64..trimmed_len];
             let last_sep: u64 = find_last_sep(trimmed, 0u64, trimmed.length);
             match last_sep == trimmed.length {
                 true ->
@@ -850,7 +850,7 @@ public machine canonical_source_entry_with_digest(
                                             _ -> |sp|::UNIT_KIND_PACKAGE_AUTHORED
                                         };
                                         let empty_ns: [u8; 0] = [];
-                                        let r: |sp|::ConsumedUnitEncodeResult = |sp|::append_canonical_consumed_unit(
+                                        let range_value: |sp|::ConsumedUnitEncodeResult = |sp|::append_canonical_consumed_unit(
                                             out_entry,
                                             0u64,
                                             kind,
@@ -864,8 +864,8 @@ public machine canonical_source_entry_with_digest(
                                             src_len,
                                             content_digest
                                         );
-                                        match r.status == |sp|::UNIT_OK {
-                                            true -> EncodeEntryResult { status: CUSTODY_OK, written: r.written },
+                                        match range_value.status == |sp|::UNIT_OK {
+                                            true -> EncodeEntryResult { status: CUSTODY_OK, written: range_value.written },
                                             _ -> EncodeEntryResult { status: CUSTODY_ERR_ENCODE, written: 0u64 }
                                         }
                                     },
@@ -889,7 +889,7 @@ public machine canonical_source_entry_with_digest(
                                         match comps.status == CUSTODY_OK && comps.count <= scratch_starts.length {
                                             true -> {
                                                 let empty_ns: [u8; 0] = [];
-                                                let r: |sp|::ConsumedUnitEncodeResult = |sp|::append_canonical_consumed_unit(
+                                                let right_value: |sp|::ConsumedUnitEncodeResult = |sp|::append_canonical_consumed_unit(
                                                     out_entry,
                                                     0u64,
                                                     |sp|::UNIT_KIND_TOOLCHAIN_VIRTUAL,
@@ -903,8 +903,8 @@ public machine canonical_source_entry_with_digest(
                                                     src_len,
                                                     content_digest
                                                 );
-                                                match r.status == |sp|::UNIT_OK {
-                                                    true -> EncodeEntryResult { status: CUSTODY_OK, written: r.written },
+                                                match right_value.status == |sp|::UNIT_OK {
+                                                    true -> EncodeEntryResult { status: CUSTODY_OK, written: right_value.written },
                                                     _ -> EncodeEntryResult { status: CUSTODY_ERR_ENCODE, written: 0u64 }
                                                 }
                                             },
@@ -933,7 +933,7 @@ public machine canonical_source_entry_with_digest(
                                                             true -> |sp|::UNIT_KIND_TOOLCHAIN_CONTRACT,
                                                             _ -> |sp|::UNIT_KIND_TOOLCHAIN_OWNED
                                                         };
-                                                        let r: |sp|::ConsumedUnitEncodeResult = |sp|::append_canonical_consumed_unit(
+                                                        let row: |sp|::ConsumedUnitEncodeResult = |sp|::append_canonical_consumed_unit(
                                                             out_entry,
                                                             0u64,
                                                             kind,
@@ -947,8 +947,8 @@ public machine canonical_source_entry_with_digest(
                                                             src_len,
                                                             content_digest
                                                         );
-                                                        match r.status == |sp|::UNIT_OK {
-                                                            true -> EncodeEntryResult { status: CUSTODY_OK, written: r.written },
+                                                        match row.status == |sp|::UNIT_OK {
+                                                            true -> EncodeEntryResult { status: CUSTODY_OK, written: row.written },
                                                             _ -> EncodeEntryResult { status: CUSTODY_ERR_ENCODE, written: 0u64 }
                                                         }
                                                     },

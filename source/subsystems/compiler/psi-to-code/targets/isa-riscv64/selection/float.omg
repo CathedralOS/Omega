@@ -58,15 +58,23 @@ public data RvFloatRangeBounds [copy] {
 }
 
 machine fixed_int_reg(
-    reg: u8
+    register: u8
 ) -> |bnd|::RvRegSpec {
-    |bnd|::RvRegSpec { value_id: 0u64, kind: |bnd|::REG_FIXED_INT, reg_num: reg }
+    |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: register
+    }
 }
 
 machine fixed_float_reg(
-    reg: u8
+    register: u8
 ) -> |bnd|::RvRegSpec {
-    |bnd|::RvRegSpec { value_id: 0u64, kind: |bnd|::REG_FIXED_FLOAT, reg_num: reg }
+    |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_FLOAT,
+        reg_num: register
+    }
 }
 
 machine push_selected(
@@ -278,7 +286,7 @@ public machine rv_select_float_predicate_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
     dest: |bnd|::RvRegSpec,
-    src: |bnd|::RvRegSpec,
+    source: |bnd|::RvRegSpec,
     precision: u8,
     pred_op: u8
 ) -> u64
@@ -297,7 +305,7 @@ public machine rv_select_float_predicate_into(
                     imm: 0i64,
                     slot_index: 0u64,
                     dest: temp_reg,
-                    left: src,
+                    left: source,
                     right: zero_reg,
                     third: zero_reg,
                     op: OP_FLOAT_CLASSIFY,
@@ -423,7 +431,7 @@ public machine rv_select_float_classify_word_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
     precision: u8,
-    src: |bnd|::RvRegSpec,
+    source: |bnd|::RvRegSpec,
     dest: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
@@ -439,7 +447,7 @@ public machine rv_select_float_classify_word_into(
             imm: 0i64,
             slot_index: 0u64,
             dest: temp_reg,
-            left: src,
+            left: source,
             right: zero_reg,
             third: zero_reg,
             op: OP_FLOAT_CLASSIFY,
@@ -1114,7 +1122,7 @@ public machine rv_select_truncate_float_to_integer_into(
     precision: u8,
     carrier: u8,
     domain: u8,
-    src: |bnd|::RvRegSpec,
+    source: |bnd|::RvRegSpec,
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
@@ -1137,7 +1145,7 @@ public machine rv_select_truncate_float_to_integer_into(
                             imm: 0i64,
                             slot_index: 0u64,
                             dest: temp_reg,
-                            left: src,
+                            left: source,
                             right: zero_reg,
                             third: zero_reg,
                             op: OP_FLOAT_CONVERT,
@@ -1157,8 +1165,8 @@ public machine rv_select_truncate_float_to_integer_into(
                             imm: 0i64,
                             slot_index: 0u64,
                             dest: temp_reg,
-                            left: src,
-                            right: src,
+                            left: source,
+                            right: source,
                             third: zero_reg,
                             op: |prog|::OP_FLOAT_COMPARE,
                             aux0: precision,
@@ -1189,7 +1197,7 @@ public machine rv_select_truncate_float_to_integer_into(
                             imm: 0i64,
                             slot_index: 0u64,
                             dest: temp_reg,
-                            left: src,
+                            left: source,
                             right: zero_reg,
                             third: zero_reg,
                             op: OP_FLOAT_CONVERT,
@@ -1263,7 +1271,7 @@ public machine rv_select_truncate_float_to_integer_into(
                                     slot_index: 0u64,
                                     dest: second_reg,
                                     left: ftemp,
-                                    right: src,
+                                    right: source,
                                     third: zero_reg,
                                     op: |prog|::OP_FLOAT_COMPARE,
                                     aux0: precision,
@@ -1279,7 +1287,7 @@ public machine rv_select_truncate_float_to_integer_into(
                                     imm: 0i64,
                                     slot_index: 0u64,
                                     dest: temp_reg,
-                                    left: src,
+                                    left: source,
                                     right: ftemp,
                                     third: zero_reg,
                                     op: |prog|::OP_FLOAT_COMPARE,
@@ -1359,7 +1367,7 @@ public machine rv_select_truncate_float_to_integer_into(
                                     imm: 0i64,
                                     slot_index: 0u64,
                                     dest: dest,
-                                    left: src,
+                                    left: source,
                                     right: zero_reg,
                                     third: zero_reg,
                                     op: OP_FLOAT_CONVERT,

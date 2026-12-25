@@ -297,22 +297,22 @@ machine project_visible_parameters_step(
     required_param_count: u64,
     occurrences: @[VisibleParameterOccurrence],
     occurrence_count: u64,
-    idx: u64,
+    index: u64,
     has_prev: bool8,
     prev_ordinal: u64,
     projected_out: @mutable [SignatureParameterSpec]
 ) -> u64
     requires required_param_count <= required_params.length
     requires occurrence_count <= occurrences.length
-    requires idx <= occurrence_count
-    terminates by occurrence_count - idx {
-    match idx < occurrence_count {
+    requires index <= occurrence_count
+    terminates by occurrence_count - index {
+    match index < occurrence_count {
         false -> DEFECT_OK,
         true -> {
-            match idx < projected_out.length {
+            match index < projected_out.length {
                 false -> DEFECT_CAPACITY_EXCEEDED,
                 true -> {
-                    let occ: VisibleParameterOccurrence = occurrences[idx];
+                    let occ: VisibleParameterOccurrence = occurrences[index];
                     match occ.ordinal < required_param_count {
                         false -> DEFECT_LOST_PARAMETER_OCCURRENCE,
                         true -> {
@@ -323,13 +323,13 @@ machine project_visible_parameters_step(
                                     match has_prev && occ.ordinal <= prev_ordinal {
                                         true -> DEFECT_NON_ASCENDING_PROJECTION,
                                         false -> {
-                                            projected_out[idx] = param;
+                                            projected_out[index] = param;
                                             project_visible_parameters_step(
                                                 required_params,
                                                 required_param_count,
                                                 occurrences,
                                                 occurrence_count,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 true,
                                                 occ.ordinal,
                                                 projected_out
@@ -354,25 +354,25 @@ public data FilterVisibleResult [copy] {
 machine filter_visible_actual_step(
     actual_params: @[SignatureParameterSpec],
     actual_param_count: u64,
-    idx: u64,
+    index: u64,
     written: u64,
     visible_out: @mutable [SignatureParameterSpec]
 ) -> FilterVisibleResult
     requires actual_param_count <= actual_params.length
-    requires idx <= actual_param_count
-    terminates by actual_param_count - idx {
-    match idx < actual_param_count {
+    requires index <= actual_param_count
+    terminates by actual_param_count - index {
+    match index < actual_param_count {
         false -> FilterVisibleResult { ok: true, count: written },
         true -> {
-            let param: SignatureParameterSpec = actual_params[idx];
+            let param: SignatureParameterSpec = actual_params[index];
             match param.is_access_view {
-                true -> filter_visible_actual_step(actual_params, actual_param_count, idx + 1u64, written, visible_out),
+                true -> filter_visible_actual_step(actual_params, actual_param_count, index + 1u64, written, visible_out),
                 false -> {
                     match written < visible_out.length {
                         false -> FilterVisibleResult { ok: false, count: written },
                         true -> {
                             visible_out[written] = param;
-                            filter_visible_actual_step(actual_params, actual_param_count, idx + 1u64, written + 1u64, visible_out)
+                            filter_visible_actual_step(actual_params, actual_param_count, index + 1u64, written + 1u64, visible_out)
                         }
                     }
                 }
@@ -384,19 +384,19 @@ machine filter_visible_actual_step(
 machine resolve_param_types_step(
     params: @[SignatureParameterSpec],
     count: u64,
-    idx: u64,
+    index: u64,
     bitset: TypeVisitBitset
 ) -> MarkTypeResult
     requires count <= params.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> MarkTypeResult { ok: true, bitset: bitset },
         true -> {
-            let res: MarkTypeResult = mark_type_visited(bitset, params[idx].type_id);
-            match res.ok {
-                false -> res,
-                true -> resolve_param_types_step(params, count, idx + 1u64, res.bitset)
+            let outcome: MarkTypeResult = mark_type_visited(bitset, params[index].type_id);
+            match outcome.ok {
+                false -> outcome,
+                true -> resolve_param_types_step(params, count, index + 1u64, outcome.bitset)
             }
         }
     }
@@ -411,19 +411,19 @@ machine compare_params_step(
     projected: @[SignatureParameterSpec],
     visible: @[SignatureParameterSpec],
     count: u64,
-    idx: u64,
+    index: u64,
     failure_count: u64,
     failures_out: @mutable [FormationFailureRow]
 ) -> CompareParamsResult
     requires count <= projected.length
     requires count <= visible.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> CompareParamsResult { defect_code: DEFECT_OK, failure_count: failure_count },
         true -> {
-            let req_p: SignatureParameterSpec = projected[idx];
-            let act_p: SignatureParameterSpec = visible[idx];
+            let req_p: SignatureParameterSpec = projected[index];
+            let act_p: SignatureParameterSpec = visible[index];
             mutable next_failures: u64 = failure_count;
             mutable cap_err: bool8 = false;
             match req_p.mode_tag == act_p.mode_tag {
@@ -436,7 +436,7 @@ machine compare_params_step(
                         true -> {
                             failures_out[next_failures] = FormationFailureRow {
                                 cause_tag: CAUSE_PARAMETER_MODE,
-                                position: idx,
+                                position: index,
                                 actual_arity: 0u64,
                                 expected_type_id: req_p.type_id,
                                 actual_type_id: act_p.type_id
@@ -453,7 +453,7 @@ machine compare_params_step(
                     },
                 false -> {
                     match req_p.type_id == act_p.type_id {
-                        true -> compare_params_step(projected, visible, count, idx + 1u64, next_failures, failures_out),
+                        true -> compare_params_step(projected, visible, count, index + 1u64, next_failures, failures_out),
                         false -> {
                             match next_failures < failures_out.length {
                                 false -> CompareParamsResult {
@@ -463,12 +463,12 @@ machine compare_params_step(
                                 true -> {
                                     failures_out[next_failures] = FormationFailureRow {
                                         cause_tag: CAUSE_PARAMETER_TYPE,
-                                        position: idx,
+                                        position: index,
                                         actual_arity: 0u64,
                                         expected_type_id: req_p.type_id,
                                         actual_type_id: act_p.type_id
                                     };
-                                    compare_params_step(projected, visible, count, idx + 1u64, next_failures + 1u64, failures_out)
+                                    compare_params_step(projected, visible, count, index + 1u64, next_failures + 1u64, failures_out)
                                 }
                             }
                         }
@@ -760,8 +760,8 @@ machine conformance_bsearch_step(
                 false -> BinarySearchResult { found: false, position: lo },
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
-                    match rem >= 1u64 {
+                    let remaining: u64 = span - half;
+                    match remaining >= 1u64 {
                         false -> BinarySearchResult { found: false, position: lo },
                         true -> {
                             match half <= formed.length - lo {
@@ -770,7 +770,7 @@ machine conformance_bsearch_step(
                                     let cmp: u64 = compare_formed_key(formed[mid], declaration, has_application, application_hash);
                                     match cmp {
                                         1u64 -> BinarySearchResult { found: true, position: mid },
-                                        0u64 -> conformance_bsearch_step(formed, mid + 1u64, rem - 1u64, declaration, has_application, application_hash),
+                                        0u64 -> conformance_bsearch_step(formed, mid + 1u64, remaining - 1u64, declaration, has_application, application_hash),
                                         _ -> conformance_bsearch_step(formed, lo, half, declaration, has_application, application_hash)
                                     }
                                 }
@@ -811,8 +811,8 @@ machine schema_bsearch_step(
                 false -> BinarySearchResult { found: false, position: lo },
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
-                    match rem >= 1u64 {
+                    let remaining: u64 = span - half;
+                    match remaining >= 1u64 {
                         false -> BinarySearchResult { found: false, position: lo },
                         true -> {
                             match half <= schemas.length - lo {
@@ -821,7 +821,7 @@ machine schema_bsearch_step(
                                     let cmp: u64 = compare_symbol_key(schemas[mid].declaration, declaration);
                                     match cmp {
                                         1u64 -> BinarySearchResult { found: true, position: mid },
-                                        0u64 -> schema_bsearch_step(schemas, mid + 1u64, rem - 1u64, declaration),
+                                        0u64 -> schema_bsearch_step(schemas, mid + 1u64, remaining - 1u64, declaration),
                                         _ -> schema_bsearch_step(schemas, lo, half, declaration)
                                     }
                                 }
@@ -1125,23 +1125,23 @@ public machine insert_record_binding(
 machine map_invocations_step(
     source_invocations: @[u64],
     count: u64,
-    idx: u64,
+    index: u64,
     service_map: @[u64],
     out_invocations: @mutable [u64]
 ) -> bool8
     requires count <= source_invocations.length
     requires count <= out_invocations.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true -> {
-            let reach_id: u64 = source_invocations[idx];
+            let reach_id: u64 = source_invocations[index];
             match reach_id < service_map.length {
                 false -> false,
                 true -> {
-                    out_invocations[idx] = service_map[reach_id];
-                    map_invocations_step(source_invocations, count, idx + 1u64, service_map, out_invocations)
+                    out_invocations[index] = service_map[reach_id];
+                    map_invocations_step(source_invocations, count, index + 1u64, service_map, out_invocations)
                 }
             }
         }
@@ -1151,18 +1151,18 @@ machine map_invocations_step(
 machine is_sorted_u64_step(
     values: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= values.length
-    requires idx >= 1u64
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index >= 1u64
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true -> {
-            match values[idx - 1u64] <= values[idx] {
+            match values[index - 1u64] <= values[index] {
                 false -> false,
-                true -> is_sorted_u64_step(values, count, idx + 1u64)
+                true -> is_sorted_u64_step(values, count, index + 1u64)
             }
         }
     }

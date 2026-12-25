@@ -10,18 +10,18 @@ use stage_assembly.omg;
 
 public machine spans_equal(
     pool: @[u8],
-    a: |logical_inventory|::TextSpan,
-    b: |logical_inventory|::TextSpan
+    left: |logical_inventory|::TextSpan,
+    right: |logical_inventory|::TextSpan
 ) -> bool8 {
-    |logical_inventory|::spans_equal(pool, a, b)
+    |logical_inventory|::spans_equal(pool, left, right)
 }
 
 public machine search_sorted_u64(
     rows: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64
 ) -> |stage_assembly|::SortedSearchU64
-    requires len <= rows.length
-    ensures result.index <= len {
-    |stage_assembly|::search_sorted_u64(rows, len, target)
+    requires byte_length <= rows.length
+    ensures result.index <= byte_length {
+    |stage_assembly|::search_sorted_u64(rows, byte_length, target)
 }

@@ -161,11 +161,11 @@ public machine delta_admit_compute(
         terminates by machine_count - callee {
         transition callee < machine_count {
             true -> {
-                let idx: u64 = callee as u64;
-                let abi_invalid: bool8 = prev_abi[idx] == 0u64 || next_abi[idx] == 0u64 || prev_abi[idx] != next_abi[idx] || |loading|::bytes32_eq(
-                    prev_content[idx],
+                let index: u64 = callee as u64;
+                let abi_invalid: bool8 = prev_abi[index] == 0u64 || next_abi[index] == 0u64 || prev_abi[index] != next_abi[index] || |loading|::bytes32_eq(
+                    prev_content[index],
                     zero32
-                ) || |loading|::bytes32_eq(next_content[idx], zero32);
+                ) || |loading|::bytes32_eq(next_content[index], zero32);
                 transition abi_invalid {
                     false ->
                         mark_abi_changes(

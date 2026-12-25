@@ -151,7 +151,7 @@ machine prove_nat_bit_op_comm(
     let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, core.nat_zero);
     let refl: u32 = |ico|::term_refl(arena, terms, natural, constant_zero_2);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, natural, refl);
-    let z: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
+    let third_value: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
     let shift: u32 = |ico|::term_shift(arena, terms, memo, work, motive, 0, 1);
     let ih_ty: u32 = |ico|::term_apply(arena, terms, shift, bound_0);
     let op4: u32 = |ico|::term_shift(arena, terms, memo, work, bound_1, 0, 4);
@@ -186,9 +186,9 @@ machine prove_nat_bit_op_comm(
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, natural, trans);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_4);
     let abstraction_6: u32 = |ico|::term_lambda(arena, terms, ih_ty, abstraction_5);
-    let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_6);
-    let shift_2: u32 = |ico|::term_shift(arena, terms, memo, work, z, 0, 1);
-    let shift_3: u32 = |ico|::term_shift(arena, terms, memo, work, s, 0, 1);
+    let state: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_6);
+    let shift_2: u32 = |ico|::term_shift(arena, terms, memo, work, third_value, 0, 1);
+    let shift_3: u32 = |ico|::term_shift(arena, terms, memo, work, state, 0, 1);
     let apply_four_5: u32 = |ico|::term_apply_four(arena, terms, nrec, shift, shift_2, shift_3, bound_0);
     let abstraction_7: u32 = |ico|::term_lambda(arena, terms, natural, apply_four_5);
     let abstraction_8: u32 = |ico|::term_lambda(arena, terms, hcomm_ty, abstraction_7);
@@ -291,9 +291,9 @@ machine prove_nat_and_comm(
     let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, ops.bool_and);
     let args_1: [u32; 5] = [constant_zero_2, hc, ay, bound_1, bound_0];
     let e1: u32 = |ico|::term_apply_many(arena, terms, constant_zero, @args_1[..]);
-    let a1: u32 = |ico|::term_shift(arena, terms, memo, work, bound_1, 0, 1);
+    let second_arg: u32 = |ico|::term_shift(arena, terms, memo, work, bound_1, 0, 1);
     let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, ops.nat_bit_op);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, constant_zero_3, constant_zero_2, bound_0, y1, a1);
+    let apply_four: u32 = |ico|::term_apply_four(arena, terms, constant_zero_3, constant_zero_2, bound_0, y1, second_arg);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
     let apply2_13: u32 = |ico|::term_apply2(arena, terms, nat_add_comm, bound_1, bound_0);
     let e2: u32 = |ico|::proof_cong(arena, terms, memo, work, natural, natural, abstraction_2, ay, ya, apply2_13);
@@ -359,9 +359,9 @@ machine prove_nat_or_comm(
     let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, ops.bool_or);
     let args_1: [u32; 5] = [constant_zero_2, hc, ay, bound_1, bound_0];
     let e1: u32 = |ico|::term_apply_many(arena, terms, constant_zero, @args_1[..]);
-    let a1: u32 = |ico|::term_shift(arena, terms, memo, work, bound_1, 0, 1);
+    let second_arg: u32 = |ico|::term_shift(arena, terms, memo, work, bound_1, 0, 1);
     let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, ops.nat_bit_op);
-    let apply_four: u32 = |ico|::term_apply_four(arena, terms, constant_zero_3, constant_zero_2, bound_0, y1, a1);
+    let apply_four: u32 = |ico|::term_apply_four(arena, terms, constant_zero_3, constant_zero_2, bound_0, y1, second_arg);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, natural, apply_four);
     let apply2_13: u32 = |ico|::term_apply2(arena, terms, nat_add_comm, bound_1, bound_0);
     let e2: u32 = |ico|::proof_cong(arena, terms, memo, work, natural, natural, abstraction_2, ay, ya, apply2_13);
@@ -531,12 +531,12 @@ machine prove_zero_left(
     let nrec: u32 = |ico|::term_constant_level(arena, terms, core.nat_rec, |ico|::TYPE_ZERO);
     let motive: u32 = |ico|::term_lambda(arena, terms, natural, binder);
     let refl: u32 = |ico|::term_refl(arena, terms, natural, nz);
-    let z: u32 = |ico|::term_lambda(arena, terms, natural, refl);
+    let third_value: u32 = |ico|::term_lambda(arena, terms, natural, refl);
     let ih_ty: u32 = |ico|::term_apply(arena, terms, motive, bound_0);
     let bound_2: u32 = |ico|::term_variable(arena, terms, 2);
     let hy: u32 = |ico|::term_apply1(arena, terms, ops.nat_half, bound_0);
     let ly: u32 = |ico|::term_apply1(arena, terms, ops.nat_lsb, bound_0);
-    let cur: u32 = |ico|::term_apply_four(arena, terms, constant_zero, constant_zero_2, bound_2, nz, hy);
+    let current: u32 = |ico|::term_apply_four(arena, terms, constant_zero, constant_zero_2, bound_2, nz, hy);
     let two_zero: u32 = |ico|::term_two_zero(arena, terms);
     let op0_ly: u32 = |ico|::term_apply2(arena, terms, op_decl, two_zero, ly);
     let apply2: u32 = |ico|::term_apply2(arena, terms, op_decl, two_zero, bound_0);
@@ -544,20 +544,20 @@ machine prove_zero_left(
     let cm: u32 = |ico|::term_lambda(arena, terms, two_type, identity_2);
     let refl_2: u32 = |ico|::term_refl(arena, terms, two_type, two_zero);
     let e_bit: u32 = |ico|::term_case_two(arena, terms, cm, refl_2, refl_2, ly);
-    let cur1: u32 = |ico|::term_shift(arena, terms, memo, work, cur, 0, 1);
+    let cur1: u32 = |ico|::term_shift(arena, terms, memo, work, current, 0, 1);
     let apply2_2: u32 = |ico|::term_apply2(arena, terms, ops.nat_bit_cons, bound_0, cur1);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, two_type, apply2_2);
     let e1: u32 = |ico|::proof_cong(arena, terms, memo, work, two_type, natural, abstraction, op0_ly, two_zero, e_bit);
     let constant_zero_3: u32 = |ico|::term_constant_zero(arena, terms, core.nat_double);
     let applied: u32 = |ico|::term_apply(arena, terms, bound_1, hy);
-    let e2: u32 = |ico|::proof_cong(arena, terms, memo, work, natural, natural, constant_zero_3, cur, nz, applied);
-    let apply2_3: u32 = |ico|::term_apply2(arena, terms, ops.nat_bit_cons, op0_ly, cur);
-    let apply1: u32 = |ico|::term_apply1(arena, terms, core.nat_double, cur);
+    let e2: u32 = |ico|::proof_cong(arena, terms, memo, work, natural, natural, constant_zero_3, current, nz, applied);
+    let apply2_3: u32 = |ico|::term_apply2(arena, terms, ops.nat_bit_cons, op0_ly, current);
+    let apply1: u32 = |ico|::term_apply1(arena, terms, core.nat_double, current);
     let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, natural, apply2_3, apply1, nz, e1, e2);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, natural, trans);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, ih_ty, abstraction_2);
-    let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_3);
-    let apply_four_2: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_0);
+    let state: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_3);
+    let apply_four_2: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, third_value, state, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four_2);
     |ico|::define(arena, terms, decls, statement, evidence, 2, |shape|::Conclusion::Identity { declaration: core.nat })
 }
@@ -596,7 +596,7 @@ machine prove_nat_or_fuel_zero_left(
     let applied_2: u32 = |ico|::term_apply(arena, terms, applied, bound_0);
     let sym: u32 = |ico|::proof_sym(arena, terms, memo, work, natural, bound_1, nz, applied_2);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, apply2_2, sym);
-    let z: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
+    let third_value: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
     let ih_ty: u32 = |ico|::term_apply(arena, terms, motive, bound_0);
     let bound_2: u32 = |ico|::term_variable(arena, terms, 2);
     let apply1_3: u32 = |ico|::term_apply1(arena, terms, core.nat_succ, bound_2);
@@ -605,7 +605,7 @@ machine prove_nat_or_fuel_zero_left(
     let bound_3: u32 = |ico|::term_variable(arena, terms, 3);
     let hy: u32 = |ico|::term_apply1(arena, terms, ops.nat_half, bound_1);
     let ly: u32 = |ico|::term_apply1(arena, terms, ops.nat_lsb, bound_1);
-    let cur: u32 = |ico|::term_apply_four(arena, terms, constant_zero, constant_zero_2, bound_3, nz, hy);
+    let current: u32 = |ico|::term_apply_four(arena, terms, constant_zero, constant_zero_2, bound_3, nz, hy);
     let constant_zero_5: u32 = |ico|::term_constant_zero(arena, terms, nat_bits.nat_half_le_pred);
     let args_1: [u32; 3] = [bound_1, bound_3, bound_0];
     let apply_many: u32 = |ico|::term_apply_many(arena, terms, constant_zero_5, @args_1[..]);
@@ -614,16 +614,16 @@ machine prove_nat_or_fuel_zero_left(
     let ly1: u32 = |ico|::term_shift(arena, terms, memo, work, ly, 0, 1);
     let apply2_4: u32 = |ico|::term_apply2(arena, terms, ops.nat_bit_cons, ly1, bound_0);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, natural, apply2_4);
-    let e1: u32 = |ico|::proof_cong(arena, terms, memo, work, natural, natural, abstraction_2, cur, hy, e_ih);
-    let apply2_5: u32 = |ico|::term_apply2(arena, terms, ops.nat_bit_cons, ly, cur);
+    let e1: u32 = |ico|::proof_cong(arena, terms, memo, work, natural, natural, abstraction_2, current, hy, e_ih);
+    let apply2_5: u32 = |ico|::term_apply2(arena, terms, ops.nat_bit_cons, ly, current);
     let apply2_6: u32 = |ico|::term_apply2(arena, terms, ops.nat_bit_cons, ly, hy);
     let apply1_5: u32 = |ico|::term_apply1(arena, terms, nat_bits.nat_reconstruct, bound_1);
     let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, natural, apply2_5, apply2_6, bound_1, e1, apply1_5);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, apply2_3, trans);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_3);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, ih_ty, abstraction_4);
-    let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_5);
-    let apply_four_2: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_0);
+    let state: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_5);
+    let apply_four_2: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, third_value, state, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four_2);
     |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Identity { declaration: core.nat })
 }
@@ -662,7 +662,7 @@ machine prove_nat_and_not_fuel_zero_right(
     let applied_2: u32 = |ico|::term_apply(arena, terms, applied, bound_0);
     let sym: u32 = |ico|::proof_sym(arena, terms, memo, work, natural, bound_1, nz, applied_2);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, apply2_2, sym);
-    let z: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
+    let third_value: u32 = |ico|::term_lambda(arena, terms, natural, abstraction);
     let ih_ty: u32 = |ico|::term_apply(arena, terms, motive, bound_0);
     let bound_2: u32 = |ico|::term_variable(arena, terms, 2);
     let apply1_3: u32 = |ico|::term_apply1(arena, terms, core.nat_succ, bound_2);
@@ -671,7 +671,7 @@ machine prove_nat_and_not_fuel_zero_right(
     let bound_3: u32 = |ico|::term_variable(arena, terms, 3);
     let ha: u32 = |ico|::term_apply1(arena, terms, ops.nat_half, bound_1);
     let la: u32 = |ico|::term_apply1(arena, terms, ops.nat_lsb, bound_1);
-    let cur: u32 = |ico|::term_apply_four(arena, terms, constant_zero, constant_zero_2, bound_3, ha, nz);
+    let current: u32 = |ico|::term_apply_four(arena, terms, constant_zero, constant_zero_2, bound_3, ha, nz);
     let constant_zero_5: u32 = |ico|::term_constant_zero(arena, terms, nat_bits.nat_half_le_pred);
     let args_1: [u32; 3] = [bound_1, bound_3, bound_0];
     let apply_many: u32 = |ico|::term_apply_many(arena, terms, constant_zero_5, @args_1[..]);
@@ -680,16 +680,16 @@ machine prove_nat_and_not_fuel_zero_right(
     let la1: u32 = |ico|::term_shift(arena, terms, memo, work, la, 0, 1);
     let apply2_4: u32 = |ico|::term_apply2(arena, terms, ops.nat_bit_cons, la1, bound_0);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, natural, apply2_4);
-    let e1: u32 = |ico|::proof_cong(arena, terms, memo, work, natural, natural, abstraction_2, cur, ha, e_ih);
-    let apply2_5: u32 = |ico|::term_apply2(arena, terms, ops.nat_bit_cons, la, cur);
+    let e1: u32 = |ico|::proof_cong(arena, terms, memo, work, natural, natural, abstraction_2, current, ha, e_ih);
+    let apply2_5: u32 = |ico|::term_apply2(arena, terms, ops.nat_bit_cons, la, current);
     let apply2_6: u32 = |ico|::term_apply2(arena, terms, ops.nat_bit_cons, la, ha);
     let apply1_5: u32 = |ico|::term_apply1(arena, terms, nat_bits.nat_reconstruct, bound_1);
     let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, natural, apply2_5, apply2_6, bound_1, e1, apply1_5);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, apply2_3, trans);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_3);
     let abstraction_5: u32 = |ico|::term_lambda(arena, terms, ih_ty, abstraction_4);
-    let s: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_5);
-    let apply_four_2: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, z, s, bound_0);
+    let state: u32 = |ico|::term_lambda(arena, terms, natural, abstraction_5);
+    let apply_four_2: u32 = |ico|::term_apply_four(arena, terms, nrec, motive, third_value, state, bound_0);
     let evidence: u32 = |ico|::term_lambda(arena, terms, natural, apply_four_2);
     |ico|::define(arena, terms, decls, statement, evidence, 3, |shape|::Conclusion::Identity { declaration: core.nat })
 }
@@ -844,30 +844,30 @@ machine prove_nonnegative_step(
         false -> core.int_double
     };
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let z: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
+    let third_value: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
     let bound_1: u32 = |ico|::term_variable(arena, terms, 1);
     let bound_0: u32 = |ico|::term_variable(arena, terms, 0);
     let apply1: u32 = |ico|::term_apply1(arena, terms, f_decl, bound_1);
     let identity: u32 = |ico|::term_id(arena, terms, integer, apply1, bound_0);
-    let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_le, z, bound_1);
-    let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_le, z, bound_0);
+    let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_le, third_value, bound_1);
+    let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_le, third_value, bound_0);
     let arrow: u32 = |ico|::term_arrow(arena, terms, memo, work, apply2, apply2_2);
     let arrow_2: u32 = |ico|::term_arrow(arena, terms, memo, work, identity, arrow);
     let binder: u32 = |ico|::term_pi(arena, terms, integer, arrow_2);
     let statement: u32 = |ico|::term_pi(arena, terms, integer, binder);
 
     let bound_2: u32 = |ico|::term_variable(arena, terms, 2);
-    let ha_ty: u32 = |ico|::term_apply2(arena, terms, core.int_le, z, bound_2);
+    let ha_ty: u32 = |ico|::term_apply2(arena, terms, core.int_le, third_value, bound_2);
     let bound_3: u32 = |ico|::term_variable(arena, terms, 3);
     let aa: u32 = |ico|::term_apply2(arena, terms, core.int_add, bound_3, bound_3);
     let da: u32 = |ico|::term_apply1(arena, terms, core.int_double, bound_3);
     let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, order.int_add_monotone_both);
-    let args_1: [u32; 6] = [z, bound_3, z, bound_3, bound_0, bound_0];
+    let args_1: [u32; 6] = [third_value, bound_3, third_value, bound_3, bound_0, bound_0];
     let sum_ev: u32 = |ico|::term_apply_many(arena, terms, constant_zero, @args_1[..]);
     let constant_zero_2: u32 = |ico|::term_constant_zero(arena, terms, order.int_le_subst_right);
     let apply1_2: u32 = |ico|::term_apply1(arena, terms, order.int_double_eq_add, bound_3);
     let sym: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, da, aa, apply1_2);
-    let args_2: [u32; 5] = [z, aa, da, sym, sum_ev];
+    let args_2: [u32; 5] = [third_value, aa, da, sym, sum_ev];
     let z_le_da: u32 = |ico|::term_apply_many(arena, terms, constant_zero_2, @args_2[..]);
     let z_le_fa: u32 = match is_odd {
         true -> {
@@ -877,7 +877,7 @@ machine prove_nonnegative_step(
             let args_3: [u32; 3] = [da, oa, apply1_3];
             let da_le_oa: u32 = |ico|::term_apply_many(arena, terms, constant_zero_3, @args_3[..]);
             let constant_zero_4: u32 = |ico|::term_constant_zero(arena, terms, order.int_le_trans);
-            let args_4: [u32; 5] = [z, da, oa, z_le_da, da_le_oa];
+            let args_4: [u32; 5] = [third_value, da, oa, z_le_da, da_le_oa];
             let apply_many: u32 = |ico|::term_apply_many(arena, terms, constant_zero_4, @args_4[..]);
             apply_many
         },
@@ -886,7 +886,7 @@ machine prove_nonnegative_step(
         }
     };
     let apply1_4: u32 = |ico|::term_apply1(arena, terms, f_decl, bound_3);
-    let args_5: [u32; 5] = [z, apply1_4, bound_2, bound_1, z_le_fa];
+    let args_5: [u32; 5] = [third_value, apply1_4, bound_2, bound_1, z_le_fa];
     let apply_many_2: u32 = |ico|::term_apply_many(arena, terms, constant_zero_2, @args_5[..]);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, ha_ty, apply_many_2);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, identity, abstraction);
@@ -1006,13 +1006,13 @@ machine prove_int_mul_pow2_step(
     let apply2_4: u32 = |ico|::term_apply2(arena, terms, core.int_mul, bound_5, pk);
     let s3: u32 = |ico|::term_apply1(arena, terms, core.int_double, apply2_4);
     let s4: u32 = |ico|::term_apply1(arena, terms, core.int_double, bound_3);
-    let p1: u32 = |ico|::term_apply2(arena, terms, mul.int_mul_comm, bound_5, dpk);
+    let second_param: u32 = |ico|::term_apply2(arena, terms, mul.int_mul_comm, bound_5, dpk);
     let p2: u32 = |ico|::term_apply2(arena, terms, mul.int_double_mul, pk, bound_5);
     let constant_zero: u32 = |ico|::term_constant_zero(arena, terms, core.int_double);
     let apply2_5: u32 = |ico|::term_apply2(arena, terms, mul.int_mul_comm, pk, bound_5);
     let p3: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, constant_zero, apply2_3, apply2_4, apply2_5);
     let p4: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, constant_zero, apply2_4, bound_3, bound_1);
-    let t1: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s1, s2, p1, p2);
+    let t1: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s1, s2, second_param, p2);
     let t2: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s2, s3, t1, p3);
     let t3: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s3, s4, t2, p4);
     let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s4, bound_2, t3, bound_0);
@@ -1068,7 +1068,7 @@ machine prove_bit_step(
         false -> ops.bool_or
     };
     let integer: u32 = |ico|::term_constant_zero(arena, terms, core.int_type);
-    let z: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
+    let third_value: u32 = |ico|::term_constant_zero(arena, terms, core.int_zero);
     let bound_5: u32 = |ico|::term_variable(arena, terms, 5);
     let bound_4: u32 = |ico|::term_variable(arena, terms, 4);
     let bound_3: u32 = |ico|::term_variable(arena, terms, 3);
@@ -1081,8 +1081,8 @@ machine prove_bit_step(
     let identity_2: u32 = |ico|::term_id(arena, terms, integer, bound_4, apply1_2);
     let apply1_3: u32 = |ico|::term_apply1(arena, terms, fres, bound_0);
     let identity_3: u32 = |ico|::term_id(arena, terms, integer, apply1_3, bound_3);
-    let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_le, z, bound_2);
-    let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_le, z, bound_1);
+    let apply2: u32 = |ico|::term_apply2(arena, terms, core.int_le, third_value, bound_2);
+    let apply2_2: u32 = |ico|::term_apply2(arena, terms, core.int_le, third_value, bound_1);
     let apply2_3: u32 = |ico|::term_apply2(arena, terms, int_op, bound_2, bound_1);
     let identity_4: u32 = |ico|::term_id(arena, terms, integer, apply2_3, bound_0);
     let apply2_4: u32 = |ico|::term_apply2(arena, terms, int_op, bound_5, bound_4);
@@ -1106,7 +1106,7 @@ machine prove_bit_step(
     let eq_y_ty: u32 = |ico|::term_id(arena, terms, integer, bound_5, apply1_4);
     let apply1_5: u32 = |ico|::term_apply1(arena, terms, fres, bound_2);
     let eq_r_ty: u32 = |ico|::term_id(arena, terms, integer, apply1_5, bound_5);
-    let ha_ty: u32 = |ico|::term_apply2(arena, terms, core.int_le, z, bound_5);
+    let ha_ty: u32 = |ico|::term_apply2(arena, terms, core.int_le, third_value, bound_5);
     let bound_7: u32 = |ico|::term_variable(arena, terms, 7);
     let bound_6: u32 = |ico|::term_variable(arena, terms, 6);
     let apply2_5: u32 = |ico|::term_apply2(arena, terms, int_op, bound_7, bound_6);
@@ -1117,14 +1117,14 @@ machine prove_bit_step(
     let bound_8: u32 = |ico|::term_variable(arena, terms, 8);
     let ka: u32 = |ico|::term_fst(arena, terms, bound_2);
     let nka: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, ka);
-    let apply2_6: u32 = |ico|::term_apply2(arena, terms, core.int_add, z, nka);
+    let apply2_6: u32 = |ico|::term_apply2(arena, terms, core.int_add, third_value, nka);
     let apply1_6: u32 = |ico|::term_apply1(arena, terms, order.int_add_zero_left, nka);
     let sym: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply2_6, nka, apply1_6);
     let snd: u32 = |ico|::term_snd(arena, terms, bound_2);
     let ea: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, nka, apply2_6, bound_8, sym, snd);
     let ky: u32 = |ico|::term_fst(arena, terms, bound_1);
     let nky: u32 = |ico|::term_apply1(arena, terms, core.int_nonneg, ky);
-    let apply2_7: u32 = |ico|::term_apply2(arena, terms, core.int_add, z, nky);
+    let apply2_7: u32 = |ico|::term_apply2(arena, terms, core.int_add, third_value, nky);
     let apply1_7: u32 = |ico|::term_apply1(arena, terms, order.int_add_zero_left, nky);
     let sym_2: u32 = |ico|::proof_sym(arena, terms, memo, work, integer, apply2_7, nky, apply1_7);
     let snd_2: u32 = |ico|::term_snd(arena, terms, bound_1);
@@ -1172,11 +1172,11 @@ machine prove_bit_step(
     let identity_6: u32 = |ico|::term_id(arena, terms, integer, apply2_14, apply1_10);
     let abstraction: u32 = |ico|::term_lambda(arena, terms, integer, identity_6);
     let step_a: u32 = |ico|::proof_transport(arena, terms, memo, work, integer, abstraction, nka, bound_8, ea, base_term);
-    let a1: u32 = |ico|::term_shift(arena, terms, memo, work, bound_8, 0, 1);
-    let apply1_11: u32 = |ico|::term_apply1(arena, terms, fa, a1);
+    let second_arg: u32 = |ico|::term_shift(arena, terms, memo, work, bound_8, 0, 1);
+    let apply1_11: u32 = |ico|::term_apply1(arena, terms, fa, second_arg);
     let apply1_12: u32 = |ico|::term_apply1(arena, terms, fy, bound_0);
     let apply2_16: u32 = |ico|::term_apply2(arena, terms, int_op, apply1_11, apply1_12);
-    let apply2_17: u32 = |ico|::term_apply2(arena, terms, int_op, a1, bound_0);
+    let apply2_17: u32 = |ico|::term_apply2(arena, terms, int_op, second_arg, bound_0);
     let apply1_13: u32 = |ico|::term_apply1(arena, terms, fres, apply2_17);
     let identity_7: u32 = |ico|::term_id(arena, terms, integer, apply2_16, apply1_13);
     let abstraction_2: u32 = |ico|::term_lambda(arena, terms, integer, identity_7);
@@ -1186,7 +1186,7 @@ machine prove_bit_step(
     let shift: u32 = |ico|::term_shift(arena, terms, memo, work, bound_10, 0, 1);
     let apply2_18: u32 = |ico|::term_apply2(arena, terms, int_op, bound_0, shift);
     let abstraction_3: u32 = |ico|::term_lambda(arena, terms, integer, apply2_18);
-    let p1: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_3, bound_11, fa_a, bound_5);
+    let second_param: u32 = |ico|::proof_cong(arena, terms, memo, work, integer, integer, abstraction_3, bound_11, fa_a, bound_5);
     let shift_2: u32 = |ico|::term_shift(arena, terms, memo, work, fa_a, 0, 1);
     let apply2_19: u32 = |ico|::term_apply2(arena, terms, int_op, shift_2, bound_0);
     let abstraction_4: u32 = |ico|::term_lambda(arena, terms, integer, apply2_19);
@@ -1199,7 +1199,7 @@ machine prove_bit_step(
     let s2: u32 = |ico|::term_apply2(arena, terms, int_op, fa_a, fy_y);
     let s3: u32 = |ico|::term_apply1(arena, terms, fres, apply2_20);
     let s4: u32 = |ico|::term_apply1(arena, terms, fres, bound_6);
-    let t1: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s1, s2, p1, p2);
+    let t1: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s1, s2, second_param, p2);
     let t2: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s2, s3, t1, core_step);
     let t3: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s3, s4, t2, p4);
     let trans: u32 = |ico|::proof_trans(arena, terms, memo, work, integer, lhs, s4, bound_9, t3, bound_3);

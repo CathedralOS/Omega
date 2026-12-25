@@ -64,9 +64,9 @@ machine is_valid_borrow_access(
 }
 
 machine is_power_of_two_u64(
-    v: u64
+    value: u64
 ) -> bool8 {
-    v > 0u64 && (v & (v - 1u64)) == 0u64
+    value > 0u64 && (value & (value - 1u64)) == 0u64
 }
 
 // Mirrors `reference_projection` borrow-crossing admissibility in `projections.rs`.
@@ -211,19 +211,19 @@ public machine apply_borrowed_element_index(
 
     machine slot_indices_can_shift(
         slots: @[PointerSlot],
-        i: u64,
-        len: u64,
+        index: u64,
+        byte_length: u64,
         delta: u64
     ) -> bool8
-        requires i <= len && len < slots.length && delta <= 1u64
-        terminates by len - i {
-        transition i < len {
+        requires index <= byte_length && byte_length < slots.length && delta <= 1u64
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                let s: PointerSlot = slots[i];
-                let ok_here: bool8 = s.indices_start <= 18446744073709551615u64 - delta && s.indices_end <= 18446744073709551615u64 - delta;
+                let slot: PointerSlot = slots[index];
+                let ok_here: bool8 = slot.indices_start <= 18446744073709551615u64 - delta && slot.indices_end <= 18446744073709551615u64 - delta;
                 transition ok_here {
                     false -> false,
-                    true -> slot_indices_can_shift(slots, i + 1u64, len, delta)
+                    true -> slot_indices_can_shift(slots, index + 1u64, byte_length, delta)
                 }
             },
             false -> true
@@ -232,30 +232,30 @@ public machine apply_borrowed_element_index(
 
     machine shift_slot_indices(
         slots: @mutable [PointerSlot],
-        i: u64,
-        len: u64,
+        index: u64,
+        byte_length: u64,
         delta: u64
     )
-        requires i <= len && len < slots.length && delta <= 1u64
-        terminates by len - i {
-        transition i < len {
+        requires index <= byte_length && byte_length < slots.length && delta <= 1u64
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                let s: PointerSlot = slots[i];
-                let new_start: u64 = match s.indices_start <= 18446744073709551615u64 - delta {
-                    true -> s.indices_start + delta,
-                    false -> s.indices_start
+                let slot: PointerSlot = slots[index];
+                let new_start: u64 = match slot.indices_start <= 18446744073709551615u64 - delta {
+                    true -> slot.indices_start + delta,
+                    false -> slot.indices_start
                 };
-                let new_end: u64 = match s.indices_end <= 18446744073709551615u64 - delta {
-                    true -> s.indices_end + delta,
-                    false -> s.indices_end
+                let new_end: u64 = match slot.indices_end <= 18446744073709551615u64 - delta {
+                    true -> slot.indices_end + delta,
+                    false -> slot.indices_end
                 };
-                slots[i] = PointerSlot {
-                    byte_offset: s.byte_offset,
+                slots[index] = PointerSlot {
+                    byte_offset: slot.byte_offset,
                     indices_start: new_start,
                     indices_end: new_end,
-                    scalar_descriptor: s.scalar_descriptor
+                    scalar_descriptor: slot.scalar_descriptor
                 };
-                shift_slot_indices(slots, i + 1u64, len, delta)
+                shift_slot_indices(slots, index + 1u64, byte_length, delta)
             },
             false -> done()
         }
@@ -263,14 +263,14 @@ public machine apply_borrowed_element_index(
 
     machine shift_slots_right(
         slots: @mutable [PointerSlot],
-        idx: u64
+        index: u64
     )
-        requires idx < slots.length
-        terminates by idx {
-        transition idx > 0u64 {
+        requires index < slots.length
+        terminates by index {
+        transition index > 0u64 {
             true -> {
-                slots[idx] = slots[idx - 1u64];
-                shift_slots_right(slots, idx - 1u64)
+                slots[index] = slots[index - 1u64];
+                shift_slots_right(slots, index - 1u64)
             },
             false -> done()
         }
@@ -278,14 +278,14 @@ public machine apply_borrowed_element_index(
 
     machine shift_elements_right(
         elements: @mutable [|si|::RuntimeElement],
-        idx: u64
+        index: u64
     )
-        requires idx < elements.length
-        terminates by idx {
-        transition idx > 0u64 {
+        requires index < elements.length
+        terminates by index {
+        transition index > 0u64 {
             true -> {
-                elements[idx] = elements[idx - 1u64];
-                shift_elements_right(elements, idx - 1u64)
+                elements[index] = elements[index - 1u64];
+                shift_elements_right(elements, index - 1u64)
             },
             false -> done()
         }
@@ -541,11 +541,11 @@ public machine compute_collection_window(
     ) -> |si|::MulU64Res {
         transition storage_kind == STORAGE_BORROWED {
             true -> {
-                let sz: u64 = match out_extent_kind == EXTENT_STORED_LENGTH {
+                let size: u64 = match out_extent_kind == EXTENT_STORED_LENGTH {
                     true -> 16u64,
                     false -> 8u64
                 };
-                |si|::MulU64Res { ok: true, value: sz }
+                |si|::MulU64Res { ok: true, value: size }
             },
             false -> {
                 transition storage_kind == STORAGE_INLINE {
@@ -581,16 +581,16 @@ public machine case_projection_admissible(
 
     machine no_scalar_descriptor(
         slots: @[PointerSlot],
-        i: u64,
-        len: u64
+        index: u64,
+        byte_length: u64
     ) -> bool8
-        requires i <= len && len <= slots.length
-        terminates by len - i {
-        transition i < len {
+        requires index <= byte_length && byte_length <= slots.length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                transition slots[i].scalar_descriptor {
+                transition slots[index].scalar_descriptor {
                     true -> false,
-                    false -> no_scalar_descriptor(slots, i + 1u64, len)
+                    false -> no_scalar_descriptor(slots, index + 1u64, byte_length)
                 }
             },
             false -> true

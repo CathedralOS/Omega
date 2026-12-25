@@ -642,35 +642,35 @@ machine compute_machine_inst_span(
     block_start: u64,
     block_count: u64,
     index: u64,
-    acc: MachineInstSpan
+    accumulator: MachineInstSpan
 ) -> MachineInstSpan
     requires block_start <= |lpir|::MAX_LOWERED_BLOCKS && block_count <= |lpir|::MAX_LOWERED_BLOCKS - block_start && index <= block_count
     terminates by block_count - index {
-    transition !acc.valid || index == block_count {
-        true -> acc,
+    transition !accumulator.valid || index == block_count {
+        true -> accumulator,
         false -> {
-            let blk: |lpir|::LoweredBlock = program.blocks[block_start + index];
-            let b_count: u64 = blk.inst_count as u64;
+            let block: |lpir|::LoweredBlock = program.blocks[block_start + index];
+            let b_count: u64 = block.inst_count as u64;
             match b_count == 0u64 {
-                true -> compute_machine_inst_span(program, block_start, block_count, index + 1u64, acc),
+                true -> compute_machine_inst_span(program, block_start, block_count, index + 1u64, accumulator),
                 false -> {
-                    let b_start: u64 = blk.inst_start as u64;
+                    let b_start: u64 = block.inst_start as u64;
                     match b_start <= |lpir|::MAX_LOWERED_INSTS && b_count <= |lpir|::MAX_LOWERED_INSTS - b_start {
                         false -> MachineInstSpan { valid: false, .. },
                         true -> {
                             let b_end: u64 = b_start + b_count;
-                            let next_acc: MachineInstSpan = match acc.has_insts {
+                            let next_acc: MachineInstSpan = match accumulator.has_insts {
                                 false -> MachineInstSpan { has_insts: true, start: b_start, end: b_end, valid: true },
                                 true ->
                                     MachineInstSpan {
                                         has_insts: true,
-                                        start: match b_start < acc.start {
+                                        start: match b_start < accumulator.start {
                                             true -> b_start,
-                                            false -> acc.start
+                                            false -> accumulator.start
                                         },
-                                        end: match b_end > acc.end {
+                                        end: match b_end > accumulator.end {
                                             true -> b_end,
-                                            false -> acc.end
+                                            false -> accumulator.end
                                         },
                                         valid: true
                                     }

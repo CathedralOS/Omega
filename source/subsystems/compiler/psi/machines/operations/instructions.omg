@@ -31,16 +31,16 @@ data PushPendingResult [copy] {
 machine clear_visited_step(
     visited: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= visited.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            visited[idx] = false;
-            clear_visited_step(visited, count, idx + 1u64)
+            visited[index] = false;
+            clear_visited_step(visited, count, index + 1u64)
         }
     }
 }
@@ -53,16 +53,16 @@ public machine psi_can_end_the_process_slice(
 
     machine scan_ext(
         machines: @[MachineProcessSliceSummary],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= machines.length
-        terminates by machines.length - idx {
-        transition idx < machines.length {
+        requires index <= machines.length
+        terminates by machines.length - index {
+        transition index < machines.length {
             false -> false,
             true ->
-                match machines[idx].has_external_completion {
+                match machines[index].has_external_completion {
                     true -> true,
-                    false -> scan_ext(machines, idx + 1u64)
+                    false -> scan_ext(machines, index + 1u64)
                 }
         }
     }
@@ -82,15 +82,15 @@ public machine psi_can_end_the_process_from_csr_into(
     visited: @mutable [bool8],
     pending: @mutable [u64]
 ) -> ProcessExitReachResult {
-    let n: u64 = machines.length;
-    match visited.length < n || pending.length < n {
+    let total_count: u64 = machines.length;
+    match visited.length < total_count || pending.length < total_count {
         true -> ProcessExitReachResult { ok: false, can_end: true },
         false -> {
-            clear_visited_step(visited, n, 0u64);
+            clear_visited_step(visited, total_count, 0u64);
             let init: PushPendingResult = push_csr_unvisited(machines, entry_machine_id, visited, pending, 0u64);
             match init.overflow {
                 true -> ProcessExitReachResult { ok: false, can_end: true },
-                false -> dfs_csr(machines, direct_callees_pool, boundary_calls_pool, cleanup_callees_pool, providers, visited, pending, init.count, n)
+                false -> dfs_csr(machines, direct_callees_pool, boundary_calls_pool, cleanup_callees_pool, providers, visited, pending, init.count, total_count)
             }
         }
     }
@@ -98,16 +98,16 @@ public machine psi_can_end_the_process_from_csr_into(
     machine find_csr_machine(
         machines: @[MachineProcessSliceSummary],
         machine_id: u32,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= machines.length
-        terminates by machines.length - idx {
-        transition idx < machines.length {
+        requires index <= machines.length
+        terminates by machines.length - index {
+        transition index < machines.length {
             false -> machines.length,
             true ->
-                match machines[idx].id == machine_id {
-                    true -> idx,
-                    false -> find_csr_machine(machines, machine_id, idx + 1u64)
+                match machines[index].id == machine_id {
+                    true -> index,
+                    false -> find_csr_machine(machines, machine_id, index + 1u64)
                 }
         }
     }
@@ -122,18 +122,18 @@ public machine psi_can_end_the_process_from_csr_into(
         requires machines.length <= visited.length
         requires pending_count <= pending.length
         ensures result.count <= pending.length {
-        let idx: u64 = find_csr_machine(machines, target_id, 0u64);
-        match idx < machines.length {
+        let index: u64 = find_csr_machine(machines, target_id, 0u64);
+        match index < machines.length {
             false -> PushPendingResult { overflow: false, count: pending_count },
             true ->
-                match visited[idx] {
+                match visited[index] {
                     true -> PushPendingResult { overflow: false, count: pending_count },
                     false ->
                         match pending_count == pending.length {
                             true -> PushPendingResult { overflow: true, count: pending_count },
                             false -> {
-                                visited[idx] = true;
-                                pending[pending_count] = idx;
+                                visited[index] = true;
+                                pending[pending_count] = index;
                                 PushPendingResult { overflow: false, count: pending_count + 1u64 }
                             }
                         }
@@ -145,25 +145,25 @@ public machine psi_can_end_the_process_from_csr_into(
         machines: @[MachineProcessSliceSummary],
         pool: @[u32],
         start: u64,
-        len: u64,
-        idx: u64,
+        byte_length: u64,
+        index: u64,
         visited: @mutable [bool8],
         pending: @mutable [u64],
         pending_count: u64
     ) -> PushPendingResult
         requires machines.length <= visited.length
-        requires start <= pool.length && len <= pool.length - start
-        requires idx <= len
+        requires start <= pool.length && byte_length <= pool.length - start
+        requires index <= byte_length
         requires pending_count <= pending.length
         ensures result.count <= pending.length
-        terminates by len - idx {
-        transition idx < len {
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> PushPendingResult { overflow: false, count: pending_count },
             true -> {
-                let next: PushPendingResult = push_csr_unvisited(machines, pool[start + idx], visited, pending, pending_count);
+                let next: PushPendingResult = push_csr_unvisited(machines, pool[start + index], visited, pending, pending_count);
                 match next.overflow {
                     true -> next,
-                    false -> push_csr_callees(machines, pool, start, len, idx + 1u64, visited, pending, next.count)
+                    false -> push_csr_callees(machines, pool, start, byte_length, index + 1u64, visited, pending, next.count)
                 }
             }
         }
@@ -205,26 +205,26 @@ public machine psi_can_end_the_process_from_csr_into(
         machines: @[MachineProcessSliceSummary],
         pool: @[u32],
         start: u64,
-        len: u64,
-        idx: u64,
+        byte_length: u64,
+        index: u64,
         providers: @[ProviderCandidateRow],
         visited: @mutable [bool8],
         pending: @mutable [u64],
         pending_count: u64
     ) -> PushPendingResult
         requires machines.length <= visited.length
-        requires start <= pool.length && len <= pool.length - start
-        requires idx <= len
+        requires start <= pool.length && byte_length <= pool.length - start
+        requires index <= byte_length
         requires pending_count <= pending.length
         ensures result.count <= pending.length
-        terminates by len - idx {
-        transition idx < len && providers.length > 0u64 {
+        terminates by byte_length - index {
+        transition index < byte_length && providers.length > 0u64 {
             false -> PushPendingResult { overflow: false, count: pending_count },
             true -> {
-                let next: PushPendingResult = push_csr_providers(machines, providers, pool[start + idx], 0u64, visited, pending, pending_count);
+                let next: PushPendingResult = push_csr_providers(machines, providers, pool[start + index], 0u64, visited, pending, pending_count);
                 match next.overflow {
                     true -> next,
-                    false -> push_csr_boundaries(machines, pool, start, len, idx + 1u64, providers, visited, pending, next.count)
+                    false -> push_csr_boundaries(machines, pool, start, byte_length, index + 1u64, providers, visited, pending, next.count)
                 }
             }
         }
@@ -251,27 +251,27 @@ public machine psi_can_end_the_process_from_csr_into(
                     true -> ProcessExitReachResult { ok: false, can_end: true },
                     false -> {
                         let top: u64 = pending_count - 1u64;
-                        let cur: u64 = pending[top];
-                        match cur < machines.length {
+                        let current: u64 = pending[top];
+                        match current < machines.length {
                             false -> ProcessExitReachResult { ok: false, can_end: true },
                             true -> {
-                                let m: MachineProcessSliceSummary = machines[cur];
-                                match m.has_external_completion {
+                                let machine_entry: MachineProcessSliceSummary = machines[current];
+                                match machine_entry.has_external_completion {
                                     true -> ProcessExitReachResult { ok: true, can_end: true },
                                     false ->
-                                        match m.has_call_machine {
+                                        match machine_entry.has_call_machine {
                                             true -> ProcessExitReachResult { ok: true, can_end: psi_can_end_the_process_slice(machines) },
                                             false ->
-                                                match m.direct_callees_start <= direct_callees_pool.length && m.direct_callees_len <= direct_callees_pool.length - m.direct_callees_start
-                                                        && m.boundary_calls_start <= boundary_calls_pool.length && m.boundary_calls_len <= boundary_calls_pool.length - m.boundary_calls_start
-                                                        && m.cleanup_callees_start <= cleanup_callees_pool.length && m.cleanup_callees_len <= cleanup_callees_pool.length - m.cleanup_callees_start {
+                                                match machine_entry.direct_callees_start <= direct_callees_pool.length && machine_entry.direct_callees_len <= direct_callees_pool.length - machine_entry.direct_callees_start
+                                                        && machine_entry.boundary_calls_start <= boundary_calls_pool.length && machine_entry.boundary_calls_len <= boundary_calls_pool.length - machine_entry.boundary_calls_start
+                                                        && machine_entry.cleanup_callees_start <= cleanup_callees_pool.length && machine_entry.cleanup_callees_len <= cleanup_callees_pool.length - machine_entry.cleanup_callees_start {
                                                     false -> ProcessExitReachResult { ok: false, can_end: true },
                                                     true -> {
                                                         let after_direct: PushPendingResult = push_csr_callees(
                                                             machines,
                                                             direct_callees_pool,
-                                                            m.direct_callees_start,
-                                                            m.direct_callees_len,
+                                                            machine_entry.direct_callees_start,
+                                                            machine_entry.direct_callees_len,
                                                             0u64,
                                                             visited,
                                                             pending,
@@ -283,8 +283,8 @@ public machine psi_can_end_the_process_from_csr_into(
                                                                 let after_boundary: PushPendingResult = push_csr_boundaries(
                                                                     machines,
                                                                     boundary_calls_pool,
-                                                                    m.boundary_calls_start,
-                                                                    m.boundary_calls_len,
+                                                                    machine_entry.boundary_calls_start,
+                                                                    machine_entry.boundary_calls_len,
                                                                     0u64,
                                                                     providers,
                                                                     visited,
@@ -297,8 +297,8 @@ public machine psi_can_end_the_process_from_csr_into(
                                                                         let after_cleanup: PushPendingResult = push_csr_callees(
                                                                             machines,
                                                                             cleanup_callees_pool,
-                                                                            m.cleanup_callees_start,
-                                                                            m.cleanup_callees_len,
+                                                                            machine_entry.cleanup_callees_start,
+                                                                            machine_entry.cleanup_callees_len,
                                                                             0u64,
                                                                             visited,
                                                                             pending,
@@ -363,22 +363,22 @@ machine provider_only_bound_to_public_requirement(
     provider_count: u64,
     candidate_id: u32,
     public_boundary: u32,
-    idx: u64,
+    index: u64,
     matched: bool8
 ) -> bool8
     requires provider_count <= providers.length
-    requires idx <= provider_count
-    terminates by provider_count - idx {
-    match idx < provider_count {
+    requires index <= provider_count
+    terminates by provider_count - index {
+    match index < provider_count {
         false -> matched,
         true -> {
-            let row: ProviderCandidateRow = providers[idx];
+            let row: ProviderCandidateRow = providers[index];
             match row.candidate == candidate_id {
-                false -> provider_only_bound_to_public_requirement(providers, provider_count, candidate_id, public_boundary, idx + 1u64, matched),
+                false -> provider_only_bound_to_public_requirement(providers, provider_count, candidate_id, public_boundary, index + 1u64, matched),
                 true ->
                     match row.boundary != public_boundary {
                         true -> false,
-                        false -> provider_only_bound_to_public_requirement(providers, provider_count, candidate_id, public_boundary, idx + 1u64, true)
+                        false -> provider_only_bound_to_public_requirement(providers, provider_count, candidate_id, public_boundary, index + 1u64, true)
                     }
             }
         }
@@ -414,19 +414,19 @@ public machine psi_excludes_zero_exit_status_csr(
     machine span_contains(
         pool: @[u32],
         start: u64,
-        len: u64,
+        byte_length: u64,
         target: u32,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires start <= pool.length && len <= pool.length - start
-        requires idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires start <= pool.length && byte_length <= pool.length - start
+        requires index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> false,
             true ->
-                match pool[start + idx] == target {
+                match pool[start + index] == target {
                     true -> true,
-                    false -> span_contains(pool, start, len, target, idx + 1u64)
+                    false -> span_contains(pool, start, byte_length, target, index + 1u64)
                 }
         }
     }
@@ -436,14 +436,14 @@ public machine psi_excludes_zero_exit_status_csr(
         direct_pool: @[u32],
         cleanup_pool: @[u32],
         target_id: u32,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= machines.length
-        terminates by machines.length - idx {
-        transition idx < machines.length {
+        requires index <= machines.length
+        terminates by machines.length - index {
+        transition index < machines.length {
             false -> false,
             true -> {
-                let caller: MachineProcessSliceSummary = machines[idx];
+                let caller: MachineProcessSliceSummary = machines[index];
                 match caller.direct_callees_start <= direct_pool.length && caller.direct_callees_len <= direct_pool.length - caller.direct_callees_start
                         && caller.cleanup_callees_start <= cleanup_pool.length && caller.cleanup_callees_len <= cleanup_pool.length - caller.cleanup_callees_start {
                     false -> true,
@@ -456,7 +456,7 @@ public machine psi_excludes_zero_exit_status_csr(
                                 0u64
                             ) {
                             true -> true,
-                            false -> machine_invoked_csr(machines, direct_pool, cleanup_pool, target_id, idx + 1u64)
+                            false -> machine_invoked_csr(machines, direct_pool, cleanup_pool, target_id, index + 1u64)
                         }
                 }
             }
@@ -472,15 +472,15 @@ public machine psi_excludes_zero_exit_status_csr(
         has_entry_machine: bool8,
         entry_machine_id: u32,
         any_call_machine_op: bool8,
-        idx: u64,
+        index: u64,
         saw_literal: bool8
     ) -> bool8
-        requires idx <= sites.length
-        terminates by sites.length - idx {
-        transition idx < sites.length {
+        requires index <= sites.length
+        terminates by sites.length - index {
+        transition index < sites.length {
             false -> saw_literal,
             true -> {
-                let site: ExternalCompletionSiteSummary = sites[idx];
+                let site: ExternalCompletionSiteSummary = sites[index];
                 match !site.is_process_exit || site.argument_count != 1u64 {
                     true -> false,
                     false ->
@@ -495,7 +495,7 @@ public machine psi_excludes_zero_exit_status_csr(
                                     has_entry_machine,
                                     entry_machine_id,
                                     any_call_machine_op,
-                                    idx + 1u64,
+                                    index + 1u64,
                                     true
                                 ),
                             false -> {
@@ -521,7 +521,7 @@ public machine psi_excludes_zero_exit_status_csr(
                                             has_entry_machine,
                                             entry_machine_id,
                                             any_call_machine_op,
-                                            idx + 1u64,
+                                            index + 1u64,
                                             saw_literal
                                         )
                                 }

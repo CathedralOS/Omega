@@ -86,11 +86,11 @@ machine record_sealed_primitive(
     table: @mutable SealedPrimitiveTable,
     symbol: u32,
     kind: u8,
-    op: u8
+    operation: u8
 ) {
     let count: u64 = table.count;
     match symbol != 0u32 && count <= SEALED_PRIMITIVE_CAPACITY {
-        true -> upsert(table, symbol, kind, op, 0u64, count),
+        true -> upsert(table, symbol, kind, operation, 0u64, count),
         false -> {}
     }
 
@@ -98,7 +98,7 @@ machine record_sealed_primitive(
         table: @mutable SealedPrimitiveTable,
         symbol: u32,
         kind: u8,
-        op: u8,
+        operation: u8,
         entry_index: u64,
         limit: u64
     )
@@ -108,7 +108,7 @@ machine record_sealed_primitive(
             false -> {
                 match limit < SEALED_PRIMITIVE_CAPACITY {
                     true -> {
-                        table.entries[limit] = SealedPrimitiveEntry { symbol: symbol, kind: kind, op: op };
+                        table.entries[limit] = SealedPrimitiveEntry { symbol: symbol, kind: kind, op: operation };
                     },
                     false -> {}
                 };
@@ -118,9 +118,9 @@ machine record_sealed_primitive(
             true -> {
                 transition table.entries[entry_index].symbol == symbol {
                     true -> {
-                        table.entries[entry_index] = SealedPrimitiveEntry { symbol: symbol, kind: kind, op: op };
+                        table.entries[entry_index] = SealedPrimitiveEntry { symbol: symbol, kind: kind, op: operation };
                     },
-                    false -> upsert(table, symbol, kind, op, entry_index + 1u64, limit)
+                    false -> upsert(table, symbol, kind, operation, entry_index + 1u64, limit)
                 }
             }
         }
@@ -135,16 +135,17 @@ machine index_operation(
     name: @[u8],
     symbol: u32
 ) {
-    let op: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
+    let operation: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
     let kind: u8 = match {
-        !op.found || op.intrinsic.tag != |sealed|::SI_COMPILER_PRIMITIVE -> PRIMITIVE_KIND_NONE,
-        file == |files|::BF_CORE_EACH && op.intrinsic.sub == |sealed|::CP_CORE_EACH -> PRIMITIVE_KIND_CORE_EACH,
-        file == |files|::BF_CORE_RESIDENT && op.intrinsic.sub == |sealed|::CP_CORE_RESIDENT -> PRIMITIVE_KIND_CORE_RESIDENT,
-        file == |files|::BF_CORE_RESIDENT && op.intrinsic.sub == |sealed|::CP_CORE_RESIDENT_PINNED_FIELD_MUT -> PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT,
+        !operation.found || operation.intrinsic.tag != |sealed|::SI_COMPILER_PRIMITIVE -> PRIMITIVE_KIND_NONE,
+        file == |files|::BF_CORE_EACH && operation.intrinsic.sub == |sealed|::CP_CORE_EACH -> PRIMITIVE_KIND_CORE_EACH,
+        file == |files|::BF_CORE_RESIDENT && operation.intrinsic.sub == |sealed|::CP_CORE_RESIDENT -> PRIMITIVE_KIND_CORE_RESIDENT,
+        file == |files|::BF_CORE_RESIDENT && operation.intrinsic.sub == |sealed|::CP_CORE_RESIDENT_PINNED_FIELD_MUT ->
+            PRIMITIVE_KIND_CORE_RESIDENT_PINNED_FIELD_MUT,
         _ -> PRIMITIVE_KIND_NONE
     };
     match kind != PRIMITIVE_KIND_NONE {
-        true -> record_sealed_primitive(@mutable bindings.sealed_primitives, symbol, kind, op.intrinsic.aux),
+        true -> record_sealed_primitive(@mutable bindings.sealed_primitives, symbol, kind, operation.intrinsic.aux),
         false -> {}
     }
 }
@@ -155,21 +156,21 @@ machine index_sealed_intrinsic(
     name: @[u8],
     symbol: u32
 ) {
-    let op: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
-    match op.found {
+    let operation: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, name);
+    match operation.found {
         false -> {},
         true ->
-            match op.intrinsic.tag == |sealed|::SI_HOSTED_PRIMITIVE && op.intrinsic.sub == |sealed|::HOSTED_OP_PROCESS_EXIT {
+            match operation.intrinsic.tag == |sealed|::SI_HOSTED_PRIMITIVE && operation.intrinsic.sub == |sealed|::HOSTED_OP_PROCESS_EXIT {
                 true -> {
                     bindings.process_exit.primitive = symbol;
                 },
                 false ->
-                    match op.intrinsic.tag == |sealed|::SI_ALPHA_PRIMITIVE && op.intrinsic.sub == |sealed|::ALPHA_OP_CONSOLE_READ_BYTE {
+                    match operation.intrinsic.tag == |sealed|::SI_ALPHA_PRIMITIVE && operation.intrinsic.sub == |sealed|::ALPHA_OP_CONSOLE_READ_BYTE {
                         true -> {
                             bindings.read_byte.primitive = symbol;
                         },
                         false ->
-                            match op.intrinsic.tag == |sealed|::SI_ALPHA_PRIMITIVE && op.intrinsic.sub == |sealed|::ALPHA_OP_CONSOLE_WRITE_BYTE {
+                            match operation.intrinsic.tag == |sealed|::SI_ALPHA_PRIMITIVE && operation.intrinsic.sub == |sealed|::ALPHA_OP_CONSOLE_WRITE_BYTE {
                                 true -> {
                                     bindings.write_byte.primitive = symbol;
                                 },

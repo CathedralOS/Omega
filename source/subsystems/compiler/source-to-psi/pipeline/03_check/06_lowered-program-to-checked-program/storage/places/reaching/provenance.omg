@@ -107,10 +107,10 @@ public machine named_case_lookup(
 }
 
 machine segment_eq(
-    a: BackingSegment,
-    b: BackingSegment
+    left: BackingSegment,
+    right: BackingSegment
 ) -> bool8 {
-    a.kind == b.kind && a.value == b.value
+    left.kind == right.kind && left.value == right.value
 }
 
 machine backing_index_selector(
@@ -129,19 +129,19 @@ machine backing_index_selector(
 machine has_runtime_index_step(
     segments: @[BackingSegment],
     offset: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
     requires offset <= segments.length
-    requires len <= segments.length - offset
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= segments.length - offset
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> false,
         true ->
-            match segments[offset + idx].kind == SEG_RUNTIME_INDEX {
+            match segments[offset + index].kind == SEG_RUNTIME_INDEX {
                 true -> true,
-                false -> has_runtime_index_step(segments, offset, len, idx + 1u64)
+                false -> has_runtime_index_step(segments, offset, byte_length, index + 1u64)
             }
     }
 }
@@ -151,17 +151,17 @@ machine lookup_same_evaluation_step(
     selector: u64,
     from_block: u64,
     to_block: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= stabilities.length
-    terminates by stabilities.length - idx {
-    match idx < stabilities.length {
+    requires index <= stabilities.length
+    terminates by stabilities.length - index {
+    match index < stabilities.length {
         false -> false,
         true -> {
-            let s: SelectorStability = stabilities[idx];
-            match s.selector == selector && s.from_block == from_block && s.to_block == to_block {
-                true -> s.same_eval,
-                false -> lookup_same_evaluation_step(stabilities, selector, from_block, to_block, idx + 1u64)
+            let state: SelectorStability = stabilities[index];
+            match state.selector == selector && state.from_block == from_block && state.to_block == to_block {
+                true -> state.same_eval,
+                false -> lookup_same_evaluation_step(stabilities, selector, from_block, to_block, index + 1u64)
             }
         }
     }
@@ -172,19 +172,19 @@ machine lookup_index_relation_step(
     block_id: u64,
     left_sel: u64,
     right_sel: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= relations.length
-    terminates by relations.length - idx {
-    match idx < relations.length {
+    requires index <= relations.length
+    terminates by relations.length - index {
+    match index < relations.length {
         false -> INDEX_REL_UNKNOWN,
         true -> {
-            let f: IndexRelationFact = relations[idx];
-            let matched: bool8 = f.block_id == block_id && ((f.left_selector == left_sel && f.right_selector == right_sel) || (f.left_selector == right_sel
-                && f.right_selector == left_sel));
+            let field_value: IndexRelationFact = relations[index];
+            let matched: bool8 = field_value.block_id == block_id && ((field_value.left_selector == left_sel && field_value.right_selector == right_sel)
+                || (field_value.left_selector == right_sel && field_value.right_selector == left_sel));
             match matched {
-                true -> f.relation,
-                false -> lookup_index_relation_step(relations, block_id, left_sel, right_sel, idx + 1u64)
+                true -> field_value.relation,
+                false -> lookup_index_relation_step(relations, block_id, left_sel, right_sel, index + 1u64)
             }
         }
     }
@@ -193,26 +193,26 @@ machine lookup_index_relation_step(
 machine all_runtime_selectors_stable_step(
     segments: @[BackingSegment],
     offset: u64,
-    len: u64,
+    byte_length: u64,
     from_block: u64,
     to_block: u64,
     stabilities: @[SelectorStability],
-    idx: u64
+    index: u64
 ) -> bool8
     requires offset <= segments.length
-    requires len <= segments.length - offset
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= segments.length - offset
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> true,
         true -> {
-            let seg: BackingSegment = segments[offset + idx];
+            let seg: BackingSegment = segments[offset + index];
             match seg.kind == SEG_RUNTIME_INDEX {
-                false -> all_runtime_selectors_stable_step(segments, offset, len, from_block, to_block, stabilities, idx + 1u64),
+                false -> all_runtime_selectors_stable_step(segments, offset, byte_length, from_block, to_block, stabilities, index + 1u64),
                 true ->
                     match lookup_same_evaluation_step(stabilities, seg.value, from_block, to_block, 0u64) {
                         false -> false,
-                        true -> all_runtime_selectors_stable_step(segments, offset, len, from_block, to_block, stabilities, idx + 1u64)
+                        true -> all_runtime_selectors_stable_step(segments, offset, byte_length, from_block, to_block, stabilities, index + 1u64)
                     }
             }
         }
@@ -226,31 +226,31 @@ machine disjoint_segments_step(
     common_len: u64,
     use_block: u64,
     relations: @[IndexRelationFact],
-    idx: u64
+    index: u64
 ) -> bool8
     requires left_offset <= segments.length
     requires common_len <= segments.length - left_offset
     requires right_offset <= segments.length
     requires common_len <= segments.length - right_offset
-    requires idx <= common_len
-    terminates by common_len - idx {
-    match idx < common_len {
+    requires index <= common_len
+    terminates by common_len - index {
+    match index < common_len {
         false -> false,
         true -> {
-            let a: BackingSegment = segments[left_offset + idx];
-            let b: BackingSegment = segments[right_offset + idx];
-            let s1: u64 = backing_index_selector(a);
-            let s2: u64 = backing_index_selector(b);
+            let left: BackingSegment = segments[left_offset + index];
+            let right: BackingSegment = segments[right_offset + index];
+            let s1: u64 = backing_index_selector(left);
+            let s2: u64 = backing_index_selector(right);
             match s1 != |lat|::NO_ID && s2 != |lat|::NO_ID {
                 true ->
                     match lookup_index_relation_step(relations, use_block, s1, s2, 0u64) == INDEX_REL_NOT_EQUAL {
                         true -> true,
-                        false -> disjoint_segments_step(segments, left_offset, right_offset, common_len, use_block, relations, idx + 1u64)
+                        false -> disjoint_segments_step(segments, left_offset, right_offset, common_len, use_block, relations, index + 1u64)
                     },
                 false ->
-                    match segment_eq(a, b) {
+                    match segment_eq(left, right) {
                         false -> false,
-                        true -> disjoint_segments_step(segments, left_offset, right_offset, common_len, use_block, relations, idx + 1u64)
+                        true -> disjoint_segments_step(segments, left_offset, right_offset, common_len, use_block, relations, index + 1u64)
                     }
             }
         }
@@ -312,26 +312,26 @@ machine equal_prefix_segments_step(
     prefix_len: u64,
     relation_block: u64,
     relations: @[IndexRelationFact],
-    idx: u64
+    index: u64
 ) -> bool8
     requires written_offset <= segments.length
     requires prefix_len <= segments.length - written_offset
     requires goal_offset <= segments.length
     requires prefix_len <= segments.length - goal_offset
-    requires idx <= prefix_len
-    terminates by prefix_len - idx {
-    match idx < prefix_len {
+    requires index <= prefix_len
+    terminates by prefix_len - index {
+    match index < prefix_len {
         false -> true,
         true -> {
-            let a: BackingSegment = segments[written_offset + idx];
-            let b: BackingSegment = segments[goal_offset + idx];
-            match segment_eq(a, b) {
-                true -> equal_prefix_segments_step(segments, written_offset, goal_offset, prefix_len, relation_block, relations, idx + 1u64),
+            let left: BackingSegment = segments[written_offset + index];
+            let right: BackingSegment = segments[goal_offset + index];
+            match segment_eq(left, right) {
+                true -> equal_prefix_segments_step(segments, written_offset, goal_offset, prefix_len, relation_block, relations, index + 1u64),
                 false -> {
-                    let s1: u64 = backing_index_selector(a);
-                    let s2: u64 = backing_index_selector(b);
+                    let s1: u64 = backing_index_selector(left);
+                    let s2: u64 = backing_index_selector(right);
                     match s1 != |lat|::NO_ID && s2 != |lat|::NO_ID && lookup_index_relation_step(relations, relation_block, s1, s2, 0u64) == INDEX_REL_EQUAL {
-                        true -> equal_prefix_segments_step(segments, written_offset, goal_offset, prefix_len, relation_block, relations, idx + 1u64),
+                        true -> equal_prefix_segments_step(segments, written_offset, goal_offset, prefix_len, relation_block, relations, index + 1u64),
                         false -> false
                     }
                 }

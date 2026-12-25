@@ -90,21 +90,21 @@ machine compare_bytes_at(
 
 machine compare_scoped_key(
     pool: @[u8],
-    a: ScopedPathKey,
-    b: ScopedPathKey
+    left: ScopedPathKey,
+    right: ScopedPathKey
 ) -> i8
-    requires a.path_start <= pool.length
-    requires a.path_len <= pool.length - a.path_start
-    requires b.path_start <= pool.length
-    requires b.path_len <= pool.length - b.path_start {
-    let ord: i8 = compare_bytes_at(pool, a.path_start, a.path_len, b.path_start, b.path_len, 0u64);
+    requires left.path_start <= pool.length
+    requires left.path_len <= pool.length - left.path_start
+    requires right.path_start <= pool.length
+    requires right.path_len <= pool.length - right.path_start {
+    let ord: i8 = compare_bytes_at(pool, left.path_start, left.path_len, right.path_start, right.path_len, 0u64);
     match ord != 0i8 {
         true -> ord,
         false ->
-            match a.scope < b.scope {
+            match left.scope < right.scope {
                 true -> -1i8,
                 false ->
-                    match a.scope > b.scope {
+                    match left.scope > right.scope {
                         true -> 1i8,
                         false -> 0i8
                     }
@@ -117,18 +117,18 @@ machine search_import_states(
     states: @[ImportStateEntry],
     target: ScopedPathKey,
     lo: u64,
-    len: u64
+    byte_length: u64
 ) -> SearchResult
     requires target.path_start <= pool.length
     requires target.path_len <= pool.length - target.path_start
     requires lo <= states.length
-    requires len <= states.length - lo
-    terminates by len {
-    match len == 0u64 {
+    requires byte_length <= states.length - lo
+    terminates by byte_length {
+    match byte_length == 0u64 {
         true -> SearchResult { found: false, index: lo },
         false -> {
-            let half: u64 = len / 2u64;
-            match half < len && half <= states.length - lo {
+            let half: u64 = byte_length / 2u64;
+            match half < byte_length && half <= states.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
                     let entry: ScopedPathKey = states[mid].key;
@@ -140,9 +140,9 @@ machine search_import_states(
                                 false ->
                                     match ord < 0i8 {
                                         true -> {
-                                            let rem: u64 = len - half;
-                                            match rem >= 1u64 {
-                                                true -> search_import_states(pool, states, target, mid + 1u64, rem - 1u64),
+                                            let remaining: u64 = byte_length - half;
+                                            match remaining >= 1u64 {
+                                                true -> search_import_states(pool, states, target, mid + 1u64, remaining - 1u64),
                                                 false -> SearchResult { found: false, index: mid + 1u64 }
                                             }
                                         },
@@ -242,29 +242,29 @@ machine import_states_valid(
     machine step(
         pool: @[u8],
         states: @[ImportStateEntry],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= states.length
-        terminates by states.length - idx {
-        transition idx < states.length {
+        requires index <= states.length
+        terminates by states.length - index {
+        transition index < states.length {
             false -> true,
             true -> {
-                let cur: ImportStateEntry = states[idx];
-                let cur_ok: bool8 = cur.key.scope <= SCOPE_PRODUCT && cur.state <= SOURCE_ALREADY_LOADED && cur.key.path_start <= pool.length
-                    && cur.key.path_len <= pool.length - cur.key.path_start;
+                let current: ImportStateEntry = states[index];
+                let cur_ok: bool8 = current.key.scope <= SCOPE_PRODUCT && current.state <= SOURCE_ALREADY_LOADED && current.key.path_start <= pool.length
+                    && current.key.path_len <= pool.length - current.key.path_start;
                 match cur_ok {
                     false -> false,
                     true ->
-                        match idx == 0u64 {
-                            true -> step(pool, states, idx + 1u64),
+                        match index == 0u64 {
+                            true -> step(pool, states, index + 1u64),
                             false -> {
-                                let prev: ScopedPathKey = states[idx - 1u64].key;
+                                let prev: ScopedPathKey = states[index - 1u64].key;
                                 match prev.path_start <= pool.length && prev.path_len <= pool.length - prev.path_start {
                                     false -> false,
                                     true ->
-                                        match compare_scoped_key(pool, prev, cur.key) < 0i8 {
+                                        match compare_scoped_key(pool, prev, current.key) < 0i8 {
                                             false -> false,
-                                            true -> step(pool, states, idx + 1u64)
+                                            true -> step(pool, states, index + 1u64)
                                         }
                                 }
                             }
@@ -417,18 +417,18 @@ machine search_generated_keys(
     occupied: @[ScopedPathKey],
     target: ScopedPathKey,
     lo: u64,
-    len: u64
+    byte_length: u64
 ) -> SearchResult
     requires target.path_start <= pool.length
     requires target.path_len <= pool.length - target.path_start
     requires lo <= occupied.length
-    requires len <= occupied.length - lo
-    terminates by len {
-    match len == 0u64 {
+    requires byte_length <= occupied.length - lo
+    terminates by byte_length {
+    match byte_length == 0u64 {
         true -> SearchResult { found: false, index: lo },
         false -> {
-            let half: u64 = len / 2u64;
-            match half < len && half <= occupied.length - lo {
+            let half: u64 = byte_length / 2u64;
+            match half < byte_length && half <= occupied.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
                     let entry: ScopedPathKey = occupied[mid];
@@ -440,9 +440,9 @@ machine search_generated_keys(
                                 false ->
                                     match ord < 0i8 {
                                         true -> {
-                                            let rem: u64 = len - half;
-                                            match rem >= 1u64 {
-                                                true -> search_generated_keys(pool, occupied, target, mid + 1u64, rem - 1u64),
+                                            let remaining: u64 = byte_length - half;
+                                            match remaining >= 1u64 {
+                                                true -> search_generated_keys(pool, occupied, target, mid + 1u64, remaining - 1u64),
                                                 false -> SearchResult { found: false, index: mid + 1u64 }
                                             }
                                         },
@@ -542,28 +542,28 @@ machine scoped_keys_valid(
     machine step(
         pool: @[u8],
         keys: @[ScopedPathKey],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= keys.length
-        terminates by keys.length - idx {
-        transition idx < keys.length {
+        requires index <= keys.length
+        terminates by keys.length - index {
+        transition index < keys.length {
             false -> true,
             true -> {
-                let cur: ScopedPathKey = keys[idx];
-                let cur_ok: bool8 = cur.scope <= SCOPE_PRODUCT && cur.path_start <= pool.length && cur.path_len <= pool.length - cur.path_start;
+                let current: ScopedPathKey = keys[index];
+                let cur_ok: bool8 = current.scope <= SCOPE_PRODUCT && current.path_start <= pool.length && current.path_len <= pool.length - current.path_start;
                 match cur_ok {
                     false -> false,
                     true ->
-                        match idx == 0u64 {
-                            true -> step(pool, keys, idx + 1u64),
+                        match index == 0u64 {
+                            true -> step(pool, keys, index + 1u64),
                             false -> {
-                                let prev: ScopedPathKey = keys[idx - 1u64];
+                                let prev: ScopedPathKey = keys[index - 1u64];
                                 match prev.path_start <= pool.length && prev.path_len <= pool.length - prev.path_start {
                                     false -> false,
                                     true ->
-                                        match compare_scoped_key(pool, prev, cur) < 0i8 {
+                                        match compare_scoped_key(pool, prev, current) < 0i8 {
                                             false -> false,
-                                            true -> step(pool, keys, idx + 1u64)
+                                            true -> step(pool, keys, index + 1u64)
                                         }
                                 }
                             }
@@ -577,27 +577,27 @@ machine scoped_keys_valid(
 public machine mount_generated_file(
     pool: @[u8],
     occupied: @mutable [ScopedPathKey],
-    len: u64,
+    byte_length: u64,
     key: ScopedPathKey,
     exists_on_disk: bool8
 ) -> MountGeneratedResult
-    requires len <= occupied.length
+    requires byte_length <= occupied.length
     requires key.path_start <= pool.length
     requires key.path_len <= pool.length - key.path_start {
-    match exists_on_disk || key.scope > SCOPE_PRODUCT || !scoped_keys_valid(pool, @occupied[0u64..len]) {
-        true -> MountGeneratedResult { status: GEN_COLLISION, new_len: len },
+    match exists_on_disk || key.scope > SCOPE_PRODUCT || !scoped_keys_valid(pool, @occupied[0u64..byte_length]) {
+        true -> MountGeneratedResult { status: GEN_COLLISION, new_len: byte_length },
         false -> {
-            let search: SearchResult = lookup_generated_key(pool, @occupied[0u64..len], key);
+            let search: SearchResult = lookup_generated_key(pool, @occupied[0u64..byte_length], key);
             match search.found {
-                true -> MountGeneratedResult { status: GEN_COLLISION, new_len: len },
+                true -> MountGeneratedResult { status: GEN_COLLISION, new_len: byte_length },
                 false ->
-                    match len < occupied.length && search.index <= len {
+                    match byte_length < occupied.length && search.index <= byte_length {
                         true -> {
-                            shift_keys_right(occupied, search.index, len);
+                            shift_keys_right(occupied, search.index, byte_length);
                             occupied[search.index] = key;
-                            MountGeneratedResult { status: GEN_OK, new_len: len + 1u64 }
+                            MountGeneratedResult { status: GEN_OK, new_len: byte_length + 1u64 }
                         },
-                        false -> MountGeneratedResult { status: GEN_CAPACITY, new_len: len }
+                        false -> MountGeneratedResult { status: GEN_CAPACITY, new_len: byte_length }
                     }
             }
         }
@@ -620,12 +620,12 @@ machine ends_with_omg(
     requires path.start <= pool.length
     requires path.len <= pool.length - path.start {
     let start: u64 = path.start;
-    let len: u64 = path.len;
-    match len >= 4u64 && start <= pool.length && len <= pool.length - start {
+    let byte_length: u64 = path.len;
+    match byte_length >= 4u64 && start <= pool.length && byte_length <= pool.length - start {
         false -> false,
         true -> {
-            let tail: @[u8] = @pool[start..start + len];
-            tail[len - 4u64] == 46u8 && tail[len - 3u64] == 111u8 && tail[len - 2u64] == 109u8 && tail[len - 1u64] == 103u8
+            let tail: @[u8] = @pool[start..start + byte_length];
+            tail[byte_length - 4u64] == 46u8 && tail[byte_length - 3u64] == 111u8 && tail[byte_length - 2u64] == 109u8 && tail[byte_length - 1u64] == 103u8
         }
     }
 }
@@ -721,27 +721,27 @@ machine path_slices_valid_and_sorted(
     machine step(
         pool: @[u8],
         paths: @[PathSlice],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= paths.length
-        terminates by paths.length - idx {
-        transition idx < paths.length {
+        requires index <= paths.length
+        terminates by paths.length - index {
+        transition index < paths.length {
             false -> true,
             true -> {
-                let cur: PathSlice = paths[idx];
-                match cur.start <= pool.length && cur.len <= pool.length - cur.start {
+                let current: PathSlice = paths[index];
+                match current.start <= pool.length && current.len <= pool.length - current.start {
                     false -> false,
                     true ->
-                        match idx == 0u64 {
-                            true -> step(pool, paths, idx + 1u64),
+                        match index == 0u64 {
+                            true -> step(pool, paths, index + 1u64),
                             false -> {
-                                let prev: PathSlice = paths[idx - 1u64];
+                                let prev: PathSlice = paths[index - 1u64];
                                 match prev.start <= pool.length && prev.len <= pool.length - prev.start {
                                     false -> false,
                                     true ->
-                                        match compare_bytes_at(pool, prev.start, prev.len, cur.start, cur.len, 0u64) < 0i8 {
+                                        match compare_bytes_at(pool, prev.start, prev.len, current.start, current.len, 0u64) < 0i8 {
                                             false -> false,
-                                            true -> step(pool, paths, idx + 1u64)
+                                            true -> step(pool, paths, index + 1u64)
                                         }
                                 }
                             }
@@ -757,36 +757,36 @@ machine bsearch_sorted_paths(
     sorted_paths: @[PathSlice],
     target: PathSlice,
     lo: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
     requires target.start <= pool.length
     requires target.len <= pool.length - target.start
     requires lo <= sorted_paths.length
-    requires len <= sorted_paths.length - lo
-    terminates by len {
-    transition len == 0u64 {
+    requires byte_length <= sorted_paths.length - lo
+    terminates by byte_length {
+    transition byte_length == 0u64 {
         true -> false,
         false -> {
-            let half: u64 = len / 2u64;
-            transition half < len && half <= sorted_paths.length - lo {
+            let half: u64 = byte_length / 2u64;
+            transition half < byte_length && half <= sorted_paths.length - lo {
                 false -> false,
                 true -> {
                     let mid: u64 = lo + half;
                     let entry: PathSlice = sorted_paths[mid];
                     let es: u64 = entry.start;
-                    let el: u64 = entry.len;
-                    match es <= pool.length && el <= pool.length - es {
+                    let element: u64 = entry.len;
+                    match es <= pool.length && element <= pool.length - es {
                         false -> false,
                         true -> {
-                            let ord: i8 = compare_bytes_at(pool, es, el, target.start, target.len, 0u64);
+                            let ord: i8 = compare_bytes_at(pool, es, element, target.start, target.len, 0u64);
                             match ord == 0i8 {
                                 true -> true,
                                 false ->
                                     match ord < 0i8 {
                                         true -> {
-                                            let rem: u64 = len - half;
-                                            match rem >= 1u64 {
-                                                true -> bsearch_sorted_paths(pool, sorted_paths, target, mid + 1u64, rem - 1u64),
+                                            let remaining: u64 = byte_length - half;
+                                            match remaining >= 1u64 {
+                                                true -> bsearch_sorted_paths(pool, sorted_paths, target, mid + 1u64, remaining - 1u64),
                                                 false -> false
                                             }
                                         },
@@ -923,37 +923,37 @@ machine lower_bound_sorted_paths(
     sorted_paths: @[PathSlice],
     target: PathSlice,
     lo: u64,
-    len: u64
+    byte_length: u64
 ) -> SearchResult
     requires target.start <= pool.length
     requires target.len <= pool.length - target.start
     requires lo <= sorted_paths.length
-    requires len <= sorted_paths.length - lo
+    requires byte_length <= sorted_paths.length - lo
     ensures result.index <= sorted_paths.length
-    terminates by len {
-    transition len == 0u64 {
+    terminates by byte_length {
+    transition byte_length == 0u64 {
         true -> SearchResult { found: false, index: lo },
         false -> {
-            let half: u64 = len / 2u64;
-            transition half < len && half <= sorted_paths.length - lo {
+            let half: u64 = byte_length / 2u64;
+            transition half < byte_length && half <= sorted_paths.length - lo {
                 false -> SearchResult { found: false, index: lo },
                 true -> {
                     let mid: u64 = lo + half;
                     let entry: PathSlice = sorted_paths[mid];
                     let es: u64 = entry.start;
-                    let el: u64 = entry.len;
-                    match es <= pool.length && el <= pool.length - es {
+                    let element: u64 = entry.len;
+                    match es <= pool.length && element <= pool.length - es {
                         false -> SearchResult { found: false, index: lo },
                         true -> {
-                            let ord: i8 = compare_bytes_at(pool, es, el, target.start, target.len, 0u64);
+                            let ord: i8 = compare_bytes_at(pool, es, element, target.start, target.len, 0u64);
                             match ord == 0i8 {
                                 true -> SearchResult { found: true, index: mid },
                                 false ->
                                     match ord < 0i8 {
                                         true -> {
-                                            let rem: u64 = len - half;
-                                            match rem >= 1u64 {
-                                                true -> lower_bound_sorted_paths(pool, sorted_paths, target, mid + 1u64, rem - 1u64),
+                                            let remaining: u64 = byte_length - half;
+                                            match remaining >= 1u64 {
+                                                true -> lower_bound_sorted_paths(pool, sorted_paths, target, mid + 1u64, remaining - 1u64),
                                                 false -> SearchResult { found: false, index: mid + 1u64 }
                                             }
                                         },
@@ -1048,15 +1048,15 @@ machine shift_paths_right(
 public machine contains_sorted_build_file(
     pool: @[u8],
     build_files: @[PathSlice],
-    len: u64,
+    byte_length: u64,
     target: PathSlice
 ) -> bool8
-    requires len <= build_files.length
+    requires byte_length <= build_files.length
     requires target.start <= pool.length
     requires target.len <= pool.length - target.start {
-    match !path_slices_valid_and_sorted(pool, @build_files[0u64..len]) {
+    match !path_slices_valid_and_sorted(pool, @build_files[0u64..byte_length]) {
         true -> false,
-        false -> contains_sorted_path(pool, @build_files[0u64..len], target)
+        false -> contains_sorted_path(pool, @build_files[0u64..byte_length], target)
     }
 }
 
@@ -1065,27 +1065,27 @@ public machine contains_sorted_build_file(
 public machine insert_sorted_build_file(
     pool: @[u8],
     build_files: @mutable [PathSlice],
-    len: u64,
+    byte_length: u64,
     path: PathSlice
 ) -> InsertPathResult
-    requires len <= build_files.length
+    requires byte_length <= build_files.length
     requires path.start <= pool.length
     requires path.len <= pool.length - path.start
     ensures result.new_len <= build_files.length {
-    match !path_slices_valid_and_sorted(pool, @build_files[0u64..len]) {
-        true -> InsertPathResult { inserted: false, new_len: len },
+    match !path_slices_valid_and_sorted(pool, @build_files[0u64..byte_length]) {
+        true -> InsertPathResult { inserted: false, new_len: byte_length },
         false -> {
-            let search: SearchResult = lookup_sorted_path(pool, @build_files[0u64..len], path);
+            let search: SearchResult = lookup_sorted_path(pool, @build_files[0u64..byte_length], path);
             match search.found {
-                true -> InsertPathResult { inserted: false, new_len: len },
+                true -> InsertPathResult { inserted: false, new_len: byte_length },
                 false ->
-                    match len < build_files.length && search.index <= len {
+                    match byte_length < build_files.length && search.index <= byte_length {
                         true -> {
-                            shift_paths_right(build_files, search.index, len);
+                            shift_paths_right(build_files, search.index, byte_length);
                             build_files[search.index] = path;
-                            InsertPathResult { inserted: true, new_len: len + 1u64 }
+                            InsertPathResult { inserted: true, new_len: byte_length + 1u64 }
                         },
-                        false -> InsertPathResult { inserted: false, new_len: len }
+                        false -> InsertPathResult { inserted: false, new_len: byte_length }
                     }
             }
         }
@@ -1252,27 +1252,27 @@ machine root_cache_valid(
     machine step(
         pool: @[u8],
         cache: @[RootExclusionCacheRow],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= cache.length
-        terminates by cache.length - idx {
-        transition idx < cache.length {
+        requires index <= cache.length
+        terminates by cache.length - index {
+        transition index < cache.length {
             false -> true,
             true -> {
-                let cur: PathSlice = cache[idx].root;
-                match cur.start <= pool.length && cur.len <= pool.length - cur.start {
+                let current: PathSlice = cache[index].root;
+                match current.start <= pool.length && current.len <= pool.length - current.start {
                     false -> false,
                     true ->
-                        match idx == 0u64 {
-                            true -> step(pool, cache, idx + 1u64),
+                        match index == 0u64 {
+                            true -> step(pool, cache, index + 1u64),
                             false -> {
-                                let prev: PathSlice = cache[idx - 1u64].root;
+                                let prev: PathSlice = cache[index - 1u64].root;
                                 match prev.start <= pool.length && prev.len <= pool.length - prev.start {
                                     false -> false,
                                     true ->
-                                        match compare_bytes_at(pool, prev.start, prev.len, cur.start, cur.len, 0u64) < 0i8 {
+                                        match compare_bytes_at(pool, prev.start, prev.len, current.start, current.len, 0u64) < 0i8 {
                                             false -> false,
-                                            true -> step(pool, cache, idx + 1u64)
+                                            true -> step(pool, cache, index + 1u64)
                                         }
                                 }
                             }
@@ -1314,10 +1314,10 @@ machine lower_bound_root_cache(
                                 false ->
                                     match ord < 0i8 {
                                         true -> {
-                                            let rem: u64 = span - half;
+                                            let remaining: u64 = span - half;
                                             let next_lo: u64 = mid + 1u64;
-                                            match rem >= 1u64 && next_lo <= cache.length && rem - 1u64 <= cache.length - next_lo {
-                                                true -> lower_bound_root_cache(pool, cache, root, next_lo, rem - 1u64),
+                                            match remaining >= 1u64 && next_lo <= cache.length && remaining - 1u64 <= cache.length - next_lo {
+                                                true -> lower_bound_root_cache(pool, cache, root, next_lo, remaining - 1u64),
                                                 false -> SearchResult { found: false, index: lo }
                                             }
                                         },
@@ -1412,33 +1412,33 @@ machine shift_root_cache_right(
 public machine lookup_or_insert_root_exclusions(
     pool: @[u8],
     cache: @mutable [RootExclusionCacheRow],
-    len: u64,
+    byte_length: u64,
     root: PathSlice,
     excluded_start: u64,
     excluded_len: u64
 ) -> RootCacheLookupResult
-    requires len <= cache.length
+    requires byte_length <= cache.length
     requires root.start <= pool.length
     requires root.len <= pool.length - root.start
     ensures result.new_len <= cache.length {
-    match !root_cache_valid(pool, @cache[0u64..len]) {
-        true -> RootCacheLookupResult { hit: false, index: len, new_len: len },
+    match !root_cache_valid(pool, @cache[0u64..byte_length]) {
+        true -> RootCacheLookupResult { hit: false, index: byte_length, new_len: byte_length },
         false -> {
-            let search: SearchResult = lookup_root_cache(pool, @cache[0u64..len], root);
+            let search: SearchResult = lookup_root_cache(pool, @cache[0u64..byte_length], root);
             match search.found {
-                true -> RootCacheLookupResult { hit: true, index: search.index, new_len: len },
+                true -> RootCacheLookupResult { hit: true, index: search.index, new_len: byte_length },
                 false ->
-                    match len < cache.length && search.index <= len {
+                    match byte_length < cache.length && search.index <= byte_length {
                         true -> {
-                            shift_root_cache_right(cache, search.index, len);
+                            shift_root_cache_right(cache, search.index, byte_length);
                             cache[search.index] = RootExclusionCacheRow {
                                 root: root,
                                 excluded_start: excluded_start,
                                 excluded_len: excluded_len
                             };
-                            RootCacheLookupResult { hit: false, index: search.index, new_len: len + 1u64 }
+                            RootCacheLookupResult { hit: false, index: search.index, new_len: byte_length + 1u64 }
                         },
-                        false -> RootCacheLookupResult { hit: false, index: len, new_len: len }
+                        false -> RootCacheLookupResult { hit: false, index: byte_length, new_len: byte_length }
                     }
             }
         }

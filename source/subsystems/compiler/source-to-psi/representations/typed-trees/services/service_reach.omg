@@ -65,15 +65,15 @@ public data CanonicalServiceInsertOutcome [copy] {
 
 machine sr_clear_completed_slice(
     completed: @mutable [bool8],
-    i: u64
+    index: u64
 )
-    requires i <= completed.length
+    requires index <= completed.length
     reaches none
-    terminates by completed.length - i {
-    transition i < completed.length {
+    terminates by completed.length - index {
+    transition index < completed.length {
         true -> {
-            completed[i] = false;
-            sr_clear_completed_slice(completed, i + 1u64)
+            completed[index] = false;
+            sr_clear_completed_slice(completed, index + 1u64)
         },
         false -> {}
     }
@@ -88,10 +88,10 @@ public machine sr_push_row_slice(
     identity_id: u32
 ) -> u32
     reaches none {
-    let len: u64 = $rows_len;
-    transition len < rows.length && len < 4294967295u64 {
+    let byte_length: u64 = $rows_len;
+    transition byte_length < rows.length && byte_length < 4294967295u64 {
         true -> {
-            rows[len] = ServiceReachRow {
+            rows[byte_length] = ServiceReachRow {
                 has_application: has_application,
                 symbol_index: symbol_index,
                 symbol_gen: symbol_gen,
@@ -100,8 +100,8 @@ public machine sr_push_row_slice(
                 parents_start: 0u32,
                 parents_len: 0u32
             };
-            $rows_len = len + 1u64;
-            len as u32
+            $rows_len = byte_length + 1u64;
+            byte_length as u32
         },
         _ -> SR_INVALID_ID
     }
@@ -139,13 +139,13 @@ machine sr_known_lower_bound_slice(
             transition half <= span_m1 && half < known.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    let e: ServiceCanonicalEntry = known[mid];
-                    transition sr_key_lt(e.symbol_index, e.symbol_gen, e.identity_id, sym, generation, identity_id) {
+                    let entry: ServiceCanonicalEntry = known[mid];
+                    transition sr_key_lt(entry.symbol_index, entry.symbol_gen, entry.identity_id, sym, generation, identity_id) {
                         true -> {
                             let next_lo: u64 = mid + 1u64;
-                            let rem: u64 = span_m1 - half;
-                            transition next_lo <= known.length && rem <= known.length - next_lo {
-                                true -> sr_known_lower_bound_slice(known, next_lo, rem, sym, generation, identity_id),
+                            let remaining: u64 = span_m1 - half;
+                            transition next_lo <= known.length && remaining <= known.length - next_lo {
+                                true -> sr_known_lower_bound_slice(known, next_lo, remaining, sym, generation, identity_id),
                                 _ -> lo
                             }
                         },
@@ -161,16 +161,16 @@ machine sr_known_lower_bound_slice(
 
 machine sr_known_shift_right_slice(
     known: @mutable [ServiceCanonicalEntry],
-    pos: u64,
-    cur: u64
+    position: u64,
+    current: u64
 )
-    requires pos <= cur && cur < known.length
+    requires position <= current && current < known.length
     reaches none
-    terminates by cur - pos {
-    transition cur > pos {
+    terminates by current - position {
+    transition current > position {
         true -> {
-            known[cur] = known[cur - 1u64];
-            sr_known_shift_right_slice(known, pos, cur - 1u64)
+            known[current] = known[current - 1u64];
+            sr_known_shift_right_slice(known, position, current - 1u64)
         },
         false -> {}
     }
@@ -207,21 +207,21 @@ machine sr_known_get_or_insert_slice(
                     CanonicalResult { ok: true, canonical_id: reach_id }
                 },
                 _ -> {
-                    let pos: u64 = sr_known_lower_bound_slice(known, 0u64, klen, sym, generation, identity_id);
-                    let hit: bool8 = match pos < klen {
+                    let position: u64 = sr_known_lower_bound_slice(known, 0u64, klen, sym, generation, identity_id);
+                    let hit: bool8 = match position < klen {
                         true -> {
-                            let e: ServiceCanonicalEntry = known[pos];
-                            e.symbol_index == sym && e.symbol_gen == generation && e.identity_id == identity_id
+                            let entry: ServiceCanonicalEntry = known[position];
+                            entry.symbol_index == sym && entry.symbol_gen == generation && entry.identity_id == identity_id
                         },
                         _ -> false
                     };
-                    transition hit && pos < klen {
-                        true -> CanonicalResult { ok: true, canonical_id: known[pos].canonical_id },
+                    transition hit && position < klen {
+                        true -> CanonicalResult { ok: true, canonical_id: known[position].canonical_id },
                         _ -> {
-                            transition klen < known.length && pos <= klen {
+                            transition klen < known.length && position <= klen {
                                 true -> {
-                                    sr_known_shift_right_slice(known, pos, klen);
-                                    known[pos] = ServiceCanonicalEntry {
+                                    sr_known_shift_right_slice(known, position, klen);
+                                    known[position] = ServiceCanonicalEntry {
                                         symbol_index: sym,
                                         symbol_gen: generation,
                                         identity_id: identity_id,
@@ -246,18 +246,18 @@ machine sr_find_existing_row_slice(
     sym: u32,
     generation: u32,
     identity_id: u32,
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 ) -> u32
-    requires n <= rows.length && n <= 4294967295u64 && i <= n
+    requires count <= rows.length && count <= 4294967295u64 && index <= count
     reaches none
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let r: ServiceReachRow = rows[i];
-            transition r.symbol_index == sym && r.symbol_gen == generation && r.identity_id == identity_id {
-                true -> i as u32,
-                _ -> sr_find_existing_row_slice(rows, sym, generation, identity_id, i + 1u64, n)
+            let row: ServiceReachRow = rows[index];
+            transition row.symbol_index == sym && row.symbol_gen == generation && row.identity_id == identity_id {
+                true -> index as u32,
+                _ -> sr_find_existing_row_slice(rows, sym, generation, identity_id, index + 1u64, count)
             }
         },
         _ -> SR_INVALID_ID
@@ -275,10 +275,10 @@ public machine sr_intern_environment_slice(
     transition identity_id == SR_INVALID_ID {
         true -> InternResult { status: SR_ERR_LOST_IDENTITY, reach_id: SR_INVALID_ID },
         _ -> {
-            let n: u64 = $rows_len;
-            transition n <= rows.length && n <= 4294967295u64 {
+            let count: u64 = $rows_len;
+            transition count <= rows.length && count <= 4294967295u64 {
                 true -> {
-                    let existing: u32 = sr_find_existing_row_slice(rows, sym, generation, identity_id, 0u64, n);
+                    let existing: u32 = sr_find_existing_row_slice(rows, sym, generation, identity_id, 0u64, count);
                     transition existing != SR_INVALID_ID {
                         true -> InternResult { status: SR_OK, reach_id: existing },
                         _ -> {
@@ -300,27 +300,27 @@ machine sr_seed_pending_slice(
     rows: @[ServiceReachRow],
     pending: @mutable [u32],
     pending_tail: @mutable u64,
-    i: u64,
-    n: u64
+    index: u64,
+    count: u64
 ) -> u8
-    requires n <= rows.length && n <= 4294967295u64 && i <= n
+    requires count <= rows.length && count <= 4294967295u64 && index <= count
     reaches none
-    terminates by n - i {
-    transition i < n {
+    terminates by count - index {
+    transition index < count {
         true -> {
-            transition rows[i].has_application {
+            transition rows[index].has_application {
                 true -> {
                     let tail: u64 = $pending_tail;
                     transition tail < pending.length {
                         true -> {
-                            pending[tail] = i as u32;
+                            pending[tail] = index as u32;
                             $pending_tail = tail + 1u64;
-                            sr_seed_pending_slice(rows, pending, pending_tail, i + 1u64, n)
+                            sr_seed_pending_slice(rows, pending, pending_tail, index + 1u64, count)
                         },
                         _ -> SR_ERR_OVERFLOW
                     }
                 },
-                _ -> sr_seed_pending_slice(rows, pending, pending_tail, i + 1u64, n)
+                _ -> sr_seed_pending_slice(rows, pending, pending_tail, index + 1u64, count)
             }
         },
         false -> SR_OK
@@ -347,17 +347,17 @@ machine sr_collect_parents_slice(
             let sp: ServiceParentSpec = parent_specs[spec_i];
             transition sp.is_boundary && sp.child_symbol_index == child_sym && sp.child_identity_id == child_ident {
                 true -> {
-                    let res: InternResult = sr_intern_environment_slice(rows, rows_len, sp.parent_symbol_index, sp.parent_symbol_gen, sp.parent_identity_id);
-                    transition res.status != SR_OK {
-                        true -> res.status,
+                    let outcome: InternResult = sr_intern_environment_slice(rows, rows_len, sp.parent_symbol_index, sp.parent_symbol_gen, sp.parent_identity_id);
+                    transition outcome.status != SR_OK {
+                        true -> outcome.status,
                         _ -> {
                             let plen: u64 = $parents_len;
                             let tail: u64 = $pending_tail;
                             transition plen < parents.length && tail < pending.length {
                                 true -> {
-                                    parents[plen] = res.reach_id;
+                                    parents[plen] = outcome.reach_id;
                                     $parents_len = plen + 1u64;
-                                    pending[tail] = res.reach_id;
+                                    pending[tail] = outcome.reach_id;
                                     $pending_tail = tail + 1u64;
                                     sr_collect_parents_slice(
                                         rows,
@@ -405,11 +405,11 @@ machine sr_drain_pending_slice(
         true -> {
             let id: u32 = pending[pending_head];
             let next_head: u64 = pending_head + 1u64;
-            let idx: u64 = id as u64;
-            let n: u64 = $rows_len;
-            transition idx < n && n <= rows.length && idx < completed.length {
+            let index: u64 = id as u64;
+            let count: u64 = $rows_len;
+            transition index < count && count <= rows.length && index < completed.length {
                 true -> {
-                    transition completed[idx] {
+                    transition completed[index] {
                         true ->
                             sr_drain_pending_slice(
                                 rows,
@@ -425,8 +425,8 @@ machine sr_drain_pending_slice(
                                 parent_specs
                             ),
                         _ -> {
-                            completed[idx] = true;
-                            let row: ServiceReachRow = rows[idx];
+                            completed[index] = true;
+                            let row: ServiceReachRow = rows[index];
                             transition row.identity_id == SR_INVALID_ID {
                                 true -> SR_ERR_LOST_IDENTITY,
                                 _ -> {
@@ -441,7 +441,7 @@ machine sr_drain_pending_slice(
                                     transition !canon.ok {
                                         true -> SR_ERR_OVERFLOW,
                                         _ -> {
-                                            rows[idx].canonical_id = canon.canonical_id;
+                                            rows[index].canonical_id = canon.canonical_id;
                                             let pstart: u64 = $parents_len;
                                             let st: u8 = sr_collect_parents_slice(
                                                 rows,
@@ -461,8 +461,8 @@ machine sr_drain_pending_slice(
                                                     let pend: u64 = $parents_len;
                                                     transition pend >= pstart && pend <= parents.length && pend <= 4294967295u64 {
                                                         true -> {
-                                                            rows[idx].parents_start = pstart as u32;
-                                                            rows[idx].parents_len = (pend - pstart) as u32;
+                                                            rows[index].parents_start = pstart as u32;
+                                                            rows[index].parents_len = (pend - pstart) as u32;
                                                             sr_drain_pending_slice(
                                                                 rows,
                                                                 rows_len,
@@ -584,10 +584,10 @@ machine canonical_service_hash_slot_for(
     requires slot_count > 0u64
     ensures result < slot_count
     reaches none {
-    let a: u64 = (symbol_index as u64) * 2654435761u64;
-    let b: u64 = (symbol_generation as u64) * 2246822519u64;
-    let c: u64 = (identity_id as u64) * 3266489917u64;
-    let combined: u64 = a ^ b ^ c;
+    let left: u64 = (symbol_index as u64) * 2654435761u64;
+    let right: u64 = (symbol_generation as u64) * 2246822519u64;
+    let count: u64 = (identity_id as u64) * 3266489917u64;
+    let combined: u64 = left ^ right ^ count;
     let folded: u64 = combined ^ (combined >> 16u64);
     folded % slot_count
 }
@@ -668,15 +668,15 @@ machine canonical_service_probe_find_slice(
 
 machine canonical_service_clear_slots_slice(
     slots: @mutable [u32],
-    i: u64
+    index: u64
 )
-    requires i <= slots.length
+    requires index <= slots.length
     reaches none
-    terminates by slots.length - i {
-    transition i < slots.length {
+    terminates by slots.length - index {
+    transition index < slots.length {
         true -> {
-            slots[i] = 0u32;
-            canonical_service_clear_slots_slice(slots, i + 1u64)
+            slots[index] = 0u32;
+            canonical_service_clear_slots_slice(slots, index + 1u64)
         },
         false -> {}
     }

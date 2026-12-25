@@ -58,17 +58,17 @@ machine lower_bound_identity_step(
 
 machine shift_identities_right(
     entries: @mutable [ToolchainIdentityRow],
-    pos: u64,
+    position: u64,
     cursor: u64
 )
-    requires pos <= cursor
+    requires position <= cursor
     requires cursor < entries.length
-    terminates by cursor - pos {
-    match cursor > pos {
+    terminates by cursor - position {
+    match cursor > position {
         false -> {},
         true -> {
             entries[cursor] = entries[cursor - 1u64];
-            shift_identities_right(entries, pos, cursor - 1u64)
+            shift_identities_right(entries, position, cursor - 1u64)
         }
     }
 }
@@ -79,32 +79,32 @@ machine shift_identities_right(
 */
 public machine insert_selected_toolchain_identity(
     entries: @mutable [ToolchainIdentityRow],
-    len: u64,
+    byte_length: u64,
     row: ToolchainIdentityRow
 ) -> u64
-    requires len < entries.length
-    ensures result <= len + 1u64
+    requires byte_length < entries.length
+    ensures result <= byte_length + 1u64
     ensures result <= entries.length {
-    let append_at_end: bool8 = match len == 0u64 {
+    let append_at_end: bool8 = match byte_length == 0u64 {
         true -> true,
-        false -> entries[len - 1u64].source_id < row.source_id
+        false -> entries[byte_length - 1u64].source_id < row.source_id
     };
     match append_at_end {
         true -> {
-            entries[len] = row;
-            len + 1u64
+            entries[byte_length] = row;
+            byte_length + 1u64
         },
         false -> {
-            let pos: u64 = lower_bound_identity_step(entries, len, row.source_id, 0u64, len);
-            match pos < len && entries[pos].source_id == row.source_id {
+            let position: u64 = lower_bound_identity_step(entries, byte_length, row.source_id, 0u64, byte_length);
+            match position < byte_length && entries[position].source_id == row.source_id {
                 true -> {
-                    entries[pos] = row;
-                    len
+                    entries[position] = row;
+                    byte_length
                 },
                 false -> {
-                    shift_identities_right(entries, pos, len);
-                    entries[pos] = row;
-                    len + 1u64
+                    shift_identities_right(entries, position, byte_length);
+                    entries[position] = row;
+                    byte_length + 1u64
                 }
             }
         }
@@ -116,19 +116,19 @@ public machine insert_selected_toolchain_identity(
 */
 machine record_root_bijection_loop(
     pairs: @[RootPair],
-    len: u64,
+    byte_length: u64,
     left_root: u64,
     right_root: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires len <= pairs.length
-    requires idx <= len
-    terminates by len - idx {
+    requires byte_length <= pairs.length
+    requires index <= byte_length
+    terminates by byte_length - index {
     // Returns: 0 = absent (insert), 1 = already matched, 2 = conflict.
-    match idx < len {
+    match index < byte_length {
         false -> 0u8,
         true -> {
-            let pair: RootPair = pairs[idx];
+            let pair: RootPair = pairs[index];
             match pair.left_root == left_root {
                 true ->
                     match pair.right_root == right_root {
@@ -138,7 +138,7 @@ machine record_root_bijection_loop(
                 false ->
                     match pair.right_root == right_root {
                         true -> 2u8,
-                        false -> record_root_bijection_loop(pairs, len, left_root, right_root, idx + 1u64)
+                        false -> record_root_bijection_loop(pairs, byte_length, left_root, right_root, index + 1u64)
                     }
             }
         }
@@ -147,20 +147,20 @@ machine record_root_bijection_loop(
 
 public machine record_root_bijection(
     pairs: @mutable [RootPair],
-    len: u64,
+    byte_length: u64,
     left_root: u64,
     right_root: u64
 ) -> BijectionUpdate
-    requires len < pairs.length
-    ensures result.new_len <= len + 1u64
+    requires byte_length < pairs.length
+    ensures result.new_len <= byte_length + 1u64
     ensures result.new_len <= pairs.length {
-    let status: u8 = record_root_bijection_loop(pairs, len, left_root, right_root, 0u64);
+    let status: u8 = record_root_bijection_loop(pairs, byte_length, left_root, right_root, 0u64);
     match status {
-        1u8 -> BijectionUpdate { compatible: true, new_len: len },
-        2u8 -> BijectionUpdate { compatible: false, new_len: len },
+        1u8 -> BijectionUpdate { compatible: true, new_len: byte_length },
+        2u8 -> BijectionUpdate { compatible: false, new_len: byte_length },
         _ -> {
-            pairs[len] = RootPair { left_root: left_root, right_root: right_root };
-            BijectionUpdate { compatible: true, new_len: len + 1u64 }
+            pairs[byte_length] = RootPair { left_root: left_root, right_root: right_root };
+            BijectionUpdate { compatible: true, new_len: byte_length + 1u64 }
         }
     }
 }
@@ -440,23 +440,23 @@ public machine filter_product_dependencies_two_pointer(
 
 machine build_selected_ids_loop(
     explicit_flags: @[bool8],
-    idx: u64,
+    index: u64,
     out_ids: @mutable [u64],
     written: u64
 ) -> u64
-    requires idx <= explicit_flags.length
+    requires index <= explicit_flags.length
     requires written <= out_ids.length
     ensures result <= out_ids.length
-    terminates by explicit_flags.length - idx {
-    match idx < explicit_flags.length {
+    terminates by explicit_flags.length - index {
+    match index < explicit_flags.length {
         false -> written,
         true ->
-            match explicit_flags[idx] && written < out_ids.length {
+            match explicit_flags[index] && written < out_ids.length {
                 true -> {
-                    out_ids[written] = idx;
-                    build_selected_ids_loop(explicit_flags, idx + 1u64, out_ids, written + 1u64)
+                    out_ids[written] = index;
+                    build_selected_ids_loop(explicit_flags, index + 1u64, out_ids, written + 1u64)
                 },
-                false -> build_selected_ids_loop(explicit_flags, idx + 1u64, out_ids, written)
+                false -> build_selected_ids_loop(explicit_flags, index + 1u64, out_ids, written)
             }
     }
 }
@@ -508,46 +508,46 @@ machine lower_bound_u64_step(
 
 machine shift_u64_right(
     values: @mutable [u64],
-    pos: u64,
+    position: u64,
     cursor: u64
 )
-    requires pos <= cursor
+    requires position <= cursor
     requires cursor < values.length
-    terminates by cursor - pos {
-    match cursor > pos {
+    terminates by cursor - position {
+    match cursor > position {
         false -> {},
         true -> {
             values[cursor] = values[cursor - 1u64];
-            shift_u64_right(values, pos, cursor - 1u64)
+            shift_u64_right(values, position, cursor - 1u64)
         }
     }
 }
 
 public machine insert_selected_id_sorted(
     ids: @mutable [u64],
-    len: u64,
+    byte_length: u64,
     id: u64
 ) -> u64
-    requires len < ids.length
-    ensures result <= len + 1u64
+    requires byte_length < ids.length
+    ensures result <= byte_length + 1u64
     ensures result <= ids.length {
-    let append_at_end: bool8 = match len == 0u64 {
+    let append_at_end: bool8 = match byte_length == 0u64 {
         true -> true,
-        false -> ids[len - 1u64] < id
+        false -> ids[byte_length - 1u64] < id
     };
     match append_at_end {
         true -> {
-            ids[len] = id;
-            len + 1u64
+            ids[byte_length] = id;
+            byte_length + 1u64
         },
         false -> {
-            let pos: u64 = lower_bound_u64_step(@ids[..], len, id, 0u64, len);
-            match pos < len && ids[pos] == id {
-                true -> len,
+            let position: u64 = lower_bound_u64_step(@ids[..], byte_length, id, 0u64, byte_length);
+            match position < byte_length && ids[position] == id {
+                true -> byte_length,
                 false -> {
-                    shift_u64_right(ids, pos, len);
-                    ids[pos] = id;
-                    len + 1u64
+                    shift_u64_right(ids, position, byte_length);
+                    ids[position] = id;
+                    byte_length + 1u64
                 }
             }
         }
@@ -657,26 +657,26 @@ machine collect_matching_toolchain_identities_loop(
     use_keep_flags: bool8,
     keep_flags: @[bool8],
     excluded_root_id: u64,
-    idx: u64,
+    index: u64,
     out: @mutable [ToolchainIdentityRow],
     written: u64
 ) -> ToolchainIdentityMatchResult
     requires files.length == digests.length
     requires !use_keep_flags || keep_flags.length == files.length
-    requires idx <= files.length
+    requires index <= files.length
     requires written <= out.length
-    terminates by files.length - idx {
-    transition idx < files.length {
+    terminates by files.length - index {
+    transition index < files.length {
         false -> ToolchainIdentityMatchResult {
                 status: TOOLCHAIN_MATCH_OK,
                 count: written,
                 failing_source_id: 0u64
             },
         true -> {
-            let file: |si|::SourceFileMeta = files[idx];
+            let file: |si|::SourceFileMeta = files[index];
             let selected: bool8 = |si|::source_is_selected(files.length, select_all, explicit_flags, file.source_id);
             let keep: bool8 = match use_keep_flags {
-                true -> keep_flags[idx],
+                true -> keep_flags[index],
                 false -> file.package_root_id != excluded_root_id
             };
             transition selected && keep {
@@ -689,12 +689,12 @@ machine collect_matching_toolchain_identities_loop(
                         use_keep_flags,
                         keep_flags,
                         excluded_root_id,
-                        idx + 1u64,
+                        index + 1u64,
                         out,
                         written
                     ),
                 true -> {
-                    let digest: AdmittedToolchainDigest = digests[idx];
+                    let digest: AdmittedToolchainDigest = digests[index];
                     transition digest.state == TOOLCHAIN_DIGEST_NONE {
                         true ->
                             collect_matching_toolchain_identities_loop(
@@ -705,7 +705,7 @@ machine collect_matching_toolchain_identities_loop(
                                 use_keep_flags,
                                 keep_flags,
                                 excluded_root_id,
-                                idx + 1u64,
+                                index + 1u64,
                                 out,
                                 written
                             ),
@@ -739,7 +739,7 @@ machine collect_matching_toolchain_identities_loop(
                                                 use_keep_flags,
                                                 keep_flags,
                                                 excluded_root_id,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 out,
                                                 next_written
                                             )

@@ -441,17 +441,17 @@ public machine import_plan_proc_exit_func_slice(
     func_index_ref: @mutable u64
 )
     reaches none {
-    mutable pos: u64 = 0u64;
-    import_plan_find_module_name_slice(by_module_name, WASI_SNAPSHOT_PREVIEW1_MODULE_ID, WASI_PROC_EXIT_NAME_ID, found_ref, @mutable pos);
-    match $found_ref && pos < by_module_name.length {
+    mutable position: u64 = 0u64;
+    import_plan_find_module_name_slice(by_module_name, WASI_SNAPSHOT_PREVIEW1_MODULE_ID, WASI_PROC_EXIT_NAME_ID, found_ref, @mutable position);
+    match $found_ref && position < by_module_name.length {
         true -> {
-            $func_index_ref = by_module_name[pos].func_index;
+            $func_index_ref = by_module_name[position].func_index;
         },
         false -> {
-            import_plan_find_module_name_slice(by_module_name, WASI_UNSTABLE_MODULE_ID, WASI_PROC_EXIT_NAME_ID, found_ref, @mutable pos);
-            match $found_ref && pos < by_module_name.length {
+            import_plan_find_module_name_slice(by_module_name, WASI_UNSTABLE_MODULE_ID, WASI_PROC_EXIT_NAME_ID, found_ref, @mutable position);
+            match $found_ref && position < by_module_name.length {
                 true -> {
-                    $func_index_ref = by_module_name[pos].func_index;
+                    $func_index_ref = by_module_name[position].func_index;
                 },
                 false -> {
                     $found_ref = false;

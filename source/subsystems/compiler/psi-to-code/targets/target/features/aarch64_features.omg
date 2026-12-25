@@ -31,10 +31,10 @@ public data Aarch64FeatureRequirement [copy] {
 }
 
 public machine digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    walk(a, b, 0u64)
+    walk(left_slice, bytes, 0u64)
 
     machine walk(
         left: @[u8; 32],
@@ -187,10 +187,10 @@ public machine aarch64_set_without(
 }
 
 public machine aarch64_set_union(
-    a: Aarch64FeatureSet,
-    b: Aarch64FeatureSet
+    left: Aarch64FeatureSet,
+    right: Aarch64FeatureSet
 ) -> Aarch64FeatureSet {
-    Aarch64FeatureSet { bits: a.bits | b.bits }
+    Aarch64FeatureSet { bits: left.bits | right.bits }
 }
 
 public machine aarch64_set_contains(
@@ -215,18 +215,18 @@ public machine aarch64_set_satisfies(
     have: Aarch64FeatureSet,
     required: Aarch64FeatureSet
 ) -> bool8 {
-    let h: u32 = aarch64_set_with_implied(have).bits;
-    let n: u32 = aarch64_set_with_implied(required).bits;
-    (n & (~h)) == 0u32
+    let handle: u32 = aarch64_set_with_implied(have).bits;
+    let count: u32 = aarch64_set_with_implied(required).bits;
+    (count & (~handle)) == 0u32
 }
 
 public machine aarch64_set_missing_for(
     have: Aarch64FeatureSet,
     required: Aarch64FeatureSet
 ) -> Aarch64FeatureSet {
-    let h: u32 = aarch64_set_with_implied(have).bits;
-    let n: u32 = aarch64_set_with_implied(required).bits;
-    Aarch64FeatureSet { bits: n & (~h) }
+    let handle: u32 = aarch64_set_with_implied(have).bits;
+    let count: u32 = aarch64_set_with_implied(required).bits;
+    Aarch64FeatureSet { bits: count & (~handle) }
 }
 
 public machine aarch64_set_count(
@@ -237,9 +237,9 @@ public machine aarch64_set_count(
     machine count_loop(
         set: Aarch64FeatureSet,
         feature_index: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
-        requires feature_index <= 5u64, acc <= feature_index
+        requires feature_index <= 5u64, accumulator <= feature_index
         terminates by 5u64 - feature_index {
         transition feature_index < 5u64 {
             true -> {
@@ -247,9 +247,9 @@ public machine aarch64_set_count(
                     true -> 1u64,
                     false -> 0u64
                 };
-                count_loop(set, feature_index + 1u64, acc + inc)
+                count_loop(set, feature_index + 1u64, accumulator + inc)
             },
-            false -> acc
+            false -> accumulator
         }
     }
 }

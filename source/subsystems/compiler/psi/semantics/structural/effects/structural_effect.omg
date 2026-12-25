@@ -155,17 +155,17 @@ public machine validate_structural_effect_result(
 machine find_live_byte_field_loop(
     fields: @[LiveFieldEntry],
     target_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= fields.length
-    terminates by fields.length - idx {
-    transition (idx == fields.length) {
+    requires index <= fields.length
+    terminates by fields.length - index {
+    transition (index == fields.length) {
         true -> false,
         false -> {
-            let f: LiveFieldEntry = fields[idx];
-            transition (!f.is_erased && f.field_id == target_id) {
-                true -> f.is_byte_sequence_carrier,
-                false -> find_live_byte_field_loop(fields, target_id, idx + 1u64)
+            let field: LiveFieldEntry = fields[index];
+            transition (!field.is_erased && field.field_id == target_id) {
+                true -> field.is_byte_sequence_carrier,
+                false -> find_live_byte_field_loop(fields, target_id, index + 1u64)
             }
         }
     }

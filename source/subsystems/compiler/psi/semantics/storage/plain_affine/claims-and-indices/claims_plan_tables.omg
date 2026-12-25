@@ -52,26 +52,26 @@ public data AssignedClaimRosterSliceState [copy] {
 }
 
 public machine site_cmp(
-    a: InvocationSiteKey,
-    b: InvocationSiteKey
+    left: InvocationSiteKey,
+    right: InvocationSiteKey
 ) -> i8
     reaches none {
-    transition a.kind < b.kind {
+    transition left.kind < right.kind {
         true -> -1i8,
         false -> {
-            transition a.kind > b.kind {
+            transition left.kind > right.kind {
                 true -> 1i8,
                 false -> {
-                    transition a.primary < b.primary {
+                    transition left.primary < right.primary {
                         true -> -1i8,
                         false -> {
-                            transition a.primary > b.primary {
+                            transition left.primary > right.primary {
                                 true -> 1i8,
                                 false -> {
-                                    transition a.action_ordinal < b.action_ordinal {
+                                    transition left.action_ordinal < right.action_ordinal {
                                         true -> -1i8,
                                         false -> {
-                                            transition a.action_ordinal > b.action_ordinal {
+                                            transition left.action_ordinal > right.action_ordinal {
                                                 true -> 1i8,
                                                 false -> 0i8
                                             }

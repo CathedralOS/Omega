@@ -144,46 +144,46 @@ public machine validate_register_operation_target(
 }
 
 machine site_gt(
-    a: CheckedSiteRecord,
-    b: CheckedSiteRecord
+    left: CheckedSiteRecord,
+    right: CheckedSiteRecord
 ) -> bool8 {
-    a.machine_id > b.machine_id || (a.machine_id == b.machine_id && a.site_id > b.site_id)
+    left.machine_id > right.machine_id || (left.machine_id == right.machine_id && left.site_id > right.site_id)
 }
 
 machine site_lt(
-    a: CheckedSiteRecord,
-    b: CheckedSiteRecord
+    left: CheckedSiteRecord,
+    right: CheckedSiteRecord
 ) -> bool8 {
-    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.site_id < b.site_id)
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && left.site_id < right.site_id)
 }
 
 machine site_eq(
-    a: CheckedSiteRecord,
-    b: CheckedSiteRecord
+    left: CheckedSiteRecord,
+    right: CheckedSiteRecord
 ) -> bool8 {
-    a.machine_id == b.machine_id && a.site_id == b.site_id
+    left.machine_id == right.machine_id && left.site_id == right.site_id
 }
 
 machine record_eq(
-    a: CheckedSiteRecord,
-    b: CheckedSiteRecord
+    left: CheckedSiteRecord,
+    right: CheckedSiteRecord
 ) -> bool8 {
-    a.machine_id == b.machine_id && a.site_id == b.site_id && a.service_id == b.service_id && a.mechanism_id == b.mechanism_id
+    left.machine_id == right.machine_id && left.site_id == right.site_id && left.service_id == right.service_id && left.mechanism_id == right.mechanism_id
 }
 
 machine is_strictly_sorted_sites(
     sites: @[CheckedSiteRecord],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= sites.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= sites.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match idx > 0u64 && !site_lt(sites[idx - 1u64], sites[idx]) {
+            match index > 0u64 && !site_lt(sites[index - 1u64], sites[index]) {
                 true -> false,
-                false -> is_strictly_sorted_sites(sites, count, idx + 1u64)
+                false -> is_strictly_sorted_sites(sites, count, index + 1u64)
             }
     }
 }
@@ -191,16 +191,16 @@ machine is_strictly_sorted_sites(
 machine is_nondecreasing_sites(
     sites: @[CheckedSiteRecord],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= sites.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= sites.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true ->
-            match idx > 0u64 && site_gt(sites[idx - 1u64], sites[idx]) {
+            match index > 0u64 && site_gt(sites[index - 1u64], sites[index]) {
                 true -> false,
-                false -> is_nondecreasing_sites(sites, count, idx + 1u64)
+                false -> is_nondecreasing_sites(sites, count, index + 1u64)
             }
     }
 }
@@ -208,33 +208,33 @@ machine is_nondecreasing_sites(
 machine has_adjacent_conflicting_site(
     sites: @[CheckedSiteRecord],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= sites.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= sites.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> false,
         true ->
-            match idx > 0u64 && site_eq(sites[idx - 1u64], sites[idx]) && !record_eq(sites[idx - 1u64], sites[idx]) {
+            match index > 0u64 && site_eq(sites[index - 1u64], sites[index]) && !record_eq(sites[index - 1u64], sites[index]) {
                 true -> true,
-                false -> has_adjacent_conflicting_site(sites, count, idx + 1u64)
+                false -> has_adjacent_conflicting_site(sites, count, index + 1u64)
             }
     }
 }
 
 machine copy_sites_loop(
-    src: @[CheckedSiteRecord],
-    dst: @mutable [CheckedSiteRecord],
+    source: @[CheckedSiteRecord],
+    destination: @mutable [CheckedSiteRecord],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= src.length && count <= dst.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= source.length && count <= destination.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> done(),
         true -> {
-            dst[idx] = src[idx];
-            copy_sites_loop(src, dst, count, idx + 1u64)
+            destination[index] = source[index];
+            copy_sites_loop(source, destination, count, index + 1u64)
         }
     }
 
@@ -286,14 +286,14 @@ machine sift_down_sites(
 machine build_heap_sites(
     sites: @mutable [CheckedSiteRecord],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= sites.length && idx <= count
-    terminates by idx {
-    transition idx > 0u64 {
+    requires count <= sites.length && index <= count
+    terminates by index {
+    transition index > 0u64 {
         false -> done(),
         true -> {
-            let next: u64 = idx - 1u64;
+            let next: u64 = index - 1u64;
             sift_down_sites(sites, next, count);
             build_heap_sites(sites, count, next)
         }
@@ -313,9 +313,9 @@ machine drain_heap_sites(
         false -> done(),
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: CheckedSiteRecord = sites[0u64];
+            let temporary: CheckedSiteRecord = sites[0u64];
             sites[0u64] = sites[last];
-            sites[last] = tmp;
+            sites[last] = temporary;
             sift_down_sites(sites, 0u64, last);
             drain_heap_sites(sites, last)
         }
@@ -353,15 +353,15 @@ machine dedup_sites_loop(
     match read_idx >= count {
         true -> CheckedSitesResult { ok: true, count: write_idx },
         false -> {
-            let cur: CheckedSiteRecord = sites[read_idx];
-            match write_idx > 0u64 && site_eq(sites[write_idx - 1u64], cur) {
+            let current: CheckedSiteRecord = sites[read_idx];
+            match write_idx > 0u64 && site_eq(sites[write_idx - 1u64], current) {
                 true ->
-                    match record_eq(sites[write_idx - 1u64], cur) {
+                    match record_eq(sites[write_idx - 1u64], current) {
                         true -> dedup_sites_loop(sites, count, read_idx + 1u64, write_idx),
                         false -> CheckedSitesResult { ok: false, count: 0u64 }
                     },
                 false -> {
-                    sites[write_idx] = cur;
+                    sites[write_idx] = current;
                     dedup_sites_loop(sites, count, read_idx + 1u64, write_idx + 1u64)
                 }
             }
@@ -370,23 +370,23 @@ machine dedup_sites_loop(
 }
 
 machine compact_sorted_sites_from_scratch(
-    src: @[CheckedSiteRecord],
-    dst: @mutable [CheckedSiteRecord],
+    source: @[CheckedSiteRecord],
+    destination: @mutable [CheckedSiteRecord],
     count: u64,
     read_idx: u64,
     write_idx: u64
 ) -> u64
-    requires count <= src.length && count <= dst.length && read_idx <= count && write_idx <= read_idx
+    requires count <= source.length && count <= destination.length && read_idx <= count && write_idx <= read_idx
     terminates by count - read_idx {
     transition read_idx < count {
         false -> write_idx,
         true -> {
-            let cur: CheckedSiteRecord = src[read_idx];
-            match write_idx > 0u64 && site_eq(src[read_idx - 1u64], cur) {
-                true -> compact_sorted_sites_from_scratch(src, dst, count, read_idx + 1u64, write_idx),
+            let current: CheckedSiteRecord = source[read_idx];
+            match write_idx > 0u64 && site_eq(source[read_idx - 1u64], current) {
+                true -> compact_sorted_sites_from_scratch(source, destination, count, read_idx + 1u64, write_idx),
                 false -> {
-                    dst[write_idx] = cur;
-                    compact_sorted_sites_from_scratch(src, dst, count, read_idx + 1u64, write_idx + 1u64)
+                    destination[write_idx] = current;
+                    compact_sorted_sites_from_scratch(source, destination, count, read_idx + 1u64, write_idx + 1u64)
                 }
             }
         }

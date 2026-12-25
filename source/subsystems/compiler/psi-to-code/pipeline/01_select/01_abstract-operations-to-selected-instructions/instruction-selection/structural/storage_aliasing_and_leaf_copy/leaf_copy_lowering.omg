@@ -235,15 +235,15 @@ machine lc_emit_definition(
     insts: @mutable [LcEmittedInst],
     inst: LcEmittedInst
 ) -> LcStatus {
-    let reg: u32 = st.next_reg;
+    let register: u32 = st.next_reg;
     transition {
-        reg == 4294967295u32 -> LcStatus::CapacityError,
-        reg != inst.dst_reg -> LcStatus::InvalidError,
+        register == 4294967295u32 -> LcStatus::CapacityError,
+        register != inst.dst_reg -> LcStatus::InvalidError,
         _ -> {
             let status: LcStatus = lc_emit(st, insts, inst);
             match status {
                 LcStatus::Ok -> {
-                    st.next_reg = reg + 1u32;
+                    st.next_reg = register + 1u32;
                     LcStatus::Ok
                 },
                 _ -> status
@@ -257,12 +257,12 @@ machine lc_emit(
     insts: @mutable [LcEmittedInst],
     inst: LcEmittedInst
 ) -> LcStatus {
-    let idx: u64 = st.inst_len;
-    transition idx < insts.length {
+    let index: u64 = st.inst_len;
+    transition index < insts.length {
         false -> LcStatus::CapacityError,
         true -> {
-            insts[idx] = inst;
-            st.inst_len = idx + 1u64;
+            insts[index] = inst;
+            st.inst_len = index + 1u64;
             LcStatus::Ok
         }
     }
@@ -274,12 +274,12 @@ machine lc_push_pointer(
     place_id: u64,
     reg_id: u32
 ) -> LcStatus {
-    let idx: u64 = st.pointer_len;
-    transition idx < pointers.length {
+    let index: u64 = st.pointer_len;
+    transition index < pointers.length {
         false -> LcStatus::CapacityError,
         true -> {
-            pointers[idx] = |salc|::PointerBinding { slot_id: place_id, register_id: reg_id as u64 };
-            st.pointer_len = idx + 1u64;
+            pointers[index] = |salc|::PointerBinding { slot_id: place_id, register_id: reg_id as u64 };
+            st.pointer_len = index + 1u64;
             LcStatus::Ok
         }
     }
@@ -291,12 +291,12 @@ machine lc_record_pending_op(
     op_id: u64,
     work_count: u32
 ) -> LcStatus {
-    let idx: u64 = st.pending_op_len;
-    transition idx < pending_ops.length {
+    let index: u64 = st.pending_op_len;
+    transition index < pending_ops.length {
         false -> LcStatus::CapacityError,
         true -> {
-            pending_ops[idx] = LcPendingOperation { operation_id: op_id, work_count: work_count };
-            st.pending_op_len = idx + 1u64;
+            pending_ops[index] = LcPendingOperation { operation_id: op_id, work_count: work_count };
+            st.pending_op_len = index + 1u64;
             LcStatus::Ok
         }
     }
@@ -304,33 +304,33 @@ machine lc_record_pending_op(
 
 machine lc_first_pointer_loop(
     pointers: @[|salc|::PointerBinding],
-    len: u64,
+    byte_length: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> |salc|::OptionalU64
-    requires len <= pointers.length
-    requires idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= pointers.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> |salc|::OptionalU64 { found: false, value: 0u64 },
         true ->
-            match pointers[idx].slot_id == target {
-                true -> |salc|::OptionalU64 { found: true, value: pointers[idx].register_id },
-                false -> lc_first_pointer_loop(pointers, len, target, idx + 1u64)
+            match pointers[index].slot_id == target {
+                true -> |salc|::OptionalU64 { found: true, value: pointers[index].register_id },
+                false -> lc_first_pointer_loop(pointers, byte_length, target, index + 1u64)
             }
     }
 }
 
 machine lc_any_pointer_loop(
     pointers: @[|salc|::PointerBinding],
-    len: u64,
+    byte_length: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= pointers.length
-    requires idx <= len
-    terminates by len - idx {
-    lc_first_pointer_loop(pointers, len, target, idx).found
+    requires byte_length <= pointers.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    lc_first_pointer_loop(pointers, byte_length, target, index).found
 }
 
 data UniquePtrCheck [copy] {
@@ -341,28 +341,28 @@ data UniquePtrCheck [copy] {
 
 machine lc_unique_pointer_check_loop(
     pointers: @[|salc|::PointerBinding],
-    len: u64,
+    byte_length: u64,
     target: u64,
-    idx: u64,
+    index: u64,
     found_so_far: bool8,
     reg_so_far: u32
 ) -> UniquePtrCheck
-    requires len <= pointers.length
-    requires idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= pointers.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> UniquePtrCheck { found: found_so_far, duplicate: false, reg_id: reg_so_far },
         true ->
-            match pointers[idx].slot_id == target {
-                false -> lc_unique_pointer_check_loop(pointers, len, target, idx + 1u64, found_so_far, reg_so_far),
+            match pointers[index].slot_id == target {
+                false -> lc_unique_pointer_check_loop(pointers, byte_length, target, index + 1u64, found_so_far, reg_so_far),
                 true ->
                     match found_so_far {
                         true -> UniquePtrCheck { found: false, duplicate: true, reg_id: 0u32 },
                         false -> {
-                            let r64: u64 = pointers[idx].register_id;
+                            let r64: u64 = pointers[index].register_id;
                             transition r64 <= 4294967295u64 {
                                 false -> UniquePtrCheck { found: false, duplicate: true, reg_id: 0u32 },
-                                true -> lc_unique_pointer_check_loop(pointers, len, target, idx + 1u64, true, r64 as u32)
+                                true -> lc_unique_pointer_check_loop(pointers, byte_length, target, index + 1u64, true, r64 as u32)
                             }
                         }
                     }
@@ -388,20 +388,20 @@ machine collect_overlapping_fragments_loop(
     range_start: u64,
     range_end: u64,
     require_class_match: bool8,
-    idx: u64,
+    index: u64,
     has_prev: bool8,
     prev_offset: u64,
     out: @mutable CollectedFragmentsHeader,
     out_items: @mutable [|salc|::TransportFragmentEntry]
 ) -> bool8
     requires frag_len <= fragments.length
-    requires idx <= frag_len
-    terminates by frag_len - idx {
-    transition idx < frag_len {
+    requires index <= frag_len
+    terminates by frag_len - index {
+    transition index < frag_len {
         false -> true,
         true -> {
-            let f: |salc|::TransportFragmentEntry = fragments[idx];
-            match f.slot_id == target_place {
+            let field_value: |salc|::TransportFragmentEntry = fragments[index];
+            match field_value.slot_id == target_place {
                 false ->
                     collect_overlapping_fragments_loop(
                         fragments,
@@ -410,14 +410,14 @@ machine collect_overlapping_fragments_loop(
                         range_start,
                         range_end,
                         require_class_match,
-                        idx + 1u64,
+                        index + 1u64,
                         has_prev,
                         prev_offset,
                         out,
                         out_items
                     ),
                 true -> {
-                    transition f.byte_offset <= 4294967295u64 && f.byte_size <= 4294967295u64 {
+                    transition field_value.byte_offset <= 4294967295u64 && field_value.byte_size <= 4294967295u64 {
                         false ->
                             collect_overlapping_fragments_loop(
                                 fragments,
@@ -426,17 +426,17 @@ machine collect_overlapping_fragments_loop(
                                 range_start,
                                 range_end,
                                 require_class_match,
-                                idx + 1u64,
+                                index + 1u64,
                                 has_prev,
                                 prev_offset,
                                 out,
                                 out_items
                             ),
                         true -> {
-                            let f_end: u64 = f.byte_offset + f.byte_size;
+                            let f_end: u64 = field_value.byte_offset + field_value.byte_size;
                             let skip: bool8 = match require_class_match {
-                                true -> f.byte_size == 0u64,
-                                false -> f_end <= range_start || f.byte_offset >= range_end
+                                true -> field_value.byte_size == 0u64,
+                                false -> f_end <= range_start || field_value.byte_offset >= range_end
                             };
                             match skip {
                                 true ->
@@ -447,14 +447,14 @@ machine collect_overlapping_fragments_loop(
                                         range_start,
                                         range_end,
                                         require_class_match,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         has_prev,
                                         prev_offset,
                                         out,
                                         out_items
                                     ),
                                 false ->
-                                    match require_class_match && !f.class_matches {
+                                    match require_class_match && !field_value.class_matches {
                                         true -> {
                                             out.ok = false;
                                             false
@@ -468,13 +468,13 @@ machine collect_overlapping_fragments_loop(
                                                     false
                                                 },
                                                 true -> {
-                                                    match has_prev && f.byte_offset < prev_offset {
+                                                    match has_prev && field_value.byte_offset < prev_offset {
                                                         true -> {
                                                             out.needs_sort = true;
                                                         },
                                                         false -> {}
                                                     };
-                                                    out_items[cur_len] = f;
+                                                    out_items[cur_len] = field_value;
                                                     out.len = cur_len + 1u64;
                                                     collect_overlapping_fragments_loop(
                                                         fragments,
@@ -483,9 +483,9 @@ machine collect_overlapping_fragments_loop(
                                                         range_start,
                                                         range_end,
                                                         require_class_match,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         true,
-                                                        f.byte_offset,
+                                                        field_value.byte_offset,
                                                         out,
                                                         out_items
                                                     )
@@ -503,47 +503,47 @@ machine collect_overlapping_fragments_loop(
 }
 
 machine fragment_less(
-    a: |salc|::TransportFragmentEntry,
-    b: |salc|::TransportFragmentEntry
+    left: |salc|::TransportFragmentEntry,
+    right: |salc|::TransportFragmentEntry
 ) -> bool8 {
-    match a.byte_offset != b.byte_offset {
-        true -> a.byte_offset < b.byte_offset,
+    match left.byte_offset != right.byte_offset {
+        true -> left.byte_offset < right.byte_offset,
         false ->
-            match a.byte_size != b.byte_size {
-                true -> a.byte_size < b.byte_size,
+            match left.byte_size != right.byte_size {
+                true -> left.byte_size < right.byte_size,
                 false ->
-                    match a.register_id != b.register_id {
-                        true -> a.register_id < b.register_id,
-                        false -> a.slot_id < b.slot_id
+                    match left.register_id != right.register_id {
+                        true -> left.register_id < right.register_id,
+                        false -> left.slot_id < right.slot_id
                     }
             }
     }
 }
 
 machine fragments_is_sorted_loop(
-    arr: @[|salc|::TransportFragmentEntry],
-    len: u64,
-    idx: u64
+    array: @[|salc|::TransportFragmentEntry],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx {
-    transition idx >= len {
+    requires byte_length <= array.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index >= byte_length {
         true -> true,
         false ->
-            match idx > 0u64 && fragment_less(arr[idx], arr[idx - 1u64]) {
+            match index > 0u64 && fragment_less(array[index], array[index - 1u64]) {
                 true -> false,
-                false -> fragments_is_sorted_loop(arr, len, idx + 1u64)
+                false -> fragments_is_sorted_loop(array, byte_length, index + 1u64)
             }
     }
 }
 
 machine fragments_sift_down(
-    arr: @mutable [|salc|::TransportFragmentEntry],
+    array: @mutable [|salc|::TransportFragmentEntry],
     root: u64,
     heap_len: u64
 )
-    requires heap_len <= arr.length && root < heap_len
+    requires heap_len <= array.length && root < heap_len
     terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
@@ -553,19 +553,19 @@ machine fragments_sift_down(
             let best: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right: u64 = heap_len - (rem_after_left - 1u64);
-                    match fragment_less(arr[left], arr[right]) {
+                    match fragment_less(array[left], array[right]) {
                         true -> right,
                         false -> left
                     }
                 },
                 false -> left
             };
-            transition best > root && heap_len - best < heap_len - root && fragment_less(arr[root], arr[best]) {
+            transition best > root && heap_len - best < heap_len - root && fragment_less(array[root], array[best]) {
                 true -> {
-                    let tmp: |salc|::TransportFragmentEntry = arr[root];
-                    arr[root] = arr[best];
-                    arr[best] = tmp;
-                    fragments_sift_down(arr, best, heap_len)
+                    let temporary: |salc|::TransportFragmentEntry = array[root];
+                    array[root] = array[best];
+                    array[best] = temporary;
+                    fragments_sift_down(array, best, heap_len)
                 },
                 false -> {}
             }
@@ -575,52 +575,52 @@ machine fragments_sift_down(
 }
 
 machine fragments_heapify_loop(
-    arr: @mutable [|salc|::TransportFragmentEntry],
-    idx: u64,
-    len: u64
+    array: @mutable [|salc|::TransportFragmentEntry],
+    index: u64,
+    byte_length: u64
 )
-    requires len <= arr.length && idx <= len
-    terminates by idx {
-    transition idx > 0u64 {
+    requires byte_length <= array.length && index <= byte_length
+    terminates by index {
+    transition index > 0u64 {
         true -> {
-            let parent: u64 = idx - 1u64;
-            fragments_sift_down(arr, parent, len);
-            fragments_heapify_loop(arr, parent, len)
+            let parent: u64 = index - 1u64;
+            fragments_sift_down(array, parent, byte_length);
+            fragments_heapify_loop(array, parent, byte_length)
         },
         false -> {}
     }
 }
 
 machine fragments_extract_loop(
-    arr: @mutable [|salc|::TransportFragmentEntry],
+    array: @mutable [|salc|::TransportFragmentEntry],
     end: u64
 )
-    requires end <= arr.length
+    requires end <= array.length
     terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: |salc|::TransportFragmentEntry = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = tmp;
-            fragments_sift_down(arr, 0u64, last);
-            fragments_extract_loop(arr, last)
+            let temporary: |salc|::TransportFragmentEntry = array[0u64];
+            array[0u64] = array[last];
+            array[last] = temporary;
+            fragments_sift_down(array, 0u64, last);
+            fragments_extract_loop(array, last)
         },
         false -> {}
     }
 }
 
 machine sort_fragments_loop(
-    arr: @mutable [|salc|::TransportFragmentEntry],
-    len: u64,
+    array: @mutable [|salc|::TransportFragmentEntry],
+    byte_length: u64,
     _idx: u64
 ) -> bool8
-    requires len <= arr.length
-    requires _idx <= len {
-    match len > 1u64 && !fragments_is_sorted_loop(arr, len, 1u64) {
+    requires byte_length <= array.length
+    requires _idx <= byte_length {
+    match byte_length > 1u64 && !fragments_is_sorted_loop(array, byte_length, 1u64) {
         true -> {
-            fragments_heapify_loop(arr, len / 2u64, len);
-            fragments_extract_loop(arr, len);
+            fragments_heapify_loop(array, byte_length / 2u64, byte_length);
+            fragments_extract_loop(array, byte_length);
             true
         },
         false -> true
@@ -628,27 +628,27 @@ machine sort_fragments_loop(
 }
 
 machine validate_collected_fragments_loop(
-    arr: @[|salc|::TransportFragmentEntry],
-    len: u64,
+    array: @[|salc|::TransportFragmentEntry],
+    byte_length: u64,
     cursor: u64,
     leaf_end: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= arr.length
-    requires idx <= len
+    requires byte_length <= array.length
+    requires index <= byte_length
     requires leaf_end <= 4294967295u64
-    terminates by len - idx {
-    transition idx < len {
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> cursor == leaf_end,
         true -> {
-            let f: |salc|::TransportFragmentEntry = arr[idx];
-            transition f.byte_offset <= 4294967295u64 && f.byte_size <= 4294967295u64 {
+            let field_value: |salc|::TransportFragmentEntry = array[index];
+            transition field_value.byte_offset <= 4294967295u64 && field_value.byte_size <= 4294967295u64 {
                 false -> false,
                 true -> {
-                    let f_end: u64 = f.byte_offset + f.byte_size;
-                    match f.byte_size == 0u64 || f.byte_offset != cursor || f_end > leaf_end {
+                    let f_end: u64 = field_value.byte_offset + field_value.byte_size;
+                    match field_value.byte_size == 0u64 || field_value.byte_offset != cursor || f_end > leaf_end {
                         true -> false,
-                        false -> validate_collected_fragments_loop(arr, len, f_end, leaf_end, idx + 1u64)
+                        false -> validate_collected_fragments_loop(array, byte_length, f_end, leaf_end, index + 1u64)
                     }
                 }
             }
@@ -657,35 +657,36 @@ machine validate_collected_fragments_loop(
 }
 
 machine emit_fragment_stores_loop(
-    arr: @[|salc|::TransportFragmentEntry],
-    len: u64,
+    array: @[|salc|::TransportFragmentEntry],
+    byte_length: u64,
     operation_id: u64,
     destination: LcCopyEnd,
     src_byte_offset: u32,
-    idx: u64,
+    index: u64,
     st: @mutable LcBuilderState,
     insts: @mutable [LcEmittedInst],
     pending_ops: @mutable [LcPendingOperation]
 ) -> LcStatus
-    requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= array.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> LcStatus::Ok,
         true -> {
-            let f: |salc|::TransportFragmentEntry = arr[idx];
+            let field_value: |salc|::TransportFragmentEntry = array[index];
             let src_off64: u64 = src_byte_offset as u64;
-            transition f.byte_offset >= src_off64 && f.byte_offset <= 4294967295u64 && f.byte_size <= 4294967295u64 && f.register_id <= 4294967295u64 {
+            transition field_value.byte_offset >= src_off64 && field_value.byte_offset <= 4294967295u64 && field_value.byte_size <= 4294967295u64
+                    && field_value.register_id <= 4294967295u64 {
                 false -> LcStatus::InvalidError,
                 true -> {
-                    let rel_off: u64 = f.byte_offset - src_off64;
+                    let rel_off: u64 = field_value.byte_offset - src_off64;
                     let dst_off64: u64 = (destination.byte_offset as u64) + rel_off;
                     transition dst_off64 <= 4294967295u64 {
                         false -> LcStatus::InvalidError,
                         true -> {
                             let dst_off32: u32 = dst_off64 as u32;
-                            let width32: u32 = f.byte_size as u32;
-                            let val_reg: u32 = f.register_id as u32;
+                            let width32: u32 = field_value.byte_size as u32;
+                            let val_reg: u32 = field_value.register_id as u32;
                             let st_fp: LcStatus = lc_emit(
                                 st,
                                 insts,
@@ -717,10 +718,10 @@ machine emit_fragment_stores_loop(
                                                     dst_reg: destination.pointer_reg,
                                                     src_reg: val_reg,
                                                     operation_id: operation_id,
-                                                    src_place_id: f.slot_id,
+                                                    src_place_id: field_value.slot_id,
                                                     dst_place_id: destination.place_id,
                                                     slot_id: 0u32,
-                                                    src_byte_offset: f.byte_offset as u32,
+                                                    src_byte_offset: field_value.byte_offset as u32,
                                                     dst_byte_offset: dst_off32,
                                                     byte_size: width32,
                                                     index_count: 0u64,
@@ -730,12 +731,12 @@ machine emit_fragment_stores_loop(
                                             match st_st {
                                                 LcStatus::Ok ->
                                                     emit_fragment_stores_loop(
-                                                        arr,
-                                                        len,
+                                                        array,
+                                                        byte_length,
                                                         operation_id,
                                                         destination,
                                                         src_byte_offset,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         st,
                                                         insts,
                                                         pending_ops
@@ -916,19 +917,19 @@ machine emit_cross_references_loop(
     place_id: u64,
     indices: @[LcRuntimeIndex],
     consumed: u64,
-    idx: u64,
+    entry_index: u64,
     cur_reg: u32,
     st: @mutable LcBuilderState,
     insts: @mutable [LcEmittedInst]
 ) -> StepRegResult
     requires consumed <= indices.length
-    requires idx <= consumed
-    terminates by consumed - idx {
-    transition idx < consumed {
+    requires entry_index <= consumed
+    terminates by consumed - entry_index {
+    transition entry_index < consumed {
         false -> StepRegResult { status: LcStatus::Ok, reg: cur_reg },
         true -> {
             let next_reg: u32 = st.next_reg;
-            let ri: LcRuntimeIndex = indices[idx];
+            let ri: LcRuntimeIndex = indices[entry_index];
             let st_em: LcStatus = lc_emit_definition(
                 st,
                 insts,
@@ -948,7 +949,7 @@ machine emit_cross_references_loop(
                 }
             );
             match st_em {
-                LcStatus::Ok -> emit_cross_references_loop(operation_id, place_id, indices, consumed, idx + 1u64, next_reg, st, insts),
+                LcStatus::Ok -> emit_cross_references_loop(operation_id, place_id, indices, consumed, entry_index + 1u64, next_reg, st, insts),
                 _ -> StepRegResult { status: st_em, reg: 0u32 }
             }
         }
@@ -960,18 +961,18 @@ machine emit_scale_indices_loop(
     place_id: u64,
     byte_offset: u32,
     indices: @[LcRuntimeIndex],
-    idx: u64,
+    entry_index: u64,
     cur_reg: u32,
     st: @mutable LcBuilderState,
     insts: @mutable [LcEmittedInst]
 ) -> StepRegResult
-    requires idx <= indices.length
-    terminates by indices.length - idx {
-    transition idx < indices.length {
+    requires entry_index <= indices.length
+    terminates by indices.length - entry_index {
+    transition entry_index < indices.length {
         false -> StepRegResult { status: LcStatus::Ok, reg: cur_reg },
         true -> {
             let next_reg: u32 = st.next_reg;
-            let ri: LcRuntimeIndex = indices[idx];
+            let ri: LcRuntimeIndex = indices[entry_index];
             let st_em: LcStatus = lc_emit_definition(
                 st,
                 insts,
@@ -991,7 +992,7 @@ machine emit_scale_indices_loop(
                 }
             );
             match st_em {
-                LcStatus::Ok -> emit_scale_indices_loop(operation_id, place_id, byte_offset, indices, idx + 1u64, next_reg, st, insts),
+                LcStatus::Ok -> emit_scale_indices_loop(operation_id, place_id, byte_offset, indices, entry_index + 1u64, next_reg, st, insts),
                 _ -> StepRegResult { status: st_em, reg: 0u32 }
             }
         }
@@ -1085,24 +1086,24 @@ machine is_immutable_copy_alias_eligible(
 }
 
 machine copy_fragments_to_place_loop(
-    arr: @[|salc|::TransportFragmentEntry],
-    len: u64,
+    array: @[|salc|::TransportFragmentEntry],
+    byte_length: u64,
     dest_place_id: u64,
-    idx: u64,
+    index: u64,
     st: @mutable LcBuilderState,
     fragments: @mutable [|salc|::TransportFragmentEntry]
 ) -> LcStatus
-    requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= array.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> LcStatus::Ok,
         true -> {
             let f_len: u64 = st.fragment_len;
             transition f_len < fragments.length {
                 false -> LcStatus::CapacityError,
                 true -> {
-                    let src_f: |salc|::TransportFragmentEntry = arr[idx];
+                    let src_f: |salc|::TransportFragmentEntry = array[index];
                     fragments[f_len] = |salc|::TransportFragmentEntry {
                         slot_id: dest_place_id,
                         byte_offset: src_f.byte_offset,
@@ -1111,7 +1112,7 @@ machine copy_fragments_to_place_loop(
                         class_matches: src_f.class_matches
                     };
                     st.fragment_len = f_len + 1u64;
-                    copy_fragments_to_place_loop(arr, len, dest_place_id, idx + 1u64, st, fragments)
+                    copy_fragments_to_place_loop(array, byte_length, dest_place_id, index + 1u64, st, fragments)
                 }
             }
         }
@@ -1212,17 +1213,17 @@ machine try_fragment_copy_alias(
 machine all_runtime_strides_aligned(
     indices: @[LcRuntimeIndex],
     required_align: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires required_align > 0u64
-    requires idx <= indices.length
-    terminates by indices.length - idx {
-    transition idx < indices.length {
+    requires index <= indices.length
+    terminates by indices.length - index {
+    transition index < indices.length {
         false -> true,
         true ->
-            match ((indices[idx].stride as u64) % required_align) == 0u64 {
+            match ((indices[index].stride as u64) % required_align) == 0u64 {
                 false -> false,
-                true -> all_runtime_strides_aligned(indices, required_align, idx + 1u64)
+                true -> all_runtime_strides_aligned(indices, required_align, index + 1u64)
             }
     }
 }
@@ -1894,20 +1895,20 @@ machine forward_deferred_fragments_loop(
     existing_len: u64,
     value_place_id: u64,
     dest_place_id: u64,
-    idx: u64,
+    index: u64,
     forwarded_any: bool8,
     st: @mutable LcBuilderState,
     fragments: @mutable [|salc|::TransportFragmentEntry]
 ) -> ForwardFragmentsResult
     requires existing_len <= fragments.length
-    requires idx <= existing_len
-    terminates by existing_len - idx {
-    transition idx < existing_len {
+    requires index <= existing_len
+    terminates by existing_len - index {
+    transition index < existing_len {
         false -> ForwardFragmentsResult { status: LcStatus::Ok, forwarded_any: forwarded_any },
         true -> {
-            let f: |salc|::TransportFragmentEntry = fragments[idx];
-            match f.slot_id == value_place_id {
-                false -> forward_deferred_fragments_loop(existing_len, value_place_id, dest_place_id, idx + 1u64, forwarded_any, st, fragments),
+            let field_value: |salc|::TransportFragmentEntry = fragments[index];
+            match field_value.slot_id == value_place_id {
+                false -> forward_deferred_fragments_loop(existing_len, value_place_id, dest_place_id, index + 1u64, forwarded_any, st, fragments),
                 true -> {
                     let out_idx: u64 = st.fragment_len;
                     transition out_idx < fragments.length {
@@ -1915,13 +1916,13 @@ machine forward_deferred_fragments_loop(
                         true -> {
                             fragments[out_idx] = |salc|::TransportFragmentEntry {
                                 slot_id: dest_place_id,
-                                byte_offset: f.byte_offset,
-                                byte_size: f.byte_size,
-                                register_id: f.register_id,
-                                class_matches: f.class_matches
+                                byte_offset: field_value.byte_offset,
+                                byte_size: field_value.byte_size,
+                                register_id: field_value.register_id,
+                                class_matches: field_value.class_matches
                             };
                             st.fragment_len = out_idx + 1u64;
-                            forward_deferred_fragments_loop(existing_len, value_place_id, dest_place_id, idx + 1u64, true, st, fragments)
+                            forward_deferred_fragments_loop(existing_len, value_place_id, dest_place_id, index + 1u64, true, st, fragments)
                         }
                     }
                 }
@@ -1937,22 +1938,22 @@ data PackedVecLookup [copy] {
 
 machine find_packed_vector_loop(
     vecs: @[LcPackedVectorBinding],
-    len: u64,
+    byte_length: u64,
     target_place: u64,
-    idx: u64
+    index: u64
 ) -> PackedVecLookup
-    requires len <= vecs.length
-    requires idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= vecs.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> PackedVecLookup {
                 found: false,
                 binding: LcPackedVectorBinding { place_id: 0u64, vreg: 0u32, byte_size: 0u32 }
             },
         true ->
-            match vecs[idx].place_id == target_place {
-                true -> PackedVecLookup { found: true, binding: vecs[idx] },
-                false -> find_packed_vector_loop(vecs, len, target_place, idx + 1u64)
+            match vecs[index].place_id == target_place {
+                true -> PackedVecLookup { found: true, binding: vecs[index] },
+                false -> find_packed_vector_loop(vecs, byte_length, target_place, index + 1u64)
             }
     }
 }

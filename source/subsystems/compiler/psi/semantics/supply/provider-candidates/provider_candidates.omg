@@ -77,17 +77,17 @@ machine opt_u64_eq(
 
 machine receiver_apps_match_loop(
     apps: @[ReceiverAppRow],
-    idx: u64,
+    index: u64,
     service_id: u64
 ) -> bool8
-    requires idx <= apps.length
-    terminates by apps.length - idx {
-    transition idx < apps.length {
+    requires index <= apps.length
+    terminates by apps.length - index {
+    transition index < apps.length {
         true -> {
-            let a: ReceiverAppRow = apps[idx];
-            transition a.application_id == service_id || a.trait_name_id == service_id {
+            let left: ReceiverAppRow = apps[index];
+            transition left.application_id == service_id || left.trait_name_id == service_id {
                 true -> true,
-                false -> receiver_apps_match_loop(apps, idx + 1u64, service_id)
+                false -> receiver_apps_match_loop(apps, index + 1u64, service_id)
             }
         },
         false -> false
@@ -127,31 +127,31 @@ machine collect_matching_candidates_loop(
     provider_id: u64,
     row: QueryRow,
     candidates: @[CandidateRow],
-    idx: u64,
+    index: u64,
     out_positions: @mutable [u64],
     out_reqs: @mutable [u64],
     written: u64
 ) -> CollectCandidatesOutcome
-    requires idx <= candidates.length
+    requires index <= candidates.length
     requires out_positions.length == out_reqs.length
     requires written <= out_positions.length
     ensures result.count <= out_positions.length
-    terminates by candidates.length - idx {
-    transition idx < candidates.length {
+    terminates by candidates.length - index {
+    transition index < candidates.length {
         true -> {
-            let cand: CandidateRow = candidates[idx];
+            let cand: CandidateRow = candidates[index];
             transition candidate_matches_row(owner_decl_id, provider_id, row, cand) {
                 true -> {
                     transition written < out_positions.length {
                         true -> {
-                            out_positions[written] = idx;
+                            out_positions[written] = index;
                             out_reqs[written] = cand.requirement_identity;
-                            collect_matching_candidates_loop(owner_decl_id, provider_id, row, candidates, idx + 1u64, out_positions, out_reqs, written + 1u64)
+                            collect_matching_candidates_loop(owner_decl_id, provider_id, row, candidates, index + 1u64, out_positions, out_reqs, written + 1u64)
                         },
                         false -> CollectCandidatesOutcome { overflow: true, count: 0u64 }
                     }
                 },
-                false -> collect_matching_candidates_loop(owner_decl_id, provider_id, row, candidates, idx + 1u64, out_positions, out_reqs, written)
+                false -> collect_matching_candidates_loop(owner_decl_id, provider_id, row, candidates, index + 1u64, out_positions, out_reqs, written)
             }
         },
         false -> CollectCandidatesOutcome { overflow: false, count: written }
@@ -165,13 +165,13 @@ const ORDER_UNSORTED: u8 = 2u8;
 machine classify_u64_order_loop(
     values: @[u64],
     count: u64,
-    idx: u64,
+    index: u64,
     saw_dup: bool8
 ) -> u8
     requires count <= values.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {
             transition saw_dup {
                 true -> ORDER_SORTED_WITH_DUP,
@@ -179,14 +179,14 @@ machine classify_u64_order_loop(
             }
         },
         true -> {
-            transition idx > 0u64 {
-                false -> classify_u64_order_loop(values, count, idx + 1u64, saw_dup),
+            transition index > 0u64 {
+                false -> classify_u64_order_loop(values, count, index + 1u64, saw_dup),
                 true -> {
-                    let prev: u64 = values[idx - 1u64];
-                    let curr: u64 = values[idx];
+                    let prev: u64 = values[index - 1u64];
+                    let curr: u64 = values[index];
                     transition prev > curr {
                         true -> ORDER_UNSORTED,
-                        false -> classify_u64_order_loop(values, count, idx + 1u64, saw_dup || prev == curr)
+                        false -> classify_u64_order_loop(values, count, index + 1u64, saw_dup || prev == curr)
                     }
                 }
             }
@@ -230,31 +230,31 @@ machine count_serving_instances_loop(
     candidates: @[CandidateRow],
     positions: @[u64],
     pos_count: u64,
-    idx: u64,
+    index: u64,
     req: RequiredInstanceRow,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires pos_count <= positions.length
-    requires idx <= pos_count
-    requires acc <= idx
-    terminates by pos_count - idx {
-    transition idx < pos_count {
+    requires index <= pos_count
+    requires accumulator <= index
+    terminates by pos_count - index {
+    transition index < pos_count {
         true -> {
-            let p: u64 = positions[idx];
-            transition p < candidates.length {
+            let position: u64 = positions[index];
+            transition position < candidates.length {
                 true -> {
-                    let cand: CandidateRow = candidates[p];
+                    let cand: CandidateRow = candidates[position];
                     let serves: bool8 = cand.requirement_identity == req.requirement_identity && (req.candidate_identity_absent || cand.candidate_identity == req.candidate_identity)
                         && cand.decl_application == req.decl_application && cand.receiving_application == req.receiving_application && cand.receiving_region_tag == req.receiving_region_tag;
                     transition serves {
-                        true -> count_serving_instances_loop(candidates, positions, pos_count, idx + 1u64, req, acc + 1u64),
-                        false -> count_serving_instances_loop(candidates, positions, pos_count, idx + 1u64, req, acc)
+                        true -> count_serving_instances_loop(candidates, positions, pos_count, index + 1u64, req, accumulator + 1u64),
+                        false -> count_serving_instances_loop(candidates, positions, pos_count, index + 1u64, req, accumulator)
                     }
                 },
                 false -> 0u64
             }
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -265,23 +265,23 @@ machine verify_obligations_loop(
     positions: @[u64],
     pos_count: u64,
     obligations: @[RequiredInstanceRow],
-    idx: u64
+    index: u64
 ) -> bool8
     requires pos_count <= positions.length
-    requires idx <= obligations.length
-    terminates by obligations.length - idx {
-    transition idx < obligations.length {
+    requires index <= obligations.length
+    terminates by obligations.length - index {
+    transition index < obligations.length {
         true -> {
-            let ob: RequiredInstanceRow = obligations[idx];
+            let ob: RequiredInstanceRow = obligations[index];
             let relevant: bool8 = opt_u64_eq(ob.obligation_package_has, ob.obligation_package, row.has_method_owner_package, row.method_owner_package)
                 && ob.template_id == row.requirement_id && (!ob.has_selecting_decl || (ob.selecting_decl_id == owner_decl_id && ob.source_candidate_id == row.machine_id))
                 && ob.receiving_app_matches;
             transition relevant {
-                false -> verify_obligations_loop(owner_decl_id, row, candidates, positions, pos_count, obligations, idx + 1u64),
+                false -> verify_obligations_loop(owner_decl_id, row, candidates, positions, pos_count, obligations, index + 1u64),
                 true -> {
                     let count: u64 = count_serving_instances_loop(candidates, positions, pos_count, 0u64, ob, 0u64);
                     transition count == 1u64 {
-                        true -> verify_obligations_loop(owner_decl_id, row, candidates, positions, pos_count, obligations, idx + 1u64),
+                        true -> verify_obligations_loop(owner_decl_id, row, candidates, positions, pos_count, obligations, index + 1u64),
                         false -> false
                     }
                 }

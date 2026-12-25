@@ -127,12 +127,12 @@ machine eval_alternative_applicability(
                         false ->
                             match spec.applicability == APP_RESULT_ALIASES_OPERAND_AND_DISTINCT {
                                 true -> {
-                                    let a0: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand0);
-                                    let a1: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand1);
-                                    match a0 == 2u8 || a1 == 2u8 {
+                                    let first_arg: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand0);
+                                    let second_arg: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand1);
+                                    match first_arg == 2u8 || second_arg == 2u8 {
                                         true -> 2u8,
                                         false ->
-                                            match a0 == 1u8 && a1 == 0u8 {
+                                            match first_arg == 1u8 && second_arg == 0u8 {
                                                 true -> 1u8,
                                                 false -> 0u8
                                             }
@@ -141,12 +141,12 @@ machine eval_alternative_applicability(
                                 false ->
                                     match spec.applicability == APP_RESULT_ALIASES_OPERANDS {
                                         true -> {
-                                            let a0: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand0);
-                                            let a1: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand1);
-                                            match a0 == 2u8 || a1 == 2u8 {
+                                            let left_arg: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand0);
+                                            let right_arg: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand1);
+                                            match left_arg == 2u8 || right_arg == 2u8 {
                                                 true -> 2u8,
                                                 false ->
-                                                    match a0 == 1u8 && a1 == 1u8 {
+                                                    match left_arg == 1u8 && right_arg == 1u8 {
                                                         true -> 1u8,
                                                         false -> 0u8
                                                     }
@@ -155,12 +155,24 @@ machine eval_alternative_applicability(
                                         false ->
                                             match spec.applicability == APP_RESULT_DISTINCT_FROM_OPERANDS {
                                                 true -> {
-                                                    let a0: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand0);
-                                                    let a1: u8 = operand_pair_aliases(view_count, unit_masks, operand_views, spec.result_operand, spec.operand1);
-                                                    match a0 == 2u8 || a1 == 2u8 {
+                                                    let first_value: u8 = operand_pair_aliases(
+                                                        view_count,
+                                                        unit_masks,
+                                                        operand_views,
+                                                        spec.result_operand,
+                                                        spec.operand0
+                                                    );
+                                                    let second_value: u8 = operand_pair_aliases(
+                                                        view_count,
+                                                        unit_masks,
+                                                        operand_views,
+                                                        spec.result_operand,
+                                                        spec.operand1
+                                                    );
+                                                    match first_value == 2u8 || second_value == 2u8 {
                                                         true -> 2u8,
                                                         false ->
-                                                            match a0 == 0u8 && a1 == 0u8 {
+                                                            match first_value == 0u8 && second_value == 0u8 {
                                                                 true -> 1u8,
                                                                 false -> 0u8
                                                             }
@@ -169,24 +181,24 @@ machine eval_alternative_applicability(
                                                 false ->
                                                     match spec.applicability == APP_AT_LEAST_ONE_OPERAND_NOT_ALIAS_VIEW {
                                                         true -> {
-                                                            let a0: u8 = operand_aliases_view(
+                                                            let first_arg_2: u8 = operand_aliases_view(
                                                                 view_count,
                                                                 unit_masks,
                                                                 operand_views,
                                                                 spec.operand0,
                                                                 spec.excluded_view
                                                             );
-                                                            let a1: u8 = operand_aliases_view(
+                                                            let second_arg_2: u8 = operand_aliases_view(
                                                                 view_count,
                                                                 unit_masks,
                                                                 operand_views,
                                                                 spec.operand1,
                                                                 spec.excluded_view
                                                             );
-                                                            match a0 == 2u8 || a1 == 2u8 {
+                                                            match first_arg_2 == 2u8 || second_arg_2 == 2u8 {
                                                                 true -> 2u8,
                                                                 false ->
-                                                                    match a0 == 0u8 || a1 == 0u8 {
+                                                                    match first_arg_2 == 0u8 || second_arg_2 == 0u8 {
                                                                         true -> 1u8,
                                                                         false -> 0u8
                                                                     }
@@ -301,12 +313,12 @@ machine bind_operands_loop(
     terminates by operands.length - operand_index {
     transition operand_index < operands.length {
         true -> {
-            let op: OperandBindingSpec = operands[operand_index];
-            match (op.operand_position as u64) != operand_index || op.has_fixed_view || op.has_tied_to {
+            let operation: OperandBindingSpec = operands[operand_index];
+            match (operation.operand_position as u64) != operand_index || operation.has_fixed_view || operation.has_tied_to {
                 true -> false,
                 false -> {
-                    let slot: u64 = find_earlier_vreg_slot_loop(operands, operand_index, op.virtual_register, 0u64);
-                    let picked: u16 = match op.is_vector_class {
+                    let slot: u64 = find_earlier_vreg_slot_loop(operands, operand_index, operation.virtual_register, 0u64);
+                    let picked: u16 = match operation.is_vector_class {
                         true -> vector_views[slot],
                         false -> scalar_views[slot]
                     };
@@ -418,7 +430,7 @@ machine sum_sequence_bytes_loop(
     row_bytes: @[u32],
     row_valid: @[bool8],
     row_index: u64,
-    acc: u64
+    accumulator: u64
 ) -> SequenceBytesResult
     requires row_bytes.length == row_valid.length && row_index <= row_bytes.length
     terminates by row_bytes.length - row_index {
@@ -428,19 +440,19 @@ machine sum_sequence_bytes_loop(
                 true -> SequenceBytesResult { valid: false, total_bytes: 0u64 },
                 false -> {
                     let add: u64 = row_bytes[row_index] as u64;
-                    match acc <= 18446744069414584320u64 {
-                        true -> sum_sequence_bytes_loop(row_bytes, row_valid, row_index + 1u64, acc + add),
+                    match accumulator <= 18446744069414584320u64 {
+                        true -> sum_sequence_bytes_loop(row_bytes, row_valid, row_index + 1u64, accumulator + add),
                         false -> {
-                            let rem: u64 = 18446744073709551615u64 - acc;
-                            match add <= rem {
-                                true -> sum_sequence_bytes_loop(row_bytes, row_valid, row_index + 1u64, 18446744073709551615u64 - (rem - add)),
+                            let remaining: u64 = 18446744073709551615u64 - accumulator;
+                            match add <= remaining {
+                                true -> sum_sequence_bytes_loop(row_bytes, row_valid, row_index + 1u64, 18446744073709551615u64 - (remaining - add)),
                                 false -> SequenceBytesResult { valid: false, total_bytes: 0u64 }
                             }
                         }
                     }
                 }
             },
-        false -> SequenceBytesResult { valid: true, total_bytes: acc }
+        false -> SequenceBytesResult { valid: true, total_bytes: accumulator }
     }
 }
 

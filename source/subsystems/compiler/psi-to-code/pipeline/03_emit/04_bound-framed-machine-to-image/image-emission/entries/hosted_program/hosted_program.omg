@@ -30,11 +30,11 @@ public data U64Result [copy] {
 }
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> U64Result {
-    match b <= MAX_U64 - a {
-        true -> U64Result { ok: true, value: a + b },
+    match right <= MAX_U64 - left {
+        true -> U64Result { ok: true, value: left + right },
         false -> U64Result { ok: false, value: 0u64 }
     }
 }
@@ -106,12 +106,12 @@ machine words_equal_at_loop(
                 false -> false,
                 true -> {
                     let byte_delta: u64 = index << 2u64;
-                    let pos: U64Result = checked_add_u64(offset, byte_delta);
-                    match !pos.ok {
+                    let position: U64Result = checked_add_u64(offset, byte_delta);
+                    match !position.ok {
                         true -> false,
                         false -> {
-                            let w: U32Result = u32_at(bytes, pos.value);
-                            match w.ok && w.value == expected[index] {
+                            let width: U32Result = u32_at(bytes, position.value);
+                            match width.ok && width.value == expected[index] {
                                 false -> false,
                                 true -> words_equal_at_loop(bytes, offset, expected, index + 1u64)
                             }
@@ -259,17 +259,7 @@ public machine matches_hosted_loader_entry(
                             match target == |tp|::PROFILE_LINUX_X64 {
                                 true -> {
                                     let suffix: [u8; 11] = [
-                                        0x31u8,
-                                        0xffu8,
-                                        0xb8u8,
-                                        231u8,
-                                        0u8,
-                                        0u8,
-                                        0u8,
-                                        0x0fu8,
-                                        5u8,
-                                        0x0fu8,
-                                        0x0bu8
+                                        0x31u8, 0xffu8, 0xb8u8, 231u8, 0u8, 0u8, 0u8, 0x0fu8, 5u8, 0x0fu8, 0x0bu8
                                     ];
                                     bytes.length == 16u64 && bytes_equal_at(bytes, 5u64, @suffix[..]) && check_x86_call_target(start, 0u64, bytes, entry)
                                 },

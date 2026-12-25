@@ -47,30 +47,30 @@ public data BSearchHit [copy] {
 }
 
 machine bsearch_u64_loop(
-    arr: @[u64],
+    array: @[u64],
     lo: u64,
     span: u64,
     needle: u64
 ) -> BSearchHit
-    requires lo <= arr.length
-    requires span <= arr.length - lo
+    requires lo <= array.length
+    requires span <= array.length - lo
     terminates by span {
     match span == 0u64 {
         true -> BSearchHit { found: false, idx: 0u64 },
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < arr.length - lo {
+            match half <= span_m1 && half < array.length - lo {
                 false -> BSearchHit { found: false, idx: 0u64 },
                 true -> {
                     let mid: u64 = lo + half;
-                    let v: u64 = arr[mid];
-                    match v == needle {
+                    let value: u64 = array[mid];
+                    match value == needle {
                         true -> BSearchHit { found: true, idx: mid },
                         false ->
-                            match v < needle {
-                                true -> bsearch_u64_loop(arr, mid + 1u64, span_m1 - half, needle),
-                                false -> bsearch_u64_loop(arr, lo, half, needle)
+                            match value < needle {
+                                true -> bsearch_u64_loop(array, mid + 1u64, span_m1 - half, needle),
+                                false -> bsearch_u64_loop(array, lo, half, needle)
                             }
                     }
                 }
@@ -81,27 +81,27 @@ machine bsearch_u64_loop(
 
 machine check_d29_refs_loop(
     refs: @[D29RefRow],
-    idx: u64,
+    index: u64,
     authority_terminal: u64,
     has_prev: bool8,
     prev_op: u64,
     ops_out: @mutable [u64]
 ) -> u8
-    requires idx <= refs.length
+    requires index <= refs.length
     requires refs.length <= ops_out.length
-    terminates by refs.length - idx {
-    transition idx < refs.length {
+    terminates by refs.length - index {
+    transition index < refs.length {
         false -> ERR_OK,
         true -> {
-            let r: D29RefRow = refs[idx];
-            match r.terminal != authority_terminal {
+            let row: D29RefRow = refs[index];
+            match row.terminal != authority_terminal {
                 true -> ERR_DETACHED_D29_REF,
                 false ->
-                    match has_prev && prev_op >= r.operation {
+                    match has_prev && prev_op >= row.operation {
                         true -> ERR_DUPLICATE_D29_REF,
                         false -> {
-                            ops_out[idx] = r.operation;
-                            check_d29_refs_loop(refs, idx + 1u64, authority_terminal, true, r.operation, ops_out)
+                            ops_out[index] = row.operation;
+                            check_d29_refs_loop(refs, index + 1u64, authority_terminal, true, row.operation, ops_out)
                         }
                     }
             }
@@ -110,18 +110,18 @@ machine check_d29_refs_loop(
 }
 
 machine clear_bool_prefix_loop(
-    buf: @mutable [bool8],
-    idx: u64,
+    buffer: @mutable [bool8],
+    index: u64,
     count: u64
 )
-    requires idx <= count
-    requires count <= buf.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count
+    requires count <= buffer.length
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            buf[idx] = false;
-            clear_bool_prefix_loop(buf, idx + 1u64, count)
+            buffer[index] = false;
+            clear_bool_prefix_loop(buffer, index + 1u64, count)
         }
     }
 }
@@ -131,7 +131,7 @@ machine has_pair_in_prefix_loop(
     ops: @[u64],
     remaining: u64,
     machine: u64,
-    op: u64
+    operation: u64
 ) -> bool8
     requires remaining <= machines.length
     requires remaining <= ops.length
@@ -139,10 +139,10 @@ machine has_pair_in_prefix_loop(
     match remaining == 0u64 {
         true -> false,
         false -> {
-            let idx: u64 = remaining - 1u64;
-            match machines[idx] == machine && ops[idx] == op {
+            let index: u64 = remaining - 1u64;
+            match machines[index] == machine && ops[index] == operation {
                 true -> true,
-                false -> has_pair_in_prefix_loop(machines, ops, idx, machine, op)
+                false -> has_pair_in_prefix_loop(machines, ops, index, machine, operation)
             }
         }
     }
@@ -150,7 +150,7 @@ machine has_pair_in_prefix_loop(
 
 machine scan_occurrences_loop(
     occs: @[SourceOccurrenceRow],
-    idx: u64,
+    index: u64,
     d29_ops: @[u64],
     d29_count: u64,
     surviving_d29: @mutable [bool8],
@@ -160,29 +160,29 @@ machine scan_occurrences_loop(
     op_hits: u64,
     boundary_hits: u64
 ) -> ProjectionSummary
-    requires idx <= occs.length
+    requires index <= occs.length
     requires d29_count <= d29_ops.length
     requires d29_count <= surviving_d29.length
     requires occs.length <= seen_machines.length
     requires occs.length <= seen_ops.length
-    requires seen_count <= idx
-    requires op_hits <= idx
-    requires boundary_hits <= idx
-    terminates by occs.length - idx {
-    transition idx < occs.length {
+    requires seen_count <= index
+    requires op_hits <= index
+    requires boundary_hits <= index
+    terminates by occs.length - index {
+    transition index < occs.length {
         false -> ProjectionSummary {
                 status: ERR_OK,
                 surviving_operators: op_hits,
                 surviving_boundaries: boundary_hits
             },
         true -> {
-            let row: SourceOccurrenceRow = occs[idx];
+            let row: SourceOccurrenceRow = occs[index];
             let next_b: u64 = match row.has_boundary {
                 true -> boundary_hits + 1u64,
                 false -> boundary_hits
             };
             match !row.has_operation {
-                true -> scan_occurrences_loop(occs, idx + 1u64, d29_ops, d29_count, surviving_d29, seen_machines, seen_ops, seen_count, op_hits, next_b),
+                true -> scan_occurrences_loop(occs, index + 1u64, d29_ops, d29_count, surviving_d29, seen_machines, seen_ops, seen_count, op_hits, next_b),
                 false ->
                     match has_pair_in_prefix_loop(seen_machines, seen_ops, seen_count, row.machine, row.operation) {
                         true -> ProjectionSummary {
@@ -212,7 +212,7 @@ machine scan_occurrences_loop(
                                             surviving_d29[hit.idx] = true;
                                             scan_occurrences_loop(
                                                 occs,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 d29_ops,
                                                 d29_count,
                                                 surviving_d29,
@@ -227,7 +227,7 @@ machine scan_occurrences_loop(
                                 false ->
                                     scan_occurrences_loop(
                                         occs,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         d29_ops,
                                         d29_count,
                                         surviving_d29,
@@ -314,19 +314,19 @@ public machine validate_private_original(
 }
 
 machine contains_u64_prefix_loop(
-    arr: @[u64],
+    array: @[u64],
     remaining: u64,
     needle: u64
 ) -> bool8
-    requires remaining <= arr.length
+    requires remaining <= array.length
     terminates by remaining {
     match remaining == 0u64 {
         true -> false,
         false -> {
-            let idx: u64 = remaining - 1u64;
-            match arr[idx] == needle {
+            let index: u64 = remaining - 1u64;
+            match array[index] == needle {
                 true -> true,
-                false -> contains_u64_prefix_loop(arr, idx, needle)
+                false -> contains_u64_prefix_loop(array, index, needle)
             }
         }
     }
@@ -334,16 +334,16 @@ machine contains_u64_prefix_loop(
 
 machine check_unique_ids_loop(
     ids: @[u64],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= ids.length
-    terminates by ids.length - idx {
-    transition idx < ids.length {
+    requires index <= ids.length
+    terminates by ids.length - index {
+    transition index < ids.length {
         false -> ERR_OK,
         true ->
-            match contains_u64_prefix_loop(ids, idx, ids[idx]) {
+            match contains_u64_prefix_loop(ids, index, ids[index]) {
                 true -> ERR_ORIGINAL_DUPLICATE,
-                false -> check_unique_ids_loop(ids, idx + 1u64)
+                false -> check_unique_ids_loop(ids, index + 1u64)
             }
     }
 }
@@ -368,9 +368,9 @@ machine check_roster_subset_loop(
     match remaining == 0u64 {
         true -> ERR_OK,
         false -> {
-            let idx: u64 = remaining - 1u64;
-            match contains_u64_prefix_loop(emitted, emitted.length, originals[idx]) {
-                true -> check_roster_subset_loop(originals, idx, emitted),
+            let index: u64 = remaining - 1u64;
+            match contains_u64_prefix_loop(emitted, emitted.length, originals[index]) {
+                true -> check_roster_subset_loop(originals, index, emitted),
                 false -> ERR_ORIGINAL_ABSENT_BODY
             }
         }

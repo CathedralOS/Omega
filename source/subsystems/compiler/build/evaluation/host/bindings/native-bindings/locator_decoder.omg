@@ -125,12 +125,12 @@ machine span_contains_nul(
     pool: @[u8],
     sp: LocatorSpan
 ) -> bool8 {
-    let off: u64 = sp.offset;
-    let len: u64 = sp.len;
-    match off <= pool.length {
+    let byte_offset: u64 = sp.offset;
+    let byte_length: u64 = sp.len;
+    match byte_offset <= pool.length {
         true ->
-            match len <= pool.length - off {
-                true -> contains_nul_loop(@pool[off..off + len], 0u64),
+            match byte_length <= pool.length - byte_offset {
+                true -> contains_nul_loop(@pool[byte_offset..byte_offset + byte_length], 0u64),
                 false -> true
             },
         false -> true
@@ -141,12 +141,12 @@ machine span_valid_utf8(
     pool: @[u8],
     sp: LocatorSpan
 ) -> bool8 {
-    let off: u64 = sp.offset;
-    let len: u64 = sp.len;
-    match off <= pool.length {
+    let byte_offset: u64 = sp.offset;
+    let byte_length: u64 = sp.len;
+    match byte_offset <= pool.length {
         true ->
-            match len <= pool.length - off {
-                true -> |lim|::is_valid_utf8(pool, off, off + len),
+            match byte_length <= pool.length - byte_offset {
+                true -> |lim|::is_valid_utf8(pool, byte_offset, byte_offset + byte_length),
                 false -> false
             },
         false -> false
@@ -664,16 +664,16 @@ machine export_conflicts_with_prior(
     transition prior_index < current_index {
         false -> EXPORT_TABLE_OK,
         true -> {
-            let cur: DecodedExportLocator = exports[current_index];
+            let current: DecodedExportLocator = exports[current_index];
             let prev: DecodedExportLocator = exports[prior_index];
-            let same_ord: bool8 = cur.export_kind == EXPORT_PE_BY_ORDINAL && prev.export_kind == EXPORT_PE_BY_ORDINAL && cur.ordinal == prev.ordinal;
+            let same_ord: bool8 = current.export_kind == EXPORT_PE_BY_ORDINAL && prev.export_kind == EXPORT_PE_BY_ORDINAL && current.ordinal == prev.ordinal;
             match same_ord {
                 true -> EXPORT_TABLE_ERR_DUPLICATE_ORDINAL,
                 false -> {
-                    let both_named: bool8 = cur.symbol.len > 0u64 && prev.symbol.len > 0u64 && cur.symbol.len == prev.symbol.len;
-                    let same_sym: bool8 = match both_named && cur.symbol.offset <= pool.length && cur.symbol.len <= pool.length - cur.symbol.offset
+                    let both_named: bool8 = current.symbol.len > 0u64 && prev.symbol.len > 0u64 && current.symbol.len == prev.symbol.len;
+                    let same_sym: bool8 = match both_named && current.symbol.offset <= pool.length && current.symbol.len <= pool.length - current.symbol.offset
                             && prev.symbol.offset <= pool.length && prev.symbol.len <= pool.length - prev.symbol.offset {
-                        true -> span_bytes_equal(pool, cur.symbol, prev.symbol, 0u64),
+                        true -> span_bytes_equal(pool, current.symbol, prev.symbol, 0u64),
                         false -> false
                     };
                     match same_sym {
@@ -765,9 +765,9 @@ machine slot_dup_prior(
     transition prior_index < current_index {
         false -> false,
         true -> {
-            let cur: PrivateCallbackSlotBinding = slots[current_index];
+            let current: PrivateCallbackSlotBinding = slots[current_index];
             let prev: PrivateCallbackSlotBinding = slots[prior_index];
-            match cur.owner_export_index == prev.owner_export_index && cur.field_offset == prev.field_offset {
+            match current.owner_export_index == prev.owner_export_index && current.field_offset == prev.field_offset {
                 true -> true,
                 false -> slot_dup_prior(slots, current_index, prior_index + 1u64)
             }

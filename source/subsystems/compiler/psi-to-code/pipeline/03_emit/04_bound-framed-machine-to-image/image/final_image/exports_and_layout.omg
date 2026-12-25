@@ -452,18 +452,20 @@ public machine state_footprint_evidence_digest(
 
     machine feed_registers(
         enc: @mutable |de|::DomainDigestEncoder,
-        regs: @[RegisterWireEntry],
+        registers: @[RegisterWireEntry],
         register_index: u64
     )
-        requires register_index <= regs.length
+        requires register_index <=
+        registers.length
         reaches none
-        terminates by regs.length - register_index {
-        transition register_index < regs.length {
+        terminates by
+        registers.length - register_index {
+        transition register_index < registers.length {
             false -> {},
             true -> {
-                |de|::dde_byte(enc, regs[register_index].register_class);
-                |de|::dde_byte(enc, regs[register_index].register_index);
-                feed_registers(enc, regs, register_index + 1u64)
+                |de|::dde_byte(enc, registers[register_index].register_class);
+                |de|::dde_byte(enc, registers[register_index].register_index);
+                feed_registers(enc, registers, register_index + 1u64)
             }
         }
     }
@@ -508,18 +510,20 @@ public machine state_effects_evidence_digest(
 
     machine feed_read_registers(
         enc: @mutable |de|::DomainDigestEncoder,
-        regs: @[RegisterWireEntry],
+        registers: @[RegisterWireEntry],
         register_index: u64
     )
-        requires register_index <= regs.length
+        requires register_index <=
+        registers.length
         reaches none
-        terminates by regs.length - register_index {
-        transition register_index < regs.length {
+        terminates by
+        registers.length - register_index {
+        transition register_index < registers.length {
             false -> {},
             true -> {
-                |de|::dde_byte(enc, regs[register_index].register_class);
-                |de|::dde_byte(enc, regs[register_index].register_index);
-                feed_read_registers(enc, regs, register_index + 1u64)
+                |de|::dde_byte(enc, registers[register_index].register_class);
+                |de|::dde_byte(enc, registers[register_index].register_index);
+                feed_read_registers(enc, registers, register_index + 1u64)
             }
         }
     }

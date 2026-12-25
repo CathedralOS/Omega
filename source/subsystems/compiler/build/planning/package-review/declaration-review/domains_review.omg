@@ -83,21 +83,21 @@ public data ReviewRoutesOutcome [copy] {
 }
 
 machine route_less(
-    a: EstablishmentRouteRow,
-    b: EstablishmentRouteRow
+    left: EstablishmentRouteRow,
+    right: EstablishmentRouteRow
 ) -> bool8 {
-    match a.kind < b.kind {
+    match left.kind < right.kind {
         true -> true,
         false ->
-            match a.kind > b.kind {
+            match left.kind > right.kind {
                 true -> false,
                 false ->
-                    match a.primary_key < b.primary_key {
+                    match left.primary_key < right.primary_key {
                         true -> true,
                         false ->
-                            match a.primary_key > b.primary_key {
+                            match left.primary_key > right.primary_key {
                                 true -> false,
-                                false -> a.secondary_key < b.secondary_key
+                                false -> left.secondary_key < right.secondary_key
                             }
                     }
             }
@@ -105,10 +105,10 @@ machine route_less(
 }
 
 machine route_eq(
-    a: EstablishmentRouteRow,
-    b: EstablishmentRouteRow
+    left: EstablishmentRouteRow,
+    right: EstablishmentRouteRow
 ) -> bool8 {
-    a.kind == b.kind && a.primary_key == b.primary_key && a.secondary_key == b.secondary_key
+    left.kind == right.kind && left.primary_key == right.primary_key && left.secondary_key == right.secondary_key
 }
 
 machine heapsort_routes(
@@ -199,27 +199,27 @@ machine heapsort_routes(
 
 machine dedup_routes(
     rows: @mutable [EstablishmentRouteRow],
-    n: u64,
+    count: u64,
     read_idx: u64,
     write_len: u64
 ) -> u64
-    requires n <= rows.length && read_idx <= n && write_len <= read_idx
-    terminates by n - read_idx {
-    transition read_idx < n {
+    requires count <= rows.length && read_idx <= count && write_len <= read_idx
+    terminates by count - read_idx {
+    transition read_idx < count {
         true -> {
-            let cur: EstablishmentRouteRow = rows[read_idx];
+            let current: EstablishmentRouteRow = rows[read_idx];
             match write_len == 0u64 {
                 true -> {
-                    rows[0u64] = cur;
-                    dedup_routes(rows, n, read_idx + 1u64, 1u64)
+                    rows[0u64] = current;
+                    dedup_routes(rows, count, read_idx + 1u64, 1u64)
                 },
                 false -> {
                     let prev_idx: u64 = write_len - 1u64;
-                    match route_eq(rows[prev_idx], cur) {
-                        true -> dedup_routes(rows, n, read_idx + 1u64, write_len),
+                    match route_eq(rows[prev_idx], current) {
+                        true -> dedup_routes(rows, count, read_idx + 1u64, write_len),
                         false -> {
-                            rows[write_len] = cur;
-                            dedup_routes(rows, n, read_idx + 1u64, write_len + 1u64)
+                            rows[write_len] = current;
+                            dedup_routes(rows, count, read_idx + 1u64, write_len + 1u64)
                         }
                     }
                 }
@@ -249,18 +249,18 @@ public machine review_establishment_routes(
     }
 
     machine check_route_kinds(
-        src: @[EstablishmentRouteRow],
-        idx: u64
+        source: @[EstablishmentRouteRow],
+        index: u64
     ) -> bool8
-        requires idx <= src.length
-        terminates by src.length - idx {
-        transition idx < src.length {
+        requires index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                let k: u8 = src[idx].kind;
-                let valid_kind: bool8 = k == ROUTE_CHECKED_REQUIREMENT || k == ROUTE_BOUNDARY_REQUIREMENT || k == ROUTE_EXACT_MACHINE;
+                let key: u8 = source[index].kind;
+                let valid_kind: bool8 = key == ROUTE_CHECKED_REQUIREMENT || key == ROUTE_BOUNDARY_REQUIREMENT || key == ROUTE_EXACT_MACHINE;
                 match valid_kind {
                     false -> false,
-                    true -> check_route_kinds(src, idx + 1u64)
+                    true -> check_route_kinds(source, index + 1u64)
                 }
             },
             false -> true
@@ -268,16 +268,16 @@ public machine review_establishment_routes(
     }
 
     machine copy_routes(
-        src: @[EstablishmentRouteRow],
-        dst: @mutable [EstablishmentRouteRow],
-        idx: u64
+        source: @[EstablishmentRouteRow],
+        destination: @mutable [EstablishmentRouteRow],
+        index: u64
     )
-        requires idx <= src.length && src.length <= dst.length
-        terminates by src.length - idx {
-        transition idx < src.length {
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[idx] = src[idx];
-                copy_routes(src, dst, idx + 1u64)
+                destination[index] = source[index];
+                copy_routes(source, destination, index + 1u64)
             },
             false -> {}
         }
@@ -359,19 +359,19 @@ public data AccessRegionResolution [copy] {
 
 machine governed_fields_strictly_sorted(
     fields: @[GovernedFieldRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= fields.length
-    terminates by fields.length - idx {
-    match idx < fields.length {
+    requires index <= fields.length
+    terminates by fields.length - index {
+    match index < fields.length {
         false -> true,
         true ->
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> governed_fields_strictly_sorted(fields, 1u64),
                 false ->
-                    match fields[idx - 1u64].handle < fields[idx].handle {
+                    match fields[index - 1u64].handle < fields[index].handle {
                         false -> false,
-                        true -> governed_fields_strictly_sorted(fields, idx + 1u64)
+                        true -> governed_fields_strictly_sorted(fields, index + 1u64)
                     }
             }
     }
@@ -390,16 +390,16 @@ machine search_governed_field(
             let half: u64 = span / 2u64;
             match half < span {
                 true -> {
-                    let rem: u64 = span - half;
-                    match rem > 0u64 && half <= fields.length - lo {
+                    let remaining: u64 = span - half;
+                    match remaining > 0u64 && half <= fields.length - lo {
                         true -> {
                             let mid: u64 = lo + half;
-                            let cur: u32 = fields[mid].handle;
-                            match cur == handle {
+                            let current: u32 = fields[mid].handle;
+                            match current == handle {
                                 true -> mid,
                                 false ->
-                                    match cur < handle {
-                                        true -> search_governed_field(fields, handle, mid + 1u64, rem - 1u64),
+                                    match current < handle {
+                                        true -> search_governed_field(fields, handle, mid + 1u64, remaining - 1u64),
                                         false -> search_governed_field(fields, handle, lo, half)
                                     }
                             }
@@ -478,11 +478,11 @@ public machine resolve_domain_access_region(
                         field_name_id: 0u32
                     },
                 false -> {
-                    let idx: u64 = search_governed_field_fast(governed_fields, handle);
-                    match idx < governed_fields.length {
+                    let index: u64 = search_governed_field_fast(governed_fields, handle);
+                    match index < governed_fields.length {
                         true -> {
-                            let f: GovernedFieldRow = governed_fields[idx];
-                            match f.has_owner_case && !f.owner_case_is_case_node {
+                            let field: GovernedFieldRow = governed_fields[index];
+                            match field.has_owner_case && !field.owner_case_is_case_node {
                                 true ->
                                     AccessRegionResolution {
                                         status: DOMAIN_ERR_INVALID_OWNER_CASE,
@@ -495,9 +495,9 @@ public machine resolve_domain_access_region(
                                     AccessRegionResolution {
                                         status: DOMAIN_OK,
                                         is_subject: false,
-                                        has_case_name: f.has_owner_case,
-                                        case_name_id: f.case_name_id,
-                                        field_name_id: f.field_name_id
+                                        has_case_name: field.has_owner_case,
+                                        case_name_id: field.case_name_id,
+                                        field_name_id: field.field_name_id
                                     }
                             }
                         },
@@ -628,16 +628,16 @@ machine find_decl_row(
             let half: u64 = span / 2u64;
             match half < span {
                 true -> {
-                    let rem: u64 = span - half;
-                    match rem > 0u64 && half <= decls.length - lo {
+                    let remaining: u64 = span - half;
+                    match remaining > 0u64 && half <= decls.length - lo {
                         true -> {
                             let mid: u64 = lo + half;
-                            let cur: u32 = decls[mid].symbol_id;
-                            match cur == symbol_id {
+                            let current: u32 = decls[mid].symbol_id;
+                            match current == symbol_id {
                                 true -> mid,
                                 false ->
-                                    match cur < symbol_id {
-                                        true -> find_decl_row(decls, symbol_id, mid + 1u64, rem - 1u64),
+                                    match current < symbol_id {
+                                        true -> find_decl_row(decls, symbol_id, mid + 1u64, remaining - 1u64),
                                         false -> find_decl_row(decls, symbol_id, lo, half)
                                     }
                             }
@@ -693,22 +693,22 @@ machine find_decl_row_fast(
 }
 
 machine edge_eq(
-    a: DomainInstanceEdge,
-    b: DomainInstanceEdge
+    left: DomainInstanceEdge,
+    right: DomainInstanceEdge
 ) -> bool8 {
-    a.symbol_id == b.symbol_id && a.semantic_id == b.semantic_id
+    left.symbol_id == right.symbol_id && left.semantic_id == right.semantic_id
 }
 
 machine edge_less(
-    a: DomainInstanceEdge,
-    b: DomainInstanceEdge
+    left: DomainInstanceEdge,
+    right: DomainInstanceEdge
 ) -> bool8 {
-    match a.symbol_id < b.symbol_id {
+    match left.symbol_id < right.symbol_id {
         true -> true,
         false ->
-            match a.symbol_id > b.symbol_id {
+            match left.symbol_id > right.symbol_id {
                 true -> false,
-                false -> a.semantic_id < b.semantic_id
+                false -> left.semantic_id < right.semantic_id
             }
     }
 }
@@ -717,15 +717,15 @@ machine contains_edge(
     seen: @[DomainInstanceEdge],
     seen_len: u64,
     item: DomainInstanceEdge,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= seen_len && seen_len <= seen.length
-    terminates by seen_len - idx {
-    transition idx < seen_len {
+    requires index <= seen_len && seen_len <= seen.length
+    terminates by seen_len - index {
+    transition index < seen_len {
         true ->
-            match edge_eq(seen[idx], item) {
+            match edge_eq(seen[index], item) {
                 true -> true,
-                false -> contains_edge(seen, seen_len, item, idx + 1u64)
+                false -> contains_edge(seen, seen_len, item, index + 1u64)
             },
         false -> false
     }
@@ -739,20 +739,20 @@ data PushChildrenResult [copy] {
 machine push_children(
     edges: @[DomainInstanceEdge],
     start: u64,
-    len: u64,
+    byte_length: u64,
     offset: u64,
     pending: @mutable [DomainInstanceEdge],
     pending_len: u64
 ) -> PushChildrenResult
-    requires start <= edges.length && len <= edges.length - start && offset <= len && pending_len <= pending.length
+    requires start <= edges.length && byte_length <= edges.length - start && offset <= byte_length && pending_len <= pending.length
     ensures result.pending_len <= pending.length
-    terminates by len - offset {
-    transition offset < len {
+    terminates by byte_length - offset {
+    transition offset < byte_length {
         true ->
             match pending_len < pending.length {
                 true -> {
                     pending[pending_len] = edges[start + offset];
-                    push_children(edges, start, len, offset + 1u64, pending, pending_len + 1u64)
+                    push_children(edges, start, byte_length, offset + 1u64, pending, pending_len + 1u64)
                 },
                 false -> PushChildrenResult { status: DOMAIN_ERR_CAPACITY, pending_len: pending_len }
             },
@@ -848,27 +848,27 @@ machine heapsort_edges(
 
 machine dedup_edges(
     rows: @mutable [DomainInstanceEdge],
-    n: u64,
+    count: u64,
     read_idx: u64,
     write_len: u64
 ) -> u64
-    requires n <= rows.length && read_idx <= n && write_len <= read_idx
-    terminates by n - read_idx {
-    transition read_idx < n {
+    requires count <= rows.length && read_idx <= count && write_len <= read_idx
+    terminates by count - read_idx {
+    transition read_idx < count {
         true -> {
-            let cur: DomainInstanceEdge = rows[read_idx];
+            let current: DomainInstanceEdge = rows[read_idx];
             match write_len == 0u64 {
                 true -> {
-                    rows[0u64] = cur;
-                    dedup_edges(rows, n, read_idx + 1u64, 1u64)
+                    rows[0u64] = current;
+                    dedup_edges(rows, count, read_idx + 1u64, 1u64)
                 },
                 false -> {
                     let prev_idx: u64 = write_len - 1u64;
-                    match edge_eq(rows[prev_idx], cur) {
-                        true -> dedup_edges(rows, n, read_idx + 1u64, write_len),
+                    match edge_eq(rows[prev_idx], current) {
+                        true -> dedup_edges(rows, count, read_idx + 1u64, write_len),
                         false -> {
-                            rows[write_len] = cur;
-                            dedup_edges(rows, n, read_idx + 1u64, write_len + 1u64)
+                            rows[write_len] = current;
+                            dedup_edges(rows, count, read_idx + 1u64, write_len + 1u64)
                         }
                     }
                 }
@@ -880,19 +880,19 @@ machine dedup_edges(
 
 machine decls_strictly_sorted(
     decls: @[DomainDeclGraphRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= decls.length
-    terminates by decls.length - idx {
-    match idx < decls.length {
+    requires index <= decls.length
+    terminates by decls.length - index {
+    match index < decls.length {
         false -> true,
         true ->
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> decls_strictly_sorted(decls, 1u64),
                 false ->
-                    match decls[idx - 1u64].symbol_id < decls[idx].symbol_id {
+                    match decls[index - 1u64].symbol_id < decls[index].symbol_id {
                         false -> false,
-                        true -> decls_strictly_sorted(decls, idx + 1u64)
+                        true -> decls_strictly_sorted(decls, index + 1u64)
                     }
             }
     }
@@ -902,24 +902,24 @@ machine collect_non_alias_atoms(
     ds: @[DomainDeclGraphRow],
     included: @[DomainInstanceEdge],
     included_len: u64,
-    idx: u64,
+    index: u64,
     atoms: @mutable [DomainInstanceEdge],
     write_len: u64
 ) -> u64
-    requires included_len <= included.length && idx <= included_len && write_len <= atoms.length
+    requires included_len <= included.length && index <= included_len && write_len <= atoms.length
     ensures result <= atoms.length
-    terminates by included_len - idx {
-    transition idx < included_len {
+    terminates by included_len - index {
+    transition index < included_len {
         false -> write_len,
         true -> {
-            let item: DomainInstanceEdge = included[idx];
+            let item: DomainInstanceEdge = included[index];
             let didx: u64 = find_decl_row_fast(ds, item.symbol_id);
             match didx < ds.length && !ds[didx].is_alias && write_len < atoms.length {
                 true -> {
                     atoms[write_len] = item;
-                    collect_non_alias_atoms(ds, included, included_len, idx + 1u64, atoms, write_len + 1u64)
+                    collect_non_alias_atoms(ds, included, included_len, index + 1u64, atoms, write_len + 1u64)
                 },
-                false -> collect_non_alias_atoms(ds, included, included_len, idx + 1u64, atoms, write_len)
+                false -> collect_non_alias_atoms(ds, included, included_len, index + 1u64, atoms, write_len)
             }
         }
     }
@@ -963,16 +963,16 @@ public machine expand_domain_requirements(
     }
 
     machine seed_pending(
-        src: @[DomainInstanceEdge],
-        dst: @mutable [DomainInstanceEdge],
-        idx: u64
+        source: @[DomainInstanceEdge],
+        destination: @mutable [DomainInstanceEdge],
+        index: u64
     )
-        requires idx <= src.length && src.length <= dst.length
-        terminates by src.length - idx {
-        transition idx < src.length {
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[idx] = src[idx];
-                seed_pending(src, dst, idx + 1u64)
+                destination[index] = source[index];
+                seed_pending(source, destination, index + 1u64)
             },
             false -> {}
         }

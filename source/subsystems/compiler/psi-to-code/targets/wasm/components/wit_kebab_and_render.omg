@@ -421,15 +421,7 @@ public machine render_wit_world_header(
 ) -> |leb|::EncodeResult
     requires cursor <= out_bytes.length {
     let fallback_component: [u8; 9] = [
-        0x63u8,
-        0x6Fu8,
-        0x6Du8,
-        0x70u8,
-        0x6Fu8,
-        0x6Eu8,
-        0x65u8,
-        0x6Eu8,
-        0x74u8
+        0x63u8, 0x6Fu8, 0x6Du8, 0x70u8, 0x6Fu8, 0x6Eu8, 0x65u8, 0x6Eu8, 0x74u8
     ]; // "component"
     let pkg_res: |leb|::EncodeResult = to_kebab_ident(package_name_bytes, @fallback_component[..], kebab_scratch, 0u64);
     match pkg_res.status == |leb|::CODEC_OK && pkg_res.next_cursor <= kebab_scratch.length {
@@ -441,46 +433,19 @@ public machine render_wit_world_header(
             let pkg_len: u64 = pkg_res.next_cursor;
             // "package omega:"
             let hdr_prefix: [u8; 14] = [
-                0x70u8,
-                0x61u8,
-                0x63u8,
-                0x6Bu8,
-                0x61u8,
-                0x67u8,
-                0x65u8,
-                0x20u8,
-                0x6Fu8,
-                0x6Du8,
-                0x65u8,
-                0x67u8,
-                0x61u8,
-                0x3Au8
+                0x70u8, 0x61u8, 0x63u8, 0x6Bu8, 0x61u8, 0x67u8, 0x65u8, 0x20u8, 0x6Fu8, 0x6Du8, 0x65u8, 0x67u8, 0x61u8, 0x3Au8
             ];
-            let r1: |leb|::EncodeResult = copy_bytes_loop(out_bytes, cursor, @hdr_prefix[..], 0u64, 14u64);
-            match r1.status == |leb|::CODEC_OK && r1.next_cursor <= out_bytes.length {
-                false -> r1,
+            let second_value: |leb|::EncodeResult = copy_bytes_loop(out_bytes, cursor, @hdr_prefix[..], 0u64, 14u64);
+            match second_value.status == |leb|::CODEC_OK && second_value.next_cursor <= out_bytes.length {
+                false -> second_value,
                 _ -> {
-                    let r2: |leb|::EncodeResult = copy_bytes_loop(out_bytes, r1.next_cursor, @kebab_scratch[..], 0u64, pkg_len);
+                    let r2: |leb|::EncodeResult = copy_bytes_loop(out_bytes, second_value.next_cursor, @kebab_scratch[..], 0u64, pkg_len);
                     match r2.status == |leb|::CODEC_OK && r2.next_cursor <= out_bytes.length {
                         false -> r2,
                         _ -> {
                             // "@0.1.0;\n\nworld "
                             let mid: [u8; 15] = [
-                                0x40u8,
-                                0x30u8,
-                                0x2Eu8,
-                                0x31u8,
-                                0x2Eu8,
-                                0x30u8,
-                                0x3Bu8,
-                                0x0Au8,
-                                0x0Au8,
-                                0x77u8,
-                                0x6Fu8,
-                                0x72u8,
-                                0x6Cu8,
-                                0x64u8,
-                                0x20u8
+                                0x40u8, 0x30u8, 0x2Eu8, 0x31u8, 0x2Eu8, 0x30u8, 0x3Bu8, 0x0Au8, 0x0Au8, 0x77u8, 0x6Fu8, 0x72u8, 0x6Cu8, 0x64u8, 0x20u8
                             ];
                             let r3: |leb|::EncodeResult = copy_bytes_loop(out_bytes, r2.next_cursor, @mid[..], 0u64, 15u64);
                             match r3.status == |leb|::CODEC_OK && r3.next_cursor <= out_bytes.length {
@@ -513,35 +478,8 @@ public machine render_wit_export_run(
     requires cursor <= out_bytes.length {
     // "  export wasi:cli/run@0.2.0;\n" (29 bytes)
     let line: [u8; 29] = [
-        0x20u8,
-        0x20u8,
-        0x65u8,
-        0x78u8,
-        0x70u8,
-        0x6Fu8,
-        0x72u8,
-        0x74u8,
-        0x20u8,
-        0x77u8,
-        0x61u8,
-        0x73u8,
-        0x69u8,
-        0x3Au8,
-        0x63u8,
-        0x6Cu8,
-        0x69u8,
-        0x2Fu8,
-        0x72u8,
-        0x75u8,
-        0x6Eu8,
-        0x40u8,
-        0x30u8,
-        0x2Eu8,
-        0x32u8,
-        0x2Eu8,
-        0x30u8,
-        0x3Bu8,
-        0x0Au8
+        0x20u8, 0x20u8, 0x65u8, 0x78u8, 0x70u8, 0x6Fu8, 0x72u8, 0x74u8, 0x20u8, 0x77u8, 0x61u8, 0x73u8, 0x69u8, 0x3Au8, 0x63u8, 0x6Cu8, 0x69u8, 0x2Fu8, 0x72u8,
+        0x75u8, 0x6Eu8, 0x40u8, 0x30u8, 0x2Eu8, 0x32u8, 0x2Eu8, 0x30u8, 0x3Bu8, 0x0Au8
     ];
     copy_bytes_loop(out_bytes, cursor, @line[..], 0u64, 29u64)
 }

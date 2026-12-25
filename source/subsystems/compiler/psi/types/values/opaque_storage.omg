@@ -205,18 +205,18 @@ machine apply_hide_step(
 machine types_sorted_unique_nonzero_step(
     types: @[StructuralTypeRow],
     types_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64
-    requires idx <= types_len
+    requires index >= 1u64
+    requires index <= types_len
     requires types_len <= types.length
-    terminates by types_len - idx {
-    transition idx == types_len {
+    terminates by types_len - index {
+    transition index == types_len {
         true -> true,
         false -> {
-            transition types[idx - 1u64].id < types[idx].id {
+            transition types[index - 1u64].id < types[index].id {
                 false -> false,
-                true -> types_sorted_unique_nonzero_step(types, types_len, idx + 1u64)
+                true -> types_sorted_unique_nonzero_step(types, types_len, index + 1u64)
             }
         }
     }
@@ -269,18 +269,18 @@ public machine take_opaque_storage_shapes_into(
 }
 
 machine zero_bool_slice(
-    buf: @mutable [bool8],
-    idx: u64,
+    buffer: @mutable [bool8],
+    index: u64,
     limit: u64
 )
-    requires idx <= limit
-    requires limit <= buf.length
-    terminates by limit - idx {
-    transition idx == limit {
+    requires index <= limit
+    requires limit <= buffer.length
+    terminates by limit - index {
+    transition index == limit {
         true -> {},
         false -> {
-            buf[idx] = false;
-            zero_bool_slice(buf, idx + 1u64, limit)
+            buffer[index] = false;
+            zero_bool_slice(buffer, index + 1u64, limit)
         }
     }
 }

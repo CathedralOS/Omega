@@ -116,16 +116,16 @@ public data UniqueCallLookup [copy] {
 
 machine calls_sorted_loop(
     calls: @[CallSiteRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= calls.length
-    terminates by calls.length - idx {
-    match idx < calls.length {
+    requires index >= 1u64 && index <= calls.length
+    terminates by calls.length - index {
+    match index < calls.length {
         false -> true,
         true ->
-            match calls[idx - 1u64].instruction <= calls[idx].instruction {
+            match calls[index - 1u64].instruction <= calls[index].instruction {
                 false -> false,
-                true -> calls_sorted_loop(calls, idx + 1u64)
+                true -> calls_sorted_loop(calls, index + 1u64)
             }
     }
 }
@@ -155,8 +155,8 @@ machine bs_call_site(
                 false -> UniqueCallLookup { found: false, index: 0u64 },
                 true -> {
                     let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
-                    match mid < calls.length && rem >= 1u64 {
+                    let remaining: u64 = span - half;
+                    match mid < calls.length && remaining >= 1u64 {
                         false -> UniqueCallLookup { found: false, index: 0u64 },
                         true -> {
                             let row: CallSiteRow = calls[mid];
@@ -179,7 +179,7 @@ machine bs_call_site(
                                     match row.instruction < inst_id {
                                         true -> {
                                             let right_lo: u64 = mid + 1u64;
-                                            let right_span: u64 = rem - 1u64;
+                                            let right_span: u64 = remaining - 1u64;
                                             match right_lo <= calls.length && right_span <= calls.length - right_lo && right_span < span {
                                                 true -> bs_call_site(calls, inst_id, right_lo, right_span),
                                                 false -> UniqueCallLookup { found: false, index: 0u64 }
@@ -199,21 +199,21 @@ machine bs_call_site(
 machine linear_unique_call(
     calls: @[CallSiteRow],
     inst_id: u64,
-    idx: u64,
+    entry_index: u64,
     found: bool8,
     found_idx: u64
 ) -> UniqueCallLookup
-    requires idx <= calls.length
-    terminates by calls.length - idx {
-    match idx >= calls.length {
+    requires entry_index <= calls.length
+    terminates by calls.length - entry_index {
+    match entry_index >= calls.length {
         true -> UniqueCallLookup { found: found, index: found_idx },
         false ->
-            match calls[idx].instruction == inst_id {
-                false -> linear_unique_call(calls, inst_id, idx + 1u64, found, found_idx),
+            match calls[entry_index].instruction == inst_id {
+                false -> linear_unique_call(calls, inst_id, entry_index + 1u64, found, found_idx),
                 true ->
                     match found {
                         true -> UniqueCallLookup { found: false, index: 0u64 },
-                        false -> linear_unique_call(calls, inst_id, idx + 1u64, true, idx)
+                        false -> linear_unique_call(calls, inst_id, entry_index + 1u64, true, entry_index)
                     }
             }
     }
@@ -286,9 +286,9 @@ machine err_control(
 }
 
 machine successor_valid(
-    s: SuccessorInfo
+    state: SuccessorInfo
 ) -> bool8 {
-    s.role == ROLE_SEMANTIC || (s.role == ROLE_INTERNAL && s.work_len == 0u64)
+    state.role == ROLE_SEMANTIC || (state.role == ROLE_INTERNAL && state.work_len == 0u64)
 }
 
 machine ok_control(

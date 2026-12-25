@@ -260,18 +260,18 @@ public machine record_predicate_summary(
         param_sym: u32,
         generation: u32,
         stack: @mutable [u64],
-        len: u64,
+        byte_length: u64,
         fuel: u64,
         program: @mutable |ir|::LoweredProgram
     ) -> bool8
-        requires len <= stack.length
+        requires byte_length <= stack.length
         terminates by fuel {
         transition {
-            len == 0u64 -> true,
+            byte_length == 0u64 -> true,
             fuel == 0u64 -> false,
             _ -> {
-                let slot: u64 = stack[len - 1u64];
-                let next_len: u64 = len - 1u64;
+                let slot: u64 = stack[byte_length - 1u64];
+                let next_len: u64 = byte_length - 1u64;
                 transition slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= typed.call_targets.length || typed.call_targets[slot] != 0 {
                     true -> false,
                     false ->

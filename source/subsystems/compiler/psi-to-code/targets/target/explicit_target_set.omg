@@ -27,9 +27,9 @@ public data ExplicitTargetSetResult [copy] {
 
 public machine name_range(
     start: u64,
-    len: u64
+    length: u64
 ) -> NameRange {
-    NameRange { start: start, len: len }
+    NameRange { start: start, len: length }
 }
 
 public machine explicit_target_set_from_names(
@@ -37,21 +37,7 @@ public machine explicit_target_set_from_names(
     name_pool: @[u8]
 ) -> ExplicitTargetSetResult {
     let empty_arr: [u8; 15] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
     transition names.length == 0u64 {
         true -> ExplicitTargetSetResult {
@@ -91,10 +77,10 @@ public machine explicit_target_set_from_names(
                                 scan_names(names, name_pool, name_index + 1u64, mask, err_count + 1u64, next_first)
                             },
                             _ -> {
-                                let p: u8 = |tp|::profile_from_target_name(slice);
-                                transition p != |tp|::PROFILE_NONE && p <= 15u8 {
+                                let position: u8 = |tp|::profile_from_target_name(slice);
+                                transition position != |tp|::PROFILE_NONE && position <= 15u8 {
                                     true -> {
-                                        let bit: u32 = 1u32 << (p as u32);
+                                        let bit: u32 = 1u32 << (position as u32);
                                         scan_names(names, name_pool, name_index + 1u64, mask | bit, err_count, first_err)
                                     },
                                     _ -> {
@@ -127,21 +113,7 @@ public machine explicit_target_set_from_names(
         first_err: u8
     ) -> ExplicitTargetSetResult {
         mutable out: [u8; 15] = [
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
         ];
         transition err_count > 0u64 {
             true -> ExplicitTargetSetResult {
@@ -176,10 +148,10 @@ public machine explicit_target_set_from_names(
         terminates by 15u64 - profile_index {
         transition profile_index < 15u64 {
             true -> {
-                let p: u8 = |tp|::PROFILE_ALL_ORDER[profile_index];
-                transition p <= 15u8 && (mask & (1u32 << (p as u32))) != 0u32 {
+                let position: u8 = |tp|::PROFILE_ALL_ORDER[profile_index];
+                transition position <= 15u8 && (mask & (1u32 << (position as u32))) != 0u32 {
                     true -> {
-                        out[written] = p;
+                        out[written] = position;
                         emit_ordered(mask, out, profile_index + 1u64, written + 1u64)
                     },
                     _ -> emit_ordered(mask, out, profile_index + 1u64, written)

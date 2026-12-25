@@ -122,14 +122,14 @@ machine get_value_kb(
 }
 
 machine fill_lower_bits_u64(
-    x: u64
+    first_value: u64
 ) -> u64 {
-    let a: u64 = x | (x >> 1u64);
-    let b: u64 = a | (a >> 2u64);
-    let c: u64 = b | (b >> 4u64);
-    let d: u64 = c | (c >> 8u64);
-    let e: u64 = d | (d >> 16u64);
-    e | (e >> 32u64)
+    let left: u64 = first_value | (first_value >> 1u64);
+    let right: u64 = left | (left >> 2u64);
+    let count: u64 = right | (right >> 4u64);
+    let depth: u64 = count | (count >> 8u64);
+    let entry: u64 = depth | (depth >> 16u64);
+    entry | (entry >> 32u64)
 }
 
 machine kb_from_interval(
@@ -245,7 +245,7 @@ machine store_value_kb(
 }
 
 machine eval_comparison_range(
-    op: u8,
+    operation: u8,
     left: |cverdict|::Interval,
     right: |cverdict|::Interval
 ) -> |cverdict|::Interval {
@@ -253,7 +253,7 @@ machine eval_comparison_range(
     let always_false: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: 0i128, maximum: 0i128 };
     let always_true: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: 1i128, maximum: 1i128 };
     transition {
-        op == |lpir|::OP_LOG_AND -> {
+        operation == |lpir|::OP_LOG_AND -> {
             let left_false: bool8 = left.known && left.minimum == 0i128 && left.maximum == 0i128;
             let right_false: bool8 = right.known && right.minimum == 0i128 && right.maximum == 0i128;
             let left_true: bool8 = left.known && left.minimum == 1i128 && left.maximum == 1i128;
@@ -264,7 +264,7 @@ machine eval_comparison_range(
                 _ -> any_bool
             }
         },
-        op == |lpir|::OP_LOG_OR -> {
+        operation == |lpir|::OP_LOG_OR -> {
             let left_false: bool8 = left.known && left.minimum == 0i128 && left.maximum == 0i128;
             let right_false: bool8 = right.known && right.minimum == 0i128 && right.maximum == 0i128;
             let left_true: bool8 = left.known && left.minimum == 1i128 && left.maximum == 1i128;
@@ -276,37 +276,37 @@ machine eval_comparison_range(
             }
         },
         !left.known || !right.known -> any_bool,
-        op == |lpir|::OP_EQ ->
+        operation == |lpir|::OP_EQ ->
             match {
                 left.minimum == left.maximum && right.minimum == right.maximum && left.minimum == right.minimum -> always_true,
                 left.maximum < right.minimum || right.maximum < left.minimum -> always_false,
                 _ -> any_bool
             },
-        op == |lpir|::OP_NE ->
+        operation == |lpir|::OP_NE ->
             match {
                 left.maximum < right.minimum || right.maximum < left.minimum -> always_true,
                 left.minimum == left.maximum && right.minimum == right.maximum && left.minimum == right.minimum -> always_false,
                 _ -> any_bool
             },
-        op == |lpir|::OP_LT ->
+        operation == |lpir|::OP_LT ->
             match {
                 left.maximum < right.minimum -> always_true,
                 left.minimum >= right.maximum -> always_false,
                 _ -> any_bool
             },
-        op == |lpir|::OP_LE ->
+        operation == |lpir|::OP_LE ->
             match {
                 left.maximum <= right.minimum -> always_true,
                 left.minimum > right.maximum -> always_false,
                 _ -> any_bool
             },
-        op == |lpir|::OP_GT ->
+        operation == |lpir|::OP_GT ->
             match {
                 left.minimum > right.maximum -> always_true,
                 left.maximum <= right.minimum -> always_false,
                 _ -> any_bool
             },
-        op == |lpir|::OP_GE ->
+        operation == |lpir|::OP_GE ->
             match {
                 left.minimum >= right.maximum -> always_true,
                 left.maximum < right.minimum -> always_false,
@@ -415,34 +415,40 @@ machine difference_order(
     prior: |branch_bounds|::Order
 ) -> |branch_bounds|::Order {
     let machine_slot: u64 = machine_id as u64;
-    let a: u64 = left as u64;
-    let b: u64 = right as u64;
+    let first: u64 = left as u64;
+    let second: u64 = right as u64;
     transition {
         !prior.less || program.comparison_count == 0 || program.comparison_count > program.comparisons.length -> prior,
         machine_slot == 0 || machine_slot > program.machine_count as u64 || machine_slot > program.machines.length -> prior,
-        a == 0 || b == 0 || a > program.locals.length || b > program.locals.length -> prior,
+        first == 0 || second == 0 || first > program.locals.length || second > program.locals.length -> prior,
         (left_is_length || right_is_length) && carrier != |lowered_types|::TYPE_U64 -> prior,
         _ -> {
             let target: |lpir|::LoweredMachine = program.machines[machine_slot - 1];
             let start: u64 = target.param_start as u64;
             let limit: u64 = start + (target.param_count as u64);
             let a_ok: bool8 = match left_is_length {
-                false -> program.locals[a - 1].type_id == carrier,
+                false -> program.locals[first - 1].type_id == carrier,
                 true -> {
-                    let k: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[a - 1].type_id as u32));
-                    k == |lowered_types|::TY_KIND_SLICE || k == |lowered_types|::TY_KIND_ARRAY
+                    let key: u8 = |lowered_types|::type_kind(
+                        @facts.pool,
+                        |lowered_types|::reference_carrier(@facts.pool, program.locals[first - 1].type_id as u32)
+                    );
+                    key == |lowered_types|::TY_KIND_SLICE || key == |lowered_types|::TY_KIND_ARRAY
                 }
             };
             let b_ok: bool8 = match right_is_length {
-                false -> program.locals[b - 1].type_id == carrier,
+                false -> program.locals[second - 1].type_id == carrier,
                 true -> {
-                    let k: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[b - 1].type_id as u32));
-                    k == |lowered_types|::TY_KIND_SLICE || k == |lowered_types|::TY_KIND_ARRAY
+                    let kind: u8 = |lowered_types|::type_kind(
+                        @facts.pool,
+                        |lowered_types|::reference_carrier(@facts.pool, program.locals[second - 1].type_id as u32)
+                    );
+                    kind == |lowered_types|::TY_KIND_SLICE || kind == |lowered_types|::TY_KIND_ARRAY
                 }
             };
             transition {
-                a <= start || b <= start || a > limit || b > limit || limit > program.local_count as u64 -> prior,
-                !program.locals[a - 1].is_param || !program.locals[b - 1].is_param -> prior,
+                first <= start || second <= start || first > limit || second > limit || limit > program.local_count as u64 -> prior,
+                !program.locals[first - 1].is_param || !program.locals[second - 1].is_param -> prior,
                 !a_ok || !b_ok -> prior,
                 _ -> {
                     transition |lpir|::comparison_index_ready(program) {
@@ -573,16 +579,16 @@ machine fits_distance(
         id == 0 || id > value || id > program.insts.length || id > verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[id - 1] -> false,
         _ -> {
             let step: |lpir|::LoweredInst = program.insts[id - 1];
-            let a: u64 = step.arg_a as u64;
-            let b: u64 = step.arg_b as u64;
+            let left: u64 = step.arg_a as u64;
+            let right: u64 = step.arg_b as u64;
             transition {
-                step.type_id != ty || step.imm_u64 != 0 || a == 0 || b == 0 || a >= id || b >= id -> false,
-                program.insts[a - 1].type_id != ty || program.insts[b - 1].type_id != ty -> false,
+                step.type_id != ty || step.imm_u64 != 0 || left == 0 || right == 0 || left >= id || right >= id -> false,
+                program.insts[left - 1].type_id != ty || program.insts[right - 1].type_id != ty -> false,
                 step.op == |lpir|::OP_SUB -> {
                     let local: u32 = |branch_bounds|::stable_local(program, base);
                     base == step.arg_b || (local != 0 && local == |branch_bounds|::stable_local(program, step.arg_b))
                 },
-                step.op == |lpir|::OP_DIV -> fits_distance(graph, program, verdict, ty, base, a),
+                step.op == |lpir|::OP_DIV -> fits_distance(graph, program, verdict, ty, base, left),
                 _ -> false
             }
         }
@@ -605,13 +611,13 @@ machine strictly_fits_distance(
         id == 0 || id > value || id > program.insts.length || id > verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[id - 1] -> false,
         _ -> {
             let step: |lpir|::LoweredInst = program.insts[id - 1];
-            let a: u64 = step.arg_a as u64;
-            let b: u64 = step.arg_b as u64;
+            let left: u64 = step.arg_a as u64;
+            let right: u64 = step.arg_b as u64;
             transition {
-                step.op != |lpir|::OP_DIV || step.type_id != ty || step.imm_u64 != 0 || a == 0 || b == 0 || a >= id || b >= id -> false,
-                !|cverdict|::range_known_at(verdict, a - 1) || |cverdict|::value_range_at(verdict, a - 1).minimum < 1 || !|cverdict|::range_known_at(verdict, b - 1) || |cverdict|::value_range_at(verdict, b - 1).minimum < 2 ->
+                step.op != |lpir|::OP_DIV || step.type_id != ty || step.imm_u64 != 0 || left == 0 || right == 0 || left >= id || right >= id -> false,
+                !|cverdict|::range_known_at(verdict, left - 1) || |cverdict|::value_range_at(verdict, left - 1).minimum < 1 || !|cverdict|::range_known_at(verdict, right - 1) || |cverdict|::value_range_at(verdict, right - 1).minimum < 2 ->
                     false,
-                _ -> fits_distance(graph, program, verdict, ty, base, a)
+                _ -> fits_distance(graph, program, verdict, ty, base, left)
             }
         }
     }

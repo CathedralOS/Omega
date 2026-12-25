@@ -7,83 +7,83 @@ use {provider_admission_source_evaluated_bindings}/verify_settlements.omg as evi
 use {provider_admission_source_imports}/source_imports.omg as imports;
 
 machine foreign_matches(
-    b: |imports|::Mechanism,
+    right: |imports|::Mechanism,
     expected: u64
 ) -> bool8 {
-    match b {
+    match right {
         |imports|::Mechanism::Foreign { boundary_entry_plan_id } -> expected == boundary_entry_plan_id,
         _ -> false
     }
 }
 
 machine same_mechanism(
-    a: |imports|::Mechanism,
-    b: |imports|::Mechanism
+    left: |imports|::Mechanism,
+    right: |imports|::Mechanism
 ) -> bool8 {
-    match a {
+    match left {
         |imports|::Mechanism::SystemCall ->
-            match b {
+            match right {
                 |imports|::Mechanism::SystemCall -> true,
                 _ -> false
             },
-        |imports|::Mechanism::Foreign { boundary_entry_plan_id } -> foreign_matches(b, boundary_entry_plan_id)
+        |imports|::Mechanism::Foreign { boundary_entry_plan_id } -> foreign_matches(right, boundary_entry_plan_id)
     }
 }
 
 machine clocks_match(
-    a: @[u64],
-    b: @[u64],
-    i: u64
+    left_slice: @[u64],
+    bytes: @[u64],
+    index: u64
 ) -> bool8
-    requires i <= a.length
-    terminates by a.length - i {
+    requires index <= left_slice.length
+    terminates by left_slice.length - index {
     transition {
-        a.length != b.length -> false,
-        i == a.length -> true,
-        i >= b.length || a[i] != b[i] -> false,
-        _ -> clocks_match(a, b, i + 1)
+        left_slice.length != bytes.length -> false,
+        index == left_slice.length -> true,
+        index >= bytes.length || left_slice[index] != bytes[index] -> false,
+        _ -> clocks_match(left_slice, bytes, index + 1)
     }
 }
 
 machine reviewed(
     rows: @[|review|::BoundaryDeclRow],
     boundary: |imports|::BoundaryInfo,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= rows.length
-    terminates by rows.length - i {
+    requires index <= rows.length
+    terminates by rows.length - index {
     transition {
-        i >= rows.length -> false,
-        (rows[i].boundary_id as u64) == boundary.boundary_id -> (rows[i].identity_index as u64) == boundary.requirement_id,
-        _ -> reviewed(rows, boundary, i + 1)
+        index >= rows.length -> false,
+        (rows[index].boundary_id as u64) == boundary.boundary_id -> (rows[index].identity_index as u64) == boundary.requirement_id,
+        _ -> reviewed(rows, boundary, index + 1)
     }
 }
 
 machine all_reviewed(
     rows: @[|review|::BoundaryDeclRow],
     bounds: @[|imports|::BoundaryInfo],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= bounds.length
-    terminates by bounds.length - i {
+    requires index <= bounds.length
+    terminates by bounds.length - index {
     transition {
-        i >= bounds.length -> true,
-        !reviewed(rows, bounds[i], 0) -> false,
-        _ -> all_reviewed(rows, bounds, i + 1)
+        index >= bounds.length -> true,
+        !reviewed(rows, bounds[index], 0) -> false,
+        _ -> all_reviewed(rows, bounds, index + 1)
     }
 }
 
 machine admitted(
     ids: @[u32],
     id: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= ids.length
-    terminates by ids.length - i {
+    requires index <= ids.length
+    terminates by ids.length - index {
     transition {
-        i >= ids.length -> false,
-        (ids[i] as u64) == id -> true,
-        _ -> admitted(ids, id, i + 1)
+        index >= ids.length -> false,
+        (ids[index] as u64) == id -> true,
+        _ -> admitted(ids, id, index + 1)
     }
 }
 
@@ -96,7 +96,7 @@ machine record(
     count: @mutable u64
 ) -> bool8 {
     let key: u64 = plan.selected.requirement as u64;
-    let n: u64 = $count;
+    let total_count: u64 = $count;
     transition key < slots.length {
         false -> false,
         true -> {
@@ -104,13 +104,13 @@ machine record(
             match slot {
                 |seb|::Demand::Selected { index } -> index == expected_index,
                 |seb|::Demand::Ignored ->
-                    match n < selected.length && n < keys.length {
+                    match total_count < selected.length && total_count < keys.length {
                         false -> false,
                         true -> {
                             slots[key] = |seb|::Demand::Selected { index: expected_index };
-                            selected[n] = plan.selected;
-                            keys[n] = plan.selected.requirement;
-                            $count = n + 1;
+                            selected[total_count] = plan.selected;
+                            keys[total_count] = plan.selected.requirement;
+                            $count = total_count + 1;
                             true
                         }
                     },
@@ -129,26 +129,26 @@ machine replay(
     selected: @mutable [|seb|::PlanRow],
     keys: @mutable [u32],
     count: @mutable u64,
-    i: u64
+    entry_index: u64
 ) -> bool8
-    requires i <= derived.length
-    terminates by derived.length - i {
+    requires entry_index <= derived.length
+    terminates by derived.length - entry_index {
     transition {
         derived.length != published.length -> false,
-        i == derived.length -> true,
-        i >= published.length -> false,
+        entry_index == derived.length -> true,
+        entry_index >= published.length -> false,
         _ -> {
-            let row: |imports|::AdmittedMechanismRow = derived[i];
+            let row: |imports|::AdmittedMechanismRow = derived[entry_index];
             let index: u64 = row.selected_row_idx;
             transition {
-                index >= plans.length || index != published[i].selected_row_idx -> false,
-                row.boundary_id != published[i].boundary_id || !admitted(ids, row.boundary_id, 0) -> false,
-                !same_mechanism(row.mechanism, published[i].mechanism) -> false,
+                index >= plans.length || index != published[entry_index].selected_row_idx -> false,
+                row.boundary_id != published[entry_index].boundary_id || !admitted(ids, row.boundary_id, 0) -> false,
+                !same_mechanism(row.mechanism, published[entry_index].mechanism) -> false,
                 _ -> {
                     let valid: bool8 = record(plans[index], index, slots, selected, keys, count);
                     transition valid {
                         false -> false,
-                        true -> replay(ids, plans, derived, published, slots, selected, keys, count, i + 1)
+                        true -> replay(ids, plans, derived, published, slots, selected, keys, count, entry_index + 1)
                     }
                 }
             }
@@ -207,11 +207,11 @@ public machine verify(
         derived_mechanisms,
         derived_clocks
     );
-    let m: u64 = result.mechanism_count;
-    let c: u64 = result.darwin_clock_count;
+    let mask: u64 = result.mechanism_count;
+    let third: u64 = result.darwin_clock_count;
     transition {
-        result.status != |imports|::SI_OK || m > derived_mechanisms.length || c > derived_clocks.length -> false,
-        !clocks_match(@derived_clocks[..c], source_clocks, 0) -> false,
+        result.status != |imports|::SI_OK || mask > derived_mechanisms.length || third > derived_clocks.length -> false,
+        !clocks_match(@derived_clocks[..third], source_clocks, 0) -> false,
         !all_reviewed(declarations, source_boundaries, 0) -> false,
         _ -> {
             |seb|::clear_demand(source_slots, 0);
@@ -219,7 +219,7 @@ public machine verify(
             let valid: bool8 = replay(
                 mechanisms,
                 source_plans,
-                @derived_mechanisms[..m],
+                @derived_mechanisms[..mask],
                 source_mechanisms,
                 source_slots,
                 selected_rows,

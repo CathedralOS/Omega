@@ -137,24 +137,24 @@ machine site_key_less_than(
 machine site_entries_valid_and_sorted(
     entries: @[SortedSiteEntry],
     entry_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires entry_count <= entries.length && idx <= entry_count
-    terminates by entry_count - idx {
-    transition idx < entry_count {
+    requires entry_count <= entries.length && index <= entry_count
+    terminates by entry_count - index {
+    transition index < entry_count {
         false -> true,
         true -> {
-            let cur: SortedSiteEntry = entries[idx];
-            match cur.site_kind > SITE_KIND_CLEANUP {
+            let current: SortedSiteEntry = entries[index];
+            match current.site_kind > SITE_KIND_CLEANUP {
                 true -> false,
                 false -> {
-                    let ordered: bool8 = match idx == 0u64 {
+                    let ordered: bool8 = match index == 0u64 {
                         true -> true,
-                        false -> site_key_less_than(entries[idx - 1u64].site_kind, entries[idx - 1u64].site_id, cur.site_kind, cur.site_id)
+                        false -> site_key_less_than(entries[index - 1u64].site_kind, entries[index - 1u64].site_id, current.site_kind, current.site_id)
                     };
                     match ordered {
                         false -> false,
-                        true -> site_entries_valid_and_sorted(entries, entry_count, idx + 1u64)
+                        true -> site_entries_valid_and_sorted(entries, entry_count, index + 1u64)
                     }
                 }
             }
@@ -173,9 +173,9 @@ public machine find_sorted_site_row(
     transition target_kind <= SITE_KIND_CLEANUP && site_entries_valid_and_sorted(entries, entry_count, 0u64) {
         false -> NO_SITE_INDEX,
         true -> {
-            let pos: u64 = lower_bound_site(entries, target_kind, target_id, 0u64, entry_count, entry_count);
-            match pos < entry_count && entries[pos].site_kind == target_kind && entries[pos].site_id == target_id {
-                true -> entries[pos].row_index,
+            let position: u64 = lower_bound_site(entries, target_kind, target_id, 0u64, entry_count, entry_count);
+            match position < entry_count && entries[position].site_kind == target_kind && entries[position].site_id == target_id {
+                true -> entries[position].row_index,
                 false -> NO_SITE_INDEX
             }
         }

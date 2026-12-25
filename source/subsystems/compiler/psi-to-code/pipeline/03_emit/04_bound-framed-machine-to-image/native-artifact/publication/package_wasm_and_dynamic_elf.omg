@@ -385,42 +385,42 @@ machine write_decimal_u64(
 
     machine extract_digits(
         remaining: u64,
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         written: u64
     ) -> u64
-        requires buf.length == 20u64 && written <= 20u64
+        requires buffer.length == 20u64 && written <= 20u64
         terminates by 20u64 - written {
         transition written < 20u64 {
             false -> written,
             true -> {
                 let digit: u8 = (48u64 + (remaining % 10u64)) as u8;
-                buf[written] = digit;
+                buffer[written] = digit;
                 let quotient: u64 = remaining / 10u64;
                 match quotient == 0u64 {
                     true -> written + 1u64,
-                    false -> extract_digits(quotient, buf, written + 1u64)
+                    false -> extract_digits(quotient, buffer, written + 1u64)
                 }
             }
         }
     }
 
     machine copy_reversed(
-        src: @[u8],
+        source: @[u8],
         count: u64,
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         dst_off: u64,
         digit_index: u64
     )
-        requires count <= src.length
-        requires dst_off <= dst.length && count <= dst.length - dst_off
+        requires count <= source.length
+        requires dst_off <= destination.length && count <= destination.length - dst_off
         requires digit_index <= count
         terminates by count - digit_index {
         transition digit_index < count {
             false -> {},
             true -> {
                 let src_idx: u64 = (count - 1u64) - digit_index;
-                dst[dst_off + digit_index] = src[src_idx];
-                copy_reversed(src, count, dst, dst_off, digit_index + 1u64)
+                destination[dst_off + digit_index] = source[src_idx];
+                copy_reversed(source, count, destination, dst_off, digit_index + 1u64)
             }
         }
     }
@@ -441,19 +441,19 @@ machine append_literal(
     }
 
     machine copy_lit(
-        src: @[u8],
-        dst: @mutable [u8],
+        source: @[u8],
+        destination: @mutable [u8],
         dst_off: u64,
         byte_index: u64
     )
-        requires dst_off <= dst.length && src.length <= dst.length - dst_off
-        requires byte_index <= src.length
-        terminates by src.length - byte_index {
-        transition byte_index < src.length {
+        requires dst_off <= destination.length && source.length <= destination.length - dst_off
+        requires byte_index <= source.length
+        terminates by source.length - byte_index {
+        transition byte_index < source.length {
             false -> {},
             true -> {
-                dst[dst_off + byte_index] = src[byte_index];
-                copy_lit(src, dst, dst_off, byte_index + 1u64)
+                destination[dst_off + byte_index] = source[byte_index];
+                copy_lit(source, destination, dst_off, byte_index + 1u64)
             }
         }
     }
@@ -469,15 +469,15 @@ public machine format_stack_provision_identity(
     let prefix: [u8; 16] = "stack-provision:";
     let colon: [u8; 1] = ":";
     let hosted_tag: [u8; 8] = ":hosted-";
-    let r0: |pi|::EncodeResult = append_literal(@prefix[..], out_bytes, 0u64);
-    transition r0.ok && r0.len <= out_bytes.length {
+    let first_value: |pi|::EncodeResult = append_literal(@prefix[..], out_bytes, 0u64);
+    transition first_value.ok && first_value.len <= out_bytes.length {
         false -> |pi|::EncodeResult { ok: false, len: 0u64 },
         true -> {
-            let r1: |pi|::EncodeResult = write_decimal_u64(entry_machine_id, out_bytes, r0.len);
-            transition r1.ok && r1.len <= out_bytes.length {
+            let second_value: |pi|::EncodeResult = write_decimal_u64(entry_machine_id, out_bytes, first_value.len);
+            transition second_value.ok && second_value.len <= out_bytes.length {
                 false -> |pi|::EncodeResult { ok: false, len: 0u64 },
                 true -> {
-                    let r2: |pi|::EncodeResult = append_literal(@colon[..], out_bytes, r1.len);
+                    let r2: |pi|::EncodeResult = append_literal(@colon[..], out_bytes, second_value.len);
                     transition r2.ok && r2.len <= out_bytes.length {
                         false -> |pi|::EncodeResult { ok: false, len: 0u64 },
                         true -> {

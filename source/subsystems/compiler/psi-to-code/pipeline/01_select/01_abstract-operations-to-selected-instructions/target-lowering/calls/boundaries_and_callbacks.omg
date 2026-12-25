@@ -23,39 +23,39 @@ public data ReceiptSpec [copy] {
 }
 
 machine entry_claim_lt(
-    a: EntryClaimSpec,
-    b: EntryClaimSpec
+    left: EntryClaimSpec,
+    right: EntryClaimSpec
 ) -> bool8 {
-    match a.claim_id != b.claim_id {
-        true -> a.claim_id < b.claim_id,
-        _ -> a.place_id < b.place_id
+    match left.claim_id != right.claim_id {
+        true -> left.claim_id < right.claim_id,
+        _ -> left.place_id < right.place_id
     }
 }
 
 machine receipt_lt(
-    a: ReceiptSpec,
-    b: ReceiptSpec
+    left: ReceiptSpec,
+    right: ReceiptSpec
 ) -> bool8 {
-    match a.claim_id != b.claim_id {
-        true -> a.claim_id < b.claim_id,
-        _ -> a.argument_index < b.argument_index
+    match left.claim_id != right.claim_id {
+        true -> left.claim_id < right.claim_id,
+        _ -> left.argument_index < right.argument_index
     }
 }
 
 machine claims_strictly_sorted(
     claims: @[EntryClaimSpec],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= claims.length
-    terminates by claims.length - idx {
-    transition idx < claims.length {
+    requires index <= claims.length
+    terminates by claims.length - index {
+    transition index < claims.length {
         true -> {
-            let ok: bool8 = match idx == 0u64 {
+            let ok: bool8 = match index == 0u64 {
                 true -> true,
-                _ -> entry_claim_lt(claims[idx - 1u64], claims[idx])
+                _ -> entry_claim_lt(claims[index - 1u64], claims[index])
             };
             match ok {
-                true -> claims_strictly_sorted(claims, idx + 1u64),
+                true -> claims_strictly_sorted(claims, index + 1u64),
                 _ -> false
             }
         },
@@ -65,18 +65,18 @@ machine claims_strictly_sorted(
 
 machine receipts_strictly_sorted(
     receipts: @[ReceiptSpec],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= receipts.length
-    terminates by receipts.length - idx {
-    transition idx < receipts.length {
+    requires index <= receipts.length
+    terminates by receipts.length - index {
+    transition index < receipts.length {
         true -> {
-            let ok: bool8 = match idx == 0u64 {
+            let ok: bool8 = match index == 0u64 {
                 true -> true,
-                _ -> receipt_lt(receipts[idx - 1u64], receipts[idx])
+                _ -> receipt_lt(receipts[index - 1u64], receipts[index])
             };
             match ok {
-                true -> receipts_strictly_sorted(receipts, idx + 1u64),
+                true -> receipts_strictly_sorted(receipts, index + 1u64),
                 _ -> false
             }
         },
@@ -87,16 +87,16 @@ machine receipts_strictly_sorted(
 machine claims_equal_entry_claims(
     sources: @[EntryClaimSpec],
     entry_claims: @[EntryClaimSpec],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires sources.length == entry_claims.length && idx <= sources.length
-    terminates by sources.length - idx {
-    transition idx < sources.length {
+    requires sources.length == entry_claims.length && index <= sources.length
+    terminates by sources.length - index {
+    transition index < sources.length {
         true -> {
-            let s: EntryClaimSpec = sources[idx];
-            let e: EntryClaimSpec = entry_claims[idx];
-            match s.claim_id == e.claim_id && s.place_id == e.place_id {
-                true -> claims_equal_entry_claims(sources, entry_claims, idx + 1u64),
+            let state: EntryClaimSpec = sources[index];
+            let entry: EntryClaimSpec = entry_claims[index];
+            match state.claim_id == entry.claim_id && state.place_id == entry.place_id {
+                true -> claims_equal_entry_claims(sources, entry_claims, index + 1u64),
                 _ -> false
             }
         },
@@ -107,19 +107,19 @@ machine claims_equal_entry_claims(
 machine check_boundary_args_loop(
     caller_args: @[BoundaryArgSpec],
     boundary_params: @[BoundaryArgSpec],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires caller_args.length == boundary_params.length && idx <= caller_args.length
-    terminates by caller_args.length - idx {
-    transition idx < caller_args.length {
+    requires caller_args.length == boundary_params.length && index <= caller_args.length
+    terminates by caller_args.length - index {
+    transition index < caller_args.length {
         true -> {
-            let a: BoundaryArgSpec = caller_args[idx];
-            let p: BoundaryArgSpec = boundary_params[idx];
-            let pos_ok: bool8 = idx <= 4294967295u64 && p.position == (idx as u32);
-            let ok: bool8 = a.path_empty && a.is_owned && p.is_owned && a.is_linear && p.is_linear && pos_ok && a.structural_type == p.structural_type
-                && a.qual_hash == p.qual_hash;
+            let left: BoundaryArgSpec = caller_args[index];
+            let pointer: BoundaryArgSpec = boundary_params[index];
+            let pos_ok: bool8 = index <= 4294967295u64 && pointer.position == (index as u32);
+            let ok: bool8 = left.path_empty && left.is_owned && pointer.is_owned && left.is_linear && pointer.is_linear && pos_ok && left.structural_type == pointer.structural_type
+                && left.qual_hash == pointer.qual_hash;
             match ok {
-                true -> check_boundary_args_loop(caller_args, boundary_params, idx + 1u64),
+                true -> check_boundary_args_loop(caller_args, boundary_params, index + 1u64),
                 _ -> false
             }
         },
@@ -131,16 +131,16 @@ machine receipts_contain(
     receipts: @[ReceiptSpec],
     arg_idx: u32,
     claim_id: u32,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= receipts.length
-    terminates by receipts.length - idx {
-    transition idx < receipts.length {
+    requires index <= receipts.length
+    terminates by receipts.length - index {
+    transition index < receipts.length {
         true -> {
-            let r: ReceiptSpec = receipts[idx];
-            match r.argument_index == arg_idx && r.claim_id == claim_id {
+            let range_value: ReceiptSpec = receipts[index];
+            match range_value.argument_index == arg_idx && range_value.claim_id == claim_id {
                 true -> true,
-                _ -> receipts_contain(receipts, arg_idx, claim_id, idx + 1u64)
+                _ -> receipts_contain(receipts, arg_idx, claim_id, index + 1u64)
             }
         },
         _ -> false
@@ -164,10 +164,10 @@ machine match_sources_for_arg(
     terminates by sources.length - s_idx {
     transition s_idx < sources.length {
         true -> {
-            let s: EntryClaimSpec = sources[s_idx];
-            match s.place_id == place_id {
+            let state: EntryClaimSpec = sources[s_idx];
+            match state.place_id == place_id {
                 true -> {
-                    match receipts_contain(receipts, arg_idx, s.claim_id, 0u64) && matched < 18446744073709551615u64 {
+                    match receipts_contain(receipts, arg_idx, state.claim_id, 0u64) && matched < 18446744073709551615u64 {
                         true -> match_sources_for_arg(place_id, arg_idx, sources, receipts, s_idx + 1u64, matched + 1u64),
                         _ -> ExpectedMatch { ok: false, count: matched }
                     }
@@ -267,45 +267,45 @@ public data RegistrarCallSite [copy] {
 
 machine count_matching_admitted(
     rows: @[AdmittedCallbackRow],
-    op: u32,
+    operation: u32,
     placement_index: u32,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= rows.length && acc <= idx
-    terminates by rows.length - idx {
-    transition idx < rows.length {
+    requires index <= rows.length && accumulator <= index
+    terminates by rows.length - index {
+    transition index < rows.length {
         true -> {
-            let r: AdmittedCallbackRow = rows[idx];
-            let next_acc: u64 = match r.terminal_operation == op && r.placement_index == placement_index {
-                true -> acc + 1u64,
-                _ -> acc
+            let row: AdmittedCallbackRow = rows[index];
+            let next_acc: u64 = match row.terminal_operation == operation && row.placement_index == placement_index {
+                true -> accumulator + 1u64,
+                _ -> accumulator
             };
-            count_matching_admitted(rows, op, placement_index, idx + 1u64, next_acc)
+            count_matching_admitted(rows, operation, placement_index, index + 1u64, next_acc)
         },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
 machine count_matching_calls(
     calls: @[RegistrarCallSite],
     machine_id: u32,
-    op: u32,
-    idx: u64,
-    acc: u64
+    operation: u32,
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= calls.length && acc <= idx
-    terminates by calls.length - idx {
-    transition idx < calls.length {
+    requires index <= calls.length && accumulator <= index
+    terminates by calls.length - index {
+    transition index < calls.length {
         true -> {
-            let c: RegistrarCallSite = calls[idx];
-            let next_acc: u64 = match c.machine_id == machine_id && c.operation_id == op {
-                true -> acc + 1u64,
-                _ -> acc
+            let count: RegistrarCallSite = calls[index];
+            let next_acc: u64 = match count.machine_id == machine_id && count.operation_id == operation {
+                true -> accumulator + 1u64,
+                _ -> accumulator
             };
-            count_matching_calls(calls, machine_id, op, idx + 1u64, next_acc)
+            count_matching_calls(calls, machine_id, operation, index + 1u64, next_acc)
         },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
@@ -323,21 +323,21 @@ machine callback_row_application_is_exact(
 machine validate_callbacks_loop(
     rows: @[AdmittedCallbackRow],
     calls: @[RegistrarCallSite],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition idx < rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index < rows.length {
         true -> {
-            let r: AdmittedCallbackRow = rows[idx];
-            match count_matching_admitted(rows, r.terminal_operation, r.placement_index, 0u64, 0u64) != 1u64 {
+            let row: AdmittedCallbackRow = rows[index];
+            match count_matching_admitted(rows, row.terminal_operation, row.placement_index, 0u64, 0u64) != 1u64 {
                 true -> CB_DUPLICATE,
                 _ -> {
-                    match count_matching_calls(calls, r.registrar_machine, r.terminal_operation, 0u64, 0u64) != 1u64 {
+                    match count_matching_calls(calls, row.registrar_machine, row.terminal_operation, 0u64, 0u64) != 1u64 {
                         true -> CB_UNKNOWN,
                         _ -> {
-                            match callback_row_application_is_exact(r) {
-                                true -> validate_callbacks_loop(rows, calls, idx + 1u64),
+                            match callback_row_application_is_exact(row) {
+                                true -> validate_callbacks_loop(rows, calls, index + 1u64),
                                 _ -> CB_INVALID
                             }
                         }

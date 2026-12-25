@@ -63,10 +63,10 @@ machine publish_empty_frame(
     // reach the caller through a writable parameter. A forwarded borrow
     // also needs the conservative frame until its callee's paths are known.
     machine opaque_write_frame(
-        op: |canon|::PublishedStructOp,
+        operation: |canon|::PublishedStructOp,
         parameters: @[|canon|::PublishedStructuralParam]
     ) -> bool8 {
-        let tag: u8 = op.op_tag;
+        let tag: u8 = operation.op_tag;
         match {
             tag == |sop_enc|::OP_TRAPPING_INTEGER || tag == |sop_enc|::OP_BOUNDARY_CALL || tag == |sop_enc|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL -> true,
             // The descriptor analysis cannot derive a precise frame for
@@ -76,7 +76,7 @@ machine publish_empty_frame(
                 true,
             |machine_graph|::is_struct_direct_call_tag(tag) -> true,
             tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED ->
-                writable(parameters, op.id_a, 0),
+                writable(parameters, operation.id_a, 0),
             _ -> false
         }
     }
@@ -113,9 +113,9 @@ machine publish_empty_frame(
             first > |canon|::CANONICAL_MAX_OPS || count > |canon|::CANONICAL_MAX_OPS - first -> false,
             offset == count -> true,
             _ -> {
-                let op: |scalar|::ScalarOperation = input.ops[first + offset];
+                let operation: |scalar|::ScalarOperation = input.ops[first + offset];
                 transition {
-                    op.kind == |canon|::OP_STRUCTURAL_DISPATCH && (op.constant >= input.struct_op_count || op.constant >= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS || opaque_write_frame(input.struct_ops[op.constant], parameters)) ->
+                    operation.kind == |canon|::OP_STRUCTURAL_DISPATCH && (operation.constant >= input.struct_op_count || operation.constant >= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS || opaque_write_frame(input.struct_ops[operation.constant], parameters)) ->
                         false,
                     _ -> operations(input, parameters, first, count, offset + 1)
                 }
@@ -368,14 +368,14 @@ machine scalar_contract_digest(
         scratch: @|canon|::CanonicalPublishScratch,
         ids: @[u32],
         count: u64,
-        idx: u64,
+        index: u64,
         enc: @mutable |digest|::DomainDigestEncoder
     ) -> bool8
-        requires idx <= count, count <= ids.length
-        terminates by count - idx {
+        requires index <= count, count <= ids.length
+        terminates by count - index {
         transition {
-            idx == count -> true,
-            commit_identity(scratch, ids[idx], enc) -> commit_service_idents(scratch, ids, count, idx + 1u64, enc),
+            index == count -> true,
+            commit_identity(scratch, ids[index], enc) -> commit_service_idents(scratch, ids, count, index + 1u64, enc),
             _ -> false
         }
     }

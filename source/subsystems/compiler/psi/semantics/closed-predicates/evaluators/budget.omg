@@ -184,12 +184,12 @@ machine push_children_rev(
     tag: u8,
     children: @[u32],
     start: u64,
-    len: u64,
+    byte_length: u64,
     depth: u64
 ) -> PushRes
     requires sp <= stack.length {
-    transition start <= children.length && len <= children.length - start {
-        true -> loop_push(stack, sp, remaining, tag, children, start, depth, start + len),
+    transition start <= children.length && byte_length <= children.length - start {
+        true -> loop_push(stack, sp, remaining, tag, children, start, depth, start + byte_length),
         _ -> PushRes { ok: false, sp: sp }
     }
 

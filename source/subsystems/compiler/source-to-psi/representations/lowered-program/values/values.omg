@@ -98,11 +98,11 @@ public machine knowledge_row_push_premise(
     row: @mutable KnowledgeRow,
     premise_id: u64
 ) -> bool8 {
-    let idx: u64 = row.premise_len;
-    match idx < KNOWLEDGE_MAX_PREMISES {
+    let index: u64 = row.premise_len;
+    match index < KNOWLEDGE_MAX_PREMISES {
         true -> {
-            row.premises[idx] = premise_id;
-            row.premise_len = idx + 1u64;
+            row.premises[index] = premise_id;
+            row.premise_len = index + 1u64;
             true
         },
         false -> false

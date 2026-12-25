@@ -48,26 +48,26 @@ machine materialize_operand_path(
         transition offset == count {
             true -> true,
             _ -> {
-                let s: |canon|::PublishedPathSeg = input.path_segs[first + offset];
+                let state: |canon|::PublishedPathSeg = input.path_segs[first + offset];
                 let zero_scalar: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
                 let seg_ok: bool8 = match {
-                    s.tag == |places|::SEG_FIELD -> true,
-                    s.tag == |places|::SEG_FIXED_INDEX -> true,
-                    s.tag == |places|::SEG_REFERENT -> true,
-                    s.tag == |places|::SEG_FIXED_RANGE -> s.u64_a <= s.u64_b,
-                    s.tag == |places|::SEG_RUNTIME_INDEX -> s.u64_a != 0u64 && s.u64_b != 0u64,
-                    s.tag == |places|::SEG_CASE -> s.u64_a != 0u64,
-                    s.tag == |places|::SEG_ALL_ELEMENTS -> allow_qual_only,
+                    state.tag == |places|::SEG_FIELD -> true,
+                    state.tag == |places|::SEG_FIXED_INDEX -> true,
+                    state.tag == |places|::SEG_REFERENT -> true,
+                    state.tag == |places|::SEG_FIXED_RANGE -> state.u64_a <= state.u64_b,
+                    state.tag == |places|::SEG_RUNTIME_INDEX -> state.u64_a != 0u64 && state.u64_b != 0u64,
+                    state.tag == |places|::SEG_CASE -> state.u64_a != 0u64,
+                    state.tag == |places|::SEG_ALL_ELEMENTS -> allow_qual_only,
                     _ -> false
                 };
                 transition seg_ok {
                     false -> false,
                     true -> {
                         out_path.segments[offset] = |places|::StructuralPathSeg {
-                            tag: s.tag,
-                            field_index: s.field_index,
-                            u64_a: s.u64_a,
-                            u64_b: s.u64_b,
+                            tag: state.tag,
+                            field_index: state.field_index,
+                            u64_a: state.u64_a,
+                            u64_b: state.u64_b,
                             has_scalar: false,
                             stored_scalar: zero_scalar
                         };
@@ -105,12 +105,14 @@ machine materialize_canonical_path(
         transition offset == count {
             true -> true,
             _ -> {
-                let s: |canon|::PublishedPathSeg = input.path_segs[first + offset];
+                let state: |canon|::PublishedPathSeg = input.path_segs[first + offset];
                 let mapped: |sfields|::CanonicalStructuralSegment = match {
-                    s.tag == |places|::SEG_FIELD && s.u64_a != 0u64 -> |sfields|::CanonicalStructuralSegment { tag: |sfields|::SEG_FIELD, value: s.u64_a },
-                    s.tag == |places|::SEG_FIXED_INDEX -> |sfields|::CanonicalStructuralSegment { tag: |sfields|::SEG_FIXED_INDEX, value: s.u64_a },
-                    s.tag == |places|::SEG_CASE && s.u64_a != 0u64 -> |sfields|::CanonicalStructuralSegment { tag: |sfields|::SEG_CASE, value: s.u64_a },
-                    s.tag == |places|::SEG_REFERENT -> |sfields|::CanonicalStructuralSegment { tag: |sfields|::SEG_REFERENT, value: 0u64 },
+                    state.tag == |places|::SEG_FIELD && state.u64_a != 0u64 ->
+                        |sfields|::CanonicalStructuralSegment { tag: |sfields|::SEG_FIELD, value: state.u64_a },
+                    state.tag == |places|::SEG_FIXED_INDEX -> |sfields|::CanonicalStructuralSegment { tag: |sfields|::SEG_FIXED_INDEX, value: state.u64_a },
+                    state.tag == |places|::SEG_CASE && state.u64_a != 0u64 ->
+                        |sfields|::CanonicalStructuralSegment { tag: |sfields|::SEG_CASE, value: state.u64_a },
+                    state.tag == |places|::SEG_REFERENT -> |sfields|::CanonicalStructuralSegment { tag: |sfields|::SEG_REFERENT, value: 0u64 },
                     _ -> |sfields|::CanonicalStructuralSegment { tag: 0u8, value: 0u64 }
                 };
                 transition mapped.tag != 0u8 {
@@ -127,22 +129,22 @@ machine materialize_canonical_path(
 
 machine materialize_struct_arg(
     input: @|canon|::CanonicalPublishInput,
-    idx: u64,
+    index: u64,
     out_arg: @mutable |spwire|::StructuralArgument
 ) -> bool8
     requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS {
-    transition idx < input.struct_arg_count {
+    transition index < input.struct_arg_count {
         false -> false,
         true -> {
-            let a: |canon|::PublishedStructArg = input.struct_args[idx];
-            let access_ok: bool8 = |decl_tags|::decode_structural_access_tag(a.access).status == |decl_err|::CODEC_OK;
-            let fs: u64 = a.first_seg as u64;
-            let sc: u64 = a.seg_count as u64;
-            transition a.place_id != 0u64 && access_ok {
+            let left: |canon|::PublishedStructArg = input.struct_args[index];
+            let access_ok: bool8 = |decl_tags|::decode_structural_access_tag(left.access).status == |decl_err|::CODEC_OK;
+            let fs: u64 = left.first_seg as u64;
+            let sc: u64 = left.seg_count as u64;
+            transition left.place_id != 0u64 && access_ok {
                 false -> false,
                 true -> {
-                    out_arg.place = a.place_id;
-                    out_arg.access = a.access;
+                    out_arg.place = left.place_id;
+                    out_arg.access = left.access;
                     materialize_operand_path(input, fs, sc, false, @mutable out_arg.path)
                 }
             }
@@ -221,11 +223,11 @@ machine materialize_path_quals(
                 let fs: u64 = pq.first_seg as u64;
                 let sc: u64 = pq.seg_count as u64;
                 let dom_ok: bool8 = |machine_graph|::find_domain_by_id_top(input, pq.domain, 0u64) < input.structural_domain_count;
-                mutable p: |places|::StructuralPathList;
-                transition dom_ok && materialize_operand_path(input, fs, sc, true, @mutable p) {
+                mutable place: |places|::StructuralPathList;
+                transition dom_ok && materialize_operand_path(input, fs, sc, true, @mutable place) {
                     false -> false,
                     true -> {
-                        out_quals[offset] = |bwire|::PathQualificationWire { path: p, domain: pq.domain };
+                        out_quals[offset] = |bwire|::PathQualificationWire { path: place, domain: pq.domain };
                         fill(input, first, count, offset + 1u64, out_quals)
                     }
                 }

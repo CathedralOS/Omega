@@ -176,69 +176,69 @@ public machine begin_err_refused_above(
 machine find_earlier_field_loop(
     fields: @[ProductFieldInput],
     limit: u64,
-    idx: u64,
+    index: u64,
     target_symbol: u64
 ) -> u64
-    requires idx <= fields.length
-    terminates by fields.length - idx {
-    match idx < limit && idx < fields.length {
+    requires index <= fields.length
+    terminates by fields.length - index {
+    match index < limit && index < fields.length {
         true ->
-            match fields[idx].symbol == target_symbol {
-                true -> idx + 1u64,
-                false -> find_earlier_field_loop(fields, limit, idx + 1u64, target_symbol)
+            match fields[index].symbol == target_symbol {
+                true -> index + 1u64,
+                false -> find_earlier_field_loop(fields, limit, index + 1u64, target_symbol)
             },
         false -> 0u64
     }
 }
 
 machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a > b {
-        true -> a,
-        false -> b
+    match left > right {
+        true -> left,
+        false -> right
     }
 }
 
 machine check_product_fields_loop(
     fields: @[ProductFieldInput],
     field_count: u64,
-    idx: u64,
+    index: u64,
     max_level: u64
 ) -> ProductResult
-    requires idx <= fields.length
-    terminates by fields.length - idx {
-    match idx < field_count && idx < fields.length {
+    requires index <= fields.length
+    terminates by fields.length - index {
+    match index < field_count && index < fields.length {
         true -> {
-            let f: ProductFieldInput = fields[idx];
-            match f.kind == pf_universe() {
+            let field: ProductFieldInput = fields[index];
+            match field.kind == pf_universe() {
                 true -> {
-                    let succ: u64 = match f.universe_level < 1000u64 {
-                        true -> f.universe_level + 1u64,
+                    let succ: u64 = match field.universe_level < 1000u64 {
+                        true -> field.universe_level + 1u64,
                         false -> 1000u64
                     };
-                    check_product_fields_loop(fields, field_count, idx + 1u64, max_u64(max_level, succ))
+                    check_product_fields_loop(fields, field_count, index + 1u64, max_u64(max_level, succ))
                 },
                 false ->
-                    match f.kind == pf_witness() {
+                    match field.kind == pf_witness() {
                         true -> {
-                            let pos1: u64 = find_earlier_field_loop(fields, idx, 0u64, f.witness_target_symbol);
+                            let pos1: u64 = find_earlier_field_loop(fields, index, 0u64, field.witness_target_symbol);
                             match pos1 == 0u64 {
                                 true -> ProductResult { status: vt_err_witness_not_earlier(), max_level: 0u64 },
                                 false -> {
                                     let at: u64 = pos1 - 1u64;
                                     match at < fields.length && fields[at].kind == pf_universe() {
-                                        true -> check_product_fields_loop(fields, field_count, idx + 1u64, max_u64(max_level, fields[at].universe_level)),
+                                        true -> check_product_fields_loop(fields, field_count, index + 1u64, max_u64(max_level, fields[at].universe_level)),
                                         false -> ProductResult { status: vt_err_witness_not_sort(), max_level: 0u64 }
                                     }
                                 }
                             }
                         },
                         false ->
-                            match f.kind == pf_data() {
-                                true -> check_product_fields_loop(fields, field_count, idx + 1u64, max_u64(max_level, f.data_level)),
-                                false -> check_product_fields_loop(fields, field_count, idx + 1u64, max_level)
+                            match field.kind == pf_data() {
+                                true -> check_product_fields_loop(fields, field_count, index + 1u64, max_u64(max_level, field.data_level)),
+                                false -> check_product_fields_loop(fields, field_count, index + 1u64, max_level)
                             }
                     }
             }
@@ -314,17 +314,17 @@ public machine declare_route(
 public machine begin_machine_state(
     slot: @mutable u64
 ) -> u64 {
-    let cur: u64 = $slot;
-    match cur == read_unread() {
+    let current: u64 = $slot;
+    match current == read_unread() {
         true -> {
             $slot = read_reading();
             begin_start()
         },
         false ->
-            match cur == read_reading() {
+            match current == read_reading() {
                 true -> begin_err_cycle(),
                 false ->
-                    match cur == read_refused() {
+                    match current == read_refused() {
                         true -> begin_err_refused_above(),
                         false -> begin_cached()
                     }

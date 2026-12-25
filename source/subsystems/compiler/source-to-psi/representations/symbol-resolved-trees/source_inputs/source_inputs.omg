@@ -176,19 +176,19 @@ public machine reference_can_see_declaration(
 
 machine contains_u64_loop(
     values: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= values.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= values.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> false,
         true ->
-            match values[idx] == target {
+            match values[index] == target {
                 true -> true,
-                false -> contains_u64_loop(values, len, target, idx + 1u64)
+                false -> contains_u64_loop(values, byte_length, target, index + 1u64)
             }
     }
 }
@@ -220,23 +220,23 @@ public machine product_description_visible(
 
 machine lookup_rejoin_loop(
     rejoins: @[SourceRejoin],
-    len: u64,
+    byte_length: u64,
     file_count: u64,
     select_all: bool8,
     explicit_flags: @[bool8],
     original: u64,
-    idx: u64
+    index: u64
 ) -> RejoinLookup
-    requires len <= rejoins.length
-    requires idx <= len
-    terminates by len - idx {
-    match idx < len {
+    requires byte_length <= rejoins.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> RejoinLookup { found: false, source_id: 0u64 },
         true -> {
-            let row: SourceRejoin = rejoins[idx];
+            let row: SourceRejoin = rejoins[index];
             match row.original == original && source_is_selected(file_count, select_all, explicit_flags, row.selected) {
                 true -> RejoinLookup { found: true, source_id: row.selected },
-                false -> lookup_rejoin_loop(rejoins, len, file_count, select_all, explicit_flags, original, idx + 1u64)
+                false -> lookup_rejoin_loop(rejoins, byte_length, file_count, select_all, explicit_flags, original, index + 1u64)
             }
         }
     }

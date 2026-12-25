@@ -56,10 +56,10 @@ public data TargetArgOut [copy] {
 }
 
 machine shape_eq(
-    a: ShapeKey,
-    b: ShapeKey
+    left: ShapeKey,
+    right: ShapeKey
 ) -> bool8 {
-    a.is_borrowed_ref == b.is_borrowed_ref && a.byte_size == b.byte_size && a.alignment == b.alignment
+    left.is_borrowed_ref == right.is_borrowed_ref && left.byte_size == right.byte_size && left.alignment == right.alignment
 }
 
 machine borrowed_ref_shape(
@@ -119,11 +119,11 @@ machine checked_align_up_u32(
     match align == 0u64 || size > U32_MAX || align > U32_MAX {
         true -> U64_MAX,
         false -> {
-            let rem: u64 = size % align;
-            match rem == 0u64 {
+            let remaining: u64 = size % align;
+            match remaining == 0u64 {
                 true -> size,
                 false -> {
-                    let add: u64 = align - rem;
+                    let add: u64 = align - remaining;
                     match size <= U32_MAX - add {
                         true -> size + add,
                         false -> U64_MAX
@@ -135,28 +135,28 @@ machine checked_align_up_u32(
 }
 
 machine checked_mul_u64_loop(
-    a: u64,
-    b: u64,
-    acc: u64
+    left: u64,
+    right: u64,
+    accumulator: u64
 ) -> u64
-    terminates by b {
-    match b == 0u64 {
-        true -> acc,
+    terminates by right {
+    match right == 0u64 {
+        true -> accumulator,
         false -> {
-            let odd: bool8 = (b & 1u64) == 1u64;
-            match odd && acc > U64_MAX - a {
+            let odd: bool8 = (right & 1u64) == 1u64;
+            match odd && accumulator > U64_MAX - left {
                 true -> U64_MAX,
                 false -> {
                     let next_acc: u64 = match odd {
-                        true -> acc + a,
-                        false -> acc
+                        true -> accumulator + left,
+                        false -> accumulator
                     };
-                    let next_b: u64 = b / 2u64;
+                    let next_b: u64 = right / 2u64;
                     match next_b == 0u64 {
                         true -> next_acc,
                         false ->
-                            match a <= 9223372036854775807u64 {
-                                true -> checked_mul_u64_loop(a + a, next_b, next_acc),
+                            match left <= 9223372036854775807u64 {
+                                true -> checked_mul_u64_loop(left + left, next_b, next_acc),
                                 false -> U64_MAX
                             }
                     }
@@ -167,12 +167,12 @@ machine checked_mul_u64_loop(
 }
 
 machine checked_mul_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a == 0u64 || b == 0u64 {
+    match left == 0u64 || right == 0u64 {
         true -> 0u64,
-        false -> checked_mul_u64_loop(a, b, 0u64)
+        false -> checked_mul_u64_loop(left, right, 0u64)
     }
 }
 
@@ -195,9 +195,9 @@ machine is_any_borrow(
 }
 
 machine is_nonlinear_mult(
-    m: u8
+    mask: u8
 ) -> bool8 {
-    m == |cfc|::MULT_UNRESTRICTED || m == |cfc|::MULT_AFFINE
+    mask == |cfc|::MULT_UNRESTRICTED || mask == |cfc|::MULT_AFFINE
 }
 
 machine borrow_access_admits(
@@ -278,7 +278,7 @@ public machine fixed_array_view_argument(
                     match spec.byte_window_backing_offset > U32_MAX || spec.byte_window_offset > U32_MAX || spec.byte_window_backing_offset > U32_MAX - spec.byte_window_offset {
                         true -> err_arg(RBC_ERR_TYPE_TOO_LARGE),
                         false -> {
-                            let off: u64 = spec.byte_window_backing_offset + spec.byte_window_offset;
+                            let offset: u64 = spec.byte_window_backing_offset + spec.byte_window_offset;
                             let stored_extent: u64 = match spec.path_empty && spec.root_is_bounded_byte_view {
                                 true -> 8u64,
                                 false -> spec.byte_window_backing_length
@@ -295,7 +295,7 @@ public machine fixed_array_view_argument(
                                         access: spec.access,
                                         root_type: spec.root_type,
                                         structural_type: spec.callee_type,
-                                        source_byte_offset: off,
+                                        source_byte_offset: offset,
                                         has_fixed_array_length: !unchanged,
                                         fixed_array_length: match !unchanged {
                                             true -> spec.byte_window_length,

@@ -104,9 +104,9 @@ public machine known_flags_some(
 
 // Shift- and cast-free signed 64-bit ordering on u64 bit patterns via sign-bit flip.
 machine signed_key(
-    x: u64
+    first_value: u64
 ) -> u64 {
-    x ^ 9223372036854775808u64
+    first_value ^ 9223372036854775808u64
 }
 
 public machine is_valid_cond(
@@ -116,41 +116,41 @@ public machine is_valid_cond(
 }
 
 public machine known_flags_eval(
-    f: KnownFlagOutcome,
+    field_value: KnownFlagOutcome,
     cond: u8
 ) -> bool8 {
-    transition !f.has {
+    transition !field_value.has {
         true -> false,
         false -> {
-            let sl: u64 = signed_key(f.lhs);
-            let sr: u64 = signed_key(f.rhs);
+            let sl: u64 = signed_key(field_value.lhs);
+            let sr: u64 = signed_key(field_value.rhs);
             transition cond {
                 0u8 -> {
-                    f.lhs == f.rhs
+                    field_value.lhs == field_value.rhs
                 },
                 1u8 -> {
-                    f.lhs != f.rhs
+                    field_value.lhs != field_value.rhs
                 },
                 2u8 -> {
-                    f.lhs < f.rhs
+                    field_value.lhs < field_value.rhs
                 },
                 3u8 -> {
                     sl < sr
                 },
                 4u8 -> {
-                    f.lhs >= f.rhs
+                    field_value.lhs >= field_value.rhs
                 },
                 5u8 -> {
                     sl >= sr
                 },
                 6u8 -> {
-                    f.lhs <= f.rhs
+                    field_value.lhs <= field_value.rhs
                 },
                 7u8 -> {
                     sl <= sr
                 },
                 8u8 -> {
-                    f.lhs > f.rhs
+                    field_value.lhs > field_value.rhs
                 },
                 9u8 -> {
                     sl > sr
@@ -277,14 +277,14 @@ public machine enode_empty(
 }
 
 public machine enode_const(
-    v: u64
+    value: u64
 ) -> ENode {
     ENode {
         kind: ENODE_CONST,
         a: 0u64,
         b: 0u64,
         c: 0u64,
-        imm: v,
+        imm: value,
         aux: 0u8,
         aux2: 0u8
     }
@@ -292,12 +292,12 @@ public machine enode_const(
 
 public machine enode_unary(
     kind: u8,
-    a: u64,
+    left: u64,
     imm: u64
 ) -> ENode {
     ENode {
         kind: kind,
-        a: a,
+        a: left,
         b: 0u64,
         c: 0u64,
         imm: imm,
@@ -308,13 +308,13 @@ public machine enode_unary(
 
 public machine enode_binary(
     kind: u8,
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> ENode {
     ENode {
         kind: kind,
-        a: a,
-        b: b,
+        a: left,
+        b: right,
         c: 0u64,
         imm: 0u64,
         aux: 0u8,
@@ -324,11 +324,19 @@ public machine enode_binary(
 
 public machine enode_ternary(
     kind: u8,
-    a: u64,
-    b: u64,
-    c: u64
+    left: u64,
+    right: u64,
+    count: u64
 ) -> ENode {
-    ENode { kind: kind, a: a, b: b, c: c, imm: 0u64, aux: 0u8, aux2: 0u8 }
+    ENode {
+        kind: kind,
+        a: left,
+        b: right,
+        c: count,
+        imm: 0u64,
+        aux: 0u8,
+        aux2: 0u8
+    }
 }
 
 public machine valid_extract(
@@ -386,7 +394,7 @@ public machine enode_add_shifted_left(
 }
 
 public machine enode_shifted_alu(
-    op: u8,
+    operation: u8,
     dir: u8,
     lhs: u64,
     rhs: u64,
@@ -398,7 +406,7 @@ public machine enode_shifted_alu(
         b: rhs,
         c: 0u64,
         imm: shift as u64,
-        aux: op,
+        aux: operation,
         aux2: dir
     }
 }
@@ -416,89 +424,89 @@ public data PendingUnion [copy] {
 // ---------- Bit-Exact Wrapping & Range Helpers ----------
 
 public machine wrap_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
-    let rem: u64 = max_u64 - a;
-    transition b <= rem {
+    let remaining: u64 = max_u64 - left;
+    transition right <= remaining {
         true -> {
-            a + b
+            left + right
         },
         false -> {
-            let diff: u64 = b - rem;
+            let diff: u64 = right - remaining;
             diff - 1u64
         }
     }
 }
 
 public machine wrap_neg_u64(
-    a: u64
+    left: u64
 ) -> u64 {
-    transition a == 0u64 {
+    transition left == 0u64 {
         true -> 0u64,
         false -> {
-            let inv: u64 = 18446744073709551615u64 - a;
+            let inv: u64 = 18446744073709551615u64 - left;
             wrap_add_u64(inv, 1u64)
         }
     }
 }
 
 public machine wrap_sub_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    wrap_add_u64(a, wrap_neg_u64(b))
+    wrap_add_u64(left, wrap_neg_u64(right))
 }
 
 public machine wrap_mul_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    wrap_mul_loop(a, b, 0u64, 64u8)
+    wrap_mul_loop(left, right, 0u64, 64u8)
 }
 
 machine wrap_mul_loop(
-    a: u64,
-    b: u64,
-    acc: u64,
-    rem: u8
+    left: u64,
+    right: u64,
+    accumulator: u64,
+    remaining: u8
 ) -> u64
-    terminates by rem {
-    transition rem == 0u8 || b == 0u64 {
-        true -> acc,
+    terminates by remaining {
+    transition remaining == 0u8 || right == 0u64 {
+        true -> accumulator,
         false -> {
-            let next_acc: u64 = match (b & 1u64) != 0u64 {
-                true -> wrap_add_u64(acc, a),
-                false -> acc
+            let next_acc: u64 = match (right & 1u64) != 0u64 {
+                true -> wrap_add_u64(accumulator, left),
+                false -> accumulator
             };
-            wrap_mul_loop(wrap_add_u64(a, a), b / 2u64, next_acc, rem - 1u8)
+            wrap_mul_loop(wrap_add_u64(left, left), right / 2u64, next_acc, remaining - 1u8)
         }
     }
 }
 
 public machine is_power_of_two_u64(
-    x: u64
+    first_value: u64
 ) -> bool8 {
-    transition x == 0u64 {
+    transition first_value == 0u64 {
         true -> false,
         false -> {
-            (x & (x - 1u64)) == 0u64
+            (first_value & (first_value - 1u64)) == 0u64
         }
     }
 }
 
 public machine trailing_zeros_u64(
-    x: u64
+    first_value: u64
 ) -> u8
     ensures result <= 64u8 {
-    transition x == 0u64 {
+    transition first_value == 0u64 {
         true -> 64u8,
         false -> {
-            let z32: bool8 = (x & 0xffffffffu64) == 0u64;
+            let z32: bool8 = (first_value & 0xffffffffu64) == 0u64;
             let m1: u64 = match z32 {
-                true -> x >> 32u64,
-                false -> x
+                true -> first_value >> 32u64,
+                false -> first_value
             };
             let b1: u8 = match z32 {
                 true -> 32u8,
@@ -549,29 +557,29 @@ public machine trailing_zeros_u64(
 }
 
 public machine shr_u64(
-    v: u64,
+    value: u64,
     shift: u8
 ) -> u64 {
     transition shift >= 64u8 {
         true -> 0u64,
-        false -> v >>(shift as u64)
+        false -> value >>(shift as u64)
     }
 }
 
 public machine shr_s_u64(
-    v: u64,
+    value: u64,
     shift: u8
 ) -> u64 {
-    let s: u8 = shift & 63u8;
-    transition s == 0u8 {
-        true -> v,
+    let state: u8 = shift & 63u8;
+    transition state == 0u8 {
+        true -> value,
         false -> {
-            let logical: u64 = shr_u64(v, s);
-            transition (v & 9223372036854775808u64) == 0u64 {
+            let logical: u64 = shr_u64(value, state);
+            transition (value & 9223372036854775808u64) == 0u64 {
                 true -> logical,
                 false -> {
                     let all_ones: u64 = 18446744073709551615u64;
-                    let fill: u64 = all_ones ^ shr_u64(all_ones, s);
+                    let fill: u64 = all_ones ^ shr_u64(all_ones, state);
                     logical | fill
                 }
             }
@@ -580,29 +588,29 @@ public machine shr_s_u64(
 }
 
 public machine shl_u64_wrap(
-    v: u64,
+    value: u64,
     shift: u8
 ) -> u64 {
-    let s: u8 = shift & 63u8;
-    shl_u64_loop(v, s)
+    let state: u8 = shift & 63u8;
+    shl_u64_loop(value, state)
 }
 
 machine shl_u64_loop(
-    v: u64,
-    rem: u8
+    value: u64,
+    remaining: u8
 ) -> u64
-    terminates by rem {
-    transition rem == 0u8 {
-        true -> v,
-        false -> shl_u64_loop(wrap_add_u64(v, v), rem - 1u8)
+    terminates by remaining {
+    transition remaining == 0u8 {
+        true -> value,
+        false -> shl_u64_loop(wrap_add_u64(value, value), remaining - 1u8)
     }
 }
 
 public machine fits_i32_bits(
-    x: u64
+    first_value: u64
 ) -> bool8 {
     // True iff `x as i64` is in [i32::MIN, i32::MAX] = [-2147483648, 2147483647].
-    x <= 2147483647u64 || x >= 18446744071562067968u64
+    first_value <= 2147483647u64 || first_value >= 18446744071562067968u64
 }
 
 public machine sign_extend_bits(
@@ -636,17 +644,17 @@ public machine sign_extend_bits(
 }
 
 public machine fits_in_i16(
-    r: ValueRange
+    range_value: ValueRange
 ) -> bool8 {
-    r.has && r.min_v <= r.max_v && r.min_v >= -32768i64 && r.max_v <= 32767i64
+    range_value.has && range_value.min_v <= range_value.max_v && range_value.min_v >= -32768i64 && range_value.max_v <= 32767i64
 }
 
 // Minimum unsigned bit width `w` (1..=63) such that `0 <= r.min_v <= r.max_v < 2^w`, or 255 if none.
 public machine range_unsigned_bit_width(
-    r: ValueRange
+    range_value: ValueRange
 ) -> u8 {
-    let mv: i64 = r.max_v;
-    transition !r.has || r.min_v > mv || r.min_v < 0i64 || mv < 0i64 {
+    let mv: i64 = range_value.max_v;
+    transition !range_value.has || range_value.min_v > mv || range_value.min_v < 0i64 || mv < 0i64 {
         true -> 255u8,
         false -> {
             let hi: u64 = mv as u64;
@@ -656,34 +664,34 @@ public machine range_unsigned_bit_width(
 }
 
 machine ubw_loop(
-    v: u64,
+    value: u64,
     bits: u8
 ) -> u8
     requires bits <= 64u8
     terminates by 64u8 - bits {
-    transition v == 0u64 || bits >= 64u8 {
+    transition value == 0u64 || bits >= 64u8 {
         true -> bits,
-        false -> ubw_loop(v / 2u64, bits + 1u8)
+        false -> ubw_loop(value / 2u64, bits + 1u8)
     }
 }
 
 // True iff `r` fits inside signed `bits`-bit two's complement (bits in {8, 16, 32}).
 public machine range_fits_signed_bits(
-    r: ValueRange,
+    range_value: ValueRange,
     bits: u8
 ) -> bool8 {
-    transition !r.has || r.min_v > r.max_v {
+    transition !range_value.has || range_value.min_v > range_value.max_v {
         true -> false,
         false -> {
             transition bits {
                 8u8 -> {
-                    r.min_v >= -128i64 && r.max_v <= 127i64
+                    range_value.min_v >= -128i64 && range_value.max_v <= 127i64
                 },
                 16u8 -> {
-                    r.min_v >= -32768i64 && r.max_v <= 32767i64
+                    range_value.min_v >= -32768i64 && range_value.max_v <= 32767i64
                 },
                 32u8 -> {
-                    r.min_v >= -2147483648i64 && r.max_v <= 2147483647i64
+                    range_value.min_v >= -2147483648i64 && range_value.max_v <= 2147483647i64
                 },
                 _ -> false
             }

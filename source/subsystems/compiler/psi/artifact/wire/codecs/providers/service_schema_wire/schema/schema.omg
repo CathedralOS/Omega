@@ -287,21 +287,21 @@ machine write_receivers(
         false -> {},
         true -> {
             let app: |receiver|::Decoded = |receiver|::decode(input, cursor.source_end);
-            let a: u64 = app.arguments.count as u64;
-            let b: u64 = a + (app.lifetimes.count as u64);
-            let c: u64 = b + (app.requirements.count as u64);
+            let left: u64 = app.arguments.count as u64;
+            let right: u64 = left + (app.lifetimes.count as u64);
+            let third: u64 = right + (app.requirements.count as u64);
             transition {
                 app.code != |wire|::OK -> {
                     cursor.status = |method|::service_wire_status(app.code);
                 },
-                a > b || b > c || c > ids.length -> {
+                left > right || right > third || third > ids.length -> {
                     cursor.status = |codec|::CODEC_ERR_COLLECTION_TOO_LONG;
                 },
-                |wire|::load_identity_values(input, app.arguments.start, @mutable ids[..a], 0) != |wire|::OK || |wire|::load_identity_values(input, app.lifetimes.start, @mutable ids[a..b], 0) != |wire|::OK || |wire|::load_identity_values(input, app.requirements.start, @mutable ids[b..c], 0) != |wire|::OK -> {
+                |wire|::load_identity_values(input, app.arguments.start, @mutable ids[..left], 0) != |wire|::OK || |wire|::load_identity_values(input, app.lifetimes.start, @mutable ids[left..right], 0) != |wire|::OK || |wire|::load_identity_values(input, app.requirements.start, @mutable ids[right..third], 0) != |wire|::OK -> {
                     cursor.status = |codec|::CODEC_ERR_UNEXPECTED_END;
                 },
                 _ -> {
-                    let next: |wire|::WireCursor = |receiver|::encode(output, cursor.offset, @app.value, @ids[..a], @ids[a..b], @ids[b..c]);
+                    let next: |wire|::WireCursor = |receiver|::encode(output, cursor.offset, @app.value, @ids[..left], @ids[left..right], @ids[right..third]);
                     cursor.offset = next.offset;
                     cursor.source_end = app.offset;
                     cursor.status = |method|::service_wire_status(next.code);

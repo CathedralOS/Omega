@@ -118,29 +118,29 @@ machine count_owners_loop(
     link: u32,
     ref_index: u32,
     ref_gen: u32,
-    acc: u64,
+    accumulator: u64,
     remaining: u64
 ) -> u64
-    requires rows_len <= rows.length && acc <= rows_len
+    requires rows_len <= rows.length && accumulator <= rows_len
     terminates by remaining {
     match remaining == 0u64 {
-        true -> acc,
+        true -> accumulator,
         false ->
             match link == 0u32 {
-                true -> acc,
+                true -> accumulator,
                 false -> {
                     let row_idx: u64 = (link - 1u32) as u64;
                     match row_idx < rows_len {
-                        false -> acc,
+                        false -> accumulator,
                         true -> {
                             let row: ScopedOccurrenceRow = rows[row_idx];
                             let next_acc: u64 = match row.ref_index == ref_index && row.ref_gen == ref_gen {
                                 true ->
-                                    match acc < rows_len {
-                                        true -> acc + 1u64,
-                                        false -> acc
+                                    match accumulator < rows_len {
+                                        true -> accumulator + 1u64,
+                                        false -> accumulator
                                     },
-                                false -> acc
+                                false -> accumulator
                             };
                             count_owners_loop(rows, rows_len, row.next, ref_index, ref_gen, next_acc, remaining - 1u64)
                         }
@@ -169,21 +169,21 @@ machine clear_heads_loop(
     heads: @mutable [u32],
     rows: @[ScopedOccurrenceRow],
     rows_len: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= rows_len && rows_len <= rows.length
-    terminates by rows_len - idx {
-    match idx < rows_len {
+    requires index <= rows_len && rows_len <= rows.length
+    terminates by rows_len - index {
+    match index < rows_len {
         false -> {},
         true -> {
-            let slot: u64 = rows[idx].ref_index as u64;
+            let slot: u64 = rows[index].ref_index as u64;
             match slot < heads.length {
                 false -> {},
                 true -> {
                     heads[slot] = 0u32;
                 }
             };
-            clear_heads_loop(heads, rows, rows_len, idx + 1u64)
+            clear_heads_loop(heads, rows, rows_len, index + 1u64)
         }
     }
 }

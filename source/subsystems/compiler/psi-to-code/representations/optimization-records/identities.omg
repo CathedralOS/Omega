@@ -37,18 +37,18 @@ machine u64_le_bytes(
     out
 
     machine step(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         value: u64,
-        idx: u64
+        index: u64
     )
-        requires idx <= 8u64, buf.length == 8u64
+        requires index <= 8u64, buffer.length == 8u64
         reaches none
-        terminates by 8u64 - idx {
-        transition idx < 8u64 {
+        terminates by 8u64 - index {
+        transition index < 8u64 {
             true -> {
-                let shift: u64 = idx * 8u64;
-                buf[idx] = ((value >> shift) & 255u64) as u8;
-                step(buf, value, idx + 1u64)
+                let shift: u64 = index * 8u64;
+                buffer[index] = ((value >> shift) & 255u64) as u8;
+                step(buffer, value, index + 1u64)
             },
             false -> {}
         }
@@ -116,29 +116,29 @@ public machine identity_from_canonical_bytes(
 }
 
 public machine digest_equals(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none {
-    transition a.length == 32u64 && b.length == 32u64 {
+    transition left_slice.length == 32u64 && bytes.length == 32u64 {
         false -> false,
-        true -> cmp(a, b, 0u64)
+        true -> cmp(left_slice, bytes, 0u64)
     }
 
     machine cmp(
-        a: @[u8],
-        b: @[u8],
-        idx: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> bool8
-        requires idx <= 32u64, a.length == 32u64, b.length == 32u64
+        requires index <= 32u64, left_slice.length == 32u64, bytes.length == 32u64
         reaches none
-        terminates by 32u64 - idx {
-        transition idx < 32u64 {
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             false -> true,
             true -> {
-                transition a[idx] == b[idx] {
+                transition left_slice[index] == bytes[index] {
                     false -> false,
-                    true -> cmp(a, b, idx + 1u64)
+                    true -> cmp(left_slice, bytes, index + 1u64)
                 }
             }
         }

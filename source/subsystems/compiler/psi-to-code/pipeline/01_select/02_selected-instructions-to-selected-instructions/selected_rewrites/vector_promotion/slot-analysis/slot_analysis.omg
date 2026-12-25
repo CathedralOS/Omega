@@ -76,44 +76,44 @@ public machine collect_multi_def_flags_with_origins(
     scan_inst_defs(inst_def_vregs, 0u64, num_vregs, def_counts, is_multi_def);
 
     machine init_loop(
-        n: u64,
-        idx: u64,
+        count: u64,
+        index: u64,
         counts: @mutable [u32],
         seen: @mutable [bool8],
         multi: @mutable [bool8]
     )
-        requires n <= counts.length && n <= seen.length && n <= multi.length && idx <= n
-        terminates by n - idx {
-        transition idx < n {
+        requires count <= counts.length && count <= seen.length && count <= multi.length && index <= count
+        terminates by count - index {
+        transition index < count {
             false -> {},
             true -> {
-                counts[idx] = 0u32;
-                seen[idx] = false;
-                multi[idx] = false;
-                init_loop(n, idx + 1u64, counts, seen, multi)
+                counts[index] = 0u32;
+                seen[index] = false;
+                multi[index] = false;
+                init_loop(count, index + 1u64, counts, seen, multi)
             }
         }
     }
 
     machine record_def(
-        v: u64,
-        n: u64,
+        value: u64,
+        count: u64,
         counts: @mutable [u32],
         multi: @mutable [bool8]
     )
-        requires n <= counts.length && n <= multi.length {
-        match v < n {
+        requires count <= counts.length && count <= multi.length {
+        match value < count {
             false -> {},
             true -> {
-                let c: u32 = counts[v];
-                let next_c: u32 = match c < 4294967295u32 {
-                    true -> c + 1u32,
-                    false -> c
+                let third: u32 = counts[value];
+                let next_c: u32 = match third < 4294967295u32 {
+                    true -> third + 1u32,
+                    false -> third
                 };
-                counts[v] = next_c;
+                counts[value] = next_c;
                 match next_c >= 2u32 {
                     true -> {
-                        multi[v] = true;
+                        multi[value] = true;
                     },
                     false -> {}
                 }
@@ -123,27 +123,27 @@ public machine collect_multi_def_flags_with_origins(
 
     machine scan_meta(
         meta: @[VregDefMeta],
-        idx: u64,
-        n: u64,
+        index: u64,
+        count: u64,
         counts: @mutable [u32],
         seen: @mutable [bool8],
         multi: @mutable [bool8]
     )
-        requires idx <= meta.length && n <= counts.length && n <= seen.length && n <= multi.length
-        terminates by meta.length - idx {
-        transition idx < meta.length {
+        requires index <= meta.length && count <= counts.length && count <= seen.length && count <= multi.length
+        terminates by meta.length - index {
+        transition index < meta.length {
             false -> {},
             true -> {
-                let m: VregDefMeta = meta[idx];
-                match m.vreg_id < n {
+                let mask: VregDefMeta = meta[index];
+                match mask.vreg_id < count {
                     false -> {},
                     true -> {
-                        let should_record: bool8 = match m.is_entry_defined || m.has_entry_fixed_view {
+                        let should_record: bool8 = match mask.is_entry_defined || mask.has_entry_fixed_view {
                             true -> true,
                             false ->
-                                match m.is_block_parameter && !seen[m.vreg_id] {
+                                match mask.is_block_parameter && !seen[mask.vreg_id] {
                                     true -> {
-                                        seen[m.vreg_id] = true;
+                                        seen[mask.vreg_id] = true;
                                         true
                                     },
                                     false -> false
@@ -151,57 +151,57 @@ public machine collect_multi_def_flags_with_origins(
                         };
                         match should_record {
                             true -> {
-                                record_def(m.vreg_id, n, counts, multi);
+                                record_def(mask.vreg_id, count, counts, multi);
                             },
                             false -> {}
                         }
                     }
                 };
-                scan_meta(meta, idx + 1u64, n, counts, seen, multi)
+                scan_meta(meta, index + 1u64, count, counts, seen, multi)
             }
         }
     }
 
     machine scan_edge_params(
         params: @[u64],
-        idx: u64,
-        n: u64,
+        index: u64,
+        count: u64,
         counts: @mutable [u32],
         seen: @mutable [bool8],
         multi: @mutable [bool8]
     )
-        requires idx <= params.length && n <= counts.length && n <= seen.length && n <= multi.length
-        terminates by params.length - idx {
-        transition idx < params.length {
+        requires index <= params.length && count <= counts.length && count <= seen.length && count <= multi.length
+        terminates by params.length - index {
+        transition index < params.length {
             false -> {},
             true -> {
-                let v: u64 = params[idx];
-                match v < n && !seen[v] {
+                let value: u64 = params[index];
+                match value < count && !seen[value] {
                     true -> {
-                        seen[v] = true;
-                        record_def(v, n, counts, multi);
+                        seen[value] = true;
+                        record_def(value, count, counts, multi);
                     },
                     false -> {}
                 };
-                scan_edge_params(params, idx + 1u64, n, counts, seen, multi)
+                scan_edge_params(params, index + 1u64, count, counts, seen, multi)
             }
         }
     }
 
     machine scan_inst_defs(
         defs: @[u64],
-        idx: u64,
-        n: u64,
+        index: u64,
+        count: u64,
         counts: @mutable [u32],
         multi: @mutable [bool8]
     )
-        requires idx <= defs.length && n <= counts.length && n <= multi.length
-        terminates by defs.length - idx {
-        transition idx < defs.length {
+        requires index <= defs.length && count <= counts.length && count <= multi.length
+        terminates by defs.length - index {
+        transition index < defs.length {
             false -> {},
             true -> {
-                record_def(defs[idx], n, counts, multi);
-                scan_inst_defs(defs, idx + 1u64, n, counts, multi)
+                record_def(defs[index], count, counts, multi);
+                scan_inst_defs(defs, index + 1u64, count, counts, multi)
             }
         }
     }
@@ -277,15 +277,15 @@ public machine slots_ordered(
 
     machine scan(
         rows: @[Slot],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= rows.length
-        terminates by rows.length - i {
+        requires index <= rows.length
+        terminates by rows.length - index {
         transition {
-            i >= rows.length -> true,
-            rows[i].slot_id == NO_SLOT -> false,
-            i > 0 && rows[i - 1].slot_id >= rows[i].slot_id -> false,
-            _ -> scan(rows, i + 1)
+            index >= rows.length -> true,
+            rows[index].slot_id == NO_SLOT -> false,
+            index > 0 && rows[index - 1].slot_id >= rows[index].slot_id -> false,
+            _ -> scan(rows, index + 1)
         }
     }
 }
@@ -366,24 +366,24 @@ public machine record_origin(
     slots: @mutable [Slot],
     origins: @mutable [PtrOriginEntry],
     multi: @[bool8],
-    dst: u64,
+    destination: u64,
     origin: PtrOriginEntry
 ) -> bool8 {
     let row: u64 = slot_index(slots, origin.slot);
     transition {
         row >= slots.length -> false,
-        dst >= origins.length || dst >= multi.length || multi[dst] || origin.offset > slots[row].size_bytes || origin.offset > 4294967295 -> {
+        destination >= origins.length || destination >= multi.length || multi[destination] || origin.offset > slots[row].size_bytes || origin.offset > 4294967295 -> {
             slots[row].escaped = true;
             false
         },
-        origins[dst].slot == NO_SLOT -> {
-            origins[dst] = origin;
+        origins[destination].slot == NO_SLOT -> {
+            origins[destination] = origin;
             true
         },
-        origins[dst].slot == origin.slot && origins[dst].offset == origin.offset -> false,
+        origins[destination].slot == origin.slot && origins[destination].offset == origin.offset -> false,
         _ -> {
             slots[row].escaped = true;
-            escape_slot(slots, origins[dst].slot);
+            escape_slot(slots, origins[destination].slot);
             false
         }
     }
@@ -412,28 +412,33 @@ public machine propagate_local_ptrs(
 
     machine seed(
         rows: @mutable [Slot],
-        regs: @mutable [PtrOriginEntry],
+        registers: @mutable [PtrOriginEntry],
         defs: @[bool8],
         first: @mutable [u64],
         work: @mutable [u64],
-        i: u64,
+        index: u64,
         count: u64
     ) -> u64
-        requires count <= i && i <= regs.length && regs.length <= first.length && regs.length <= work.length && regs.length <= defs.length
+        requires count <= index && index <=
+        registers.length &&
+        registers.length <= first.length &&
+        registers.length <= work.length &&
+        registers.length <= defs.length
         ensures result <= work.length
-        terminates by regs.length - i {
-        transition i < regs.length {
+        terminates by
+        registers.length - index {
+        transition index < registers.length {
             false -> count,
             true -> {
-                first[i] = 0;
-                let root: PtrOriginEntry = regs[i];
-                regs[i] = PtrOriginEntry { slot: NO_SLOT, offset: 0 };
-                transition root.slot != NO_SLOT && record_origin(rows, regs, defs, i, root) {
+                first[index] = 0;
+                let root: PtrOriginEntry = registers[index];
+                registers[index] = PtrOriginEntry { slot: NO_SLOT, offset: 0 };
+                transition root.slot != NO_SLOT && record_origin(rows, registers, defs, index, root) {
                     true -> {
-                        work[count] = i;
-                        seed(rows, regs, defs, first, work, i + 1, count + 1)
+                        work[count] = index;
+                        seed(rows, registers, defs, first, work, index + 1, count + 1)
                     },
-                    false -> seed(rows, regs, defs, first, work, i + 1, count)
+                    false -> seed(rows, registers, defs, first, work, index + 1, count)
                 }
             }
         }
@@ -443,22 +448,22 @@ public machine propagate_local_ptrs(
         es: @[PtrDeriveInst],
         first: @mutable [u64],
         prev: @mutable [u64],
-        i: u64
+        index: u64
     )
-        requires i <= es.length && es.length <= prev.length
-        terminates by es.length - i {
-        transition i < es.length {
+        requires index <= es.length && es.length <= prev.length
+        terminates by es.length - index {
+        transition index < es.length {
             false -> {},
             true -> {
-                let src: u64 = es[i].src_vreg;
-                match src < first.length {
+                let source: u64 = es[index].src_vreg;
+                match source < first.length {
                     true -> {
-                        prev[i] = first[src];
-                        first[src] = i + 1;
+                        prev[index] = first[source];
+                        first[source] = index + 1;
                     },
                     false -> {}
                 };
-                index_edges(es, first, prev, i + 1)
+                index_edges(es, first, prev, index + 1)
             }
         }
     }
@@ -467,7 +472,7 @@ public machine propagate_local_ptrs(
         es: @[PtrDeriveInst],
         rows: @mutable [Slot],
         defs: @[bool8],
-        regs: @mutable [PtrOriginEntry],
+        registers: @mutable [PtrOriginEntry],
         work: @mutable [u64],
         first: @[u64],
         prev: @[u64],
@@ -480,14 +485,14 @@ public machine propagate_local_ptrs(
             front == tail -> true,
             front >= work.length || tail > work.length -> false,
             _ -> {
-                let src: u64 = work[front];
-                transition src < regs.length && src < first.length {
+                let source: u64 = work[front];
+                transition source < registers.length && source < first.length {
                     false -> false,
                     true -> {
-                        let base: PtrOriginEntry = regs[src];
-                        let end: u64 = propagate_edges(es, rows, defs, regs, work, prev, base, first[src], tail);
+                        let base: PtrOriginEntry = registers[source];
+                        let end: u64 = propagate_edges(es, rows, defs, registers, work, prev, base, first[source], tail);
                         transition end >= tail && end <= work.length {
-                            true -> walk(es, rows, defs, regs, work, first, prev, front + 1, end),
+                            true -> walk(es, rows, defs, registers, work, first, prev, front + 1, end),
                             false -> false
                         }
                     }
@@ -500,7 +505,7 @@ public machine propagate_local_ptrs(
         es: @[PtrDeriveInst],
         rows: @mutable [Slot],
         defs: @[bool8],
-        regs: @mutable [PtrOriginEntry],
+        registers: @mutable [PtrOriginEntry],
         work: @mutable [u64],
         prev: @[u64],
         base: PtrOriginEntry,
@@ -514,23 +519,23 @@ public machine propagate_local_ptrs(
             _ -> {
                 let edge: PtrDeriveInst = es[link - 1];
                 let next: u64 = prev[link - 1];
-                let dst: u64 = edge.dst_vreg;
+                let destination: u64 = edge.dst_vreg;
                 let start: u64 = base.offset;
                 let delta: u64 = edge.add_offset;
                 transition delta > 18446744073709551615u64 - start {
                     true -> {
                         escape_slot(rows, base.slot);
-                        propagate_edges(es, rows, defs, regs, work, prev, base, next, tail)
+                        propagate_edges(es, rows, defs, registers, work, prev, base, next, tail)
                     },
                     false -> {
                         let origin: PtrOriginEntry = PtrOriginEntry { slot: base.slot, offset: start + delta };
-                        let fresh: bool8 = record_origin(rows, regs, defs, dst, origin);
+                        let fresh: bool8 = record_origin(rows, registers, defs, destination, origin);
                         transition {
-                            !fresh -> propagate_edges(es, rows, defs, regs, work, prev, base, next, tail),
+                            !fresh -> propagate_edges(es, rows, defs, registers, work, prev, base, next, tail),
                             tail >= work.length -> 0,
                             _ -> {
-                                work[tail] = dst;
-                                propagate_edges(es, rows, defs, regs, work, prev, base, next, tail + 1)
+                                work[tail] = destination;
+                                propagate_edges(es, rows, defs, registers, work, prev, base, next, tail + 1)
                             }
                         }
                     }
@@ -541,15 +546,15 @@ public machine propagate_local_ptrs(
 }
 
 machine low_bits_16(
-    n: u64
+    count: u64
 ) -> u32 {
-    match n >= 16u64 {
+    match count >= 16u64 {
         true -> 65535u32,
         _ -> {
-            let shift: u32 = n as u32;
-            let b: u32 = 1u32 << shift;
-            match b > 0u32 {
-                true -> b - 1u32,
+            let shift: u32 = count as u32;
+            let right: u32 = 1u32 << shift;
+            match right > 0u32 {
+                true -> right - 1u32,
                 _ -> 0u32
             }
         }
@@ -592,27 +597,27 @@ public machine overlap_mask_16(
 
 machine flat_set_is_strictly_sorted(
     entries: @[u64],
-    len: u64
+    byte_length: u64
 ) -> bool8
-    requires len <= entries.length {
-    match len <= 1u64 {
+    requires byte_length <= entries.length {
+    match byte_length <= 1u64 {
         true -> true,
-        false -> check(entries, len, 1u64)
+        false -> check(entries, byte_length, 1u64)
     }
 
     machine check(
         entries: @[u64],
-        len: u64,
-        idx: u64
+        byte_length: u64,
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= len && len <= entries.length
-        terminates by len - idx {
-        transition idx < len {
+        requires index >= 1u64 && index <= byte_length && byte_length <= entries.length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> true,
             true ->
-                match entries[idx - 1u64] < entries[idx] {
+                match entries[index - 1u64] < entries[index] {
                     false -> false,
-                    true -> check(entries, len, idx + 1u64)
+                    true -> check(entries, byte_length, index + 1u64)
                 }
         }
     }
@@ -621,13 +626,13 @@ machine flat_set_is_strictly_sorted(
 /// 1:1 port of `FlatSet::contains` via binary search over sorted dense keys.
 public machine flat_set_contains(
     entries: @[u64],
-    len: u64,
+    byte_length: u64,
     key: u64
 ) -> bool8
-    requires len <= entries.length {
-    match flat_set_is_strictly_sorted(entries, len) {
+    requires byte_length <= entries.length {
+    match flat_set_is_strictly_sorted(entries, byte_length) {
         false -> false,
-        true -> search(entries, 0u64, len, key)
+        true -> search(entries, 0u64, byte_length, key)
     }
 
     machine search(
@@ -647,11 +652,11 @@ public machine flat_set_contains(
                     false -> false,
                     true -> {
                         let mid: u64 = lo + half;
-                        let cur: u64 = entries[mid];
-                        match cur == key {
+                        let current: u64 = entries[mid];
+                        match current == key {
                             true -> true,
                             _ ->
-                                match cur < key {
+                                match current < key {
                                     true -> search(entries, mid + 1u64, span_m1 - half, key),
                                     _ -> search(entries, lo, half, key)
                                 }
@@ -666,36 +671,36 @@ public machine flat_set_contains(
 /// 1:1 port of `FlatSet::insert` maintaining sorted deduplicated order.
 public machine flat_set_insert(
     entries: @mutable [u64],
-    len: u64,
+    byte_length: u64,
     key: u64
 ) -> u64
-    requires len <= entries.length
+    requires byte_length <= entries.length
     ensures result <= entries.length {
-    match flat_set_is_strictly_sorted(@entries[..], len) {
-        false -> len,
+    match flat_set_is_strictly_sorted(@entries[..], byte_length) {
+        false -> byte_length,
         true -> {
-            let pos: u64 = find_pos(@entries[..], len, key, 0u64);
-            match pos < len {
+            let position: u64 = find_pos(@entries[..], byte_length, key, 0u64);
+            match position < byte_length {
                 true ->
-                    match entries[pos] == key {
-                        true -> len,
+                    match entries[position] == key {
+                        true -> byte_length,
                         _ ->
-                            match len < entries.length {
+                            match byte_length < entries.length {
                                 true -> {
-                                    shift_right(entries, pos, len);
-                                    entries[pos] = key;
-                                    len + 1u64
+                                    shift_right(entries, position, byte_length);
+                                    entries[position] = key;
+                                    byte_length + 1u64
                                 },
-                                _ -> len
+                                _ -> byte_length
                             }
                     },
                 _ ->
-                    match len < entries.length {
+                    match byte_length < entries.length {
                         true -> {
-                            entries[len] = key;
-                            len + 1u64
+                            entries[byte_length] = key;
+                            byte_length + 1u64
                         },
-                        _ -> len
+                        _ -> byte_length
                     }
             }
         }
@@ -703,34 +708,34 @@ public machine flat_set_insert(
 
     machine find_pos(
         entries: @[u64],
-        len: u64,
+        byte_length: u64,
         key: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= len && len <= entries.length
-        terminates by len - idx {
-        transition idx < len {
-            false -> idx,
+        requires index <= byte_length && byte_length <= entries.length
+        terminates by byte_length - index {
+        transition index < byte_length {
+            false -> index,
             _ ->
-                match entries[idx] < key {
-                    true -> find_pos(entries, len, key, idx + 1u64),
-                    _ -> idx
+                match entries[index] < key {
+                    true -> find_pos(entries, byte_length, key, index + 1u64),
+                    _ -> index
                 }
         }
     }
 
     machine shift_right(
         entries: @mutable [u64],
-        pos: u64,
+        position: u64,
         cursor: u64
     )
-        requires pos <= cursor && cursor < entries.length
-        terminates by cursor - pos {
-        transition cursor > pos {
+        requires position <= cursor && cursor < entries.length
+        terminates by cursor - position {
+        transition cursor > position {
             false -> {},
             _ -> {
                 entries[cursor] = entries[cursor - 1u64];
-                shift_right(entries, pos, cursor - 1u64)
+                shift_right(entries, position, cursor - 1u64)
             }
         }
     }

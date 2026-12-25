@@ -33,57 +33,57 @@ public data MergeResult [copy] {
 }
 
 machine sat_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
     reaches none {
-    let room: u64 = U64_MAX - a;
-    match b > room {
+    let room: u64 = U64_MAX - left;
+    match right > room {
         true -> U64_MAX,
-        false -> a + b
+        false -> left + right
     }
 }
 
 machine copy_u64_slice(
-    src: @[u64],
+    source: @[u64],
     src_start: u64,
-    len: u64,
-    dst: @mutable [u64],
+    byte_length: u64,
+    destination: @mutable [u64],
     dst_start: u64,
     offset: u64
 )
-    requires src_start <= src.length && len <= src.length - src_start
-    requires dst_start <= dst.length && len <= dst.length - dst_start
-    requires offset <= len
-    terminates by len - offset
+    requires src_start <= source.length && byte_length <= source.length - src_start
+    requires dst_start <= destination.length && byte_length <= destination.length - dst_start
+    requires offset <= byte_length
+    terminates by byte_length - offset
     reaches none {
-    match offset >= len {
+    match offset >= byte_length {
         true -> {},
         false -> {
-            dst[dst_start + offset] = src[src_start + offset];
-            copy_u64_slice(src, src_start, len, dst, dst_start, offset + 1u64)
+            destination[dst_start + offset] = source[src_start + offset];
+            copy_u64_slice(source, src_start, byte_length, destination, dst_start, offset + 1u64)
         }
     }
 }
 
 machine copy_work_slice(
-    src: @[WorkSettlementEntry],
+    source: @[WorkSettlementEntry],
     src_start: u64,
-    len: u64,
-    dst: @mutable [WorkSettlementEntry],
+    byte_length: u64,
+    destination: @mutable [WorkSettlementEntry],
     dst_start: u64,
     offset: u64
 )
-    requires src_start <= src.length && len <= src.length - src_start
-    requires dst_start <= dst.length && len <= dst.length - dst_start
-    requires offset <= len
-    terminates by len - offset
+    requires src_start <= source.length && byte_length <= source.length - src_start
+    requires dst_start <= destination.length && byte_length <= destination.length - dst_start
+    requires offset <= byte_length
+    terminates by byte_length - offset
     reaches none {
-    match offset >= len {
+    match offset >= byte_length {
         true -> {},
         false -> {
-            dst[dst_start + offset] = src[src_start + offset];
-            copy_work_slice(src, src_start, len, dst, dst_start, offset + 1u64)
+            destination[dst_start + offset] = source[src_start + offset];
+            copy_work_slice(source, src_start, byte_length, destination, dst_start, offset + 1u64)
         }
     }
 }
@@ -106,11 +106,11 @@ machine op_pos_lt(
 
 machine sift_down_op_pos(
     ops: @[u64],
-    pos: @mutable [u64],
+    position: @mutable [u64],
     root: u64,
     heap_len: u64
 )
-    requires heap_len <= pos.length && heap_len <= ops.length && root < heap_len
+    requires heap_len <= position.length && heap_len <= ops.length && root < heap_len
     terminates by heap_len - root
     reaches none {
     let tail_count: u64 = heap_len - root;
@@ -122,8 +122,8 @@ machine sift_down_op_pos(
             let best: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right: u64 = heap_len - (rem_after_left - 1u64);
-                    let p_left: u64 = pos[left];
-                    let p_right: u64 = pos[right];
+                    let p_left: u64 = position[left];
+                    let p_right: u64 = position[right];
                     match p_left < ops.length && p_right < ops.length && op_pos_lt(ops, p_left, p_right) {
                         true -> right,
                         false -> left
@@ -131,15 +131,15 @@ machine sift_down_op_pos(
                 },
                 false -> left
             };
-            let p_root: u64 = pos[root];
-            let p_best: u64 = pos[best];
+            let p_root: u64 = position[root];
+            let p_best: u64 = position[best];
             transition best > root && heap_len - best < heap_len - root && p_root < ops.length && p_best < ops.length && op_pos_lt(ops, p_root, p_best) {
                 false -> {},
                 true -> {
-                    let tmp: u64 = pos[root];
-                    pos[root] = pos[best];
-                    pos[best] = tmp;
-                    sift_down_op_pos(ops, pos, best, heap_len)
+                    let temporary: u64 = position[root];
+                    position[root] = position[best];
+                    position[best] = temporary;
+                    sift_down_op_pos(ops, position, best, heap_len)
                 }
             }
         }
@@ -148,59 +148,59 @@ machine sift_down_op_pos(
 
 machine build_op_heap(
     ops: @[u64],
-    pos: @mutable [u64],
-    n: u64,
-    rem: u64
+    position: @mutable [u64],
+    count: u64,
+    remaining: u64
 )
-    requires n <= pos.length && n <= ops.length && rem <= n
-    terminates by rem
+    requires count <= position.length && count <= ops.length && remaining <= count
+    terminates by remaining
     reaches none {
-    match rem == 0u64 {
+    match remaining == 0u64 {
         true -> {},
         false -> {
-            let idx: u64 = rem - 1u64;
-            sift_down_op_pos(ops, pos, idx, n);
-            build_op_heap(ops, pos, n, idx)
+            let index: u64 = remaining - 1u64;
+            sift_down_op_pos(ops, position, index, count);
+            build_op_heap(ops, position, count, index)
         }
     }
 }
 
 machine drain_op_heap(
     ops: @[u64],
-    pos: @mutable [u64],
+    position: @mutable [u64],
     heap_len: u64
 )
-    requires heap_len <= pos.length && heap_len <= ops.length
+    requires heap_len <= position.length && heap_len <= ops.length
     terminates by heap_len
     reaches none {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
             let last: u64 = heap_len - 1u64;
-            let tmp: u64 = pos[0u64];
-            pos[0u64] = pos[last];
-            pos[last] = tmp;
-            sift_down_op_pos(ops, pos, 0u64, last);
-            drain_op_heap(ops, pos, last)
+            let temporary: u64 = position[0u64];
+            position[0u64] = position[last];
+            position[last] = temporary;
+            sift_down_op_pos(ops, position, 0u64, last);
+            drain_op_heap(ops, position, last)
         }
     }
 }
 
 machine init_positions_and_removed(
-    pos: @mutable [u64],
+    position: @mutable [u64],
     removed: @mutable [bool8],
-    n: u64,
-    idx: u64
+    count: u64,
+    index: u64
 )
-    requires n <= pos.length && n <= removed.length && idx <= n
-    terminates by n - idx
+    requires count <= position.length && count <= removed.length && index <= count
+    terminates by count - index
     reaches none {
-    match idx >= n {
+    match index >= count {
         true -> {},
         false -> {
-            pos[idx] = idx;
-            removed[idx] = false;
-            init_positions_and_removed(pos, removed, n, idx + 1u64)
+            position[index] = index;
+            removed[index] = false;
+            init_positions_and_removed(position, removed, count, index + 1u64)
         }
     }
 }
@@ -209,17 +209,17 @@ machine ops_contains_before(
     ops: @[u64],
     limit: u64,
     needle: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires limit <= ops.length && idx <= limit
-    terminates by limit - idx
+    requires limit <= ops.length && index <= limit
+    terminates by limit - index
     reaches none {
-    match idx >= limit {
+    match index >= limit {
         true -> false,
         false ->
-            match ops[idx] == needle {
+            match ops[index] == needle {
                 true -> true,
-                false -> ops_contains_before(ops, limit, needle, idx + 1u64)
+                false -> ops_contains_before(ops, limit, needle, index + 1u64)
             }
     }
 }
@@ -251,34 +251,34 @@ machine coalesce_ops_small(
 
 machine mark_dup_ops_sorted(
     ops: @[u64],
-    pos: @[u64],
+    position: @[u64],
     total: u64,
     prefix: u64,
-    idx: u64,
+    index: u64,
     first_pos: u64,
     removed: @mutable [bool8]
 )
-    requires total <= ops.length && total <= pos.length && total <= removed.length
-    requires idx <= total && first_pos < total
-    terminates by total - idx
+    requires total <= ops.length && total <= position.length && total <= removed.length
+    requires index <= total && first_pos < total
+    terminates by total - index
     reaches none {
-    match idx >= total {
+    match index >= total {
         true -> {},
         false -> {
-            let p: u64 = pos[idx];
-            match p < total && p < ops.length && first_pos < ops.length && p < removed.length {
-                false -> mark_dup_ops_sorted(ops, pos, total, prefix, idx + 1u64, first_pos, removed),
+            let pointer: u64 = position[index];
+            match pointer < total && pointer < ops.length && first_pos < ops.length && pointer < removed.length {
+                false -> mark_dup_ops_sorted(ops, position, total, prefix, index + 1u64, first_pos, removed),
                 true ->
-                    match ops[p] != ops[first_pos] {
-                        true -> mark_dup_ops_sorted(ops, pos, total, prefix, idx + 1u64, p, removed),
+                    match ops[pointer] != ops[first_pos] {
+                        true -> mark_dup_ops_sorted(ops, position, total, prefix, index + 1u64, pointer, removed),
                         false -> {
-                            match p >= prefix {
+                            match pointer >= prefix {
                                 true -> {
-                                    removed[p] = true;
+                                    removed[pointer] = true;
                                 },
                                 false -> {}
                             };
-                            mark_dup_ops_sorted(ops, pos, total, prefix, idx + 1u64, first_pos, removed)
+                            mark_dup_ops_sorted(ops, position, total, prefix, index + 1u64, first_pos, removed)
                         }
                     }
             }
@@ -319,20 +319,20 @@ data GatherPrefix [copy] {
 machine gather_ops_rev(
     pool: @[u64],
     spans: @[SpanRange],
-    rem: u64,
+    remaining: u64,
     out: @mutable [u64],
     written: u64,
     prefix: u64
 ) -> GatherPrefix
-    requires rem <= spans.length && written <= out.length && prefix <= written
+    requires remaining <= spans.length && written <= out.length && prefix <= written
     ensures result.written <= out.length && result.prefix <= result.written
-    terminates by rem
+    terminates by remaining
     reaches none {
-    transition (rem == 0u64) {
+    transition (remaining == 0u64) {
         true -> GatherPrefix { ok: true, written: written, prefix: prefix },
         false -> {
-            let idx: u64 = rem - 1u64;
-            let sp: SpanRange = spans[idx];
+            let index: u64 = remaining - 1u64;
+            let sp: SpanRange = spans[index];
             let sp_start: u64 = sp.start;
             let sp_len: u64 = sp.len;
             transition (sp_start <= pool.length) {
@@ -347,7 +347,7 @@ machine gather_ops_rev(
                                 true -> sp_len,
                                 false -> prefix
                             };
-                            gather_ops_rev(pool, spans, idx, out, next_written, next_prefix)
+                            gather_ops_rev(pool, spans, index, out, next_written, next_prefix)
                         }
                     }
                 }
@@ -426,11 +426,11 @@ public machine merge_operations_transfers(
 // =========================================================================
 
 machine work_key_eq(
-    a: WorkSettlementEntry,
-    b: WorkSettlementEntry
+    left: WorkSettlementEntry,
+    right: WorkSettlementEntry
 ) -> bool8
     reaches none {
-    a.site_kind == b.site_kind && a.site_id == b.site_id
+    left.site_kind == right.site_kind && left.site_id == right.site_id
 }
 
 machine work_pos_lt(
@@ -440,18 +440,18 @@ machine work_pos_lt(
 ) -> bool8
     requires a_pos < work.length && b_pos < work.length
     reaches none {
-    let a: WorkSettlementEntry = work[a_pos];
-    let b: WorkSettlementEntry = work[b_pos];
-    a.site_kind < b.site_kind || (a.site_kind == b.site_kind && (a.site_id < b.site_id || (a.site_id == b.site_id && a_pos < b_pos)))
+    let left: WorkSettlementEntry = work[a_pos];
+    let right: WorkSettlementEntry = work[b_pos];
+    left.site_kind < right.site_kind || (left.site_kind == right.site_kind && (left.site_id < right.site_id || (left.site_id == right.site_id && a_pos < b_pos)))
 }
 
 machine sift_down_work_pos(
     work: @[WorkSettlementEntry],
-    pos: @mutable [u64],
+    position: @mutable [u64],
     root: u64,
     heap_len: u64
 )
-    requires heap_len <= pos.length && heap_len <= work.length && root < heap_len
+    requires heap_len <= position.length && heap_len <= work.length && root < heap_len
     terminates by heap_len - root
     reaches none {
     let tail_count: u64 = heap_len - root;
@@ -463,8 +463,8 @@ machine sift_down_work_pos(
             let best: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right: u64 = heap_len - (rem_after_left - 1u64);
-                    let p_left: u64 = pos[left];
-                    let p_right: u64 = pos[right];
+                    let p_left: u64 = position[left];
+                    let p_right: u64 = position[right];
                     match p_left < work.length && p_right < work.length && work_pos_lt(work, p_left, p_right) {
                         true -> right,
                         false -> left
@@ -472,15 +472,15 @@ machine sift_down_work_pos(
                 },
                 false -> left
             };
-            let p_root: u64 = pos[root];
-            let p_best: u64 = pos[best];
+            let p_root: u64 = position[root];
+            let p_best: u64 = position[best];
             transition best > root && heap_len - best < heap_len - root && p_root < work.length && p_best < work.length && work_pos_lt(work, p_root, p_best) {
                 false -> {},
                 true -> {
-                    let tmp: u64 = pos[root];
-                    pos[root] = pos[best];
-                    pos[best] = tmp;
-                    sift_down_work_pos(work, pos, best, heap_len)
+                    let temporary: u64 = position[root];
+                    position[root] = position[best];
+                    position[best] = temporary;
+                    sift_down_work_pos(work, position, best, heap_len)
                 }
             }
         }
@@ -489,40 +489,40 @@ machine sift_down_work_pos(
 
 machine build_work_heap(
     work: @[WorkSettlementEntry],
-    pos: @mutable [u64],
-    n: u64,
-    rem: u64
+    position: @mutable [u64],
+    count: u64,
+    remaining: u64
 )
-    requires n <= pos.length && n <= work.length && rem <= n
-    terminates by rem
+    requires count <= position.length && count <= work.length && remaining <= count
+    terminates by remaining
     reaches none {
-    match rem == 0u64 {
+    match remaining == 0u64 {
         true -> {},
         false -> {
-            let idx: u64 = rem - 1u64;
-            sift_down_work_pos(work, pos, idx, n);
-            build_work_heap(work, pos, n, idx)
+            let index: u64 = remaining - 1u64;
+            sift_down_work_pos(work, position, index, count);
+            build_work_heap(work, position, count, index)
         }
     }
 }
 
 machine drain_work_heap(
     work: @[WorkSettlementEntry],
-    pos: @mutable [u64],
+    position: @mutable [u64],
     heap_len: u64
 )
-    requires heap_len <= pos.length && heap_len <= work.length
+    requires heap_len <= position.length && heap_len <= work.length
     terminates by heap_len
     reaches none {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
             let last: u64 = heap_len - 1u64;
-            let tmp: u64 = pos[0u64];
-            pos[0u64] = pos[last];
-            pos[last] = tmp;
-            sift_down_work_pos(work, pos, 0u64, last);
-            drain_work_heap(work, pos, last)
+            let temporary: u64 = position[0u64];
+            position[0u64] = position[last];
+            position[last] = temporary;
+            sift_down_work_pos(work, position, 0u64, last);
+            drain_work_heap(work, position, last)
         }
     }
 }
@@ -531,18 +531,18 @@ machine work_find_before(
     work: @[WorkSettlementEntry],
     limit: u64,
     needle: WorkSettlementEntry,
-    idx: u64
+    index: u64
 ) -> u64
-    requires limit <= work.length && idx <= limit
+    requires limit <= work.length && index <= limit
     ensures result <= limit
-    terminates by limit - idx
+    terminates by limit - index
     reaches none {
-    match idx >= limit {
+    match index >= limit {
         true -> limit,
         false ->
-            match work_key_eq(work[idx], needle) {
-                true -> idx,
-                false -> work_find_before(work, limit, needle, idx + 1u64)
+            match work_key_eq(work[index], needle) {
+                true -> index,
+                false -> work_find_before(work, limit, needle, index + 1u64)
             }
     }
 }
@@ -583,41 +583,41 @@ machine coalesce_work_small(
 
 machine mark_dup_work_sorted(
     work: @mutable [WorkSettlementEntry],
-    pos: @[u64],
+    position: @[u64],
     total: u64,
     prefix: u64,
-    idx: u64,
+    index: u64,
     first_pos: u64,
     removed: @mutable [bool8]
 )
-    requires total <= work.length && total <= pos.length && total <= removed.length
-    requires idx <= total && first_pos < total
-    terminates by total - idx
+    requires total <= work.length && total <= position.length && total <= removed.length
+    requires index <= total && first_pos < total
+    terminates by total - index
     reaches none {
-    match idx >= total {
+    match index >= total {
         true -> {},
         false -> {
-            let p: u64 = pos[idx];
-            match p < total && p < work.length && first_pos < work.length && p < removed.length {
-                false -> mark_dup_work_sorted(work, pos, total, prefix, idx + 1u64, first_pos, removed),
+            let pointer: u64 = position[index];
+            match pointer < total && pointer < work.length && first_pos < work.length && pointer < removed.length {
+                false -> mark_dup_work_sorted(work, position, total, prefix, index + 1u64, first_pos, removed),
                 true -> {
-                    let item: WorkSettlementEntry = work[p];
+                    let item: WorkSettlementEntry = work[pointer];
                     let rep: WorkSettlementEntry = work[first_pos];
                     match !work_key_eq(item, rep) {
-                        true -> mark_dup_work_sorted(work, pos, total, prefix, idx + 1u64, p, removed),
+                        true -> mark_dup_work_sorted(work, position, total, prefix, index + 1u64, pointer, removed),
                         false -> {
-                            match p >= prefix {
+                            match pointer >= prefix {
                                 true -> {
                                     work[first_pos] = WorkSettlementEntry {
                                         site_kind: rep.site_kind,
                                         site_id: rep.site_id,
                                         units: sat_add_u64(rep.units, item.units)
                                     };
-                                    removed[p] = true;
+                                    removed[pointer] = true;
                                 },
                                 false -> {}
                             };
-                            mark_dup_work_sorted(work, pos, total, prefix, idx + 1u64, first_pos, removed)
+                            mark_dup_work_sorted(work, position, total, prefix, index + 1u64, first_pos, removed)
                         }
                     }
                 }
@@ -653,20 +653,20 @@ machine compact_work_removed(
 machine gather_work_rev(
     pool: @[WorkSettlementEntry],
     spans: @[SpanRange],
-    rem: u64,
+    remaining: u64,
     out: @mutable [WorkSettlementEntry],
     written: u64,
     prefix: u64
 ) -> GatherPrefix
-    requires rem <= spans.length && written <= out.length && prefix <= written
+    requires remaining <= spans.length && written <= out.length && prefix <= written
     ensures result.written <= out.length && result.prefix <= result.written
-    terminates by rem
+    terminates by remaining
     reaches none {
-    transition (rem == 0u64) {
+    transition (remaining == 0u64) {
         true -> GatherPrefix { ok: true, written: written, prefix: prefix },
         false -> {
-            let idx: u64 = rem - 1u64;
-            let sp: SpanRange = spans[idx];
+            let index: u64 = remaining - 1u64;
+            let sp: SpanRange = spans[index];
             let sp_start: u64 = sp.start;
             let sp_len: u64 = sp.len;
             transition (sp_start <= pool.length) {
@@ -681,7 +681,7 @@ machine gather_work_rev(
                                 true -> sp_len,
                                 false -> prefix
                             };
-                            gather_work_rev(pool, spans, idx, out, next_written, next_prefix)
+                            gather_work_rev(pool, spans, index, out, next_written, next_prefix)
                         }
                     }
                 }
@@ -753,22 +753,22 @@ public machine merge_work_transfers(
 
 machine is_sorted_u64(
     vals: @[u64],
-    n: u64,
-    idx: u64
+    count: u64,
+    index: u64
 ) -> bool8
-    requires n <= vals.length && idx <= n
-    terminates by n - idx
+    requires count <= vals.length && index <= count
+    terminates by count - index
     reaches none {
-    match idx < n {
+    match index < count {
         false -> true,
         true -> {
-            let next: u64 = idx + 1u64;
-            match next < n {
+            let next: u64 = index + 1u64;
+            match next < count {
                 false -> true,
                 true ->
-                    match vals[idx] > vals[next] {
+                    match vals[index] > vals[next] {
                         true -> false,
-                        false -> is_sorted_u64(vals, n, next)
+                        false -> is_sorted_u64(vals, count, next)
                     }
             }
         }
@@ -802,9 +802,9 @@ machine sift_down_u64(
             transition best > root && heap_len - best < heap_len - root && vals[root] < vals[best] {
                 false -> {},
                 true -> {
-                    let tmp: u64 = vals[root];
+                    let temporary: u64 = vals[root];
                     vals[root] = vals[best];
-                    vals[best] = tmp;
+                    vals[best] = temporary;
                     sift_down_u64(vals, best, heap_len)
                 }
             }
@@ -814,18 +814,18 @@ machine sift_down_u64(
 
 machine build_u64_heap(
     vals: @mutable [u64],
-    n: u64,
-    rem: u64
+    count: u64,
+    remaining: u64
 )
-    requires n <= vals.length && rem <= n
-    terminates by rem
+    requires count <= vals.length && remaining <= count
+    terminates by remaining
     reaches none {
-    match rem == 0u64 {
+    match remaining == 0u64 {
         true -> {},
         false -> {
-            let idx: u64 = rem - 1u64;
-            sift_down_u64(vals, idx, n);
-            build_u64_heap(vals, n, idx)
+            let index: u64 = remaining - 1u64;
+            sift_down_u64(vals, index, count);
+            build_u64_heap(vals, count, index)
         }
     }
 }
@@ -841,9 +841,9 @@ machine drain_u64_heap(
         true -> {},
         false -> {
             let last: u64 = heap_len - 1u64;
-            let tmp: u64 = vals[0u64];
+            let temporary: u64 = vals[0u64];
             vals[0u64] = vals[last];
-            vals[last] = tmp;
+            vals[last] = temporary;
             sift_down_u64(vals, 0u64, last);
             drain_u64_heap(vals, last)
         }
@@ -852,23 +852,23 @@ machine drain_u64_heap(
 
 machine dedup_sorted_u64(
     vals: @mutable [u64],
-    n: u64,
+    count: u64,
     cursor: u64,
     kept: u64
 ) -> u64
-    requires n <= vals.length && kept >= 1u64 && kept <= cursor && cursor <= n
-    ensures result <= n
-    terminates by n - cursor
+    requires count <= vals.length && kept >= 1u64 && kept <= cursor && cursor <= count
+    ensures result <= count
+    terminates by count - cursor
     reaches none {
-    match cursor >= n {
+    match cursor >= count {
         true -> kept,
         false -> {
-            let v: u64 = vals[cursor];
-            match v == vals[kept - 1u64] {
-                true -> dedup_sorted_u64(vals, n, cursor + 1u64, kept),
+            let value: u64 = vals[cursor];
+            match value == vals[kept - 1u64] {
+                true -> dedup_sorted_u64(vals, count, cursor + 1u64, kept),
                 false -> {
-                    vals[kept] = v;
-                    dedup_sorted_u64(vals, n, cursor + 1u64, kept + 1u64)
+                    vals[kept] = value;
+                    dedup_sorted_u64(vals, count, cursor + 1u64, kept + 1u64)
                 }
             }
         }
@@ -934,16 +934,16 @@ public machine work_settles_only_claimed_sites(
         op_list: @[u64],
         edge_list: @[u64],
         work_list: @[WorkSettlementEntry],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= work_list.length
-        terminates by work_list.length - idx
+        requires index <= work_list.length
+        terminates by work_list.length - index
         reaches none {
-        match idx >= work_list.length {
+        match index >= work_list.length {
             true -> true,
             false -> {
-                let item: WorkSettlementEntry = work_list[idx];
-                let dup: bool8 = work_find_before(work_list, idx, item, 0u64) < idx;
+                let item: WorkSettlementEntry = work_list[index];
+                let dup: bool8 = work_find_before(work_list, index, item, 0u64) < index;
                 let claimed: bool8 = match item.site_kind == WORK_SITE_OPERATION {
                     true -> ops_contains_before(op_list, op_list.length, item.site_id, 0u64),
                     false ->
@@ -954,7 +954,7 @@ public machine work_settles_only_claimed_sites(
                 };
                 match item.units == 0u64 || dup || !claimed {
                     true -> false,
-                    false -> check_loop(op_list, edge_list, work_list, idx + 1u64)
+                    false -> check_loop(op_list, edge_list, work_list, index + 1u64)
                 }
             }
         }
@@ -994,23 +994,23 @@ machine inlined_obl_pos_lt(
 }
 
 machine copy_inlined_obl_slice(
-    src: @[InlinedObligationEntry],
+    source: @[InlinedObligationEntry],
     src_start: u64,
-    len: u64,
-    dst: @mutable [InlinedObligationEntry],
+    byte_length: u64,
+    destination: @mutable [InlinedObligationEntry],
     dst_start: u64,
     offset: u64
 )
-    requires src_start <= src.length && len <= src.length - src_start
-    requires dst_start <= dst.length && len <= dst.length - dst_start
-    requires offset <= len
-    terminates by len - offset
+    requires src_start <= source.length && byte_length <= source.length - src_start
+    requires dst_start <= destination.length && byte_length <= destination.length - dst_start
+    requires offset <= byte_length
+    terminates by byte_length - offset
     reaches none {
-    match offset >= len {
+    match offset >= byte_length {
         true -> {},
         false -> {
-            dst[dst_start + offset] = src[src_start + offset];
-            copy_inlined_obl_slice(src, src_start, len, dst, dst_start, offset + 1u64)
+            destination[dst_start + offset] = source[src_start + offset];
+            copy_inlined_obl_slice(source, src_start, byte_length, destination, dst_start, offset + 1u64)
         }
     }
 }
@@ -1018,19 +1018,19 @@ machine copy_inlined_obl_slice(
 machine gather_inlined_obl_rev(
     pool: @[InlinedObligationEntry],
     spans: @[SpanRange],
-    rem: u64,
+    remaining: u64,
     out: @mutable [InlinedObligationEntry],
     written: u64
 ) -> GatherPrefix
-    requires rem <= spans.length && written <= out.length
+    requires remaining <= spans.length && written <= out.length
     ensures !result.ok || (result.written >= written && result.written <= out.length)
-    terminates by rem
+    terminates by remaining
     reaches none {
-    transition (rem == 0u64) {
+    transition (remaining == 0u64) {
         true -> GatherPrefix { ok: true, written: written, prefix: 0u64 },
         false -> {
-            let idx: u64 = rem - 1u64;
-            let sp: SpanRange = spans[idx];
+            let index: u64 = remaining - 1u64;
+            let sp: SpanRange = spans[index];
             let sp_start: u64 = sp.start;
             let sp_len: u64 = sp.len;
             transition (sp_start <= pool.length) {
@@ -1040,7 +1040,7 @@ machine gather_inlined_obl_rev(
                         false -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
                         true -> {
                             copy_inlined_obl_slice(pool, sp_start, sp_len, out, written, 0u64);
-                            gather_inlined_obl_rev(pool, spans, idx, out, written + sp_len)
+                            gather_inlined_obl_rev(pool, spans, index, out, written + sp_len)
                         }
                     }
                 }
@@ -1053,17 +1053,17 @@ machine inlined_obl_contains_before(
     items: @[InlinedObligationEntry],
     limit: u64,
     needle: InlinedObligationEntry,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires limit <= items.length && idx <= limit
-    terminates by limit - idx
+    requires limit <= items.length && index <= limit
+    terminates by limit - index
     reaches none {
-    match idx >= limit {
+    match index >= limit {
         true -> false,
         false ->
-            match inlined_obl_eq(items[idx], needle) {
+            match inlined_obl_eq(items[index], needle) {
                 true -> true,
-                false -> inlined_obl_contains_before(items, limit, needle, idx + 1u64)
+                false -> inlined_obl_contains_before(items, limit, needle, index + 1u64)
             }
     }
 }
@@ -1081,11 +1081,11 @@ machine dedup_inlined_obl_small(
     match cursor >= total {
         true -> kept,
         false -> {
-            let cur: InlinedObligationEntry = items[cursor];
-            match inlined_obl_contains_before(@items[..], kept, cur, 0u64) {
+            let current: InlinedObligationEntry = items[cursor];
+            match inlined_obl_contains_before(@items[..], kept, current, 0u64) {
                 true -> dedup_inlined_obl_small(items, total, cursor + 1u64, kept),
                 false -> {
-                    items[kept] = cur;
+                    items[kept] = current;
                     dedup_inlined_obl_small(items, total, cursor + 1u64, kept + 1u64)
                 }
             }
@@ -1095,11 +1095,11 @@ machine dedup_inlined_obl_small(
 
 machine sift_down_inlined_obl_pos(
     items: @[InlinedObligationEntry],
-    pos: @mutable [u64],
+    position: @mutable [u64],
     root: u64,
     heap_len: u64
 )
-    requires heap_len <= pos.length && heap_len <= items.length && root < heap_len
+    requires heap_len <= position.length && heap_len <= items.length && root < heap_len
     terminates by heap_len - root
     reaches none {
     let tail_count: u64 = heap_len - root;
@@ -1111,8 +1111,8 @@ machine sift_down_inlined_obl_pos(
             let best: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right: u64 = heap_len - (rem_after_left - 1u64);
-                    let p_left: u64 = pos[left];
-                    let p_right: u64 = pos[right];
+                    let p_left: u64 = position[left];
+                    let p_right: u64 = position[right];
                     match p_left < items.length && p_right < items.length && inlined_obl_pos_lt(items, p_left, p_right) {
                         true -> right,
                         false -> left
@@ -1120,8 +1120,8 @@ machine sift_down_inlined_obl_pos(
                 },
                 false -> left
             };
-            let p_root: u64 = pos[root];
-            let p_best: u64 = pos[best];
+            let p_root: u64 = position[root];
+            let p_best: u64 = position[best];
             transition best > root && heap_len - best < heap_len - root && p_root < items.length && p_best < items.length && inlined_obl_pos_lt(
                     items,
                     p_root,
@@ -1129,10 +1129,10 @@ machine sift_down_inlined_obl_pos(
                 ) {
                 false -> {},
                 true -> {
-                    let tmp: u64 = pos[root];
-                    pos[root] = pos[best];
-                    pos[best] = tmp;
-                    sift_down_inlined_obl_pos(items, pos, best, heap_len)
+                    let temporary: u64 = position[root];
+                    position[root] = position[best];
+                    position[best] = temporary;
+                    sift_down_inlined_obl_pos(items, position, best, heap_len)
                 }
             }
         }
@@ -1141,65 +1141,65 @@ machine sift_down_inlined_obl_pos(
 
 machine build_inlined_obl_heap(
     items: @[InlinedObligationEntry],
-    pos: @mutable [u64],
-    n: u64,
-    rem: u64
+    position: @mutable [u64],
+    count: u64,
+    remaining: u64
 )
-    requires n <= pos.length && n <= items.length && rem <= n
-    terminates by rem
+    requires count <= position.length && count <= items.length && remaining <= count
+    terminates by remaining
     reaches none {
-    match rem == 0u64 {
+    match remaining == 0u64 {
         true -> {},
         false -> {
-            let idx: u64 = rem - 1u64;
-            sift_down_inlined_obl_pos(items, pos, idx, n);
-            build_inlined_obl_heap(items, pos, n, idx)
+            let index: u64 = remaining - 1u64;
+            sift_down_inlined_obl_pos(items, position, index, count);
+            build_inlined_obl_heap(items, position, count, index)
         }
     }
 }
 
 machine drain_inlined_obl_heap(
     items: @[InlinedObligationEntry],
-    pos: @mutable [u64],
+    position: @mutable [u64],
     heap_len: u64
 )
-    requires heap_len <= pos.length && heap_len <= items.length
+    requires heap_len <= position.length && heap_len <= items.length
     terminates by heap_len
     reaches none {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
             let last: u64 = heap_len - 1u64;
-            let tmp: u64 = pos[0u64];
-            pos[0u64] = pos[last];
-            pos[last] = tmp;
-            sift_down_inlined_obl_pos(items, pos, 0u64, last);
-            drain_inlined_obl_heap(items, pos, last)
+            let temporary: u64 = position[0u64];
+            position[0u64] = position[last];
+            position[last] = temporary;
+            sift_down_inlined_obl_pos(items, position, 0u64, last);
+            drain_inlined_obl_heap(items, position, last)
         }
     }
 }
 
 machine mark_dup_inlined_obl_sorted(
     items: @[InlinedObligationEntry],
-    pos: @[u64],
+    position: @[u64],
     total: u64,
     target_prefix: u64,
-    idx: u64,
+    index: u64,
     first_pos: u64,
     removed: @mutable [bool8]
 )
-    requires total <= items.length && total <= pos.length && total <= removed.length && first_pos < total && idx <= total
-    terminates by total - idx
+    requires total <= items.length && total <= position.length && total <= removed.length && first_pos < total && index <= total
+    terminates by total - index
     reaches none {
-    match idx >= total {
+    match index >= total {
         true -> {},
         false -> {
-            let cur_pos: u64 = pos[idx];
+            let cur_pos: u64 = position[index];
             match cur_pos < total {
-                false -> mark_dup_inlined_obl_sorted(items, pos, total, target_prefix, idx + 1u64, first_pos, removed),
+                false -> mark_dup_inlined_obl_sorted(items, position, total, target_prefix, index + 1u64, first_pos, removed),
                 true ->
                     match !inlined_obl_eq(items[cur_pos], items[first_pos]) {
-                        true -> mark_dup_inlined_obl_sorted(items, pos, total, target_prefix, idx + 1u64, cur_pos, removed),
+                        true -> mark_dup_inlined_obl_sorted(items, position, total, target_prefix, index + 1u64, cur_pos, removed),
                         false -> {
                             match cur_pos >= target_prefix {
                                 true -> {
@@ -1207,7 +1207,7 @@ machine mark_dup_inlined_obl_sorted(
                                 },
                                 false -> {}
                             };
-                            mark_dup_inlined_obl_sorted(items, pos, total, target_prefix, idx + 1u64, first_pos, removed)
+                            mark_dup_inlined_obl_sorted(items, position, total, target_prefix, index + 1u64, first_pos, removed)
                         }
                     }
             }

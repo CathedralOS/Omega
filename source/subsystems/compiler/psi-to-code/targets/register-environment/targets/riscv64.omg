@@ -66,10 +66,10 @@ public machine riscv64_register(
 }
 
 public machine riscv64_is_callee_saved_bank_reg(
-    reg: u8
+    register: u8
 ) -> bool8
     reaches none {
-    reg == 8u8 || reg == 9u8 || (reg >= 18u8 && reg <= 27u8)
+    register == 8u8 || register == 9u8 || (register >= 18u8 && register <= 27u8)
 }
 
 public machine riscv64_view_is_allocatable(
@@ -78,8 +78,8 @@ public machine riscv64_view_is_allocatable(
     reaches none {
     match view_id < 32u16 {
         true -> {
-            let reg: u8 = view_id as u8;
-            reg != 8u8 && riscv64_is_callee_saved_bank_reg(reg)
+            let register: u8 = view_id as u8;
+            register != 8u8 && riscv64_is_callee_saved_bank_reg(register)
         },
         false ->
             match view_id < 64u16 {
@@ -120,27 +120,27 @@ public machine riscv64_unit_is_caller_saved(
 machine append_literal(
     pool: @mutable [u8],
     cursor: u64,
-    src: @[u8]
+    source: @[u8]
 ) -> |rv|::SliceRange
-    requires cursor <= pool.length && src.length <= pool.length - cursor
+    requires cursor <= pool.length && source.length <= pool.length - cursor
     reaches none {
-    copy_bytes(pool, cursor, src, 0u64);
-    |rv|::SliceRange { start: cursor, end: cursor + src.length }
+    copy_bytes(pool, cursor, source, 0u64);
+    |rv|::SliceRange { start: cursor, end: cursor + source.length }
 
     machine copy_bytes(
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         base: u64,
         bytes: @[u8],
-        idx: u64
+        index: u64
     )
-        requires base <= dst.length && bytes.length <= dst.length - base && idx <= bytes.length
-        terminates by bytes.length - idx
+        requires base <= destination.length && bytes.length <= destination.length - base && index <= bytes.length
+        terminates by bytes.length - index
         reaches none {
-        match idx >= bytes.length {
+        match index >= bytes.length {
             true -> {},
             false -> {
-                dst[base + idx] = bytes[idx];
-                copy_bytes(dst, base, bytes, idx + 1u64)
+                destination[base + index] = bytes[index];
+                copy_bytes(destination, base, bytes, index + 1u64)
             }
         }
     }
@@ -150,19 +150,19 @@ machine append_bank_reg_name(
     pool: @mutable [u8],
     cursor: u64,
     prefix: u8,
-    reg: u64
+    register: u64
 ) -> |rv|::SliceRange
-    requires reg < 32u64 && cursor <= 253u64 && pool.length == 256u64
+    requires register < 32u64 && cursor <= 253u64 && pool.length == 256u64
     reaches none {
     pool[cursor] = prefix;
-    match reg < 10u64 {
+    match register < 10u64 {
         true -> {
-            pool[cursor + 1u64] = (48u64 + reg) as u8;
+            pool[cursor + 1u64] = (48u64 + register) as u8;
             |rv|::SliceRange { start: cursor, end: cursor + 2u64 }
         },
         false -> {
-            pool[cursor + 1u64] = (48u64 + (reg / 10u64)) as u8;
-            pool[cursor + 2u64] = (48u64 + (reg % 10u64)) as u8;
+            pool[cursor + 1u64] = (48u64 + (register / 10u64)) as u8;
+            pool[cursor + 2u64] = (48u64 + (register % 10u64)) as u8;
             |rv|::SliceRange { start: cursor, end: cursor + 3u64 }
         }
     }
@@ -218,38 +218,38 @@ public machine build_riscv64_physical_register_model(
 
     machine fill_regs(
         model: @mutable Riscv64PhysicalModel,
-        idx: u64,
+        index: u64,
         name_cursor: u64
     ) -> u64
-        requires idx <= RISCV64_REGISTER_COUNT
-        requires name_cursor <= 15u64 + idx * 3u64
-        terminates by RISCV64_REGISTER_COUNT - idx
+        requires index <= RISCV64_REGISTER_COUNT
+        requires name_cursor <= 15u64 + index * 3u64
+        terminates by RISCV64_REGISTER_COUNT - index
         reaches none {
-        match idx >= RISCV64_REGISTER_COUNT {
+        match index >= RISCV64_REGISTER_COUNT {
             true -> name_cursor,
             false -> {
-                let id_u16: u16 = idx as u16;
-                let is_gpr: bool8 = idx < 32u64;
+                let id_u16: u16 = index as u16;
+                let is_gpr: bool8 = index < 32u64;
                 let prefix: u8 = match is_gpr {
                     true -> 120u8, // 'x'
                     false -> 102u8 // 'f'
                 };
                 let bank_reg: u64 = match is_gpr {
-                    true -> idx,
-                    false -> idx - 32u64
+                    true -> index,
+                    false -> index - 32u64
                 };
                 let name_range: |rv|::SliceRange = append_bank_reg_name(@mutable model.name_pool[..], name_cursor, prefix, bank_reg);
-                let next_idx: u64 = idx + 1u64;
+                let next_idx: u64 = index + 1u64;
                 let max_next_cursor: u64 = 15u64 + next_idx * 3u64;
                 let next_name_cursor: u64 = match name_range.end <= max_next_cursor {
                     true -> name_range.end,
                     false -> max_next_cursor
                 };
-                model.view_unit_pool[idx] = id_u16;
-                model.class_view_pool[idx] = id_u16;
+                model.view_unit_pool[index] = id_u16;
+                model.class_view_pool[index] = id_u16;
                 let kind: u8 = match is_gpr {
                     true ->
-                        match idx == 2u64 {
+                        match index == 2u64 {
                             true -> |rv|::UNIT_KIND_STACK_POINTER,
                             false -> |rv|::UNIT_KIND_INTEGER_LANE
                         },
@@ -259,13 +259,13 @@ public machine build_riscv64_physical_register_model(
                     true -> 0u16,
                     false -> 1u16
                 };
-                model.units[idx] = |rv|::RegisterUnit { id: id_u16, name: name_range, bits: 64u16, kind: kind };
-                model.views[idx] = |rv|::RegisterView {
+                model.units[index] = |rv|::RegisterUnit { id: id_u16, name: name_range, bits: 64u16, kind: kind };
+                model.views[index] = |rv|::RegisterView {
                     id: id_u16,
                     name: name_range,
                     class_id: class_id,
-                    units: |rv|::SliceRange { start: idx, end: idx + 1u64 },
-                    write_units: |rv|::SliceRange { start: idx, end: idx + 1u64 },
+                    units: |rv|::SliceRange { start: index, end: index + 1u64 },
+                    write_units: |rv|::SliceRange { start: index, end: index + 1u64 },
                     bits: 64u16,
                     write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
                     allocatable: riscv64_view_is_allocatable(id_u16)

@@ -5,9 +5,9 @@ use content_forwarding.omg as forwarding;
 use content_shape_and_memberships.omg as shape;
 
 public machine content_forwarding_operation_allowed(
-    op: |forwarding|::ForwardingOp
+    operation: |forwarding|::ForwardingOp
 ) -> bool8 {
-    |forwarding|::operation_allowed_in_forwarding(op)
+    |forwarding|::operation_allowed_in_forwarding(operation)
 }
 
 public machine content_forwarding_projection_subjects(

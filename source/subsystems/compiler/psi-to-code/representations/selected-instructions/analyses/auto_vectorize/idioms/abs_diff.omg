@@ -91,10 +91,10 @@ machine ext_zero(
 }
 
 public machine ext_eq(
-    a: @AbsExtension,
-    b: @AbsExtension
+    left: @AbsExtension,
+    right: @AbsExtension
 ) -> bool8 {
-    a.bits == b.bits && a.signed == b.signed
+    left.bits == right.bits && left.signed == right.signed
 }
 
 public machine ext_then(
@@ -208,34 +208,34 @@ public machine abs_val_input(
 }
 
 public machine abs_val_extend(
-    val: @AbsDiffValue,
+    value: @AbsDiffValue,
     outer: @AbsExtension,
     lane_bits: u8
 ) -> AbsDiffValue {
     match outer.bits < lane_bits {
         true -> abs_val_none(),
         false ->
-            match val.kind == VAL_INPUT {
+            match value.kind == VAL_INPUT {
                 true -> {
-                    let r: AbsExtensionResult = ext_then(@val.ext0, outer);
-                    match r.ok {
-                        true -> abs_val_input(val.side, @r.ext),
+                    let range_value: AbsExtensionResult = ext_then(@value.ext0, outer);
+                    match range_value.ok {
+                        true -> abs_val_input(value.side, @range_value.ext),
                         false -> abs_val_none()
                     }
                 },
                 false ->
-                    match val.kind == VAL_DELTA {
+                    match value.kind == VAL_DELTA {
                         true -> {
-                            let r: AbsExtensionResult = ext_then(@val.ext1, outer);
-                            match r.ok {
+                            let right_value: AbsExtensionResult = ext_then(@value.ext1, outer);
+                            match right_value.ok {
                                 true ->
                                     AbsDiffValue {
                                         kind: VAL_DELTA,
                                         vreg: 0u32,
-                                        side: val.side,
+                                        side: value.side,
                                         diff_form: DIFF_NONE,
-                                        ext0: AbsExtension { bits: val.ext0.bits, signed: val.ext0.signed },
-                                        ext1: r.ext,
+                                        ext0: AbsExtension { bits: value.ext0.bits, signed: value.ext0.signed },
+                                        ext1: right_value.ext,
                                         has_norm: false,
                                         norm: ext_zero()
                                     },
@@ -243,30 +243,30 @@ public machine abs_val_extend(
                             }
                         },
                         false ->
-                            match val.kind == VAL_NEGATED && outer.bits <= val.ext1.bits {
+                            match value.kind == VAL_NEGATED && outer.bits <= value.ext1.bits {
                                 true ->
                                     AbsDiffValue {
                                         kind: VAL_DELTA,
                                         vreg: 0u32,
-                                        side: val.side,
+                                        side: value.side,
                                         diff_form: DIFF_NONE,
-                                        ext0: AbsExtension { bits: val.ext0.bits, signed: val.ext0.signed },
+                                        ext0: AbsExtension { bits: value.ext0.bits, signed: value.ext0.signed },
                                         ext1: AbsExtension { bits: outer.bits, signed: outer.signed },
                                         has_norm: false,
                                         norm: ext_zero()
                                     },
                                 false ->
-                                    match val.kind == VAL_MAGNITUDE {
+                                    match value.kind == VAL_MAGNITUDE {
                                         true -> {
-                                            let r: AbsExtensionResult = ext_then(@val.ext0, outer);
-                                            match r.ok {
+                                            let row: AbsExtensionResult = ext_then(@value.ext0, outer);
+                                            match row.ok {
                                                 true ->
                                                     AbsDiffValue {
                                                         kind: VAL_MAGNITUDE,
                                                         vreg: 0u32,
                                                         side: 0u8,
-                                                        diff_form: val.diff_form,
-                                                        ext0: r.ext,
+                                                        diff_form: value.diff_form,
+                                                        ext0: row.ext,
                                                         ext1: ext_zero(),
                                                         has_norm: false,
                                                         norm: ext_zero()
@@ -275,30 +275,30 @@ public machine abs_val_extend(
                                             }
                                         },
                                         false ->
-                                            match val.kind == VAL_SUM && !val.has_norm && outer.bits == 32u8 {
+                                            match value.kind == VAL_SUM && !value.has_norm && outer.bits == 32u8 {
                                                 true ->
                                                     AbsDiffValue {
                                                         kind: VAL_SUM,
-                                                        vreg: val.vreg,
+                                                        vreg: value.vreg,
                                                         side: 0u8,
-                                                        diff_form: val.diff_form,
-                                                        ext0: AbsExtension { bits: val.ext0.bits, signed: val.ext0.signed },
+                                                        diff_form: value.diff_form,
+                                                        ext0: AbsExtension { bits: value.ext0.bits, signed: value.ext0.signed },
                                                         ext1: ext_zero(),
                                                         has_norm: true,
                                                         norm: AbsExtension { bits: outer.bits, signed: outer.signed }
                                                     },
                                                 false ->
-                                                    match val.kind == VAL_ZERO || val.kind == VAL_ONE {
+                                                    match value.kind == VAL_ZERO || value.kind == VAL_ONE {
                                                         true ->
                                                             AbsDiffValue {
-                                                                kind: val.kind,
-                                                                vreg: val.vreg,
-                                                                side: val.side,
-                                                                diff_form: val.diff_form,
-                                                                ext0: AbsExtension { bits: val.ext0.bits, signed: val.ext0.signed },
-                                                                ext1: AbsExtension { bits: val.ext1.bits, signed: val.ext1.signed },
-                                                                has_norm: val.has_norm,
-                                                                norm: AbsExtension { bits: val.norm.bits, signed: val.norm.signed }
+                                                                kind: value.kind,
+                                                                vreg: value.vreg,
+                                                                side: value.side,
+                                                                diff_form: value.diff_form,
+                                                                ext0: AbsExtension { bits: value.ext0.bits, signed: value.ext0.signed },
+                                                                ext1: AbsExtension { bits: value.ext1.bits, signed: value.ext1.signed },
+                                                                has_norm: value.has_norm,
+                                                                norm: AbsExtension { bits: value.norm.bits, signed: value.norm.signed }
                                                             },
                                                         false -> abs_val_none()
                                                     }

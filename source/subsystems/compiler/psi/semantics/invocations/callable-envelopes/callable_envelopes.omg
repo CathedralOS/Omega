@@ -144,14 +144,14 @@ public machine types_are_dense(
 
     machine check_loop(
         types: @[StructuralTypeDecl],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= types.length
-        terminates by types.length - idx {
-        transition idx < types.length {
+        requires index <= types.length
+        terminates by types.length - index {
+        transition index < types.length {
             true ->
-                match types[idx].id == idx + 1u64 {
-                    true -> check_loop(types, idx + 1u64),
+                match types[index].id == index + 1u64 {
+                    true -> check_loop(types, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -172,9 +172,9 @@ public machine lookup_structural_type(
         false ->
             match dense {
                 true -> {
-                    let idx: u64 = target -1u64;
-                    match idx < types.length {
-                        true -> idx,
+                    let index: u64 = target -1u64;
+                    match index < types.length {
+                        true -> index,
                         false -> types.length
                     }
                 },
@@ -185,19 +185,19 @@ public machine lookup_structural_type(
     machine scan_unique(
         types: @[StructuralTypeDecl],
         target: u64,
-        idx: u64,
+        index: u64,
         found: u64
     ) -> u64
-        requires idx <= types.length && found <= types.length
+        requires index <= types.length && found <= types.length
         ensures result <= types.length
-        terminates by types.length - idx {
-        transition idx < types.length {
+        terminates by types.length - index {
+        transition index < types.length {
             true ->
-                match types[idx].id == target {
-                    false -> scan_unique(types, target, idx + 1u64, found),
+                match types[index].id == target {
+                    false -> scan_unique(types, target, index + 1u64, found),
                     true ->
                         match found == types.length {
-                            true -> scan_unique(types, target, idx + 1u64, idx),
+                            true -> scan_unique(types, target, index + 1u64, index),
                             false -> types.length
                         }
                 },
@@ -1019,14 +1019,14 @@ machine invocations_strictly_sorted(
     machine scan(
         invocations: @[TerminalCallableInvocation],
         pool: @[PathStep],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires invocations.length >= 1u64 && idx <= invocations.length - 1u64
-        terminates by invocations.length - idx {
-        transition idx + 1u64 < invocations.length {
+        requires invocations.length >= 1u64 && index <= invocations.length - 1u64
+        terminates by invocations.length - index {
+        transition index + 1u64 < invocations.length {
             true ->
-                match invocation_cmp(invocations[idx], invocations[idx + 1u64], pool, pool) {
-                    PathOrder::Less -> scan(invocations, pool, idx + 1u64),
+                match invocation_cmp(invocations[index], invocations[index + 1u64], pool, pool) {
+                    PathOrder::Less -> scan(invocations, pool, index + 1u64),
                     _ -> false
                 },
             false -> true
@@ -1106,15 +1106,15 @@ machine find_domain_carrier(
     machine scan(
         domains: @[StructuralDomainDecl],
         domain_id: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires idx <= domains.length
-        terminates by domains.length - idx {
-        transition idx < domains.length {
+        requires index <= domains.length
+        terminates by domains.length - index {
+        transition index < domains.length {
             true ->
-                match domains[idx].id == domain_id {
-                    true -> domains[idx].carrier,
-                    false -> scan(domains, domain_id, idx + 1u64)
+                match domains[index].id == domain_id {
+                    true -> domains[index].carrier,
+                    false -> scan(domains, domain_id, index + 1u64)
                 },
             false -> 0u64
         }

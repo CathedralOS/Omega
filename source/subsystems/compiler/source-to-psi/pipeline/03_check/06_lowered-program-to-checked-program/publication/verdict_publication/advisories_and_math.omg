@@ -33,26 +33,26 @@ public data MathPublishResult [copy] {
 }
 
 machine diag_equal(
-    a: DiagnosticSummary,
-    b: DiagnosticSummary
+    left: DiagnosticSummary,
+    right: DiagnosticSummary
 ) -> bool8 {
-    a.severity == b.severity && a.has_span == b.has_span && a.span_id == b.span_id && a.message_id == b.message_id && a.refusal_kind == b.refusal_kind
-        && a.has_exceeded_provision == b.has_exceeded_provision
+    left.severity == right.severity && left.has_span == right.has_span && left.span_id == right.span_id && left.message_id == right.message_id
+        && left.refusal_kind == right.refusal_kind && left.has_exceeded_provision == right.has_exceeded_provision
 }
 
 machine count_trailing_notes(
     part: @[DiagnosticSummary],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= part.length && acc <= idx
-    terminates by part.length - idx {
-    match idx < part.length {
-        false -> acc,
+    requires index <= part.length && accumulator <= index
+    terminates by part.length - index {
+    match index < part.length {
+        false -> accumulator,
         true ->
-            match part[idx].severity == SEV_NOTE {
-                false -> acc,
-                true -> count_trailing_notes(part, idx + 1u64, acc + 1u64)
+            match part[index].severity == SEV_NOTE {
+                false -> accumulator,
+                true -> count_trailing_notes(part, index + 1u64, accumulator + 1u64)
             }
     }
 }
@@ -142,30 +142,30 @@ public machine append_part_advisories(
 
 machine append_part_advisories_step(
     part: @[DiagnosticSummary],
-    pos: u64,
+    position: u64,
     out: @mutable [DiagnosticSummary],
     out_len: u64
 ) -> u64
-    requires pos <= part.length && out_len <= out.length
-    terminates by part.length - pos {
-    match pos < part.length {
+    requires position <= part.length && out_len <= out.length
+    terminates by part.length - position {
+    match position < part.length {
         false -> out_len,
         true -> {
-            let notes: u64 = count_trailing_notes(part, pos + 1u64, 0u64);
-            let group_len: u64 = match notes <= part.length - (pos + 1u64) {
+            let notes: u64 = count_trailing_notes(part, position + 1u64, 0u64);
+            let group_len: u64 = match notes <= part.length - (position + 1u64) {
                 true -> 1u64 + notes,
                 false -> 1u64
             };
-            match group_len >= 1u64 && group_len <= part.length - pos {
+            match group_len >= 1u64 && group_len <= part.length - position {
                 false -> out_len,
                 true -> {
-                    let dup: bool8 = group_already_listed(out, out_len, part, pos, group_len, 0u64);
+                    let dup: bool8 = group_already_listed(out, out_len, part, position, group_len, 0u64);
                     let next_len: u64 = match !dup && group_len <= out.length - out_len {
-                        true -> copy_group_into_out(part, pos, group_len, out, out_len, 0u64),
+                        true -> copy_group_into_out(part, position, group_len, out, out_len, 0u64),
                         false -> out_len
                     };
-                    let next_pos: u64 = pos + group_len;
-                    match next_pos <= part.length && part.length - next_pos < part.length - pos && next_len <= out.length {
+                    let next_pos: u64 = position + group_len;
+                    match next_pos <= part.length && part.length - next_pos < part.length - position && next_len <= out.length {
                         true -> append_part_advisories_step(part, next_pos, out, next_len),
                         false -> out_len
                     }
@@ -190,17 +190,17 @@ machine has_span_msg_in_prefix(
     out_len: u64,
     span_id: u64,
     message_id: u64,
-    i: u64
+    index: u64
 ) -> bool8
-    requires out_len <= out.length && i <= out_len
-    terminates by out_len - i {
-    match i < out_len {
+    requires out_len <= out.length && index <= out_len
+    terminates by out_len - index {
+    match index < out_len {
         false -> false,
         true -> {
-            let d: DiagnosticSummary = out[i];
-            match d.has_span && d.span_id == span_id && d.message_id == message_id {
+            let depth: DiagnosticSummary = out[index];
+            match depth.has_span && depth.span_id == span_id && depth.message_id == message_id {
                 true -> true,
-                false -> has_span_msg_in_prefix(out, out_len, span_id, message_id, i + 1u64)
+                false -> has_span_msg_in_prefix(out, out_len, span_id, message_id, index + 1u64)
             }
         }
     }
@@ -208,23 +208,23 @@ machine has_span_msg_in_prefix(
 
 machine dedup_rejection_step(
     input: @[DiagnosticSummary],
-    idx: u64,
+    index: u64,
     out: @mutable [DiagnosticSummary],
     out_len: u64
 ) -> u64
-    requires idx <= input.length && out_len <= out.length
-    terminates by input.length - idx {
-    match idx < input.length {
+    requires index <= input.length && out_len <= out.length
+    terminates by input.length - index {
+    match index < input.length {
         false -> out_len,
         true -> {
-            let d: DiagnosticSummary = input[idx];
-            let keep: bool8 = !d.has_span || !has_span_msg_in_prefix(out, out_len, d.span_id, d.message_id, 0u64);
+            let depth: DiagnosticSummary = input[index];
+            let keep: bool8 = !depth.has_span || !has_span_msg_in_prefix(out, out_len, depth.span_id, depth.message_id, 0u64);
             match keep && out_len < out.length {
                 true -> {
-                    out[out_len] = d;
-                    dedup_rejection_step(input, idx + 1u64, out, out_len + 1u64)
+                    out[out_len] = depth;
+                    dedup_rejection_step(input, index + 1u64, out, out_len + 1u64)
                 },
-                false -> dedup_rejection_step(input, idx + 1u64, out, out_len)
+                false -> dedup_rejection_step(input, index + 1u64, out, out_len)
             }
         }
     }
@@ -269,32 +269,32 @@ machine find_carrier_insert_pos(
 
 machine shift_carriers_right(
     table: @mutable [MathCarrierRow],
-    pos: u64,
+    position: u64,
     write_idx: u64
 ) -> u64
-    requires pos <= write_idx && write_idx < table.length
-    terminates by write_idx - pos {
-    match write_idx > pos {
-        false -> pos,
+    requires position <= write_idx && write_idx < table.length
+    terminates by write_idx - position {
+    match write_idx > position {
+        false -> position,
         true -> {
             table[write_idx] = table[write_idx - 1u64];
-            shift_carriers_right(table, pos, write_idx - 1u64)
+            shift_carriers_right(table, position, write_idx - 1u64)
         }
     }
 }
 
 machine publish_math_step(
     judged: @[MathCarrierRow],
-    idx: u64,
+    index: u64,
     table: @mutable [MathCarrierRow],
     cur_len: u64
 ) -> MathPublishResult
-    requires idx <= judged.length && cur_len <= table.length
-    terminates by judged.length - idx {
-    match idx < judged.length {
+    requires index <= judged.length && cur_len <= table.length
+    terminates by judged.length - index {
+    match index < judged.length {
         false -> MathPublishResult { status: MATH_OK, total_len: cur_len },
         true -> {
-            let row: MathCarrierRow = judged[idx];
+            let row: MathCarrierRow = judged[index];
             let append_fast: bool8 = match cur_len == 0u64 {
                 true -> true,
                 false -> table[cur_len - 1u64].type_identity < row.type_identity
@@ -305,27 +305,27 @@ machine publish_math_step(
                         false -> MathPublishResult { status: MATH_CAPACITY, total_len: cur_len },
                         true -> {
                             table[cur_len] = row;
-                            publish_math_step(judged, idx + 1u64, table, cur_len + 1u64)
+                            publish_math_step(judged, index + 1u64, table, cur_len + 1u64)
                         }
                     },
                 false -> {
-                    let pos: u64 = find_carrier_insert_pos(table, 0u64, cur_len, row.type_identity);
-                    match pos < cur_len && pos < table.length && table[pos].type_identity == row.type_identity {
+                    let position: u64 = find_carrier_insert_pos(table, 0u64, cur_len, row.type_identity);
+                    match position < cur_len && position < table.length && table[position].type_identity == row.type_identity {
                         true ->
-                            match table[pos].carrier_key == row.carrier_key {
-                                true -> publish_math_step(judged, idx + 1u64, table, cur_len),
+                            match table[position].carrier_key == row.carrier_key {
+                                true -> publish_math_step(judged, index + 1u64, table, cur_len),
                                 false -> MathPublishResult { status: MATH_CONFLICT, total_len: cur_len }
                             },
                         false ->
-                            match cur_len < table.length && pos <= cur_len {
+                            match cur_len < table.length && position <= cur_len {
                                 false -> MathPublishResult { status: MATH_CAPACITY, total_len: cur_len },
                                 true -> {
-                                    let target: u64 = shift_carriers_right(table, pos, cur_len);
+                                    let target: u64 = shift_carriers_right(table, position, cur_len);
                                     match target < table.length {
                                         false -> MathPublishResult { status: MATH_CAPACITY, total_len: cur_len },
                                         true -> {
                                             table[target] = row;
-                                            publish_math_step(judged, idx + 1u64, table, cur_len + 1u64)
+                                            publish_math_step(judged, index + 1u64, table, cur_len + 1u64)
                                         }
                                     }
                                 }

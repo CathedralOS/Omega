@@ -138,11 +138,11 @@ machine find_structural_param(
                 match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo && mid < params.length {
                     false -> params.length,
                     true -> {
-                        let cur: u64 = params[mid].place_id;
-                        match cur == needle {
+                        let current: u64 = params[mid].place_id;
+                        match current == needle {
                             true -> mid,
                             false ->
-                                match cur < needle {
+                                match current < needle {
                                     true -> bsearch(params, needle, mid + 1u64, hi),
                                     false -> bsearch(params, needle, lo, mid)
                                 }
@@ -195,16 +195,16 @@ public machine match_returned_stored_scalar(
 
     machine all_field_segments(
         path: @[PathSegSpec],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= path.length
-        terminates by path.length - idx {
-        match idx >= path.length {
+        requires index <= path.length
+        terminates by path.length - index {
+        match index >= path.length {
             true -> true,
             false ->
-                match path[idx].kind != SEG_FIELD {
+                match path[index].kind != SEG_FIELD {
                     true -> false,
-                    false -> all_field_segments(path, idx + 1u64)
+                    false -> all_field_segments(path, index + 1u64)
                 }
         }
     }
@@ -239,21 +239,21 @@ public machine match_returned_stored_scalar(
         pool: @[u64],
         position: u32,
         path: @[PathSegSpec],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= writes.length
-        terminates by writes.length - idx {
-        match idx >= writes.length {
+        requires index <= writes.length
+        terminates by writes.length - index {
+        match index >= writes.length {
             true -> false,
             false -> {
-                let w: PublishedWriteSpec = writes[idx];
-                match w.position == position && w.fields_len <= path.length && w.fields_start <= pool.length && w.fields_len <= pool.length - w.fields_start {
+                let width: PublishedWriteSpec = writes[index];
+                match width.position == position && width.fields_len <= path.length && width.fields_start <= pool.length && width.fields_len <= pool.length - width.fields_start {
                     true ->
-                        match prefix_matches(pool, w.fields_start, w.fields_start + w.fields_len, path, 0u64) {
+                        match prefix_matches(pool, width.fields_start, width.fields_start + width.fields_len, path, 0u64) {
                             true -> true,
-                            false -> write_covers(writes, pool, position, path, idx + 1u64)
+                            false -> write_covers(writes, pool, position, path, index + 1u64)
                         },
-                    false -> write_covers(writes, pool, position, path, idx + 1u64)
+                    false -> write_covers(writes, pool, position, path, index + 1u64)
                 }
             }
         }
@@ -308,15 +308,15 @@ public machine validate_observation_terms(
 
     machine zero_visited(
         visited: @mutable [u64],
-        idx: u64
+        index: u64
     )
-        requires idx <= visited.length
-        terminates by visited.length - idx {
-        match idx < visited.length {
+        requires index <= visited.length
+        terminates by visited.length - index {
+        match index < visited.length {
             false -> {},
             true -> {
-                visited[idx] = 0u64;
-                zero_visited(visited, idx + 1u64)
+                visited[index] = 0u64;
+                zero_visited(visited, index + 1u64)
             }
         }
     }
@@ -413,17 +413,17 @@ public machine validate_observation_terms(
         params: @[ScalarParamSpec],
         id: u64,
         ty: u32,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= params.length
-        terminates by params.length - idx {
-        match idx >= params.length {
+        requires index <= params.length
+        terminates by params.length - index {
+        match index >= params.length {
             true -> false,
             false -> {
-                let p: ScalarParamSpec = params[idx];
-                match p.id == id {
-                    true -> p.scalar_type_id == ty,
-                    false -> value_type_matches(params, id, ty, idx + 1u64)
+                let parameter: ScalarParamSpec = params[index];
+                match parameter.id == id {
+                    true -> parameter.scalar_type_id == ty,
+                    false -> value_type_matches(params, id, ty, index + 1u64)
                 }
             }
         }
@@ -505,12 +505,12 @@ public machine validate_observation_terms(
                             true -> 0u64,
                             false -> node.child_start
                         };
-                        let len: u64 = match leaf {
+                        let byte_length: u64 = match leaf {
                             true -> 0u64,
                             false -> node.child_len
                         };
-                        let next: u64 = base +% len;
-                        let end: u64 = start +% len;
+                        let next: u64 = base +% byte_length;
+                        let end: u64 = start +% byte_length;
                         transition {
                             check != ERR_OK -> check,
                             end < start || end > children.length || end - start > stack.length - base || next > stack.length -> ERR_WORKSTACK_OVERFLOW,

@@ -164,20 +164,20 @@ public machine clause_receiver_type(
 machine domain_tests_loop(
     tests: @[DomainTestItem],
     count: u64,
-    idx: u64,
+    index: u64,
     summary: @mutable DomainTestSummary
 ) -> u64
-    requires idx <= tests.length
-    terminates by tests.length - idx {
-    match (idx < count) && (idx < tests.length) {
+    requires index <= tests.length
+    terminates by tests.length - index {
+    match (index < count) && (index < tests.length) {
         false -> 0u64,
         true -> {
-            let t: DomainTestItem = tests[idx];
-            let has_def: bool8 = t.has_application || t.has_plain_definition;
+            let target: DomainTestItem = tests[index];
+            let has_def: bool8 = target.has_application || target.has_plain_definition;
             match has_def {
-                false -> domain_tests_loop(tests, count, idx + 1u64, summary),
+                false -> domain_tests_loop(tests, count, index + 1u64, summary),
                 true ->
-                    match t.carrier_ok {
+                    match target.carrier_ok {
                         false -> 2u64,
                         true -> {
                             match summary.checked_count < 10u64 {
@@ -186,13 +186,13 @@ machine domain_tests_loop(
                                 },
                                 false -> {}
                             };
-                            match t.has_application && (summary.formed_count < 10u64) {
+                            match target.has_application && (summary.formed_count < 10u64) {
                                 true -> {
                                     summary.formed_count = summary.formed_count + 1u64;
                                 },
                                 false -> {}
                             };
-                            domain_tests_loop(tests, count, idx + 1u64, summary)
+                            domain_tests_loop(tests, count, index + 1u64, summary)
                         }
                     }
             }

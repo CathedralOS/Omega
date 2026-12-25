@@ -78,13 +78,13 @@ public machine inspect_pending_key_order(
 }
 
 machine write_u32_checked(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     index: u64,
     value: u32
 ) {
-    transition index < buf.length {
+    transition index < buffer.length {
         true -> {
-            buf[index] = value;
+            buffer[index] = value;
         },
         false -> {}
     }

@@ -144,21 +144,21 @@ data InventoryEvidenceResult [copy] {
 
 machine zero32(
 ) -> [u8; 32] {
-    mutable z: [u8; 32];
-    z
+    mutable third_value: [u8; 32];
+    third_value
 }
 
 machine summary_err(
     status: u8
 ) -> PlacedInventorySummary {
-    let z: [u8; 32] = zero32();
+    let third_value: [u8; 32] = zero32();
     PlacedInventorySummary {
         status: status,
         base_address: 0u64,
         byte_count: 0u64,
-        extent_digest: z,
+        extent_digest: third_value,
         extent_report_fingerprint: 0u64,
-        inventory_digest: z,
+        inventory_digest: third_value,
         inventory_report_fingerprint: 0u64,
         region_count: 0u64,
         gap_count: 0u64
@@ -166,27 +166,27 @@ machine summary_err(
 }
 
 machine digest32_eq_loop(
-    a: @[u8; 32],
-    b: @[u8; 32],
-    idx: u64
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32],
+    index: u64
 ) -> bool8
-    requires idx <= 32u64
-    terminates by 32u64 - idx {
-    transition idx < 32u64 {
+    requires index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
         false -> true,
         true ->
-            match a[idx] == b[idx] {
+            match left_slice[index] == bytes[index] {
                 false -> false,
-                true -> digest32_eq_loop(a, b, idx + 1u64)
+                true -> digest32_eq_loop(left_slice, bytes, index + 1u64)
             }
     }
 }
 
 public machine inv_digest32_eq(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> bool8 {
-    digest32_eq_loop(@a, @b, 0u64)
+    digest32_eq_loop(@left_slice, @bytes, 0u64)
 }
 
 machine digest_domain_bytes(
@@ -203,9 +203,9 @@ machine digest_domain_bytes(
 machine byte_report_fp(
     bytes: @[u8]
 ) -> u64 {
-    mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-    |fnv|::fnv1a_bytes(@mutable h, bytes);
-    |fnv|::fnv1a_finish(h)
+    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_bytes(@mutable handle, bytes);
+    |fnv|::fnv1a_finish(handle)
 }
 
 machine valid_exec_origin(
@@ -223,15 +223,15 @@ machine valid_data_origin(
 machine init_order_loop(
     order: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= order.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= order.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            order[idx] = idx;
-            init_order_loop(order, count, idx + 1u64)
+            order[index] = index;
+            init_order_loop(order, count, index + 1u64)
         }
     }
 }
@@ -283,11 +283,11 @@ machine push_gap_slice(
     base_address: u64,
     bytes: @[u8],
     offset: u64,
-    len: u64,
+    byte_length: u64,
     out_gaps: @mutable [PlacedRegionGapRow],
     gap_count: u64
 ) -> u8
-    requires offset <= bytes.length && len <= bytes.length - offset
+    requires offset <= bytes.length && byte_length <= bytes.length - offset
     requires gap_count <= out_gaps.length {
     match gap_count >= out_gaps.length {
         true -> INV_ERR_CAPACITY,
@@ -295,11 +295,11 @@ machine push_gap_slice(
             match offset > U64_MAX - base_address {
                 true -> INV_ERR_ADDRESS_OVERFLOW,
                 false -> {
-                    let gs: @[u8] = @bytes[offset..offset + len];
+                    let gs: @[u8] = @bytes[offset..offset + byte_length];
                     out_gaps[gap_count] = PlacedRegionGapRow {
                         section_offset: offset,
                         address: base_address + offset,
-                        byte_count: len,
+                        byte_count: byte_length,
                         byte_digest: digest_domain_bytes(enc, gap_domain, gs),
                         byte_report_fingerprint: byte_report_fp(gs)
                     };
@@ -313,24 +313,24 @@ machine feed_gaps_evidence_loop(
     enc: @mutable |de|::DomainDigestEncoder,
     fp: @mutable |fnv|::Fnv1a,
     gaps: @[PlacedRegionGapRow],
-    idx: u64
+    index: u64
 )
-    requires idx <= gaps.length
-    terminates by gaps.length - idx {
-    transition idx < gaps.length {
+    requires index <= gaps.length
+    terminates by gaps.length - index {
+    transition index < gaps.length {
         false -> {},
         true -> {
-            let g: PlacedRegionGapRow = gaps[idx];
-            let gd: [u8; 32] = g.byte_digest;
-            |de|::dde_u64(enc, g.section_offset);
-            |de|::dde_u64(enc, g.address);
-            |de|::dde_u64(enc, g.byte_count);
+            let group: PlacedRegionGapRow = gaps[index];
+            let gd: [u8; 32] = group.byte_digest;
+            |de|::dde_u64(enc, group.section_offset);
+            |de|::dde_u64(enc, group.address);
+            |de|::dde_u64(enc, group.byte_count);
             |de|::dde_raw(enc, @gd[..]);
-            |fnv|::fnv1a_u64(fp, g.section_offset);
-            |fnv|::fnv1a_u64(fp, g.address);
-            |fnv|::fnv1a_u64(fp, g.byte_count);
-            |fnv|::fnv1a_u64(fp, g.byte_report_fingerprint);
-            feed_gaps_evidence_loop(enc, fp, gaps, idx + 1u64)
+            |fnv|::fnv1a_u64(fp, group.section_offset);
+            |fnv|::fnv1a_u64(fp, group.address);
+            |fnv|::fnv1a_u64(fp, group.byte_count);
+            |fnv|::fnv1a_u64(fp, group.byte_report_fingerprint);
+            feed_gaps_evidence_loop(enc, fp, gaps, index + 1u64)
         }
     }
 }
@@ -341,18 +341,18 @@ machine feed_gaps_evidence_loop(
 
 machine exec_specs_sorted_loop(
     specs: @[FinalExecutableRegionSpec],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= specs.length
-    terminates by specs.length - idx {
-    transition idx < specs.length {
+    requires index <= specs.length
+    terminates by specs.length - index {
+    transition index < specs.length {
         false -> true,
         true -> {
-            let next_idx: u64 = idx + 1u64;
+            let next_idx: u64 = index + 1u64;
             match next_idx < specs.length {
                 false -> true,
                 true ->
-                    match specs[idx].section_offset <= specs[next_idx].section_offset {
+                    match specs[index].section_offset <= specs[next_idx].section_offset {
                         false -> false,
                         true -> exec_specs_sorted_loop(specs, next_idx)
                     }
@@ -401,9 +401,9 @@ machine exec_sift_down_order(
             };
             transition heap_len - largest_child < heap_len - root_index && exec_order_gt(specs, order[largest_child], order[root_index]) {
                 true -> {
-                    let tmp: u64 = order[root_index];
+                    let temporary: u64 = order[root_index];
                     order[root_index] = order[largest_child];
-                    order[largest_child] = tmp;
+                    order[largest_child] = temporary;
                     exec_sift_down_order(specs, order, largest_child, heap_len)
                 },
                 false -> {}
@@ -476,18 +476,18 @@ machine place_exec_walk_loop(
     symbol_pool: @[u8],
     use_order: bool8,
     order: @[u64],
-    idx: u64,
+    index: u64,
     cursor: u64,
     out_regions: @mutable [PlacedExecutableRegionRow],
     region_count: u64,
     out_gaps: @mutable [PlacedRegionGapRow],
     gap_count: u64
 ) -> PlaceWalkState
-    requires idx <= specs.length && cursor <= text_bytes.length
+    requires index <= specs.length && cursor <= text_bytes.length
     requires region_count <= out_regions.length && gap_count <= out_gaps.length
     requires !use_order || specs.length <= order.length
-    terminates by specs.length - idx {
-    transition idx < specs.length {
+    terminates by specs.length - index {
+    transition index < specs.length {
         false ->
             match cursor < text_bytes.length {
                 false -> PlaceWalkState {
@@ -521,8 +521,8 @@ machine place_exec_walk_loop(
             },
         true -> {
             let spec_idx: u64 = match use_order {
-                false -> idx,
-                true -> order[idx]
+                false -> index,
+                true -> order[index]
             };
             match spec_idx < specs.length {
                 false -> PlaceWalkState {
@@ -646,7 +646,7 @@ machine place_exec_walk_loop(
                                                                                                 symbol_pool,
                                                                                                 use_order,
                                                                                                 order,
-                                                                                                idx + 1u64,
+                                                                                                index + 1u64,
                                                                                                 end_off,
                                                                                                 out_regions,
                                                                                                 region_count + 1u64,
@@ -676,28 +676,28 @@ machine feed_exec_regions_evidence_loop(
     fp: @mutable |fnv|::Fnv1a,
     regions: @[PlacedExecutableRegionRow],
     symbol_pool: @[u8],
-    idx: u64
+    index: u64
 )
-    requires idx <= regions.length
-    terminates by regions.length - idx {
-    transition idx < regions.length {
+    requires index <= regions.length
+    terminates by regions.length - index {
+    transition index < regions.length {
         false -> {},
         true -> {
-            let r: PlacedExecutableRegionRow = regions[idx];
-            let bd: [u8; 32] = r.byte_digest;
-            |de|::dde_byte(enc, r.origin);
-            |de|::dde_u64(enc, r.section_offset);
-            |de|::dde_u64(enc, r.address);
-            |de|::dde_u64(enc, r.byte_count);
+            let row: PlacedExecutableRegionRow = regions[index];
+            let bd: [u8; 32] = row.byte_digest;
+            |de|::dde_byte(enc, row.origin);
+            |de|::dde_u64(enc, row.section_offset);
+            |de|::dde_u64(enc, row.address);
+            |de|::dde_u64(enc, row.byte_count);
             |de|::dde_raw(enc, @bd[..]);
-            |fnv|::fnv1a_byte(fp, r.origin);
-            |fnv|::fnv1a_u64(fp, r.section_offset);
-            |fnv|::fnv1a_u64(fp, r.address);
-            |fnv|::fnv1a_u64(fp, r.byte_count);
-            |fnv|::fnv1a_u64(fp, r.byte_report_fingerprint);
-            match r.symbol_start <= symbol_pool.length && r.symbol_len <= symbol_pool.length - r.symbol_start {
+            |fnv|::fnv1a_byte(fp, row.origin);
+            |fnv|::fnv1a_u64(fp, row.section_offset);
+            |fnv|::fnv1a_u64(fp, row.address);
+            |fnv|::fnv1a_u64(fp, row.byte_count);
+            |fnv|::fnv1a_u64(fp, row.byte_report_fingerprint);
+            match row.symbol_start <= symbol_pool.length && row.symbol_len <= symbol_pool.length - row.symbol_start {
                 true -> {
-                    let sym: @[u8] = @symbol_pool[r.symbol_start..r.symbol_start + r.symbol_len];
+                    let sym: @[u8] = @symbol_pool[row.symbol_start..row.symbol_start + row.symbol_len];
                     |de|::dde_u64(enc, sym.length);
                     |de|::dde_raw(enc, sym);
                     |fnv|::fnv1a_bytes(fp, sym);
@@ -705,33 +705,33 @@ machine feed_exec_regions_evidence_loop(
                 false -> |de|::dde_u64(enc, 0u64)
             };
             |fnv|::fnv1a_byte(fp, 0u8);
-            match r.has_footprint {
+            match row.has_footprint {
                 false -> {
                     |de|::dde_byte(enc, 0u8);
                     |fnv|::fnv1a_byte(fp, 0u8);
                 },
                 true -> {
-                    let fd: [u8; 32] = r.footprint_digest;
+                    let fd: [u8; 32] = row.footprint_digest;
                     |de|::dde_byte(enc, 1u8);
                     |de|::dde_raw(enc, @fd[..]);
                     |fnv|::fnv1a_byte(fp, 1u8);
-                    |fnv|::fnv1a_u64(fp, r.footprint_report_fingerprint);
+                    |fnv|::fnv1a_u64(fp, row.footprint_report_fingerprint);
                 }
             };
-            match r.has_entry_effects {
+            match row.has_entry_effects {
                 false -> {
                     |de|::dde_byte(enc, 0u8);
                     |fnv|::fnv1a_byte(fp, 0u8);
                 },
                 true -> {
-                    let ed: [u8; 32] = r.entry_effects_digest;
+                    let ed: [u8; 32] = row.entry_effects_digest;
                     |de|::dde_byte(enc, 1u8);
                     |de|::dde_raw(enc, @ed[..]);
                     |fnv|::fnv1a_byte(fp, 1u8);
                     |fnv|::fnv1a_bytes(fp, @ed[..]);
                 }
             };
-            feed_exec_regions_evidence_loop(enc, fp, regions, symbol_pool, idx + 1u64)
+            feed_exec_regions_evidence_loop(enc, fp, regions, symbol_pool, index + 1u64)
         }
     }
 }
@@ -859,14 +859,14 @@ machine replay_exec_regions_loop(
     regions: @[PlacedExecutableRegionRow],
     symbol_pool: @[u8],
     gaps: @[PlacedRegionGapRow],
-    idx: u64,
+    index: u64,
     cursor: u64,
     gap_index: u64,
     gaps_ok: bool8
 ) -> ReplayWalkState
-    requires idx <= regions.length && cursor <= text_bytes.length
-    terminates by regions.length - idx {
-    transition idx < regions.length {
+    requires index <= regions.length && cursor <= text_bytes.length
+    terminates by regions.length - index {
+    transition index < regions.length {
         false ->
             match cursor < text_bytes.length {
                 false -> ReplayWalkState { status: INV_OK, gap_index: gap_index, gaps_ok: gaps_ok },
@@ -891,7 +891,7 @@ machine replay_exec_regions_loop(
                 }
             },
         true -> {
-            let row: PlacedExecutableRegionRow = regions[idx];
+            let row: PlacedExecutableRegionRow = regions[index];
             match !valid_exec_origin(row.origin) {
                 true -> ReplayWalkState {
                         status: INV_ERR_INVALID_ORIGIN,
@@ -1002,7 +1002,7 @@ machine replay_exec_regions_loop(
                                                                                                 regions,
                                                                                                 symbol_pool,
                                                                                                 gaps,
-                                                                                                idx + 1u64,
+                                                                                                index + 1u64,
                                                                                                 end_off,
                                                                                                 next_gap_idx,
                                                                                                 next_gaps_ok
@@ -1124,18 +1124,18 @@ public machine validate_placed_executable_region_inventory(
 
 machine data_specs_sorted_loop(
     specs: @[FinalDataRegionSpec],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= specs.length
-    terminates by specs.length - idx {
-    transition idx < specs.length {
+    requires index <= specs.length
+    terminates by specs.length - index {
+    transition index < specs.length {
         false -> true,
         true -> {
-            let next_idx: u64 = idx + 1u64;
+            let next_idx: u64 = index + 1u64;
             match next_idx < specs.length {
                 false -> true,
                 true ->
-                    match specs[idx].section_offset <= specs[next_idx].section_offset {
+                    match specs[index].section_offset <= specs[next_idx].section_offset {
                         false -> false,
                         true -> data_specs_sorted_loop(specs, next_idx)
                     }
@@ -1184,9 +1184,9 @@ machine data_sift_down_order(
             };
             transition heap_len - largest_child < heap_len - root_index && data_order_gt(specs, order[largest_child], order[root_index]) {
                 true -> {
-                    let tmp: u64 = order[root_index];
+                    let temporary: u64 = order[root_index];
                     order[root_index] = order[largest_child];
-                    order[largest_child] = tmp;
+                    order[largest_child] = temporary;
                     data_sift_down_order(specs, order, largest_child, heap_len)
                 },
                 false -> {}
@@ -1259,18 +1259,18 @@ machine place_data_walk_loop(
     symbol_pool: @[u8],
     use_order: bool8,
     order: @[u64],
-    idx: u64,
+    index: u64,
     cursor: u64,
     out_regions: @mutable [PlacedDataRegionRow],
     region_count: u64,
     out_gaps: @mutable [PlacedRegionGapRow],
     gap_count: u64
 ) -> PlaceWalkState
-    requires idx <= specs.length && cursor <= data_bytes.length
+    requires index <= specs.length && cursor <= data_bytes.length
     requires region_count <= out_regions.length && gap_count <= out_gaps.length
     requires !use_order || specs.length <= order.length
-    terminates by specs.length - idx {
-    transition idx < specs.length {
+    terminates by specs.length - index {
+    transition index < specs.length {
         false ->
             match cursor < data_bytes.length {
                 false -> PlaceWalkState {
@@ -1304,8 +1304,8 @@ machine place_data_walk_loop(
             },
         true -> {
             let spec_idx: u64 = match use_order {
-                false -> idx,
-                true -> order[idx]
+                false -> index,
+                true -> order[index]
             };
             match spec_idx < specs.length {
                 false -> PlaceWalkState {
@@ -1424,7 +1424,7 @@ machine place_data_walk_loop(
                                                                                                 symbol_pool,
                                                                                                 use_order,
                                                                                                 order,
-                                                                                                idx + 1u64,
+                                                                                                index + 1u64,
                                                                                                 end_off,
                                                                                                 out_regions,
                                                                                                 region_count + 1u64,
@@ -1454,28 +1454,28 @@ machine feed_data_regions_evidence_loop(
     fp: @mutable |fnv|::Fnv1a,
     regions: @[PlacedDataRegionRow],
     symbol_pool: @[u8],
-    idx: u64
+    index: u64
 )
-    requires idx <= regions.length
-    terminates by regions.length - idx {
-    transition idx < regions.length {
+    requires index <= regions.length
+    terminates by regions.length - index {
+    transition index < regions.length {
         false -> {},
         true -> {
-            let r: PlacedDataRegionRow = regions[idx];
-            let bd: [u8; 32] = r.byte_digest;
-            |de|::dde_byte(enc, r.origin);
-            |de|::dde_u64(enc, r.section_offset);
-            |de|::dde_u64(enc, r.address);
-            |de|::dde_u64(enc, r.byte_count);
+            let row: PlacedDataRegionRow = regions[index];
+            let bd: [u8; 32] = row.byte_digest;
+            |de|::dde_byte(enc, row.origin);
+            |de|::dde_u64(enc, row.section_offset);
+            |de|::dde_u64(enc, row.address);
+            |de|::dde_u64(enc, row.byte_count);
             |de|::dde_raw(enc, @bd[..]);
-            |fnv|::fnv1a_byte(fp, r.origin);
-            |fnv|::fnv1a_u64(fp, r.section_offset);
-            |fnv|::fnv1a_u64(fp, r.address);
-            |fnv|::fnv1a_u64(fp, r.byte_count);
-            |fnv|::fnv1a_u64(fp, r.byte_report_fingerprint);
-            match r.symbol_start <= symbol_pool.length && r.symbol_len <= symbol_pool.length - r.symbol_start {
+            |fnv|::fnv1a_byte(fp, row.origin);
+            |fnv|::fnv1a_u64(fp, row.section_offset);
+            |fnv|::fnv1a_u64(fp, row.address);
+            |fnv|::fnv1a_u64(fp, row.byte_count);
+            |fnv|::fnv1a_u64(fp, row.byte_report_fingerprint);
+            match row.symbol_start <= symbol_pool.length && row.symbol_len <= symbol_pool.length - row.symbol_start {
                 true -> {
-                    let sym: @[u8] = @symbol_pool[r.symbol_start..r.symbol_start + r.symbol_len];
+                    let sym: @[u8] = @symbol_pool[row.symbol_start..row.symbol_start + row.symbol_len];
                     |de|::dde_u64(enc, sym.length);
                     |de|::dde_raw(enc, sym);
                     |fnv|::fnv1a_bytes(fp, sym);
@@ -1483,7 +1483,7 @@ machine feed_data_regions_evidence_loop(
                 false -> |de|::dde_u64(enc, 0u64)
             };
             |fnv|::fnv1a_byte(fp, 0u8);
-            feed_data_regions_evidence_loop(enc, fp, regions, symbol_pool, idx + 1u64)
+            feed_data_regions_evidence_loop(enc, fp, regions, symbol_pool, index + 1u64)
         }
     }
 }
@@ -1643,14 +1643,14 @@ machine replay_data_regions_loop(
     regions: @[PlacedDataRegionRow],
     symbol_pool: @[u8],
     gaps: @[PlacedRegionGapRow],
-    idx: u64,
+    index: u64,
     cursor: u64,
     gap_index: u64,
     gaps_ok: bool8
 ) -> ReplayWalkState
-    requires idx <= regions.length && cursor <= data_bytes.length
-    terminates by regions.length - idx {
-    transition idx < regions.length {
+    requires index <= regions.length && cursor <= data_bytes.length
+    terminates by regions.length - index {
+    transition index < regions.length {
         false ->
             match cursor < data_bytes.length {
                 false -> ReplayWalkState { status: INV_OK, gap_index: gap_index, gaps_ok: gaps_ok },
@@ -1675,7 +1675,7 @@ machine replay_data_regions_loop(
                 }
             },
         true -> {
-            let row: PlacedDataRegionRow = regions[idx];
+            let row: PlacedDataRegionRow = regions[index];
             match !valid_data_origin(row.origin) {
                 true -> ReplayWalkState {
                         status: INV_ERR_INVALID_ORIGIN,
@@ -1786,7 +1786,7 @@ machine replay_data_regions_loop(
                                                                                                 regions,
                                                                                                 symbol_pool,
                                                                                                 gaps,
-                                                                                                idx + 1u64,
+                                                                                                index + 1u64,
                                                                                                 end_off,
                                                                                                 next_gap_idx,
                                                                                                 next_gaps_ok

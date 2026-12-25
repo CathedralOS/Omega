@@ -150,35 +150,35 @@ machine written(
 }
 
 public machine write_u8(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u8
 ) -> WireCursor {
-    written(|codec_bytes|::write_byte(buf, offset, value))
+    written(|codec_bytes|::write_byte(buffer, offset, value))
 }
 
 public machine write_u32_le(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u32
 ) -> WireCursor {
-    written(|codec_bytes|::write_u32(buf, offset, value))
+    written(|codec_bytes|::write_u32(buffer, offset, value))
 }
 
 public machine write_u64_le(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u64
 ) -> WireCursor {
-    written(|codec_bytes|::write_u64(buf, offset, value))
+    written(|codec_bytes|::write_u64(buffer, offset, value))
 }
 
 public machine read_u8(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> ReadU8 {
     mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
-    let result: |cursor|::ReadU8Result = |cursor|::cursor_byte(buf, @mutable position);
+    let result: |cursor|::ReadU8Result = |cursor|::cursor_byte(buffer, @mutable position);
     transition result.ok {
         true -> ReadU8 { code: OK, offset: position.offset, value: result.value },
         false -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0 }
@@ -186,11 +186,11 @@ public machine read_u8(
 }
 
 public machine read_u32_le(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> ReadU32 {
     mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
-    let result: |cursor|::ReadU32Result = |cursor|::cursor_u32(buf, @mutable position);
+    let result: |cursor|::ReadU32Result = |cursor|::cursor_u32(buffer, @mutable position);
     transition result.ok {
         true -> ReadU32 { code: OK, offset: position.offset, value: result.value },
         false -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0 }
@@ -198,11 +198,11 @@ public machine read_u32_le(
 }
 
 public machine read_u64_le(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> ReadU64 {
     mutable position: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
-    let result: |cursor|::ReadU64Result = |cursor|::cursor_u64(buf, @mutable position);
+    let result: |cursor|::ReadU64Result = |cursor|::cursor_u64(buffer, @mutable position);
     transition result.ok {
         true -> ReadU64 { code: OK, offset: position.offset, value: result.value },
         false -> ReadU64 { code: ERR_UNEXPECTED_END, offset: offset, value: 0 }
@@ -227,7 +227,7 @@ public machine is_assigned_operation_tag(
 // binding, optional required contract and result tag. A present binding may
 // be zero. A present contract must be a nonzero identity.
 public machine encode_operation_prefix(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     pref: OperationPrefix
 ) -> WireCursor {
@@ -235,12 +235,12 @@ public machine encode_operation_prefix(
     let code: u32 = match {
         pref.operation_id == 0 || (pref.has_required_contract && pref.required_contract == 0) -> ERR_ZERO_IDENTITY,
         pref.result_tag > TAG_OP_RESULT_STRUCTURAL -> ERR_INVALID_TAG,
-        |decl_wire|::write_id(@mutable writer, buf, pref.operation_id) != |codec|::CODEC_OK -> ERR_BUFFER_TOO_SMALL,
-        |decl_wire|::write_bool(@mutable writer, buf, pref.has_static_reach_binding) != |codec|::CODEC_OK -> ERR_BUFFER_TOO_SMALL,
-        pref.has_static_reach_binding && |decl_wire|::write_u32(@mutable writer, buf, pref.static_reach_binding) != |codec|::CODEC_OK -> ERR_BUFFER_TOO_SMALL,
-        |decl_wire|::write_optional_id(@mutable writer, buf, pref.has_required_contract, pref.required_contract) != |codec|::CODEC_OK -> ERR_BUFFER_TOO_SMALL,
+        |decl_wire|::write_id(@mutable writer, buffer, pref.operation_id) != |codec|::CODEC_OK -> ERR_BUFFER_TOO_SMALL,
+        |decl_wire|::write_bool(@mutable writer, buffer, pref.has_static_reach_binding) != |codec|::CODEC_OK -> ERR_BUFFER_TOO_SMALL,
+        pref.has_static_reach_binding && |decl_wire|::write_u32(@mutable writer, buffer, pref.static_reach_binding) != |codec|::CODEC_OK -> ERR_BUFFER_TOO_SMALL,
+        |decl_wire|::write_optional_id(@mutable writer, buffer, pref.has_required_contract, pref.required_contract) != |codec|::CODEC_OK -> ERR_BUFFER_TOO_SMALL,
         _ ->
-            match |decl_wire|::write_u8(@mutable writer, buf, pref.result_tag) != |codec|::CODEC_OK {
+            match |decl_wire|::write_u8(@mutable writer, buffer, pref.result_tag) != |codec|::CODEC_OK {
                 true -> ERR_BUFFER_TOO_SMALL,
                 false -> OK
             }
@@ -250,25 +250,25 @@ public machine encode_operation_prefix(
 
 // Only publish the new offset and fields once the complete prefix is valid.
 public machine decode_operation_prefix(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> DecodeOperationPrefix {
     mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: offset };
-    let identity: |decl_wire|::ReadU64Result = |decl_wire|::read_id(@mutable reader, buf);
+    let identity: |decl_wire|::ReadU64Result = |decl_wire|::read_id(@mutable reader, buffer);
     let reach: |decl_wire|::ReadBoolResult = match identity.status == |codec|::CODEC_OK {
-        true -> |decl_wire|::read_bool(@mutable reader, buf),
+        true -> |decl_wire|::read_bool(@mutable reader, buffer),
         false -> |decl_wire|::ReadBoolResult { status: identity.status, .. }
     };
     let binding: |decl_wire|::ReadU32Result = match reach.value {
-        true -> |decl_wire|::read_u32(@mutable reader, buf),
+        true -> |decl_wire|::read_u32(@mutable reader, buffer),
         false -> |decl_wire|::ReadU32Result { status: reach.status, .. }
     };
     let contract: |decl_wire|::ReadOptIdResult = match binding.status == |codec|::CODEC_OK {
-        true -> |decl_wire|::read_optional_id(@mutable reader, buf),
+        true -> |decl_wire|::read_optional_id(@mutable reader, buffer),
         false -> |decl_wire|::ReadOptIdResult { status: binding.status, .. }
     };
     let result: |decl_wire|::ReadU8Result = match contract.status == |codec|::CODEC_OK {
-        true -> |decl_wire|::read_u8(@mutable reader, buf),
+        true -> |decl_wire|::read_u8(@mutable reader, buffer),
         false -> |decl_wire|::ReadU8Result { status: contract.status, .. }
     };
     transition {
@@ -306,7 +306,7 @@ public machine select_paired_opcode(
 }
 
 public machine decode_paired_tail_obligation(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64,
     is_present: bool8
 ) -> PairedObligationResult {
@@ -318,16 +318,16 @@ public machine decode_paired_tail_obligation(
                 obligation_id: 0u64
             },
         true -> {
-            let r: ReadU64 = read_u64_le(buf, offset);
-            match r.code == OK {
+            let range_value: ReadU64 = read_u64_le(buffer, offset);
+            match range_value.code == OK {
                 false -> PairedObligationResult {
-                        code: r.code,
+                        code: range_value.code,
                         offset: offset,
                         has_obligation: false,
                         obligation_id: 0u64
                     },
                 true ->
-                    match r.value == 0u64 {
+                    match range_value.value == 0u64 {
                         true -> PairedObligationResult {
                                 code: ERR_ZERO_IDENTITY,
                                 offset: offset,
@@ -336,9 +336,9 @@ public machine decode_paired_tail_obligation(
                             },
                         false -> PairedObligationResult {
                                 code: OK,
-                                offset: r.offset,
+                                offset: range_value.offset,
                                 has_obligation: true,
-                                obligation_id: r.value
+                                obligation_id: range_value.value
                             }
                     }
             }
@@ -349,16 +349,16 @@ public machine decode_paired_tail_obligation(
 // Mirrors Rust `TransformContent` tag-125 decode: validates `count == 1`
 // directly without allocating an intermediate argument vector.
 public machine decode_transform_content_payload_count(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> WireCursor {
-    let r: ReadU32 = read_u32_le(buf, offset);
-    match r.code == OK {
-        false -> WireCursor { code: r.code, offset: offset },
+    let range_value: ReadU32 = read_u32_le(buffer, offset);
+    match range_value.code == OK {
+        false -> WireCursor { code: range_value.code, offset: offset },
         true ->
-            match r.value != 1u32 {
+            match range_value.value != 1u32 {
                 true -> WireCursor { code: ERR_NEEDS_ONE_PAYLOAD, offset: offset },
-                false -> WireCursor { code: OK, offset: r.offset }
+                false -> WireCursor { code: OK, offset: range_value.offset }
             }
     }
 }
@@ -366,16 +366,16 @@ public machine decode_transform_content_payload_count(
 // Only the identity and first list length precede the block parameters.
 // Every subsequent list length follows the preceding list's values.
 public machine encode_block_header(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     hdr: BlockHeader
 ) -> WireCursor {
     transition hdr.block_id == 0 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
-            let id: WireCursor = write_u64_le(buf, offset, hdr.block_id);
+            let id: WireCursor = write_u64_le(buffer, offset, hdr.block_id);
             transition id.code == OK {
-                true -> write_u32_le(buf, id.offset, hdr.param_count),
+                true -> write_u32_le(buffer, id.offset, hdr.param_count),
                 false -> id
             }
         }
@@ -383,16 +383,16 @@ public machine encode_block_header(
 }
 
 public machine decode_block_header(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> DecodeBlockHeader {
     let fallback: BlockHeader = BlockHeader { block_id: 0, param_count: 0 };
-    let id: ReadU64 = read_u64_le(buf, offset);
+    let id: ReadU64 = read_u64_le(buffer, offset);
     transition {
         id.code != OK -> DecodeBlockHeader { code: id.code, offset: offset, value: fallback },
         id.value == 0 -> DecodeBlockHeader { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
         _ -> {
-            let count: ReadU32 = read_u32_le(buf, id.offset);
+            let count: ReadU32 = read_u32_le(buffer, id.offset);
             transition count.code == OK {
                 true -> DecodeBlockHeader {
                         code: OK,
@@ -420,35 +420,35 @@ machine codec_status_to_error(
 
 machine write_path_qualifications(
     writer: @mutable |decl_wire|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     items: @[PathQualificationWire]
 ) -> u8 {
-    let s0: u8 = |decl_wire|::write_len(writer, buf, items.length);
+    let s0: u8 = |decl_wire|::write_len(writer, buffer, items.length);
     match s0 == |codec|::CODEC_OK {
         false -> s0,
-        true -> write_loop(writer, buf, items, 0u64)
+        true -> write_loop(writer, buffer, items, 0u64)
     }
 
     machine write_loop(
         writer: @mutable |decl_wire|::WireWriter,
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         items: @[PathQualificationWire],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= items.length
-        terminates by items.length - idx {
-        transition idx < items.length {
+        requires index <= items.length
+        terminates by items.length - index {
+        transition index < items.length {
             false -> |codec|::CODEC_OK,
             true -> {
-                let item: PathQualificationWire = items[idx];
-                let s_path: u8 = |places|::encode_qualification_path(writer, buf, @item.path);
+                let item: PathQualificationWire = items[index];
+                let s_path: u8 = |places|::encode_qualification_path(writer, buffer, @item.path);
                 let s_dom: u8 = match s_path == |codec|::CODEC_OK {
-                    true -> |decl_wire|::write_id(writer, buf, item.domain),
+                    true -> |decl_wire|::write_id(writer, buffer, item.domain),
                     false -> s_path
                 };
                 match s_dom == |codec|::CODEC_OK {
                     false -> s_dom,
-                    true -> write_loop(writer, buf, items, idx + 1u64)
+                    true -> write_loop(writer, buffer, items, index + 1u64)
                 }
             }
         }
@@ -457,35 +457,35 @@ machine write_path_qualifications(
 
 machine write_qualification_establishments(
     writer: @mutable |decl_wire|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     items: @[QualificationEstablishmentWire]
 ) -> u8 {
-    let s0: u8 = |decl_wire|::write_len(writer, buf, items.length);
+    let s0: u8 = |decl_wire|::write_len(writer, buffer, items.length);
     match s0 == |codec|::CODEC_OK {
         false -> s0,
-        true -> write_loop(writer, buf, items, 0u64)
+        true -> write_loop(writer, buffer, items, 0u64)
     }
 
     machine write_loop(
         writer: @mutable |decl_wire|::WireWriter,
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         items: @[QualificationEstablishmentWire],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= items.length
-        terminates by items.length - idx {
-        transition idx < items.length {
+        requires index <= items.length
+        terminates by items.length - index {
+        transition index < items.length {
             false -> |codec|::CODEC_OK,
             true -> {
-                let item: QualificationEstablishmentWire = items[idx];
-                let s_dom: u8 = |decl_wire|::write_id(writer, buf, item.domain);
+                let item: QualificationEstablishmentWire = items[index];
+                let s_dom: u8 = |decl_wire|::write_id(writer, buffer, item.domain);
                 let s_route: u8 = match s_dom == |codec|::CODEC_OK {
-                    true -> |decl_wire|::write_u64(writer, buf, item.route as u64),
+                    true -> |decl_wire|::write_u64(writer, buffer, item.route as u64),
                     false -> s_dom
                 };
                 match s_route == |codec|::CODEC_OK {
                     false -> s_route,
-                    true -> write_loop(writer, buf, items, idx + 1u64)
+                    true -> write_loop(writer, buffer, items, index + 1u64)
                 }
             }
         }
@@ -494,35 +494,35 @@ machine write_qualification_establishments(
 
 machine write_claim_bindings(
     writer: @mutable |decl_wire|::WireWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     items: @[ClaimBindingWire]
 ) -> u8 {
-    let s0: u8 = |decl_wire|::write_len(writer, buf, items.length);
+    let s0: u8 = |decl_wire|::write_len(writer, buffer, items.length);
     match s0 == |codec|::CODEC_OK {
         false -> s0,
-        true -> write_loop(writer, buf, items, 0u64)
+        true -> write_loop(writer, buffer, items, 0u64)
     }
 
     machine write_loop(
         writer: @mutable |decl_wire|::WireWriter,
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         items: @[ClaimBindingWire],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= items.length
-        terminates by items.length - idx {
-        transition idx < items.length {
+        requires index <= items.length
+        terminates by items.length - index {
+        transition index < items.length {
             false -> |codec|::CODEC_OK,
             true -> {
-                let item: ClaimBindingWire = items[idx];
-                let s_id: u8 = |decl_wire|::write_id(writer, buf, item.claim);
+                let item: ClaimBindingWire = items[index];
+                let s_id: u8 = |decl_wire|::write_id(writer, buffer, item.claim);
                 let s_path: u8 = match s_id == |codec|::CODEC_OK {
-                    true -> |places|::encode_structural_path(writer, buf, @item.path),
+                    true -> |places|::encode_structural_path(writer, buffer, @item.path),
                     false -> s_id
                 };
                 match s_path == |codec|::CODEC_OK {
                     false -> s_path,
-                    true -> write_loop(writer, buf, items, idx + 1u64)
+                    true -> write_loop(writer, buffer, items, index + 1u64)
                 }
             }
         }
@@ -532,7 +532,7 @@ machine write_claim_bindings(
 // Encodes one `StructuralParameterDeclaration` matching `machine_body_catalog.omg:966-1021`
 // and Rust `psi_callable_encoding::signatures::StructuralParameter`.
 public machine encode_block_structural_param(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     param: BlockStructuralParamHeader,
     qualifications: @[u64],
@@ -543,36 +543,36 @@ public machine encode_block_structural_param(
         param.place_id == 0u64 || param.structural_type == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         |tags|::decode_multiplicity_tag(param.multiplicity).status != |codec|::CODEC_OK -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         |tags|::decode_structural_access_tag(param.access).status != |codec|::CODEC_OK -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
-        offset > buf.length || buf.length - offset < 34u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        offset > buffer.length || buffer.length - offset < 34u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
-            let s0: u8 = |decl_wire|::write_id(@mutable writer, buf, param.place_id);
+            let s0: u8 = |decl_wire|::write_id(@mutable writer, buffer, param.place_id);
             let s1: u8 = match s0 == |codec|::CODEC_OK {
-                true -> |decl_wire|::write_u32(@mutable writer, buf, param.position),
+                true -> |decl_wire|::write_u32(@mutable writer, buffer, param.position),
                 false -> s0
             };
             let s2: u8 = match s1 == |codec|::CODEC_OK {
-                true -> |decl_wire|::write_id(@mutable writer, buf, param.structural_type),
+                true -> |decl_wire|::write_id(@mutable writer, buffer, param.structural_type),
                 false -> s1
             };
             let s3: u8 = match s2 == |codec|::CODEC_OK {
-                true -> |decl_wire|::write_u8(@mutable writer, buf, param.multiplicity),
+                true -> |decl_wire|::write_u8(@mutable writer, buffer, param.multiplicity),
                 false -> s2
             };
             let s4: u8 = match s3 == |codec|::CODEC_OK {
-                true -> |decl_wire|::write_u8(@mutable writer, buf, param.access),
+                true -> |decl_wire|::write_u8(@mutable writer, buffer, param.access),
                 false -> s3
             };
             let s5: u8 = match s4 == |codec|::CODEC_OK {
-                true -> |decl_wire|::write_ids(@mutable writer, buf, qualifications),
+                true -> |decl_wire|::write_ids(@mutable writer, buffer, qualifications),
                 false -> s4
             };
             let s6: u8 = match s5 == |codec|::CODEC_OK {
-                true -> write_path_qualifications(@mutable writer, buf, projected_qualifications),
+                true -> write_path_qualifications(@mutable writer, buffer, projected_qualifications),
                 false -> s5
             };
             let s7: u8 = match s6 == |codec|::CODEC_OK {
-                true -> write_path_qualifications(@mutable writer, buf, additional_input_qualifications),
+                true -> write_path_qualifications(@mutable writer, buffer, additional_input_qualifications),
                 false -> s6
             };
             match s7 == |codec|::CODEC_OK {
@@ -586,7 +586,7 @@ public machine encode_block_structural_param(
 // Encodes `StructuralOperationResult` payload without the leading result tag byte,
 // matching `machine_body_catalog.omg:1098-1129` and Rust `structural_result_wire.rs`.
 public machine encode_structural_operation_result_payload(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     header: StructuralResultHeader,
     qualifications: @[u64],
@@ -598,36 +598,36 @@ public machine encode_structural_operation_result_payload(
     transition {
         header.place_id == 0u64 || header.structural_type == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         |tags|::decode_multiplicity_tag(header.multiplicity).status != |codec|::CODEC_OK -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
-        offset > buf.length || buf.length - offset < 37u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        offset > buffer.length || buffer.length - offset < 37u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ -> {
             mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
-            let s0: u8 = |decl_wire|::write_id(@mutable writer, buf, header.place_id);
+            let s0: u8 = |decl_wire|::write_id(@mutable writer, buffer, header.place_id);
             let s1: u8 = match s0 == |codec|::CODEC_OK {
-                true -> |decl_wire|::write_id(@mutable writer, buf, header.structural_type),
+                true -> |decl_wire|::write_id(@mutable writer, buffer, header.structural_type),
                 false -> s0
             };
             let s2: u8 = match s1 == |codec|::CODEC_OK {
-                true -> |decl_wire|::write_u8(@mutable writer, buf, header.multiplicity),
+                true -> |decl_wire|::write_u8(@mutable writer, buffer, header.multiplicity),
                 false -> s1
             };
             let s3: u8 = match s2 == |codec|::CODEC_OK {
-                true -> |decl_wire|::write_ids(@mutable writer, buf, qualifications),
+                true -> |decl_wire|::write_ids(@mutable writer, buffer, qualifications),
                 false -> s2
             };
             let s4: u8 = match s3 == |codec|::CODEC_OK {
-                true -> write_path_qualifications(@mutable writer, buf, projected_qualifications),
+                true -> write_path_qualifications(@mutable writer, buffer, projected_qualifications),
                 false -> s3
             };
             let s5: u8 = match s4 == |codec|::CODEC_OK {
-                true -> write_path_qualifications(@mutable writer, buf, additional_input_qualifications),
+                true -> write_path_qualifications(@mutable writer, buffer, additional_input_qualifications),
                 false -> s4
             };
             let s6: u8 = match s5 == |codec|::CODEC_OK {
-                true -> write_qualification_establishments(@mutable writer, buf, establishments),
+                true -> write_qualification_establishments(@mutable writer, buffer, establishments),
                 false -> s5
             };
             let s7: u8 = match s6 == |codec|::CODEC_OK {
-                true -> write_claim_bindings(@mutable writer, buf, claims),
+                true -> write_claim_bindings(@mutable writer, buffer, claims),
                 false -> s6
             };
             match s7 == |codec|::CODEC_OK {
@@ -641,7 +641,7 @@ public machine encode_structural_operation_result_payload(
 // Encodes `OperationResult::Structural` (result tag 2 + `StructuralOperationResult` payload),
 // matching `machine_body_catalog.omg:1082-1129` and Rust `block_wire.rs::OperationResultField`.
 public machine encode_structural_operation_result(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     header: StructuralResultHeader,
     qualifications: @[u64],
@@ -653,14 +653,14 @@ public machine encode_structural_operation_result(
     transition {
         header.place_id == 0u64 || header.structural_type == 0u64 -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         |tags|::decode_multiplicity_tag(header.multiplicity).status != |codec|::CODEC_OK -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
-        offset > buf.length || buf.length - offset < 38u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        offset > buffer.length || buffer.length - offset < 38u64 -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ -> {
-            let r_tag: WireCursor = write_u8(buf, offset, TAG_OP_RESULT_STRUCTURAL);
+            let r_tag: WireCursor = write_u8(buffer, offset, TAG_OP_RESULT_STRUCTURAL);
             match r_tag.code == OK {
                 false -> WireCursor { code: r_tag.code, offset: offset },
                 true -> {
                     let r_body: WireCursor = encode_structural_operation_result_payload(
-                        buf,
+                        buffer,
                         r_tag.offset,
                         header,
                         qualifications,

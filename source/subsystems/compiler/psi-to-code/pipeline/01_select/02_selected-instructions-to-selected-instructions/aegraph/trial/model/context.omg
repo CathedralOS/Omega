@@ -29,13 +29,13 @@ public machine round_up_alignment(
 ) -> i64
     requires bytes >= -CONTEXT_MAX_ABS && bytes <= CONTEXT_MAX_ABS
     ensures result >= -CONTEXT_MAX_ABS - 16i64 && result <= CONTEXT_MAX_ABS + 16i64 {
-    let rem: i64 = bytes % CONTEXT_ALIGNMENT;
-    match rem == 0i64 {
+    let remaining: i64 = bytes % CONTEXT_ALIGNMENT;
+    match remaining == 0i64 {
         true -> bytes,
         false ->
             match bytes > 0i64 {
-                true -> bytes + (CONTEXT_ALIGNMENT - rem),
-                false -> bytes - rem
+                true -> bytes + (CONTEXT_ALIGNMENT - remaining),
+                false -> bytes - remaining
             }
     }
 }
@@ -130,18 +130,18 @@ public machine predict_joint_text(
 
     machine contains_i64(
         values: @[i64],
-        len: u64,
+        byte_length: u64,
         target: i64,
         index: u64
     ) -> bool8
-        requires len <= values.length && index <= len
-        terminates by len - index {
-        transition index < len {
+        requires byte_length <= values.length && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             false -> false,
             true ->
                 match values[index] == target {
                     true -> true,
-                    false -> contains_i64(values, len, target, index + 1u64)
+                    false -> contains_i64(values, byte_length, target, index + 1u64)
                 }
         }
     }

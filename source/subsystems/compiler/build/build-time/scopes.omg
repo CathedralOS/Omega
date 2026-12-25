@@ -44,10 +44,10 @@ public machine target_scope_key(
 }
 
 public machine scope_key_eq(
-    a: ScopeTargetKey,
-    b: ScopeTargetKey
+    left: ScopeTargetKey,
+    right: ScopeTargetKey
 ) -> bool8 {
-    a.has_target == b.has_target && (!a.has_target || a.target_hash == b.target_hash)
+    left.has_target == right.has_target && (!left.has_target || left.target_hash == right.target_hash)
 }
 
 // Mirrors `scopes.rs::ScalarApplicationCompletion::extend` root-target admission:
@@ -61,15 +61,15 @@ public machine validate_extension_root_targets(
     machine has_target(
         slots: @[RetainedScopeSlot],
         target_hash: u64,
-        j: u64
+        inner_index: u64
     ) -> bool8
-        requires j <= slots.length
-        terminates by slots.length - j {
-        transition j < slots.length {
+        requires inner_index <= slots.length
+        terminates by slots.length - inner_index {
+        transition inner_index < slots.length {
             true ->
-                match slots[j].key.has_target && slots[j].key.target_hash == target_hash {
+                match slots[inner_index].key.has_target && slots[inner_index].key.target_hash == target_hash {
                     true -> true,
-                    false -> has_target(slots, target_hash, j + 1u64)
+                    false -> has_target(slots, target_hash, inner_index + 1u64)
                 },
             false -> false
         }
@@ -78,14 +78,14 @@ public machine validate_extension_root_targets(
     machine check_roots(
         slots: @[RetainedScopeSlot],
         rs: @[ExtensionRootOverride],
-        i: u64
+        index: u64
     ) -> u8
-        requires i <= rs.length
-        terminates by rs.length - i {
-        transition i < rs.length {
+        requires index <= rs.length
+        terminates by rs.length - index {
+        transition index < rs.length {
             true ->
-                match has_target(slots, rs[i].target_hash, 0u64) {
-                    true -> check_roots(slots, rs, i + 1u64),
+                match has_target(slots, rs[index].target_hash, 0u64) {
+                    true -> check_roots(slots, rs, index + 1u64),
                     false -> SCOPE_ERR_UNKNOWN_ROOT_TARGET
                 },
             false -> SCOPE_OK
@@ -110,12 +110,12 @@ public machine take_retained_scope_for_extension(
         has_application_roots: false,
         application_roots_hash: 0u64
     };
-    let idx: u64 = find_untaken(retained, requested, 0u64);
-    match idx >= retained.length {
+    let index: u64 = find_untaken(retained, requested, 0u64);
+    match index >= retained.length {
         true -> TakeScopeResult { status: SCOPE_ERR_NO_RETAINED_SCOPE, slot: empty_slot },
         false -> {
-            let base: RetainedScopeSlot = retained[idx];
-            retained[idx].taken = true;
+            let base: RetainedScopeSlot = retained[index];
+            retained[index].taken = true;
             match requested.has_target {
                 false -> TakeScopeResult { status: SCOPE_OK, slot: base },
                 true -> {
@@ -144,15 +144,15 @@ public machine take_retained_scope_for_extension(
     machine find_untaken(
         slots: @mutable [RetainedScopeSlot],
         req: ScopeTargetKey,
-        i: u64
+        index: u64
     ) -> u64
-        requires i <= slots.length
-        terminates by slots.length - i {
-        transition i < slots.length {
+        requires index <= slots.length
+        terminates by slots.length - index {
+        transition index < slots.length {
             true ->
-                match !slots[i].taken && scope_key_eq(slots[i].key, req) {
-                    true -> i,
-                    false -> find_untaken(slots, req, i + 1u64)
+                match !slots[index].taken && scope_key_eq(slots[index].key, req) {
+                    true -> index,
+                    false -> find_untaken(slots, req, index + 1u64)
                 },
             false -> slots.length
         }
@@ -161,15 +161,15 @@ public machine take_retained_scope_for_extension(
     machine find_root_override(
         rs: @[ExtensionRootOverride],
         target_hash: u64,
-        i: u64
+        index: u64
     ) -> u64
-        requires i <= rs.length
-        terminates by rs.length - i {
-        transition i < rs.length {
+        requires index <= rs.length
+        terminates by rs.length - index {
+        transition index < rs.length {
             true ->
-                match rs[i].target_hash == target_hash {
-                    true -> i,
-                    false -> find_root_override(rs, target_hash, i + 1u64)
+                match rs[index].target_hash == target_hash {
+                    true -> index,
+                    false -> find_root_override(rs, target_hash, index + 1u64)
                 },
             false -> rs.length
         }

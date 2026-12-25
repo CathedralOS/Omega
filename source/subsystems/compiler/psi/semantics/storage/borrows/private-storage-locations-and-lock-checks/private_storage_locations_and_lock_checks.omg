@@ -5,10 +5,10 @@ use branch_conditions_and_witnesses.omg as branch_conds;
 use storage_locations.omg as locations;
 
 public machine private_storage_guards_compatible(
-    a: |branch_conds|::GuardConj,
-    b: |branch_conds|::GuardConj
+    left: |branch_conds|::GuardConj,
+    right: |branch_conds|::GuardConj
 ) -> bool8 {
-    |branch_conds|::compatible(a, b)
+    |branch_conds|::compatible(left, right)
 }
 
 public machine private_storage_witness_include_in_place(

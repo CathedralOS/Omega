@@ -114,15 +114,15 @@ public machine sort_dedup_u64(
 }
 
 machine push_u64(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64,
-    val: u64
+    value: u64
 ) -> u64
-    requires count <= buf.length
-    ensures result <= buf.length {
-    transition count < buf.length {
+    requires count <= buffer.length
+    ensures result <= buffer.length {
+    transition count < buffer.length {
         true -> {
-            buf[count] = val;
+            buffer[count] = value;
             count + 1u64
         },
         false -> count
@@ -131,14 +131,14 @@ machine push_u64(
 
 machine push_if(
     cond: bool8,
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     count: u64,
-    val: u64
+    value: u64
 ) -> u64
-    requires count <= buf.length
-    ensures result <= buf.length {
+    requires count <= buffer.length
+    ensures result <= buffer.length {
     transition cond {
-        true -> push_u64(buf, count, val),
+        true -> push_u64(buffer, count, value),
         false -> count
     }
 }
@@ -170,19 +170,19 @@ machine push_edge_callees(
 machine collect_callees_loop(
     edges: @[InvocationEdge],
     edge_count: u64,
-    idx: u64,
+    index: u64,
     out: @mutable [u64],
     written: u64
 ) -> u64
     requires edge_count <= edges.length
-    requires idx <= edge_count
+    requires index <= edge_count
     requires written <= out.length
     ensures result <= out.length
-    terminates by edge_count - idx {
-    transition idx < edge_count {
+    terminates by edge_count - index {
+    transition index < edge_count {
         true -> {
-            let next_written: u64 = push_edge_callees(edges[idx], out, written);
-            collect_callees_loop(edges, edge_count, idx + 1u64, out, next_written)
+            let next_written: u64 = push_edge_callees(edges[index], out, written);
+            collect_callees_loop(edges, edge_count, index + 1u64, out, next_written)
         },
         false -> written
     }
@@ -215,21 +215,21 @@ public machine reusable_analyses_compatible(
 machine clear_mutated_slots_loop(
     mutated_slots: @[u64],
     mutated_count: u64,
-    idx: u64,
+    index: u64,
     states: @mutable [DescriptorRow]
 )
     requires mutated_count <= mutated_slots.length
-    requires idx <= mutated_count
-    terminates by mutated_count - idx {
-    transition idx < mutated_count {
+    requires index <= mutated_count
+    terminates by mutated_count - index {
+    transition index < mutated_count {
         true -> {
-            let slot: u64 = mutated_slots[idx];
+            let slot: u64 = mutated_slots[index];
             transition slot < states.length {
                 true -> {
                     states[slot] = DescriptorRow::Cold;
-                    clear_mutated_slots_loop(mutated_slots, mutated_count, idx + 1u64, states)
+                    clear_mutated_slots_loop(mutated_slots, mutated_count, index + 1u64, states)
                 },
-                false -> clear_mutated_slots_loop(mutated_slots, mutated_count, idx + 1u64, states)
+                false -> clear_mutated_slots_loop(mutated_slots, mutated_count, index + 1u64, states)
             }
         },
         false -> {}
@@ -300,36 +300,36 @@ public machine entry_state_cell_eligible(
 machine clear_bools_loop(
     flags: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= flags.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            flags[idx] = false;
-            clear_bools_loop(flags, count, idx + 1u64)
+            flags[index] = false;
+            clear_bools_loop(flags, count, index + 1u64)
         },
         false -> {}
     }
 }
 
 machine push_slice_loop(
-    src: @[u64],
+    source: @[u64],
     start: u64,
     end: u64,
-    dst: @mutable [u64],
+    destination: @mutable [u64],
     dst_len: u64
 ) -> u64
     requires start <= end
-    requires end <= src.length
-    requires dst_len <= dst.length
-    ensures result <= dst.length
+    requires end <= source.length
+    requires dst_len <= destination.length
+    ensures result <= destination.length
     terminates by end - start {
     transition start < end {
         true -> {
-            let next_len: u64 = push_u64(dst, dst_len, src[start]);
-            push_slice_loop(src, start + 1u64, end, dst, next_len)
+            let next_len: u64 = push_u64(destination, dst_len, source[start]);
+            push_slice_loop(source, start + 1u64, end, destination, next_len)
         },
         false -> dst_len
     }

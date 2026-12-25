@@ -179,41 +179,42 @@ public machine realization_of(
 }
 
 public machine realization_operand_count(
-    r: SaturatingRealization
+    range_value: SaturatingRealization
 ) -> u64 {
-    match r.kind == SAT_REAL_ADD_U64 || r.kind == SAT_REAL_SUBTRACT_UNSIGNED || r.kind == SAT_REAL_DIVIDE_UNSIGNED || r.kind == SAT_REAL_REMAINDER {
+    match range_value.kind == SAT_REAL_ADD_U64 || range_value.kind == SAT_REAL_SUBTRACT_UNSIGNED || range_value.kind == SAT_REAL_DIVIDE_UNSIGNED
+            || range_value.kind == SAT_REAL_REMAINDER {
         true -> 3u64,
         _ -> 4u64
     }
 }
 
 public machine realization_defines_nzcv(
-    r: SaturatingRealization
+    range_value: SaturatingRealization
 ) -> bool8 {
-    r.kind != SAT_REAL_DIVIDE_UNSIGNED && r.kind != SAT_REAL_REMAINDER
+    range_value.kind != SAT_REAL_DIVIDE_UNSIGNED && range_value.kind != SAT_REAL_REMAINDER
 }
 
 public machine realization_upper_condition(
-    r: SaturatingRealization
+    range_value: SaturatingRealization
 ) -> u32 {
-    match r.kind == SAT_REAL_CLAMP_NARROW && r.operation == SAT_OP_MULTIPLY && !carrier_is_signed(r.carrier) {
+    match range_value.kind == SAT_REAL_CLAMP_NARROW && range_value.operation == SAT_OP_MULTIPLY && !carrier_is_signed(range_value.carrier) {
         true -> 8u32,
         _ -> 12u32
     }
 }
 
 public machine realization_clamp_bounds(
-    r: SaturatingRealization
+    range_value: SaturatingRealization
 ) -> ClampBounds {
-    transition r.kind != SAT_REAL_CLAMP_NARROW {
+    transition range_value.kind != SAT_REAL_CLAMP_NARROW {
         true -> ClampBounds { count: 0u8, bound0: 0u64, bound1: 0u64 },
         _ -> {
-            let max_b: u64 = carrier_maximum_bits(r.carrier);
-            transition carrier_is_signed(r.carrier) && r.operation != SAT_OP_DIVIDE {
+            let max_b: u64 = carrier_maximum_bits(range_value.carrier);
+            transition carrier_is_signed(range_value.carrier) && range_value.operation != SAT_OP_DIVIDE {
                 true -> ClampBounds {
                         count: 2u8,
                         bound0: max_b,
-                        bound1: carrier_minimum_bits(r.carrier)
+                        bound1: carrier_minimum_bits(range_value.carrier)
                     },
                 _ -> ClampBounds { count: 1u8, bound0: max_b, bound1: 0u64 }
             }
@@ -222,14 +223,14 @@ public machine realization_clamp_bounds(
 }
 
 public machine realization_byte_size(
-    r: SaturatingRealization
+    range_value: SaturatingRealization
 ) -> u16 {
-    transition r.kind {
+    transition range_value.kind {
         0u8 -> 8u16,
         1u8 -> 8u16,
         2u8 -> 4u16,
         3u8 -> {
-            match carrier_is_signed(r.carrier) && r.operation != SAT_OP_DIVIDE {
+            match carrier_is_signed(range_value.carrier) && range_value.operation != SAT_OP_DIVIDE {
                 true -> 28u16,
                 _ -> 16u16
             }

@@ -57,22 +57,22 @@ machine select(
     declaration: u32,
     application: u32,
     selected: @mutable |calls|::PolicyInstance,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= requests.length
-    terminates by requests.length - i {
-    transition i == requests.length {
+    requires index <= requests.length
+    terminates by requests.length - index {
+    transition index == requests.length {
         true -> selected.application == application,
         false -> {
-            let row: |calls|::CallingPolicyRequestRow = requests[i];
+            let row: |calls|::CallingPolicyRequestRow = requests[index];
             transition {
-                !row.declaration_ok || row.declaration_identity != declaration -> select(semantic, requests, declaration, application, selected, i + 1),
+                !row.declaration_ok || row.declaration_identity != declaration -> select(semantic, requests, declaration, application, selected, index + 1),
                 !row.instances_ok || row.instances_start > row.end || row.end > semantic.length -> false,
                 _ -> {
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.instances_start };
                     transition instances(@semantic[..row.end], @mutable reader, application, selected, row.instance_or_refusal_count) {
                         false -> false,
-                        true -> select(semantic, requests, declaration, application, selected, i + 1)
+                        true -> select(semantic, requests, declaration, application, selected, index + 1)
                     }
                 }
             }
@@ -204,13 +204,13 @@ machine signatures_present(
     machine signature_index(
         rows: @[|calls|::CallingAbiSignatureRow],
         id: u64,
-        i: u64
+        index: u64
     ) -> u64
-        requires i <= rows.length
-        terminates by rows.length - i {
+        requires index <= rows.length
+        terminates by rows.length - index {
         transition {
-            i == rows.length || rows[i].signature_id == id -> i,
-            _ -> signature_index(rows, id, i + 1)
+            index == rows.length || rows[index].signature_id == id -> index,
+            _ -> signature_index(rows, id, index + 1)
         }
     }
 }

@@ -99,8 +99,8 @@ machine walk_gs_ops(
                 site_id: 0u32
             },
         false -> {
-            let op: GsOp = ops[op_idx];
-            match op.kind {
+            let operation: GsOp = ops[op_idx];
+            match operation.kind {
                 1u8 -> walk_gs_ops(op_idx + 1u64, op_end, ops, toggle_gs(regime)),
                 2u8 -> OpsWalkResult { regime: regime, halted: true, error_code: 0u8, site_id: 0u32 },
                 3u8 ->
@@ -110,13 +110,13 @@ machine walk_gs_ops(
                                 regime: regime,
                                 halted: false,
                                 error_code: 1u8,
-                                site_id: op.op_id
+                                site_id: operation.op_id
                             },
                         _ -> OpsWalkResult {
                                 regime: regime,
                                 halted: false,
                                 error_code: 2u8,
-                                site_id: op.op_id
+                                site_id: operation.op_id
                             }
                     },
                 0u8 -> walk_gs_ops(op_idx + 1u64, op_end, ops, regime),
@@ -124,7 +124,7 @@ machine walk_gs_ops(
                         regime: regime,
                         halted: false,
                         error_code: GS_ERR_ANALYSIS_INCOMPLETE,
-                        site_id: op.op_id
+                        site_id: operation.op_id
                     }
             }
         }
@@ -154,9 +154,9 @@ machine propagate_gs_succs(
             match target < block_count && target < entry_states.length {
                 false -> GsPushResult { ok: false, len: w_len },
                 true -> {
-                    let cur: u8 = entry_states[target];
-                    let joined: u8 = join_gs(cur, regime);
-                    match joined != cur {
+                    let current: u8 = entry_states[target];
+                    let joined: u8 = join_gs(current, regime);
+                    match joined != current {
                         true -> {
                             entry_states[target] = joined;
                             match w_len < worklist.length && target <= 4294967295u64 {
@@ -177,17 +177,17 @@ machine propagate_gs_succs(
 
 machine clear_gs_states(
     count: u64,
-    i: u64,
-    buf: @mutable [u8]
+    index: u64,
+    buffer: @mutable [u8]
 ) -> u64
-    requires count <= buf.length
-    requires i <= count
-    terminates by count - i {
-    transition i == count {
+    requires count <= buffer.length
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> count,
         false -> {
-            buf[i] = 0u8;
-            clear_gs_states(count, i + 1u64, buf)
+            buffer[index] = 0u8;
+            clear_gs_states(count, index + 1u64, buffer)
         }
     }
 }
@@ -215,19 +215,22 @@ machine gs_worklist_loop(
                 true -> GsCheckResult { error_code: GS_ERR_ANALYSIS_INCOMPLETE, site_id: 0u32 },
                 false -> {
                     let rem_len: u64 = w_len - 1u64;
-                    let idx: u64 = worklist[rem_len] as u64;
-                    match idx < block_count && idx < entry_states.length && idx < blocks.length {
+                    let index: u64 = worklist[rem_len] as u64;
+                    match index < block_count && index < entry_states.length && index < blocks.length {
                         false -> GsCheckResult { error_code: GS_ERR_ANALYSIS_INCOMPLETE, site_id: 0u32 },
                         true -> {
-                            let init_regime: u8 = entry_states[idx];
+                            let init_regime: u8 = entry_states[index];
                             match init_regime == 0u8 {
                                 true -> gs_worklist_loop(budget - 1u64, rem_len, block_count, enters_with_user_gs, blocks, ops, succs, entry_states, worklist),
                                 false -> {
-                                    let blk: GsBlock = blocks[idx];
-                                    let os: u64 = blk.op_start as u64;
-                                    let oe: u64 = blk.op_end as u64;
+                                    let block: GsBlock = blocks[index];
+                                    let os: u64 = block.op_start as u64;
+                                    let oe: u64 = block.op_end as u64;
                                     match os <= oe && oe <= ops.length {
-                                        false -> GsCheckResult { error_code: GS_ERR_ANALYSIS_INCOMPLETE, site_id: blk.edge_id },
+                                        false -> GsCheckResult {
+                                                error_code: GS_ERR_ANALYSIS_INCOMPLETE,
+                                                site_id: block.edge_id
+                                            },
                                         true -> {
                                             let wr: OpsWalkResult = walk_gs_ops(os, oe, ops, init_regime);
                                             match wr.error_code != 0u8 {
@@ -247,7 +250,7 @@ machine gs_worklist_loop(
                                                                 worklist
                                                             ),
                                                         false ->
-                                                            match blk.term_kind {
+                                                            match block.term_kind {
                                                                 0u8 ->
                                                                     match wr.regime {
                                                                         1u8 ->
@@ -262,15 +265,15 @@ machine gs_worklist_loop(
                                                                                 entry_states,
                                                                                 worklist
                                                                             ),
-                                                                        2u8 -> GsCheckResult { error_code: 3u8, site_id: blk.edge_id },
-                                                                        _ -> GsCheckResult { error_code: 4u8, site_id: blk.edge_id }
+                                                                        2u8 -> GsCheckResult { error_code: 3u8, site_id: block.edge_id },
+                                                                        _ -> GsCheckResult { error_code: 4u8, site_id: block.edge_id }
                                                                     },
                                                                 1u8 ->
                                                                     match wr.regime {
-                                                                        3u8 -> GsCheckResult { error_code: 5u8, site_id: blk.edge_id },
+                                                                        3u8 -> GsCheckResult { error_code: 5u8, site_id: block.edge_id },
                                                                         1u8 ->
                                                                             match enters_with_user_gs {
-                                                                                true -> GsCheckResult { error_code: 6u8, site_id: blk.edge_id },
+                                                                                true -> GsCheckResult { error_code: 6u8, site_id: block.edge_id },
                                                                                 false ->
                                                                                     gs_worklist_loop(
                                                                                         budget - 1u64,
@@ -299,7 +302,7 @@ machine gs_worklist_loop(
                                                                     },
                                                                 2u8 ->
                                                                     match wr.regime == 3u8 {
-                                                                        true -> GsCheckResult { error_code: 5u8, site_id: blk.edge_id },
+                                                                        true -> GsCheckResult { error_code: 5u8, site_id: block.edge_id },
                                                                         false ->
                                                                             gs_worklist_loop(
                                                                                 budget - 1u64,
@@ -314,10 +317,14 @@ machine gs_worklist_loop(
                                                                             )
                                                                     },
                                                                 4u8 -> {
-                                                                    let ss: u64 = blk.succ_start as u64;
-                                                                    let se: u64 = blk.succ_end as u64;
+                                                                    let ss: u64 = block.succ_start as u64;
+                                                                    let se: u64 = block.succ_end as u64;
                                                                     match ss <= se && se <= succs.length {
-                                                                        false -> GsCheckResult { error_code: GS_ERR_ANALYSIS_INCOMPLETE, site_id: blk.edge_id },
+                                                                        false ->
+                                                                            GsCheckResult {
+                                                                                error_code: GS_ERR_ANALYSIS_INCOMPLETE,
+                                                                                site_id: block.edge_id
+                                                                            },
                                                                         true -> {
                                                                             let pushed: GsPushResult = propagate_gs_succs(
                                                                                 ss,
@@ -333,7 +340,7 @@ machine gs_worklist_loop(
                                                                                 false ->
                                                                                     GsCheckResult {
                                                                                         error_code: GS_ERR_ANALYSIS_INCOMPLETE,
-                                                                                        site_id: blk.edge_id
+                                                                                        site_id: block.edge_id
                                                                                     },
                                                                                 true ->
                                                                                     gs_worklist_loop(
@@ -363,7 +370,10 @@ machine gs_worklist_loop(
                                                                         entry_states,
                                                                         worklist
                                                                     ),
-                                                                _ -> GsCheckResult { error_code: GS_ERR_ANALYSIS_INCOMPLETE, site_id: blk.edge_id }
+                                                                _ -> GsCheckResult {
+                                                                        error_code: GS_ERR_ANALYSIS_INCOMPLETE,
+                                                                        site_id: block.edge_id
+                                                                    }
                                                             }
                                                     }
                                             }

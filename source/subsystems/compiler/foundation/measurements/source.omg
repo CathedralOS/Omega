@@ -85,16 +85,16 @@ public machine stage_write_label(
         label: @[u8],
         out: @mutable [u8],
         start: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires start <= out.length, label.length <= out.length - start, idx <= label.length
+        requires start <= out.length, label.length <= out.length - start, index <= label.length
         reaches none
-        terminates by label.length - idx {
-        transition idx < label.length {
-            false -> start + idx,
+        terminates by label.length - index {
+        transition index < label.length {
+            false -> start + index,
             true -> {
-                out[start + idx] = label[idx];
-                write(label, out, start, idx + 1u64)
+                out[start + index] = label[index];
+                write(label, out, start, index + 1u64)
             }
         }
     }
@@ -102,29 +102,29 @@ public machine stage_write_label(
 
 public machine stage_matches_label(
     stage_id: u16,
-    buf: @[u8],
+    buffer: @[u8],
     buf_off: u64,
     buf_len: u64
 ) -> bool8 {
     let label: @[u8] = stage_label(stage_id);
-    transition buf_len != 0u64 && buf_len == label.length && buf_off <= buf.length && label.length <= buf.length - buf_off {
-        true -> equal(label, buf, buf_off, 0u64),
+    transition buf_len != 0u64 && buf_len == label.length && buf_off <= buffer.length && label.length <= buffer.length - buf_off {
+        true -> equal(label, buffer, buf_off, 0u64),
         false -> false
     }
 
     machine equal(
         label: @[u8],
-        buf: @[u8],
+        buffer: @[u8],
         start: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires start <= buf.length, label.length <= buf.length - start, idx <= label.length
+        requires start <= buffer.length, label.length <= buffer.length - start, index <= label.length
         reaches none
-        terminates by label.length - idx {
+        terminates by label.length - index {
         transition {
-            idx == label.length -> true,
-            label[idx] != buf[start + idx] -> false,
-            _ -> equal(label, buf, start, idx + 1u64)
+            index == label.length -> true,
+            label[index] != buffer[start + index] -> false,
+            _ -> equal(label, buffer, start, index + 1u64)
         }
     }
 }

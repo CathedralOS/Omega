@@ -92,38 +92,38 @@ public data SettlementOutcome [copy] {
 }
 
 machine sym_eq(
-    a: |order|::SymbolKey,
-    b: |order|::SymbolKey
+    left: |order|::SymbolKey,
+    right: |order|::SymbolKey
 ) -> bool8
     reaches none {
-    a.arena_index == b.arena_index && a.generation == b.generation
+    left.arena_index == right.arena_index && left.generation == right.generation
 }
 
 machine sym_lt(
-    a: |order|::SymbolKey,
-    b: |order|::SymbolKey
+    left: |order|::SymbolKey,
+    right: |order|::SymbolKey
 ) -> bool8
     reaches none {
-    match a.arena_index < b.arena_index {
+    match left.arena_index < right.arena_index {
         true -> true,
-        false -> a.arena_index == b.arena_index && a.generation < b.generation
+        false -> left.arena_index == right.arena_index && left.generation < right.generation
     }
 }
 
 machine is_sorted_syms_loop(
-    arr: @[|order|::SymbolKey],
-    len: u64,
-    idx: u64
+    array: @[|order|::SymbolKey],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= arr.length && idx <= len
+    requires byte_length <= array.length && index <= byte_length
     reaches none
-    terminates by len - idx {
-    match len == 0u64 || idx >= len - 1u64 {
+    terminates by byte_length - index {
+    match byte_length == 0u64 || index >= byte_length - 1u64 {
         true -> true,
         false ->
-            match sym_lt(arr[idx + 1u64], arr[idx]) {
+            match sym_lt(array[index + 1u64], array[index]) {
                 true -> false,
-                false -> is_sorted_syms_loop(arr, len, idx + 1u64)
+                false -> is_sorted_syms_loop(array, byte_length, index + 1u64)
             }
     }
 }
@@ -219,14 +219,14 @@ machine sort_syms_heapsort(
 }
 
 machine sort_syms_if_needed(
-    arr: @mutable [|order|::SymbolKey],
-    len: u64
+    array: @mutable [|order|::SymbolKey],
+    byte_length: u64
 )
-    requires len <= arr.length
+    requires byte_length <= array.length
     reaches none {
-    match len > 1u64 && !is_sorted_syms_loop(arr, len, 0u64) {
+    match byte_length > 1u64 && !is_sorted_syms_loop(array, byte_length, 0u64) {
         true -> {
-            sort_syms_heapsort(arr, len);
+            sort_syms_heapsort(array, byte_length);
         },
         false -> {}
     };
@@ -234,12 +234,12 @@ machine sort_syms_if_needed(
 
 // Binary search in sorted `only_described[lo..lo+span]`.
 machine bsearch_sym_loop(
-    arr: @[|order|::SymbolKey],
+    array: @[|order|::SymbolKey],
     lo: u64,
     span: u64,
     target: |order|::SymbolKey
 ) -> bool8
-    requires lo <= arr.length && span <= arr.length - lo
+    requires lo <= array.length && span <= array.length - lo
     reaches none
     terminates by span {
     match span == 0u64 {
@@ -247,17 +247,17 @@ machine bsearch_sym_loop(
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < arr.length - lo {
+            match half <= span_m1 && half < array.length - lo {
                 false -> false,
                 true -> {
                     let mid: u64 = lo + half;
-                    let cur: |order|::SymbolKey = arr[mid];
-                    match sym_eq(cur, target) {
+                    let current: |order|::SymbolKey = array[mid];
+                    match sym_eq(current, target) {
                         true -> true,
                         false ->
-                            match sym_lt(cur, target) {
-                                true -> bsearch_sym_loop(arr, mid + 1u64, span_m1 - half, target),
-                                false -> bsearch_sym_loop(arr, lo, half, target)
+                            match sym_lt(current, target) {
+                                true -> bsearch_sym_loop(array, mid + 1u64, span_m1 - half, target),
+                                false -> bsearch_sym_loop(array, lo, half, target)
                             }
                     }
                 }
@@ -268,18 +268,18 @@ machine bsearch_sym_loop(
 
 machine copy_start_to_pending_loop(
     start: @[|order|::SymbolKey],
-    idx: u64,
+    index: u64,
     pending: @mutable [|order|::SymbolKey]
 ) -> u64
-    requires idx <= start.length && start.length <= pending.length
+    requires index <= start.length && start.length <= pending.length
     ensures result == start.length
     reaches none
-    terminates by start.length - idx {
-    match idx == start.length {
-        true -> idx,
+    terminates by start.length - index {
+    match index == start.length {
+        true -> index,
         false -> {
-            pending[idx] = start[idx];
-            copy_start_to_pending_loop(start, idx + 1u64, pending)
+            pending[index] = start[index];
+            copy_start_to_pending_loop(start, index + 1u64, pending)
         }
     }
 }
@@ -446,8 +446,8 @@ machine visit_one_reach_node(
             },
         false -> {
             let sym: |order|::SymbolKey = rows[raw_idx].refusal_target;
-            let idx: u64 = sym.arena_index as u64;
-            match idx >= rows.length || !rows[idx].valid || visited[idx] {
+            let index: u64 = sym.arena_index as u64;
+            match index >= rows.length || !rows[index].valid || visited[index] {
                 true ->
                     VisitStep {
                         overflow: false,
@@ -469,7 +469,7 @@ machine visit_one_reach_node(
                                 next_exec: exec_len
                             },
                         false -> {
-                            visited[idx] = true;
+                            visited[index] = true;
                             out_source[src_len] = sym;
                             let next_src: u64 = src_len + 1u64;
                             let next_exec: u64 = match executes {
@@ -479,12 +479,12 @@ machine visit_one_reach_node(
                                 },
                                 false -> exec_len
                             };
-                            let row: SymbolDependencyRow = rows[idx];
+                            let row: SymbolDependencyRow = rows[index];
                             let es: u64 = row.edge_start;
-                            let el: u64 = row.edge_len;
+                            let element: u64 = row.edge_len;
                             let os: u64 = row.only_described_start;
                             let ol: u64 = row.only_described_len;
-                            match es <= edges.length && el <= edges.length - es && os <= only_described.length && ol <= only_described.length - os
+                            match es <= edges.length && element <= edges.length - es && os <= only_described.length && ol <= only_described.length - os
                                     && next_exec <= exec_cap {
                                 false ->
                                     VisitStep {
@@ -499,7 +499,7 @@ machine visit_one_reach_node(
                                     let pe: PushEdgesResult = push_reach_edges_loop(
                                         edges,
                                         es,
-                                        es + el,
+                                        es + element,
                                         only_described,
                                         os,
                                         os + ol,
@@ -727,17 +727,17 @@ machine computation_reach_loop(
 
 machine zero_visited_bools(
     visited: @mutable [bool8],
-    idx: u64,
-    len: u64
+    index: u64,
+    byte_length: u64
 )
-    requires len <= visited.length && idx <= len
+    requires byte_length <= visited.length && index <= byte_length
     reaches none
-    terminates by len - idx {
-    transition idx == len {
+    terminates by byte_length - index {
+    transition index == byte_length {
         true -> {},
         false -> {
-            visited[idx] = false;
-            zero_visited_bools(visited, idx + 1u64, len)
+            visited[index] = false;
+            zero_visited_bools(visited, index + 1u64, byte_length)
         }
     }
 }
@@ -764,7 +764,7 @@ public machine computation_reach(
             let init_pending: u64 = copy_start_to_pending_loop(start, 0u64, pending);
             let src_cap: u64 = out_source.length;
             let exec_cap: u64 = out_executed.length;
-            let res: ReachSummary = computation_reach_loop(
+            let outcome: ReachSummary = computation_reach_loop(
                 rows,
                 edges,
                 only_described,
@@ -781,12 +781,12 @@ public machine computation_reach(
                 exec_cap,
                 0u64
             );
-            match res.overflow {
-                true -> res,
+            match outcome.overflow {
+                true -> outcome,
                 false -> {
-                    sort_syms_if_needed(out_source, res.source_len);
-                    sort_syms_if_needed(out_executed, res.executed_len);
-                    res
+                    sort_syms_if_needed(out_source, outcome.source_len);
+                    sort_syms_if_needed(out_executed, outcome.executed_len);
+                    outcome
                 }
             }
         }
@@ -841,19 +841,19 @@ machine flatten_kinds_loop(
 machine total_kind_values_bounded(
     kinds: @[DemandedKindSpec],
     kind_index: u64,
-    acc: u64,
+    accumulator: u64,
     max_values: u64
 ) -> u64
-    requires kind_index <= kinds.length && max_values <= MAX_SETTLE_VALUES && acc <= max_values
+    requires kind_index <= kinds.length && max_values <= MAX_SETTLE_VALUES && accumulator <= max_values
     reaches none
     terminates by kinds.length - kind_index {
     match kind_index == kinds.length {
-        true -> acc,
+        true -> accumulator,
         false -> {
             let count: u64 = kinds[kind_index].value_count;
-            match count > max_values - acc {
+            match count > max_values - accumulator {
                 true -> max_values + 1u64,
-                false -> total_kind_values_bounded(kinds, kind_index + 1u64, acc + count, max_values)
+                false -> total_kind_values_bounded(kinds, kind_index + 1u64, accumulator + count, max_values)
             }
         }
     }
@@ -977,26 +977,26 @@ machine count_families_loop(
     item_count: u64,
     prev_kind: u8,
     has_prev: bool8,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires item_index <= item_count && item_count <= items.length
     reaches none
     terminates by item_count - item_index {
     match item_index == item_count {
-        true -> acc,
+        true -> accumulator,
         false -> {
-            let pos: u64 = items[item_index] as u64;
-            match pos >= slots.length {
-                true -> acc,
+            let position: u64 = items[item_index] as u64;
+            match position >= slots.length {
+                true -> accumulator,
                 false -> {
-                    let kind_tag: u8 = slots[pos].kind;
+                    let kind_tag: u8 = slots[position].kind;
                     let next_acc: u64 = match !has_prev || kind_tag != prev_kind {
                         true ->
-                            match acc < MAX_SETTLE_VALUES {
-                                true -> acc + 1u64,
-                                false -> acc
+                            match accumulator < MAX_SETTLE_VALUES {
+                                true -> accumulator + 1u64,
+                                false -> accumulator
                             },
-                        false -> acc
+                        false -> accumulator
                     };
                     count_families_loop(slots, items, item_index + 1u64, item_count, kind_tag, true, next_acc)
                 }
@@ -1010,18 +1010,18 @@ machine count_planned_calls_loop(
     items: @[u32],
     item_index: u64,
     item_count: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires item_index <= item_count && item_count <= items.length
     reaches none
     terminates by item_count - item_index {
     match item_index == item_count {
-        true -> acc,
+        true -> accumulator,
         false -> {
-            let pos: u64 = items[item_index] as u64;
-            let next_acc: u64 = match pos < specs.length && specs[pos].has_planned_call && acc < MAX_SETTLE_VALUES {
-                true -> acc + 1u64,
-                false -> acc
+            let position: u64 = items[item_index] as u64;
+            let next_acc: u64 = match position < specs.length && specs[position].has_planned_call && accumulator < MAX_SETTLE_VALUES {
+                true -> accumulator + 1u64,
+                false -> accumulator
             };
             count_planned_calls_loop(specs, items, item_index + 1u64, item_count, next_acc)
         }
@@ -1057,8 +1057,8 @@ machine settle_round_items_with_scratch(
     match item_index == item_count {
         true -> SettleRoundItemsResult { ok: true, settled_len: settled_len, served: served },
         false -> {
-            let pos: u32 = items[item_index];
-            let pos_u64: u64 = pos as u64;
+            let position: u32 = items[item_index];
+            let pos_u64: u64 = position as u64;
             match pos_u64 >= slots.length || settled_len >= out_settled.length {
                 true -> SettleRoundItemsResult { ok: false, settled_len: settled_len, served: served },
                 false -> {
@@ -1070,7 +1070,7 @@ machine settle_round_items_with_scratch(
                     match !|order|::demand_order_settle(header, reader_starts, readers, waiting_for, settled, ready, pos_u64) {
                         true -> SettleRoundItemsResult { ok: false, settled_len: settled_len, served: served },
                         false -> {
-                            out_settled[settled_len] = pos;
+                            out_settled[settled_len] = position;
                             settle_round_items_with_scratch(
                                 header,
                                 reader_starts,

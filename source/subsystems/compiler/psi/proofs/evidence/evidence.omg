@@ -35,15 +35,15 @@ public machine pe_resolve_write_formal(
 
 // 3. content_and_recursion.omg
 public machine pe_claim_projection_cmp(
-    a: |cr|::ContentClaimProjection,
-    b: |cr|::ContentClaimProjection
+    left: |cr|::ContentClaimProjection,
+    right: |cr|::ContentClaimProjection
 ) -> i8 {
-    |cr|::claim_projection_cmp(a, b)
+    |cr|::claim_projection_cmp(left, right)
 }
 
 // 4. values_and_outputs.omg
 public machine pe_target_has_machine(
-    t: |vo|::EvidenceCallableTarget
+    target: |vo|::EvidenceCallableTarget
 ) -> bool8 {
-    |vo|::target_has_machine(t)
+    |vo|::target_has_machine(target)
 }

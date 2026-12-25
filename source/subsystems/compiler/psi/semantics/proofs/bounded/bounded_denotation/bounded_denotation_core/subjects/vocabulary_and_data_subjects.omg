@@ -191,9 +191,9 @@ public data DuplicateCheckResult [copy] {
 // =========================================================================
 
 public machine binary_op_slot(
-    op: BinaryOp
+    operation: BinaryOp
 ) -> u64 {
-    match op {
+    match operation {
         BinaryOp::Add -> 0u64,
         BinaryOp::Sub -> 1u64,
         BinaryOp::Mul -> 2u64
@@ -201,13 +201,13 @@ public machine binary_op_slot(
 }
 
 public machine binary_op_eval_i64(
-    op: BinaryOp,
+    operation: BinaryOp,
     left: i64,
     right: i64
 ) -> CheckedI64Result {
     let min_i64: i64 = -9223372036854775807i64 - 1i64;
     let max_i64: i64 = 9223372036854775807i64;
-    match op {
+    match operation {
         BinaryOp::Add ->
             match right >= 0i64 {
                 true ->
@@ -646,29 +646,29 @@ public machine affine_equality_for(
     machine scan(
         defs: @[AffineEqualityEntry],
         subject: u32,
-        idx: u64
+        index: u64
     ) -> AffineEqualityMatch
-        requires idx <= defs.length
-        terminates by defs.length - idx {
-        transition idx < defs.length {
+        requires index <= defs.length
+        terminates by defs.length - index {
+        transition index < defs.length {
             true -> {
-                let e: AffineEqualityEntry = defs[idx];
-                match e.left_term == subject {
+                let entry: AffineEqualityEntry = defs[index];
+                match entry.left_term == subject {
                     true -> AffineEqualityMatch {
                             found: true,
-                            other_term: e.right_term,
-                            evidence_handle: e.evidence_handle,
-                            entry_index: idx
+                            other_term: entry.right_term,
+                            evidence_handle: entry.evidence_handle,
+                            entry_index: index
                         },
                     false ->
-                        match e.right_term == subject {
+                        match entry.right_term == subject {
                             true -> AffineEqualityMatch {
                                     found: true,
-                                    other_term: e.left_term,
-                                    evidence_handle: e.evidence_handle,
-                                    entry_index: idx
+                                    other_term: entry.left_term,
+                                    evidence_handle: entry.evidence_handle,
+                                    entry_index: index
                                 },
-                            false -> scan(defs, subject, idx + 1u64)
+                            false -> scan(defs, subject, index + 1u64)
                         }
                 }
             },
@@ -702,13 +702,13 @@ public machine affine_witness_root_expression(
         false ->
             match definition_axiom_count == 1u64 {
                 true -> {
-                    let m: AffineEqualityMatch = affine_equality_for(defs, root);
-                    match m.found {
+                    let mask: AffineEqualityMatch = affine_equality_for(defs, root);
+                    match mask.found {
                         true -> AffineWitnessRootResult {
                                 ok: true,
-                                expr_term: m.other_term,
+                                expr_term: mask.other_term,
                                 used_definition: true,
-                                evidence_handle: m.evidence_handle
+                                evidence_handle: mask.evidence_handle
                             },
                         false -> AffineWitnessRootResult {
                                 ok: false,
@@ -765,15 +765,15 @@ public machine data_tables_find_declaration(
         decls: @[DeclaredDataRecord],
         limit: u64,
         structural_type: u32,
-        idx: u64
+        entry_index: u64
     ) -> LookupIndexResult
-        requires limit <= decls.length && idx <= limit
-        terminates by limit - idx {
-        transition idx < limit {
+        requires limit <= decls.length && entry_index <= limit
+        terminates by limit - entry_index {
+        transition entry_index < limit {
             true ->
-                match decls[idx].structural_type == structural_type {
-                    true -> LookupIndexResult { found: true, index: idx },
-                    false -> scan(decls, limit, structural_type, idx + 1u64)
+                match decls[entry_index].structural_type == structural_type {
+                    true -> LookupIndexResult { found: true, index: entry_index },
+                    false -> scan(decls, limit, structural_type, entry_index + 1u64)
                 },
             false -> LookupIndexResult { found: false, index: 0u64 }
         }
@@ -794,15 +794,15 @@ public machine data_tables_find_subject(
         subjects: @[BoundDataSubject],
         limit: u64,
         place_id: u32,
-        idx: u64
+        entry_index: u64
     ) -> LookupIndexResult
-        requires limit <= subjects.length && idx <= limit
-        terminates by limit - idx {
-        transition idx < limit {
+        requires limit <= subjects.length && entry_index <= limit
+        terminates by limit - entry_index {
+        transition entry_index < limit {
             true ->
-                match subjects[idx].place_id == place_id {
-                    true -> LookupIndexResult { found: true, index: idx },
-                    false -> scan(subjects, limit, place_id, idx + 1u64)
+                match subjects[entry_index].place_id == place_id {
+                    true -> LookupIndexResult { found: true, index: entry_index },
+                    false -> scan(subjects, limit, place_id, entry_index + 1u64)
                 },
             false -> LookupIndexResult { found: false, index: 0u64 }
         }
@@ -857,8 +857,8 @@ public machine data_tables_register_subject(
                             let existing_decl: LookupIndexResult = data_tables_find_declaration(tables, structural_type);
                             match existing_decl.found && existing_decl.index < DATA_DECL_CAP {
                                 true -> {
-                                    let rec: DeclaredDataRecord = tables.declarations[existing_decl.index];
-                                    match rec.shape_hash == shape_hash && rec.case_count == case_count {
+                                    let record: DeclaredDataRecord = tables.declarations[existing_decl.index];
+                                    match record.shape_hash == shape_hash && record.case_count == case_count {
                                         true -> {
                                             let after_u64: u64 = (next_decl_entry as u64) + 1u64;
                                             match after_u64 <= 4294967295u64 {
@@ -872,7 +872,7 @@ public machine data_tables_register_subject(
                                                     tables.subject_len = s_idx + 1u64;
                                                     RegisterDataSubjectResult {
                                                         status: DATA_SUBJECT_OK,
-                                                        sum_entry: rec.decl_entry,
+                                                        sum_entry: record.decl_entry,
                                                         input_entry: next_decl_entry,
                                                         reused_declaration: true,
                                                         next_decl_entry: after_u64 as u32
@@ -964,15 +964,15 @@ public machine data_case_position(
     machine scan(
         case_ids: @[u32],
         target_case: u32,
-        idx: u64
+        entry_index: u64
     ) -> LookupIndexResult
-        requires idx <= case_ids.length
-        terminates by case_ids.length - idx {
-        transition idx < case_ids.length {
+        requires entry_index <= case_ids.length
+        terminates by case_ids.length - entry_index {
+        transition entry_index < case_ids.length {
             true ->
-                match case_ids[idx] == target_case {
-                    true -> LookupIndexResult { found: true, index: idx },
-                    false -> scan(case_ids, target_case, idx + 1u64)
+                match case_ids[entry_index] == target_case {
+                    true -> LookupIndexResult { found: true, index: entry_index },
+                    false -> scan(case_ids, target_case, entry_index + 1u64)
                 },
             false -> LookupIndexResult { found: false, index: 0u64 }
         }
@@ -1040,35 +1040,35 @@ public machine data_validate_case_exhaustion(
     }
 
     machine init_map(
-        buf: @mutable [u64],
-        len: u64,
+        buffer: @mutable [u64],
+        byte_length: u64,
         sentinel: u64,
-        idx: u64
+        index: u64
     )
-        requires len <= buf.length && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires byte_length <= buffer.length && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true -> {
-                buf[idx] = sentinel;
-                init_map(buf, len, sentinel, idx + 1u64)
+                buffer[index] = sentinel;
+                init_map(buffer, byte_length, sentinel, index + 1u64)
             },
             false -> {}
         }
     }
 
     machine verify_complete(
-        buf: @[u64],
-        len: u64,
+        buffer: @[u64],
+        byte_length: u64,
         sentinel: u64,
-        idx: u64
+        index: u64
     ) -> u8
-        requires len <= buf.length && idx <= len
-        terminates by len - idx {
-        transition idx < len {
+        requires byte_length <= buffer.length && index <= byte_length
+        terminates by byte_length - index {
+        transition index < byte_length {
             true ->
-                match buf[idx] == sentinel {
+                match buffer[index] == sentinel {
                     true -> DATA_SUBJECT_ERR_OMITTED_CASE,
-                    false -> verify_complete(buf, len, sentinel, idx + 1u64)
+                    false -> verify_complete(buffer, byte_length, sentinel, index + 1u64)
                 },
             false -> DATA_SUBJECT_OK
         }
@@ -1077,28 +1077,28 @@ public machine data_validate_case_exhaustion(
     machine fill_map(
         declared_cases: @[u32],
         tested_cases: @[u32],
-        buf: @mutable [u64],
+        buffer: @mutable [u64],
         sentinel: u64,
         disjunct_idx: u64
     ) -> u8
-        requires declared_cases.length <= buf.length && disjunct_idx <= tested_cases.length
+        requires declared_cases.length <= buffer.length && disjunct_idx <= tested_cases.length
         terminates by tested_cases.length - disjunct_idx {
         transition disjunct_idx < tested_cases.length {
             true -> {
-                let pos: LookupIndexResult = data_case_position(declared_cases, tested_cases[disjunct_idx]);
-                match pos.found && pos.index < declared_cases.length && pos.index < buf.length {
+                let position: LookupIndexResult = data_case_position(declared_cases, tested_cases[disjunct_idx]);
+                match position.found && position.index < declared_cases.length && position.index < buffer.length {
                     true ->
-                        match buf[pos.index] == sentinel {
+                        match buffer[position.index] == sentinel {
                             true -> {
-                                buf[pos.index] = disjunct_idx;
-                                fill_map(declared_cases, tested_cases, buf, sentinel, disjunct_idx + 1u64)
+                                buffer[position.index] = disjunct_idx;
+                                fill_map(declared_cases, tested_cases, buffer, sentinel, disjunct_idx + 1u64)
                             },
                             false -> DATA_SUBJECT_ERR_DUPLICATE_CASE
                         },
                     false -> DATA_SUBJECT_ERR_UNKNOWN_CASE
                 }
             },
-            false -> verify_complete(@buf[..], declared_cases.length, sentinel, 0u64)
+            false -> verify_complete(@buffer[..], declared_cases.length, sentinel, 0u64)
         }
     }
 }
@@ -1122,20 +1122,20 @@ public machine data_validate_payload_read(
         field_carriers: @[u32],
         target_field: u32,
         expected_carrier: u32,
-        idx: u64
+        entry_index: u64
     ) -> LookupIndexResult
         requires field_ids.length == field_shapes.length && field_ids.length == field_carriers.length
-        requires idx <= field_ids.length
-        terminates by field_ids.length - idx {
-        transition idx < field_ids.length {
+        requires entry_index <= field_ids.length
+        terminates by field_ids.length - entry_index {
+        transition entry_index < field_ids.length {
             true ->
-                match field_ids[idx] == target_field {
+                match field_ids[entry_index] == target_field {
                     true ->
-                        match field_shapes[idx] == DATA_FIELD_SCALAR && field_carriers[idx] == expected_carrier {
-                            true -> LookupIndexResult { found: true, index: idx },
+                        match field_shapes[entry_index] == DATA_FIELD_SCALAR && field_carriers[entry_index] == expected_carrier {
+                            true -> LookupIndexResult { found: true, index: entry_index },
                             false -> LookupIndexResult { found: false, index: 0u64 }
                         },
-                    false -> scan(field_ids, field_shapes, field_carriers, target_field, expected_carrier, idx + 1u64)
+                    false -> scan(field_ids, field_shapes, field_carriers, target_field, expected_carrier, entry_index + 1u64)
                 },
             false -> LookupIndexResult { found: false, index: 0u64 }
         }
@@ -1238,14 +1238,14 @@ public machine validate_theorem_subjects_unique(
 
     machine is_strictly_increasing(
         ids: @[u32],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx >= 1u64 && idx <= ids.length
-        terminates by ids.length - idx {
-        transition idx < ids.length {
+        requires index >= 1u64 && index <= ids.length
+        terminates by ids.length - index {
+        transition index < ids.length {
             true ->
-                match ids[idx - 1u64] < ids[idx] {
-                    true -> is_strictly_increasing(ids, idx + 1u64),
+                match ids[index - 1u64] < ids[index] {
+                    true -> is_strictly_increasing(ids, index + 1u64),
                     false -> false
                 },
             false -> true
@@ -1255,15 +1255,15 @@ public machine validate_theorem_subjects_unique(
     machine scan_inner(
         ids: @[u32],
         target: u32,
-        j: u64
+        inner_index: u64
     ) -> bool8
-        requires j <= ids.length
-        terminates by ids.length - j {
-        transition j < ids.length {
+        requires inner_index <= ids.length
+        terminates by ids.length - inner_index {
+        transition inner_index < ids.length {
             true ->
-                match ids[j] == target {
+                match ids[inner_index] == target {
                     true -> true,
-                    false -> scan_inner(ids, target, j + 1u64)
+                    false -> scan_inner(ids, target, inner_index + 1u64)
                 },
             false -> false
         }
@@ -1271,19 +1271,19 @@ public machine validate_theorem_subjects_unique(
 
     machine scan_outer(
         ids: @[u32],
-        i: u64
+        index: u64
     ) -> DuplicateCheckResult
-        requires i <= ids.length
-        terminates by ids.length - i {
-        transition i < ids.length {
+        requires index <= ids.length
+        terminates by ids.length - index {
+        transition index < ids.length {
             true ->
-                match scan_inner(ids, ids[i], i + 1u64) {
+                match scan_inner(ids, ids[index], index + 1u64) {
                     true -> DuplicateCheckResult {
                             unique: false,
-                            duplicate_value: ids[i],
+                            duplicate_value: ids[index],
                             was_sorted_fast_path: false
                         },
-                    false -> scan_outer(ids, i + 1u64)
+                    false -> scan_outer(ids, index + 1u64)
                 },
             false -> DuplicateCheckResult {
                     unique: true,

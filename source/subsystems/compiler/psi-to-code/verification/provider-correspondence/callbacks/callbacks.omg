@@ -19,10 +19,10 @@ public data CallbackBodyIdentity [copy] {
 }
 
 public machine body_identity_eq(
-    a: CallbackBodyIdentity,
-    b: CallbackBodyIdentity
+    left: CallbackBodyIdentity,
+    right: CallbackBodyIdentity
 ) -> bool8 {
-    a.callable_id == b.callable_id && a.contract_digest == b.contract_digest && a.package_id == b.package_id && a.specialization_digest == b.specialization_digest
+    left.callable_id == right.callable_id && left.contract_digest == right.contract_digest && left.package_id == right.package_id && left.specialization_digest == right.specialization_digest
 }
 
 public data CallbackApplicationRecord [copy] {
@@ -73,13 +73,13 @@ public machine expected_callback_thunk_identity(
 machine find_body_for_app_iter(
     machines: @[CallbackMachineRecord],
     target: CallbackBodyIdentity,
-    idx: u64,
+    index: u64,
     found_count: u64,
     found_id: u32
 ) -> ThunkResolveOutcome
-    requires idx <= machines.length
-    terminates by machines.length - idx {
-    transition (idx >= machines.length) {
+    requires index <= machines.length
+    terminates by machines.length - index {
+    transition (index >= machines.length) {
         true -> {
             transition (found_count == 0u64) {
                 true ->
@@ -95,13 +95,13 @@ machine find_body_for_app_iter(
             }
         },
         false -> {
-            let m: CallbackMachineRecord = machines[idx];
-            let matched: bool8 = m.machine_id != 0u32 && m.has_declaration && body_identity_eq(m.declaration, target);
+            let machine_entry: CallbackMachineRecord = machines[index];
+            let matched: bool8 = machine_entry.machine_id != 0u32 && machine_entry.has_declaration && body_identity_eq(machine_entry.declaration, target);
             transition (!matched) {
-                true -> find_body_for_app_iter(machines, target, idx + 1u64, found_count, found_id),
+                true -> find_body_for_app_iter(machines, target, index + 1u64, found_count, found_id),
                 false -> {
                     transition (found_count == 0u64) {
-                        true -> find_body_for_app_iter(machines, target, idx + 1u64, 1u64, m.machine_id),
+                        true -> find_body_for_app_iter(machines, target, index + 1u64, 1u64, machine_entry.machine_id),
                         false ->
                             ThunkResolveOutcome {
                                 status: CALLBACK_ERR_AMBIGUOUS_BODY,
@@ -157,16 +157,16 @@ public machine resolve_callback_thunk_for_application(
 machine find_machine_iter(
     machines: @[CallbackMachineRecord],
     machine_id: u32,
-    idx: u64,
+    index: u64,
     found_count: u64,
     found_index: u64
 ) -> u64
-    requires idx <= machines.length
-    terminates by machines.length - idx {
+    requires index <= machines.length
+    terminates by machines.length - index {
     transition (machine_id == 0u32) {
         true -> 18446744073709551615u64,
         false -> {
-            transition (idx >= machines.length) {
+            transition (index >= machines.length) {
                 true -> {
                     transition (found_count == 1u64) {
                         true -> found_index,
@@ -174,14 +174,14 @@ machine find_machine_iter(
                     }
                 },
                 false -> {
-                    transition (machines[idx].machine_id == machine_id) {
+                    transition (machines[index].machine_id == machine_id) {
                         true -> {
                             transition (found_count == 0u64) {
-                                true -> find_machine_iter(machines, machine_id, idx + 1u64, 1u64, idx),
+                                true -> find_machine_iter(machines, machine_id, index + 1u64, 1u64, index),
                                 false -> 18446744073709551615u64
                             }
                         },
-                        false -> find_machine_iter(machines, machine_id, idx + 1u64, found_count, found_index)
+                        false -> find_machine_iter(machines, machine_id, index + 1u64, found_count, found_index)
                     }
                 }
             }
@@ -192,29 +192,29 @@ machine find_machine_iter(
 machine has_boundary_call_op_iter(
     ops: @[CallbackOperationRecord],
     start: u64,
-    len: u64,
+    byte_length: u64,
     op_id: u32,
-    off: u64,
+    offset: u64,
     found_count: u64,
     found_is_boundary: bool8
 ) -> bool8
-    requires start <= ops.length && len <= ops.length - start && off <= len
-    terminates by len - off {
+    requires start <= ops.length && byte_length <= ops.length - start && offset <= byte_length
+    terminates by byte_length - offset {
     transition (op_id == 0u32) {
         true -> false,
         false -> {
-            transition (off >= len) {
+            transition (offset >= byte_length) {
                 true -> found_count == 1u64 && found_is_boundary,
                 false -> {
-                    let op: CallbackOperationRecord = ops[start + off];
-                    transition (op.operation_id == op_id) {
+                    let operation: CallbackOperationRecord = ops[start + offset];
+                    transition (operation.operation_id == op_id) {
                         true -> {
                             transition (found_count == 0u64) {
-                                true -> has_boundary_call_op_iter(ops, start, len, op_id, off + 1u64, 1u64, op.is_boundary_call),
+                                true -> has_boundary_call_op_iter(ops, start, byte_length, op_id, offset + 1u64, 1u64, operation.is_boundary_call),
                                 false -> false
                             }
                         },
-                        false -> has_boundary_call_op_iter(ops, start, len, op_id, off + 1u64, found_count, found_is_boundary)
+                        false -> has_boundary_call_op_iter(ops, start, byte_length, op_id, offset + 1u64, found_count, found_is_boundary)
                     }
                 }
             }

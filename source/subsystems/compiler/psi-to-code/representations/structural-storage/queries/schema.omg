@@ -155,22 +155,22 @@ public machine unique_decl_index(
 machine unique_decl_loop(
     decls: @[StructuralTypeDesc],
     target_id: u64,
-    i: u64,
+    entry_index: u64,
     seen: bool8,
     found_idx: u64
 ) -> OptIndex
-    requires i <= decls.length
-    terminates by decls.length - i {
-    match i < decls.length {
+    requires entry_index <= decls.length
+    terminates by decls.length - entry_index {
+    match entry_index < decls.length {
         false -> OptIndex { found: seen, index: found_idx },
         _ ->
-            match decls[i].id == target_id {
+            match decls[entry_index].id == target_id {
                 true ->
                     match seen {
                         true -> OptIndex { found: false, index: 0u64 },
-                        _ -> unique_decl_loop(decls, target_id, i + 1u64, true, i)
+                        _ -> unique_decl_loop(decls, target_id, entry_index + 1u64, true, entry_index)
                     },
-                _ -> unique_decl_loop(decls, target_id, i + 1u64, seen, found_idx)
+                _ -> unique_decl_loop(decls, target_id, entry_index + 1u64, seen, found_idx)
             }
     }
 }
@@ -186,16 +186,16 @@ public machine find_decl_index(
 machine find_decl_loop(
     decls: @[StructuralTypeDesc],
     target_id: u64,
-    i: u64
+    entry_index: u64
 ) -> OptIndex
-    requires i <= decls.length
-    terminates by decls.length - i {
-    match i < decls.length {
+    requires entry_index <= decls.length
+    terminates by decls.length - entry_index {
+    match entry_index < decls.length {
         false -> OptIndex { found: false, index: 0u64 },
         _ ->
-            match decls[i].id == target_id {
-                true -> OptIndex { found: true, index: i },
-                _ -> find_decl_loop(decls, target_id, i + 1u64)
+            match decls[entry_index].id == target_id {
+                true -> OptIndex { found: true, index: entry_index },
+                _ -> find_decl_loop(decls, target_id, entry_index + 1u64)
             }
     }
 }
@@ -211,23 +211,23 @@ public machine unique_owned_byte_decl(
 machine unique_owned_byte_loop(
     decls: @[StructuralTypeDesc],
     capacity: u64,
-    i: u64,
+    index: u64,
     seen: bool8,
     found_id: u64
 ) -> OptTypeId
-    requires i <= decls.length
-    terminates by decls.length - i {
-    match i < decls.length {
+    requires index <= decls.length
+    terminates by decls.length - index {
+    match index < decls.length {
         false -> OptTypeId { found: seen, type_id: found_id },
         _ -> {
-            let d: StructuralTypeDesc = decls[i];
-            match d.shape_kind == SHAPE_BYTE_BOUNDED_OWNED && d.extent == capacity {
+            let depth: StructuralTypeDesc = decls[index];
+            match depth.shape_kind == SHAPE_BYTE_BOUNDED_OWNED && depth.extent == capacity {
                 true ->
                     match seen {
                         true -> OptTypeId { found: false, type_id: 0u64 },
-                        _ -> unique_owned_byte_loop(decls, capacity, i + 1u64, true, d.id)
+                        _ -> unique_owned_byte_loop(decls, capacity, index + 1u64, true, depth.id)
                     },
-                _ -> unique_owned_byte_loop(decls, capacity, i + 1u64, seen, found_id)
+                _ -> unique_owned_byte_loop(decls, capacity, index + 1u64, seen, found_id)
             }
         }
     }
@@ -244,23 +244,23 @@ public machine unique_scalar_decl(
 machine unique_scalar_loop(
     decls: @[StructuralTypeDesc],
     scalar_code: u8,
-    i: u64,
+    index: u64,
     seen: bool8,
     found_id: u64
 ) -> OptTypeId
-    requires i <= decls.length
-    terminates by decls.length - i {
-    match i < decls.length {
+    requires index <= decls.length
+    terminates by decls.length - index {
+    match index < decls.length {
         false -> OptTypeId { found: seen, type_id: found_id },
         _ -> {
-            let d: StructuralTypeDesc = decls[i];
-            match d.shape_kind == SHAPE_PRIMITIVE_SCALAR && d.access_or_scalar == scalar_code {
+            let depth: StructuralTypeDesc = decls[index];
+            match depth.shape_kind == SHAPE_PRIMITIVE_SCALAR && depth.access_or_scalar == scalar_code {
                 true ->
                     match seen {
                         true -> OptTypeId { found: false, type_id: 0u64 },
-                        _ -> unique_scalar_loop(decls, scalar_code, i + 1u64, true, d.id)
+                        _ -> unique_scalar_loop(decls, scalar_code, index + 1u64, true, depth.id)
                     },
-                _ -> unique_scalar_loop(decls, scalar_code, i + 1u64, seen, found_id)
+                _ -> unique_scalar_loop(decls, scalar_code, index + 1u64, seen, found_id)
             }
         }
     }
@@ -277,23 +277,23 @@ public machine live_field_by_identity(
 machine live_field_loop(
     fields: @[StructuralFieldDesc],
     identity: u32,
-    i: u64,
+    entry_index: u64,
     seen: bool8,
     found_idx: u64
 ) -> OptIndex
-    requires i <= fields.length
-    terminates by fields.length - i {
-    match i < fields.length {
+    requires entry_index <= fields.length
+    terminates by fields.length - entry_index {
+    match entry_index < fields.length {
         false -> OptIndex { found: seen, index: found_idx },
         _ -> {
-            let f: StructuralFieldDesc = fields[i];
-            match !f.erased && f.identity == identity {
+            let field: StructuralFieldDesc = fields[entry_index];
+            match !field.erased && field.identity == identity {
                 true ->
                     match seen {
                         true -> OptIndex { found: false, index: 0u64 },
-                        _ -> live_field_loop(fields, identity, i + 1u64, true, i)
+                        _ -> live_field_loop(fields, identity, entry_index + 1u64, true, entry_index)
                     },
-                _ -> live_field_loop(fields, identity, i + 1u64, seen, found_idx)
+                _ -> live_field_loop(fields, identity, entry_index + 1u64, seen, found_idx)
             }
         }
     }
@@ -310,22 +310,22 @@ public machine find_case_by_id(
 machine find_case_loop(
     cases: @[StructuralCaseDesc],
     case_id: u64,
-    i: u64,
+    entry_index: u64,
     seen: bool8,
     found_idx: u64
 ) -> OptIndex
-    requires i <= cases.length
-    terminates by cases.length - i {
-    match i < cases.length {
+    requires entry_index <= cases.length
+    terminates by cases.length - entry_index {
+    match entry_index < cases.length {
         false -> OptIndex { found: seen, index: found_idx },
         _ ->
-            match cases[i].id == case_id {
+            match cases[entry_index].id == case_id {
                 true ->
                     match seen {
                         true -> OptIndex { found: false, index: 0u64 },
-                        _ -> find_case_loop(cases, case_id, i + 1u64, true, i)
+                        _ -> find_case_loop(cases, case_id, entry_index + 1u64, true, entry_index)
                     },
-                _ -> find_case_loop(cases, case_id, i + 1u64, seen, found_idx)
+                _ -> find_case_loop(cases, case_id, entry_index + 1u64, seen, found_idx)
             }
     }
 }

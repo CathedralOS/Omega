@@ -133,25 +133,25 @@ public data ScopeMergeResult [copy] {
 
 machine clear_u64_slots(
     slots: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx < slots.length {
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
         false -> {},
         true -> {
-            slots[idx] = 0u64;
-            clear_u64_slots(slots, idx + 1u64)
+            slots[index] = 0u64;
+            clear_u64_slots(slots, index + 1u64)
         }
     }
 }
 
 machine scope_hash_mix(
-    h: u64,
-    v: u64
+    handle: u64,
+    value: u64
 ) -> u64 {
-    let x: u64 = (h ^ v) *% 11400714819323198485u64;
-    x ^ (x >> 31u64)
+    let first_value: u64 = (handle ^ value) *% 11400714819323198485u64;
+    first_value ^ (first_value >> 31u64)
 }
 
 machine scope_hash_pair(
@@ -224,19 +224,19 @@ public machine merge_declaration_type_scope_indexed(
         locals: @[ScopedTypeParameterRow],
         out: @mutable [ScopedTypeParameterRow],
         slots: @mutable [u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires locals.length <= out.length && locals.length < 18446744073709551615u64 && idx <= locals.length
+        requires locals.length <= out.length && locals.length < 18446744073709551615u64 && index <= locals.length
         requires locals.length == 0u64 || slots.length > 0u64
-        terminates by locals.length - idx {
-        transition idx < locals.length {
+        terminates by locals.length - index {
+        transition index < locals.length {
             false -> true,
             true -> {
-                out[idx] = locals[idx];
-                let start_slot: u64 = scope_hash_mix(14695981039346656037u64, locals[idx].name_hash) % slots.length;
-                match insert_local_hash(locals, idx, slots, start_slot, slots.length) {
+                out[index] = locals[index];
+                let start_slot: u64 = scope_hash_mix(14695981039346656037u64, locals[index].name_hash) % slots.length;
+                match insert_local_hash(locals, index, slots, start_slot, slots.length) {
                     false -> false,
-                    true -> copy_and_index_locals(locals, out, slots, idx + 1u64)
+                    true -> copy_and_index_locals(locals, out, slots, index + 1u64)
                 }
             }
         }
@@ -396,7 +396,7 @@ public machine collect_trait_lexical_requirements(
                 true -> (traits.length + 1u64) * (work_stack.length + 1u64),
                 false -> 4294967296u64
             };
-            let res: AppendReqResult = drain_trait_stack(
+            let outcome: AppendReqResult = drain_trait_stack(
                 traits,
                 trait_requirements,
                 parent_trait_edges,
@@ -409,8 +409,8 @@ public machine collect_trait_lexical_requirements(
                 step_budget
             );
             TraitRequirementCollectionResult {
-                count: clamp_u64_to_u32(res.write_count),
-                overflow: res.overflow || res.write_count > 4294967295u64
+                count: clamp_u64_to_u32(outcome.write_count),
+                overflow: outcome.overflow || outcome.write_count > 4294967295u64
             }
         }
     }
@@ -852,24 +852,24 @@ public machine build_attached_call_target_index(
     machine insert_loop(
         cands: @[AttachedMachineCandidate],
         slots: @mutable [u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires cands.length < 18446744073709551615u64 && idx <= cands.length
-        terminates by cands.length - idx {
-        transition idx < cands.length {
+        requires cands.length < 18446744073709551615u64 && index <= cands.length
+        terminates by cands.length - index {
+        transition index < cands.length {
             false -> true,
             true -> {
-                let c: AttachedMachineCandidate = cands[idx];
-                match c.is_visible_from_source && c.entry_state_symbol != SCOPE_ABSENT {
-                    false -> insert_loop(cands, slots, idx + 1u64),
+                let count: AttachedMachineCandidate = cands[index];
+                match count.is_visible_from_source && count.entry_state_symbol != SCOPE_ABSENT {
+                    false -> insert_loop(cands, slots, index + 1u64),
                     true ->
                         match slots.length == 0u64 {
                             true -> false,
                             false -> {
-                                let start_slot: u64 = scope_hash_pair(c.owner_data_symbol, c.entry_name_hash) % slots.length;
-                                match insert_candidate(cands, idx, slots, start_slot, slots.length) {
+                                let start_slot: u64 = scope_hash_pair(count.owner_data_symbol, count.entry_name_hash) % slots.length;
+                                match insert_candidate(cands, index, slots, start_slot, slots.length) {
                                     false -> false,
-                                    true -> insert_loop(cands, slots, idx + 1u64)
+                                    true -> insert_loop(cands, slots, index + 1u64)
                                 }
                             }
                         }
@@ -911,9 +911,9 @@ public machine select_first_visible_attached_call_target_with_index(
                 transition entry == 0u64 {
                     true -> SCOPE_ABSENT,
                     false -> {
-                        let idx: u64 = entry - 1u64;
-                        match idx < cands.length && cands[idx].owner_data_symbol == owner_sym && cands[idx].entry_name_hash == name_hash {
-                            true -> cands[idx].entry_state_symbol,
+                        let index: u64 = entry - 1u64;
+                        match index < cands.length && cands[index].owner_data_symbol == owner_sym && cands[index].entry_name_hash == name_hash {
+                            true -> cands[index].entry_state_symbol,
                             false -> {
                                 let next_slot: u64 = match slot + 1u64 < slots.length {
                                     true -> slot + 1u64,
@@ -981,19 +981,19 @@ public machine build_data_field_type_index(
     machine insert_loop(
         fields: @[DataFieldTypeRow],
         slots: @mutable [u64],
-        idx: u64
+        index: u64
     ) -> bool8
-        requires fields.length < 18446744073709551615u64 && idx <= fields.length
+        requires fields.length < 18446744073709551615u64 && index <= fields.length
         requires fields.length == 0u64 || slots.length > 0u64
-        terminates by fields.length - idx {
-        transition idx < fields.length {
+        terminates by fields.length - index {
+        transition index < fields.length {
             false -> true,
             true -> {
-                let row: DataFieldTypeRow = fields[idx];
+                let row: DataFieldTypeRow = fields[index];
                 let start_slot: u64 = scope_hash_pair(row.owner_data_symbol, row.field_name_hash) % slots.length;
-                match insert_field(fields, idx, slots, start_slot, slots.length) {
+                match insert_field(fields, index, slots, start_slot, slots.length) {
                     false -> false,
-                    true -> insert_loop(fields, slots, idx + 1u64)
+                    true -> insert_loop(fields, slots, index + 1u64)
                 }
             }
         }
@@ -1037,9 +1037,9 @@ public machine walk_nested_self_chain_type_with_index(
                 transition entry == 0u64 {
                     true -> SCOPE_ABSENT,
                     false -> {
-                        let idx: u64 = entry - 1u64;
-                        match idx < fields.length && fields[idx].owner_data_symbol == owner_sym && fields[idx].field_name_hash == field_hash {
-                            true -> fields[idx].plain_named_type_symbol,
+                        let index: u64 = entry - 1u64;
+                        match index < fields.length && fields[index].owner_data_symbol == owner_sym && fields[index].field_name_hash == field_hash {
+                            true -> fields[index].plain_named_type_symbol,
                             false -> {
                                 let next_slot: u64 = match slot + 1u64 < slots.length {
                                     true -> slot + 1u64,
@@ -1066,9 +1066,9 @@ public machine walk_nested_self_chain_type_with_index(
         transition hop_index >= hop_name_hashes.length {
             true -> current_data_symbol,
             false -> {
-                let h: u64 = hop_name_hashes[hop_index];
-                let start_slot: u64 = scope_hash_pair(current_data_symbol, h) % slots.length;
-                let next_data_symbol: u32 = lookup_field_indexed(fields, slots, current_data_symbol, h, start_slot, slots.length);
+                let handle: u64 = hop_name_hashes[hop_index];
+                let start_slot: u64 = scope_hash_pair(current_data_symbol, handle) % slots.length;
+                let next_data_symbol: u32 = lookup_field_indexed(fields, slots, current_data_symbol, handle, start_slot, slots.length);
                 match next_data_symbol == SCOPE_ABSENT {
                     true -> SCOPE_ABSENT,
                     false -> step_hop_indexed(fields, slots, hop_name_hashes, next_data_symbol, hop_index + 1u64)

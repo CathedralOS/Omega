@@ -38,13 +38,13 @@ machine write_machine_signature(
                 true -> |codec_bytes|::write_byte(semantic_out, w0.next_pos, 1u8),
                 false -> w0
             };
-            let cap: u64 = semantic_out.length;
-            let p1: u64 = w1.next_pos;
-            let w2: |codec_bytes|::WriteResult = match w1.ok && p1 <= cap && decl_len <= cap - p1 && decl_len <= 18446744073709551615u64 - p1
-                    && ds <= cap && decl_len <= cap - ds {
+            let capacity: u64 = semantic_out.length;
+            let second_param: u64 = w1.next_pos;
+            let w2: |codec_bytes|::WriteResult = match w1.ok && second_param <= capacity && decl_len <= capacity - second_param && decl_len <= 18446744073709551615u64 - second_param
+                    && ds <= capacity && decl_len <= capacity - ds {
                 true -> {
-                    copy_self_bytes(semantic_out, p1, ds, decl_len, 0u64);
-                    |codec_bytes|::WriteResult { ok: true, next_pos: p1 + decl_len }
+                    copy_self_bytes(semantic_out, second_param, ds, decl_len, 0u64);
+                    |codec_bytes|::WriteResult { ok: true, next_pos: second_param + decl_len }
                 },
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
             };
@@ -112,50 +112,50 @@ machine write_machine_signature(
 }
 
 machine copy_self_bytes(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     dest_offset: u64,
     src_offset: u64,
     count: u64,
     byte_index: u64
 )
-    requires byte_index <= count, src_offset <= buf.length, count <= buf.length - src_offset, dest_offset <= buf.length, count <= buf.length - dest_offset
+    requires byte_index <= count, src_offset <= buffer.length, count <= buffer.length - src_offset, dest_offset <= buffer.length, count <= buffer.length - dest_offset
     terminates by count - byte_index {
     transition {
-        count >= 16u64 && byte_index <= count - 16u64 && buf.length >= 16u64 && src_offset <= buf.length - 16u64 && dest_offset <= buf.length - 16u64 && ((src_offset <= dest_offset && count <= dest_offset - src_offset) || (dest_offset <= src_offset && count <= src_offset - dest_offset)) -> {
+        count >= 16u64 && byte_index <= count - 16u64 && buffer.length >= 16u64 && src_offset <= buffer.length - 16u64 && dest_offset <= buffer.length - 16u64 && ((src_offset <= dest_offset && count <= dest_offset - src_offset) || (dest_offset <= src_offset && count <= src_offset - dest_offset)) -> {
             let src_pos: u64 = src_offset + byte_index;
             let dst_pos: u64 = dest_offset + byte_index;
-            transition src_pos <= buf.length - 16u64 && dst_pos <= buf.length - 16u64 && src_pos <= 18446744073709551599u64 && dst_pos <= 18446744073709551599u64 {
+            transition src_pos <= buffer.length - 16u64 && dst_pos <= buffer.length - 16u64 && src_pos <= 18446744073709551599u64 && dst_pos <= 18446744073709551599u64 {
                 true -> {
-                    let word0: u64 = |byte_obs|::load_u64_le(@buf[..], src_pos);
-                    let word1: u64 = |byte_obs|::load_u64_le(@buf[..], src_pos + 8u64);
-                    |byte_obs|::store_u64_le(buf, dst_pos, word0);
-                    |byte_obs|::store_u64_le(buf, dst_pos + 8u64, word1);
-                    copy_self_bytes(buf, dest_offset, src_offset, count, byte_index + 16u64)
+                    let word0: u64 = |byte_obs|::load_u64_le(@buffer[..], src_pos);
+                    let word1: u64 = |byte_obs|::load_u64_le(@buffer[..], src_pos + 8u64);
+                    |byte_obs|::store_u64_le(buffer, dst_pos, word0);
+                    |byte_obs|::store_u64_le(buffer, dst_pos + 8u64, word1);
+                    copy_self_bytes(buffer, dest_offset, src_offset, count, byte_index + 16u64)
                 },
                 false -> {
-                    buf[dst_pos] = buf[src_pos];
-                    copy_self_bytes(buf, dest_offset, src_offset, count, byte_index + 1u64)
+                    buffer[dst_pos] = buffer[src_pos];
+                    copy_self_bytes(buffer, dest_offset, src_offset, count, byte_index + 1u64)
                 }
             }
         },
-        count >= 8u64 && byte_index <= count - 8u64 && buf.length >= 8u64 && src_offset <= buf.length - 8u64 && dest_offset <= buf.length - 8u64 && ((src_offset <= dest_offset && count <= dest_offset - src_offset) || (dest_offset <= src_offset && count <= src_offset - dest_offset)) -> {
+        count >= 8u64 && byte_index <= count - 8u64 && buffer.length >= 8u64 && src_offset <= buffer.length - 8u64 && dest_offset <= buffer.length - 8u64 && ((src_offset <= dest_offset && count <= dest_offset - src_offset) || (dest_offset <= src_offset && count <= src_offset - dest_offset)) -> {
             let src_pos: u64 = src_offset + byte_index;
             let dst_pos: u64 = dest_offset + byte_index;
-            transition src_pos <= buf.length - 8u64 && dst_pos <= buf.length - 8u64 {
+            transition src_pos <= buffer.length - 8u64 && dst_pos <= buffer.length - 8u64 {
                 true -> {
-                    let word0: u64 = |byte_obs|::load_u64_le(@buf[..], src_pos);
-                    |byte_obs|::store_u64_le(buf, dst_pos, word0);
-                    copy_self_bytes(buf, dest_offset, src_offset, count, byte_index + 8u64)
+                    let word0: u64 = |byte_obs|::load_u64_le(@buffer[..], src_pos);
+                    |byte_obs|::store_u64_le(buffer, dst_pos, word0);
+                    copy_self_bytes(buffer, dest_offset, src_offset, count, byte_index + 8u64)
                 },
                 false -> {
-                    buf[dst_pos] = buf[src_pos];
-                    copy_self_bytes(buf, dest_offset, src_offset, count, byte_index + 1u64)
+                    buffer[dst_pos] = buffer[src_pos];
+                    copy_self_bytes(buffer, dest_offset, src_offset, count, byte_index + 1u64)
                 }
             }
         },
         byte_index < count -> {
-            buf[dest_offset + byte_index] = buf[src_offset + byte_index];
-            copy_self_bytes(buf, dest_offset, src_offset, count, byte_index + 1u64)
+            buffer[dest_offset + byte_index] = buffer[src_offset + byte_index];
+            copy_self_bytes(buffer, dest_offset, src_offset, count, byte_index + 1u64)
         },
         _ -> {}
     }
@@ -600,14 +600,14 @@ machine write_contract_tail(
 ) -> |codec_bytes|::WriteResult {
     let promises: |canon|::ScalarPromises = spec.promises;
     let fsr: u64 = spec.first_service_reach;
-    let src: u64 = spec.service_reach_count;
+    let source: u64 = spec.service_reach_count;
     let first: u64 = spec.first_synchronous_entry;
     let count: u64 = spec.synchronous_entry_count;
     match first <= input.machine_service_id_count && count <= input.machine_service_id_count - first && input.machine_service_id_count <= |canon|::CANONICAL_MAX_MACHINE_SERVICE_IDS
-            && fsr <= input.machine_service_id_count && src <= input.machine_service_id_count - fsr {
+            && fsr <= input.machine_service_id_count && source <= input.machine_service_id_count - fsr {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
-            let svcs: @[u64] = @input.machine_service_ids[fsr..fsr + src];
+            let svcs: @[u64] = @input.machine_service_ids[fsr..fsr + source];
             // MachineContract wire order. An omitted service ceiling is open,
             // while a written ceiling encodes present(1) + counted sorted service IDs.
             let header: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8]; // no result lifetimes or entry claims

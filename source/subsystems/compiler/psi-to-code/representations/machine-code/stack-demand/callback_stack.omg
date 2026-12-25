@@ -48,10 +48,10 @@ const VISITING: u8 = 1;
 const FINISHED: u8 = 2;
 
 machine less(
-    a: Key,
-    b: Key
+    left: Key,
+    right: Key
 ) -> bool8 {
-    a.identity < b.identity || (a.identity == b.identity && a.row < b.row)
+    left.identity < right.identity || (left.identity == right.identity && left.row < right.row)
 }
 
 machine sift(
@@ -74,9 +74,9 @@ machine sift(
                     };
                     transition child > root && child < count && less(keys[root], keys[child]) {
                         true -> {
-                            let tmp: Key = keys[root];
+                            let temporary: Key = keys[root];
                             keys[root] = keys[child];
-                            keys[child] = tmp;
+                            keys[child] = temporary;
                             sift(keys, child, count)
                         },
                         false -> {}
@@ -113,9 +113,9 @@ machine extract(
     transition count > 1 {
         true -> {
             let last: u64 = count - 1;
-            let tmp: Key = keys[0];
+            let temporary: Key = keys[0];
             keys[0] = keys[last];
-            keys[last] = tmp;
+            keys[last] = temporary;
             sift(keys, 0, last);
             extract(keys, last)
         },
@@ -140,28 +140,28 @@ const INDEXED: u8 = 2;
 
 machine ordered(
     bodies: @[Body],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= bodies.length && i > 0
-    terminates by bodies.length - i {
+    requires index <= bodies.length && index > 0
+    terminates by bodies.length - index {
     transition {
-        i == bodies.length -> true,
-        i > 1 && bodies[i].identity < bodies[i - 1].identity -> false,
-        _ -> ordered(bodies, i + 1)
+        index == bodies.length -> true,
+        index > 1 && bodies[index].identity < bodies[index - 1].identity -> false,
+        _ -> ordered(bodies, index + 1)
     }
 }
 
 machine index_roster(
     bodies: @[Body],
     index: @mutable [Key],
-    i: u64
+    entry_index: u64
 )
-    requires i <= bodies.length && bodies.length <= index.length
-    terminates by bodies.length - i {
-    transition i < bodies.length {
+    requires entry_index <= bodies.length && bodies.length <= index.length
+    terminates by bodies.length - entry_index {
+    transition entry_index < bodies.length {
         true -> {
-            index[i] = Key { identity: bodies[i].identity, row: i };
-            index_roster(bodies, index, i + 1)
+            index[entry_index] = Key { identity: bodies[entry_index].identity, row: entry_index };
+            index_roster(bodies, index, entry_index + 1)
         },
         false -> {}
     }
@@ -217,20 +217,20 @@ machine find(
 machine prepare(
     bodies: @[Body],
     visits: @mutable [Visit],
-    i: u64,
+    index: u64,
     steps: u64
 ) -> u64
-    requires i <= bodies.length && bodies.length <= visits.length
-    terminates by bodies.length - i {
+    requires index <= bodies.length && bodies.length <= visits.length
+    terminates by bodies.length - index {
     transition {
-        i == bodies.length -> steps,
+        index == bodies.length -> steps,
         _ -> {
-            visits[i] = Visit { state: UNSEEN, .. };
-            let span: Span = bodies[i].callbacks;
+            visits[index] = Visit { state: UNSEEN, .. };
+            let span: Span = bodies[index].callbacks;
             let next: u64 = steps +% (span.end -| span.start);
             transition {
                 next < steps -> 0,
-                _ -> prepare(bodies, visits, i + 1, next)
+                _ -> prepare(bodies, visits, index + 1, next)
             }
         }
     }
@@ -242,18 +242,18 @@ machine collect_children(
     mode: u8,
     ids: @[u64],
     children: @mutable [Key],
-    i: u64,
+    entry_index: u64,
     sorted: bool8
 ) -> bool8
     requires bodies.length > 0 && (mode != INDEXED || bodies.length <= index.length)
-    requires i <= ids.length && ids.length <= children.length
-    terminates by ids.length - i {
+    requires entry_index <= ids.length && ids.length <= children.length
+    terminates by ids.length - entry_index {
     transition {
-        i == ids.length -> sorted,
+        entry_index == ids.length -> sorted,
         _ -> {
-            let row: u64 = find(bodies, index, mode, ids[i], 1, bodies.length);
-            children[i] = Key { identity: ids[i], row: row };
-            collect_children(bodies, index, mode, ids, children, i + 1, sorted && (i == 0 || ids[i - 1] <= ids[i]))
+            let row: u64 = find(bodies, index, mode, ids[entry_index], 1, bodies.length);
+            children[entry_index] = Key { identity: ids[entry_index], row: row };
+            collect_children(bodies, index, mode, ids, children, entry_index + 1, sorted && (entry_index == 0 || ids[entry_index - 1] <= ids[entry_index]))
         }
     }
 }
@@ -264,21 +264,21 @@ machine project(
     keys: @[Key],
     visits: @[Visit],
     rows: @mutable [|ps|::PrivateDemandEntry],
-    i: u64,
+    index: u64,
     used: u64
 ) -> u64
-    requires i <= keys.length && used <= i
-    terminates by keys.length - i {
+    requires index <= keys.length && used <= index
+    terminates by keys.length - index {
     transition {
-        i == keys.length -> used,
-        i > 0 && keys[i - 1].identity == keys[i].identity -> project(keys, visits, rows, i + 1, used),
+        index == keys.length -> used,
+        index > 0 && keys[index - 1].identity == keys[index].identity -> project(keys, visits, rows, index + 1, used),
         _ -> {
-            let child: u64 = keys[i].row;
+            let child: u64 = keys[index].row;
             transition {
                 child == 0 || child >= visits.length || visits[child].state != FINISHED || used >= rows.length -> 18446744073709551615u64,
                 _ -> {
                     rows[used] = visits[child].completed;
-                    project(keys, visits, rows, i + 1, used + 1)
+                    project(keys, visits, rows, index + 1, used + 1)
                 }
             }
         }
@@ -305,16 +305,16 @@ machine measure(
     is_root: bool8
 ) -> Result
     requires bodies.length > 0 && (mode != INDEXED || bodies.length <= index.length) {
-    let f: Span = body.functions;
-    let c: Span = body.calls;
-    let x: Span = body.foreign_calls;
-    let e: Span = body.callbacks;
+    let field_value: Span = body.functions;
+    let third: Span = body.calls;
+    let first_value: Span = body.foreign_calls;
+    let element: Span = body.callbacks;
     transition {
-        f.start > f.end || f.end > functions.length || c.start > c.end || c.end > calls.length || x.start > x.end || x.end > foreign_calls.length || e.start > e.end || e.end > callbacks.length ->
+        field_value.start > field_value.end || field_value.end > functions.length || third.start > third.end || third.end > calls.length || first_value.start > first_value.end || first_value.end > foreign_calls.length || element.start > element.end || element.end > callbacks.length ->
             Result::InvalidSpan,
-        e.end - e.start > children.length -> Result::Capacity,
+        element.end - element.start > children.length -> Result::Capacity,
         _ -> {
-            let ids: @[u64] = @callbacks[e.start..e.end];
+            let ids: @[u64] = @callbacks[element.start..element.end];
             let sorted: bool8 = collect_children(bodies, index, mode, ids, children, 0, true);
             match sorted {
                 true -> {},
@@ -332,9 +332,9 @@ machine measure(
                         body.primary,
                         entry,
                         body.target,
-                        @functions[f.start..f.end],
-                        @calls[c.start..c.end],
-                        @foreign_calls[x.start..x.end],
+                        @functions[field_value.start..field_value.end],
+                        @calls[third.start..third.end],
+                        @foreign_calls[first_value.start..first_value.end],
                         ids,
                         @rows[..count],
                         nodes,

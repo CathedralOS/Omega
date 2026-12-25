@@ -60,17 +60,17 @@ public data ContentsReadContext [copy] {
 }
 
 public machine classify_contents_read(
-    ctx: ContentsReadContext
+    context: ContentsReadContext
 ) -> u64 {
-    transition (ctx.ends_with_unknown_contents) {
+    transition (context.ends_with_unknown_contents) {
         true -> 0u64,
         false -> {
-            transition (ctx.is_access_origins) {
+            transition (context.is_access_origins) {
                 true -> {
-                    transition (ctx.path_invalidated) {
+                    transition (context.path_invalidated) {
                         true -> 1u64,
                         false -> {
-                            transition (ctx.has_exact_location && ctx.access_origins_all_direct) {
+                            transition (context.has_exact_location && context.access_origins_all_direct) {
                                 true -> 2u64,
                                 false -> 5u64
                             }
@@ -78,14 +78,14 @@ public machine classify_contents_read(
                     }
                 },
                 false -> {
-                    let ref_fast: bool8 = ctx.tracks_references && ctx.has_exact_location && (!ctx.has_location_capture) && ctx.has_current_or_carrier;
+                    let ref_fast: bool8 = context.tracks_references && context.has_exact_location && (!context.has_location_capture) && context.has_current_or_carrier;
                     transition (ref_fast) {
                         true -> 3u64,
                         false -> {
-                            transition (ctx.path_invalidated) {
+                            transition (context.path_invalidated) {
                                 true -> 1u64,
                                 false -> {
-                                    let native_ref: bool8 = ctx.tracks_references && (!ctx.contents_invalidated) && ctx.has_native_shared_ref;
+                                    let native_ref: bool8 = context.tracks_references && (!context.contents_invalidated) && context.has_native_shared_ref;
                                     transition (native_ref) {
                                         true -> 4u64,
                                         false -> 5u64

@@ -4,19 +4,19 @@
 public const OVERLAP_INDEX_THRESHOLD: u64 = 8u64;
 
 machine segs_match_prefix_slices(
-    a: @[u64],
-    b: @[u64],
-    idx: u64
+    left_slice: @[u64],
+    bytes: @[u64],
+    index: u64
 ) -> bool8
-    requires a.length <= b.length
-    requires idx <= a.length
-    terminates by a.length - idx {
-    transition (idx < a.length) {
+    requires left_slice.length <= bytes.length
+    requires index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition (index < left_slice.length) {
         false -> true,
         true -> {
-            transition (a[idx] == b[idx]) {
+            transition (left_slice[index] == bytes[index]) {
                 false -> false,
-                true -> segs_match_prefix_slices(a, b, idx + 1u64)
+                true -> segs_match_prefix_slices(left_slice, bytes, index + 1u64)
             }
         }
     }
@@ -116,40 +116,40 @@ machine loc_span_contains(
 
 machine loc_span_equal(
     segs: @[u64],
-    a: LocationSpan,
-    b: LocationSpan
+    left: LocationSpan,
+    right: LocationSpan
 ) -> bool8 {
-    match a.seg_start <= segs.length && a.seg_len <= segs.length - a.seg_start && b.seg_start <= segs.length && b.seg_len <= segs.length - b.seg_start {
+    match left.seg_start <= segs.length && left.seg_len <= segs.length - left.seg_start && right.seg_start <= segs.length && right.seg_len <= segs.length - right.seg_start {
         false -> false,
         true -> {
-            let a_end: u64 = a.seg_start + a.seg_len;
-            let b_end: u64 = b.seg_start + b.seg_len;
-            loc_equal_slices(a.root, @segs[a.seg_start..a_end], b.root, @segs[b.seg_start..b_end])
+            let a_end: u64 = left.seg_start + left.seg_len;
+            let b_end: u64 = right.seg_start + right.seg_len;
+            loc_equal_slices(left.root, @segs[left.seg_start..a_end], right.root, @segs[right.seg_start..b_end])
         }
     }
 }
 
 machine compare_slice_path(
-    a: @[u64],
-    b: @[u64],
-    idx: u64,
+    left_slice: @[u64],
+    bytes: @[u64],
+    index: u64,
     min_len: u64
 ) -> LocationOrder
-    requires min_len <= a.length && min_len <= b.length && idx <= min_len
-    terminates by min_len - idx {
-    transition idx == min_len {
+    requires min_len <= left_slice.length && min_len <= bytes.length && index <= min_len
+    terminates by min_len - index {
+    transition index == min_len {
         true -> {
             transition {
-                a.length < b.length -> LocationOrder::Before,
-                a.length > b.length -> LocationOrder::After,
+                left_slice.length < bytes.length -> LocationOrder::Before,
+                left_slice.length > bytes.length -> LocationOrder::After,
                 _ -> LocationOrder::Equal
             }
         },
         false -> {
             transition {
-                a[idx] < b[idx] -> LocationOrder::Before,
-                a[idx] > b[idx] -> LocationOrder::After,
-                _ -> compare_slice_path(a, b, idx + 1u64, min_len)
+                left_slice[index] < bytes[index] -> LocationOrder::Before,
+                left_slice[index] > bytes[index] -> LocationOrder::After,
+                _ -> compare_slice_path(left_slice, bytes, index + 1u64, min_len)
             }
         }
     }
@@ -193,18 +193,18 @@ machine span_entries_valid_and_sorted(
     entries: @[WriteDestinationSpan],
     count: u64,
     segs_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= entries.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires count <= entries.length && index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> true,
         false -> {
-            let loc: LocationSpan = entries[idx].location;
+            let loc: LocationSpan = entries[index].location;
             transition {
                 !loc_span_valid(loc, segs_len) -> false,
-                idx > 0u64 && entries[idx - 1u64].location.root > loc.root -> false,
-                _ -> span_entries_valid_and_sorted(entries, count, segs_len, idx + 1u64)
+                index > 0u64 && entries[index - 1u64].location.root > loc.root -> false,
+                _ -> span_entries_valid_and_sorted(entries, count, segs_len, index + 1u64)
             }
         }
     }
@@ -314,18 +314,18 @@ machine location_spans_valid_and_sorted(
     locations: @[LocationSpan],
     item_count: u64,
     segs: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires item_count <= locations.length && idx <= item_count
-    terminates by item_count - idx {
-    transition idx >= item_count {
+    requires item_count <= locations.length && index <= item_count
+    terminates by item_count - index {
+    transition index >= item_count {
         true -> true,
         false -> {
-            let loc: LocationSpan = locations[idx];
+            let loc: LocationSpan = locations[index];
             transition {
                 !loc_span_valid(loc, segs.length) -> false,
-                idx > 0u64 && location_span_order(segs, locations[idx - 1u64], loc) == LocationOrder::After -> false,
-                _ -> location_spans_valid_and_sorted(locations, item_count, segs, idx + 1u64)
+                index > 0u64 && location_span_order(segs, locations[index - 1u64], loc) == LocationOrder::After -> false,
+                _ -> location_spans_valid_and_sorted(locations, item_count, segs, index + 1u64)
             }
         }
     }
@@ -483,18 +483,18 @@ public machine sort_and_dedup_last_wins_spans(
 machine keyed_span_rows_valid_and_strictly_sorted(
     rows: @[KeyedUpdateSpanRow],
     segs: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition idx >= rows.length {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index >= rows.length {
         true -> true,
         false -> {
-            let loc: LocationSpan = rows[idx].location;
+            let loc: LocationSpan = rows[index].location;
             transition {
                 !loc_span_valid(loc, segs.length) -> false,
-                idx > 0u64 && location_span_order(segs, rows[idx - 1u64].location, loc) != LocationOrder::Before -> false,
-                _ -> keyed_span_rows_valid_and_strictly_sorted(rows, segs, idx + 1u64)
+                index > 0u64 && location_span_order(segs, rows[index - 1u64].location, loc) != LocationOrder::Before -> false,
+                _ -> keyed_span_rows_valid_and_strictly_sorted(rows, segs, index + 1u64)
             }
         }
     }

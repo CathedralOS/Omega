@@ -100,13 +100,13 @@ machine plan_chunks_loop(
     match offset >= byte_size || out_len >= out.length {
         true -> out_len,
         false -> {
-            let rem: u64 = byte_size - offset;
-            let w: u64 = pick_chunk_width(rem, max_width);
-            match w == 0u64 || w > rem {
+            let remaining: u64 = byte_size - offset;
+            let word: u64 = pick_chunk_width(remaining, max_width);
+            match word == 0u64 || word > remaining {
                 true -> out_len,
                 false -> {
-                    out[out_len] = ExtentChunk { offset: offset, width: w };
-                    plan_chunks_loop(byte_size, max_width, offset + w, out, out_len + 1u64)
+                    out[out_len] = ExtentChunk { offset: offset, width: word };
+                    plan_chunks_loop(byte_size, max_width, offset + word, out, out_len + 1u64)
                 }
             }
         }
@@ -123,22 +123,22 @@ public machine plan_extent_chunks(
 
 machine validate_bulk_specs_loop(
     specs: @[BulkOpSpec],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= specs.length
-    terminates by specs.length - idx {
-    match idx >= specs.length {
+    requires index <= specs.length
+    terminates by specs.length - index {
+    match index >= specs.length {
         true -> true,
         false -> {
-            let s: BulkOpSpec = specs[idx];
-            let expected_access: u64 = match idx < 3u64 {
+            let state: BulkOpSpec = specs[index];
+            let expected_access: u64 = match index < 3u64 {
                 true -> ACCESS_USE,
                 false -> ACCESS_DEF
             };
-            let scratch_ok: bool8 = idx < 3u64 || (s.early_clobber && !s.has_fixed_view);
-            match s.operand == idx && s.access == expected_access && !s.has_tied && scratch_ok {
+            let scratch_ok: bool8 = index < 3u64 || (state.early_clobber && !state.has_fixed_view);
+            match state.operand == index && state.access == expected_access && !state.has_tied && scratch_ok {
                 false -> false,
-                true -> validate_bulk_specs_loop(specs, idx + 1u64)
+                true -> validate_bulk_specs_loop(specs, index + 1u64)
             }
         }
     }
@@ -263,71 +263,71 @@ public machine own_view_root(
 
 machine find_view_loop(
     views: @[ByteViewHome],
-    idx: u64,
+    index: u64,
     slot_id: u64
 ) -> u64
-    requires idx <= views.length
-    terminates by views.length - idx {
-    match idx >= views.length {
+    requires index <= views.length
+    terminates by views.length - index {
+    match index >= views.length {
         true -> NO_ID,
         false ->
-            match views[idx].slot_id == slot_id {
-                true -> idx,
-                false -> find_view_loop(views, idx + 1u64, slot_id)
+            match views[index].slot_id == slot_id {
+                true -> index,
+                false -> find_view_loop(views, index + 1u64, slot_id)
             }
     }
 }
 
 machine find_slot_decl_loop(
     decls: @[SlotDecl],
-    idx: u64,
+    index: u64,
     slot_id: u64
 ) -> u64
-    requires idx <= decls.length
-    terminates by decls.length - idx {
-    match idx >= decls.length {
+    requires index <= decls.length
+    terminates by decls.length - index {
+    match index >= decls.length {
         true -> NO_ID,
         false ->
-            match decls[idx].slot_id == slot_id {
-                true -> idx,
-                false -> find_slot_decl_loop(decls, idx + 1u64, slot_id)
+            match decls[index].slot_id == slot_id {
+                true -> index,
+                false -> find_slot_decl_loop(decls, index + 1u64, slot_id)
             }
     }
 }
 
 machine contains_u64_loop(
-    buf: @[u64],
-    len: u64,
-    idx: u64,
+    buffer: @[u64],
+    byte_length: u64,
+    index: u64,
     needle: u64
 ) -> bool8
-    requires len <= buf.length && idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= buffer.length && index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> false,
         false ->
-            match buf[idx] == needle {
+            match buffer[index] == needle {
                 true -> true,
-                false -> contains_u64_loop(buf, len, idx + 1u64, needle)
+                false -> contains_u64_loop(buffer, byte_length, index + 1u64, needle)
             }
     }
 }
 
 machine contains_root_loop(
     roots: @[BackingRootEntry],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     slot_id: u64,
     extent_val: u64
 ) -> bool8
-    requires len <= roots.length && idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    requires byte_length <= roots.length && index <= byte_length
+    terminates by byte_length - index {
+    match index >= byte_length {
         true -> false,
         false ->
-            match roots[idx].root_slot == slot_id && roots[idx].extent_val == extent_val {
+            match roots[index].root_slot == slot_id && roots[index].extent_val == extent_val {
                 true -> true,
-                false -> contains_root_loop(roots, len, idx + 1u64, slot_id, extent_val)
+                false -> contains_root_loop(roots, byte_length, index + 1u64, slot_id, extent_val)
             }
     }
 }
@@ -367,7 +367,7 @@ public data ExploreCounts [copy] {
 
 machine enqueue_edges_for_param_loop(
     edges: @[EdgeSlotBinding],
-    idx: u64,
+    index: u64,
     parameter: SlotDecl,
     extent_val: u64,
     views: @[ByteViewHome],
@@ -380,9 +380,9 @@ machine enqueue_edges_for_param_loop(
     bound_edges: u64,
     unbound_edges: u64
 ) -> ExploreCounts
-    requires idx <= edges.length && root_len <= roots.length && work_len <= work_slots.length && work_slots.length == work_extents.length
-    terminates by edges.length - idx {
-    match idx >= edges.length {
+    requires index <= edges.length && root_len <= roots.length && work_len <= work_slots.length && work_slots.length == work_extents.length
+    terminates by edges.length - index {
+    match index >= edges.length {
         true -> ExploreCounts {
                 ok: bound_edges > 0u64 && unbound_edges == 0u64,
                 root_len: root_len,
@@ -390,12 +390,12 @@ machine enqueue_edges_for_param_loop(
                 explored_len: 0u64
             },
         false -> {
-            let e: EdgeSlotBinding = edges[idx];
-            match e.target_block != parameter.block_id {
+            let edge: EdgeSlotBinding = edges[index];
+            match edge.target_block != parameter.block_id {
                 true ->
                     enqueue_edges_for_param_loop(
                         edges,
-                        idx + 1u64,
+                        index + 1u64,
                         parameter,
                         extent_val,
                         views,
@@ -409,7 +409,7 @@ machine enqueue_edges_for_param_loop(
                         unbound_edges
                     ),
                 false ->
-                    match binds_view(e, parameter) {
+                    match binds_view(edge, parameter) {
                         false -> {
                             let next_unbound: u64 = match unbound_edges < 1000000u64 {
                                 true -> unbound_edges + 1u64,
@@ -417,7 +417,7 @@ machine enqueue_edges_for_param_loop(
                             };
                             enqueue_edges_for_param_loop(
                                 edges,
-                                idx + 1u64,
+                                index + 1u64,
                                 parameter,
                                 extent_val,
                                 views,
@@ -436,7 +436,7 @@ machine enqueue_edges_for_param_loop(
                                 true -> bound_edges + 1u64,
                                 false -> bound_edges
                             };
-                            let has_view: bool8 = find_view_loop(views, 0u64, e.arg_slot) != NO_ID;
+                            let has_view: bool8 = find_view_loop(views, 0u64, edge.arg_slot) != NO_ID;
                             match has_view {
                                 true ->
                                     match work_len < work_slots.length {
@@ -447,11 +447,11 @@ machine enqueue_edges_for_param_loop(
                                                 explored_len: 0u64
                                             },
                                         true -> {
-                                            work_slots[work_len] = e.arg_slot;
+                                            work_slots[work_len] = edge.arg_slot;
                                             work_extents[work_len] = extent_val;
                                             enqueue_edges_for_param_loop(
                                                 edges,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 parameter,
                                                 extent_val,
                                                 views,
@@ -467,7 +467,7 @@ machine enqueue_edges_for_param_loop(
                                         }
                                     },
                                 false -> {
-                                    let d_idx: u64 = find_slot_decl_loop(decls, 0u64, e.arg_slot);
+                                    let d_idx: u64 = find_slot_decl_loop(decls, 0u64, edge.arg_slot);
                                     match d_idx == NO_ID || d_idx >= decls.length {
                                         true -> ExploreCounts {
                                                 ok: false,
@@ -479,12 +479,12 @@ machine enqueue_edges_for_param_loop(
                                             let dk: u64 = decls[d_idx].kind;
                                             match dk == SLOT_KIND_PARAM || dk == SLOT_KIND_LITERAL || dk == SLOT_KIND_OP_RESULT {
                                                 true -> {
-                                                    let pushed: RootPushResult = push_unique_root(roots, root_len, e.arg_slot, extent_val);
+                                                    let pushed: RootPushResult = push_unique_root(roots, root_len, edge.arg_slot, extent_val);
                                                     match pushed.ok && pushed.len <= roots.length {
                                                         true ->
                                                             enqueue_edges_for_param_loop(
                                                                 edges,
-                                                                idx + 1u64,
+                                                                index + 1u64,
                                                                 parameter,
                                                                 extent_val,
                                                                 views,
@@ -508,11 +508,11 @@ machine enqueue_edges_for_param_loop(
                                                 false ->
                                                     match dk == SLOT_KIND_BLOCK_PARAM && work_len < work_slots.length {
                                                         true -> {
-                                                            work_slots[work_len] = e.arg_slot;
+                                                            work_slots[work_len] = edge.arg_slot;
                                                             work_extents[work_len] = extent_val;
                                                             enqueue_edges_for_param_loop(
                                                                 edges,
-                                                                idx + 1u64,
+                                                                index + 1u64,
                                                                 parameter,
                                                                 extent_val,
                                                                 views,
@@ -584,10 +584,10 @@ machine resolve_worklist_loop(
                             let v_idx: u64 = find_view_loop(views, 0u64, cur_slot);
                             match v_idx != NO_ID && v_idx < views.length {
                                 true -> {
-                                    let v: ByteViewHome = views[v_idx];
-                                    match v.root_slot != NO_ID {
+                                    let value: ByteViewHome = views[v_idx];
+                                    match value.root_slot != NO_ID {
                                         true -> {
-                                            let pushed: RootPushResult = push_unique_root(roots, root_len, v.root_slot, v.root_length);
+                                            let pushed: RootPushResult = push_unique_root(roots, root_len, value.root_slot, value.root_length);
                                             match pushed.ok && pushed.len <= roots.length {
                                                 true ->
                                                     resolve_worklist_loop(
@@ -607,8 +607,8 @@ machine resolve_worklist_loop(
                                             }
                                         },
                                         false -> {
-                                            work_slots[top] = v.source_slot;
-                                            work_extents[top] = v.root_length;
+                                            work_slots[top] = value.source_slot;
+                                            work_extents[top] = value.root_length;
                                             resolve_worklist_loop(
                                                 views,
                                                 decls,
@@ -765,16 +765,16 @@ public data ViewPlaceHome [copy] {
 machine view_homes_non_decreasing_loop(
     homes: @[ViewPlaceHome],
     home_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires home_count <= homes.length && idx >= 1u64 && idx <= home_count
-    terminates by home_count - idx {
-    transition (idx >= home_count) {
+    requires home_count <= homes.length && index >= 1u64 && index <= home_count
+    terminates by home_count - index {
+    transition (index >= home_count) {
         true -> true,
         false ->
-            match homes[idx - 1u64].place_id <= homes[idx].place_id {
+            match homes[index - 1u64].place_id <= homes[index].place_id {
                 false -> false,
-                true -> view_homes_non_decreasing_loop(homes, home_count, idx + 1u64)
+                true -> view_homes_non_decreasing_loop(homes, home_count, index + 1u64)
             }
     }
 }

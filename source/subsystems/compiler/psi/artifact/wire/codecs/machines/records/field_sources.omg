@@ -84,8 +84,8 @@ public machine indexed(
             true -> true,
             false ->
                 match source(table, body, args, ops, place, first +| (remaining - 1), block) {
-                    |conditions|::Term::Field { place as p, slot as s } ->
-                        match p == owner && s == slot +| (remaining - 1) {
+                    |conditions|::Term::Field { place as place_id, slot as slot_entry } ->
+                        match place_id == owner && slot_entry == slot +| (remaining - 1) {
                             false -> false,
                             true -> contiguous(table, body, args, ops, place, first, block, owner, slot, remaining - 1)
                         },
@@ -242,18 +242,18 @@ machine parameter(
 public machine constructor(
     records: @|inputs|::Table,
     args: @[u64],
-    op: |scalar|::ScalarOperation,
+    operation: |scalar|::ScalarOperation,
     field: u64
 ) -> |conditions|::Term {
-    let span: |inputs|::Span = op.record_arguments;
-    let pos: u64 = nested(records, span, field, span.count as u64);
+    let span: |inputs|::Span = operation.record_arguments;
+    let position: u64 = nested(records, span, field, span.count as u64);
     transition {
-        field == 0 && |scalar|::case_constructor(op.kind) -> |conditions|::Term::Constant { bits: op.right },
-        pos < records.count && pos < records.rows.length -> {
-            let input: |inputs|::Input = records.rows[pos];
+        field == 0 && |scalar|::case_constructor(operation.kind) -> |conditions|::Term::Constant { bits: operation.right },
+        position < records.count && position < records.rows.length -> {
+            let input: |inputs|::Input = records.rows[position];
             |conditions|::Term::Field { place: input.place, slot: field -| input.destination_field }
         },
-        _ -> initializer(records, args, op, field, op.argument_count)
+        _ -> initializer(records, args, operation, field, operation.argument_count)
     }
 }
 
@@ -280,21 +280,26 @@ machine nested(
 machine initializer(
     records: @|inputs|::Table,
     args: @[u64],
-    op: |scalar|::ScalarOperation,
+    operation: |scalar|::ScalarOperation,
     field: u64,
     remaining: u64
 ) -> |conditions|::Term
     terminates by remaining {
-    let index: u64 = op.argument_count -| remaining;
-    let slot: u64 = op.argument_start +| index;
+    let index: u64 = operation.argument_count -| remaining;
+    let slot: u64 = operation.argument_start +| index;
     transition {
-        remaining == 0 || remaining > op.argument_count || slot >= args.length -> |conditions|::Term::Invalid,
+        remaining == 0 || remaining > operation.argument_count || slot >= args.length -> |conditions|::Term::Invalid,
         _ -> {
-            let offset: u64 = op.constant_high +| |scalar|::scalar_position(records, op.record_arguments.first as u64, op.record_arguments.count as u64, index);
+            let offset: u64 = operation.constant_high +| |scalar|::scalar_position(
+                records,
+                operation.record_arguments.first as u64,
+                operation.record_arguments.count as u64,
+                index
+            );
             transition {
                 offset > field -> |conditions|::Term::Invalid,
                 offset == field -> value(args[slot]),
-                _ -> initializer(records, args, op, field, remaining - 1)
+                _ -> initializer(records, args, operation, field, remaining - 1)
             }
         }
     }

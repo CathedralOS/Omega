@@ -169,14 +169,14 @@ public machine find_primitive_local(
     machine scan(
         cs: @[PrimitiveLocalCand],
         target: u64,
-        idx: u64,
+        index: u64,
         matches: u64,
         first_idx: u64
     ) -> OptPrimitiveLocal
-        requires idx <= cs.length && (matches == 0u64 || first_idx < cs.length)
-        terminates by cs.length - idx
+        requires index <= cs.length && (matches == 0u64 || first_idx < cs.length)
+        terminates by cs.length - index
         reaches none {
-        match idx >= cs.length {
+        match index >= cs.length {
             true ->
                 match matches == 1u64 {
                     false ->
@@ -189,18 +189,19 @@ public machine find_primitive_local(
                             shape_align: 0u16
                         },
                     true -> {
-                        let c: PrimitiveLocalCand = cs[first_idx];
-                        let ok: bool8 = !c.has_scalar_result && c.multiplicity == |sa|::MULT_UNRESTRICTED && c.qual_establishments_empty && c.projected_quals_empty
-                            && c.claims_empty && c.declares_op_result && c.type_is_matching_primitive_scalar && c.register_storage_shape_matches;
+                        let count: PrimitiveLocalCand = cs[first_idx];
+                        let ok: bool8 = !count.has_scalar_result && count.multiplicity == |sa|::MULT_UNRESTRICTED && count.qual_establishments_empty
+                            && count.projected_quals_empty && count.claims_empty && count.declares_op_result && count.type_is_matching_primitive_scalar
+                            && count.register_storage_shape_matches;
                         match ok {
                             true ->
                                 OptPrimitiveLocal {
                                     found: true,
-                                    operation_id: c.operation_id,
-                                    structural_type: c.structural_type,
-                                    scalar_tag: c.scalar_tag,
-                                    shape_bytes: c.shape_bytes,
-                                    shape_align: c.shape_align
+                                    operation_id: count.operation_id,
+                                    structural_type: count.structural_type,
+                                    scalar_tag: count.scalar_tag,
+                                    shape_bytes: count.shape_bytes,
+                                    shape_align: count.shape_align
                                 },
                             false ->
                                 OptPrimitiveLocal {
@@ -215,11 +216,11 @@ public machine find_primitive_local(
                     }
                 },
             false -> {
-                let c: PrimitiveLocalCand = cs[idx];
-                match c.place_id == target && c.is_establish_primitive_local {
+                let third: PrimitiveLocalCand = cs[index];
+                match third.place_id == target && third.is_establish_primitive_local {
                     true ->
                         match matches == 0u64 {
-                            true -> scan(cs, target, idx + 1u64, 1u64, idx),
+                            true -> scan(cs, target, index + 1u64, 1u64, index),
                             false ->
                                 OptPrimitiveLocal {
                                     found: false,
@@ -230,7 +231,7 @@ public machine find_primitive_local(
                                     shape_align: 0u16
                                 }
                         },
-                    false -> scan(cs, target, idx + 1u64, matches, first_idx)
+                    false -> scan(cs, target, index + 1u64, matches, first_idx)
                 }
             }
         }
@@ -250,14 +251,14 @@ public machine find_block_arrival(
         entry_blk: u64,
         rows: @[BlockArrivalRow],
         target: u64,
-        idx: u64,
+        index: u64,
         matches: u64,
         first_idx: u64
     ) -> OptParam
-        requires idx <= rows.length && (matches == 0u64 || first_idx < rows.length)
-        terminates by rows.length - idx
+        requires index <= rows.length && (matches == 0u64 || first_idx < rows.length)
+        terminates by rows.length - index
         reaches none {
-        match idx >= rows.length {
+        match index >= rows.length {
             true ->
                 match matches == 1u64 {
                     false -> OptParam {
@@ -267,13 +268,13 @@ public machine find_block_arrival(
                             access: 0u64
                         },
                     true -> {
-                        let r: BlockArrivalRow = rows[first_idx];
-                        match r.block_id != entry_blk && r.declares_block_param {
+                        let row: BlockArrivalRow = rows[first_idx];
+                        match row.block_id != entry_blk && row.declares_block_param {
                             true -> OptParam {
                                     found: true,
-                                    place_id: r.place_id,
-                                    structural_type: r.structural_type,
-                                    access: r.access
+                                    place_id: row.place_id,
+                                    structural_type: row.structural_type,
+                                    access: row.access
                                 },
                             false -> OptParam {
                                     found: false,
@@ -285,10 +286,10 @@ public machine find_block_arrival(
                     }
                 },
             false ->
-                match rows[idx].place_id == target {
+                match rows[index].place_id == target {
                     true ->
                         match matches == 0u64 {
-                            true -> scan(entry_blk, rows, target, idx + 1u64, 1u64, idx),
+                            true -> scan(entry_blk, rows, target, index + 1u64, 1u64, index),
                             false -> OptParam {
                                     found: false,
                                     place_id: 0u64,
@@ -296,7 +297,7 @@ public machine find_block_arrival(
                                     access: 0u64
                                 }
                         },
-                    false -> scan(entry_blk, rows, target, idx + 1u64, matches, first_idx)
+                    false -> scan(entry_blk, rows, target, index + 1u64, matches, first_idx)
                 }
         }
     }
@@ -310,15 +311,15 @@ public machine find_read_parameter(
     place: u64
 ) -> OptParam
     reaches none {
-    let idx: u64 = find_sig(sig_params, place, 0u64);
-    match idx < sig_params.length {
+    let index: u64 = find_sig(sig_params, place, 0u64);
+    match index < sig_params.length {
         true -> {
-            let p: ParamRow = sig_params[idx];
+            let parameter: ParamRow = sig_params[index];
             OptParam {
                 found: true,
-                place_id: p.place_id,
-                structural_type: p.structural_type,
-                access: p.access
+                place_id: parameter.place_id,
+                structural_type: parameter.structural_type,
+                access: parameter.access
             }
         },
         false -> find_block_arrival(entry_block, arrivals, place)
@@ -327,18 +328,18 @@ public machine find_read_parameter(
     machine find_sig(
         ps: @[ParamRow],
         target: u64,
-        i: u64
+        index: u64
     ) -> u64
-        requires i <= ps.length
+        requires index <= ps.length
         ensures result <= ps.length
-        terminates by ps.length - i
+        terminates by ps.length - index
         reaches none {
-        match i >= ps.length {
+        match index >= ps.length {
             true -> ps.length,
             false ->
-                match ps[i].place_id == target {
-                    true -> i,
-                    false -> find_sig(ps, target, i + 1u64)
+                match ps[index].place_id == target {
+                    true -> index,
+                    false -> find_sig(ps, target, index + 1u64)
                 }
         }
     }
@@ -347,18 +348,18 @@ public machine find_read_parameter(
 machine find_op_result(
     op_results: @[OpResultRow],
     place: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= op_results.length
+    requires index <= op_results.length
     ensures result <= op_results.length
-    terminates by op_results.length - idx
+    terminates by op_results.length - index
     reaches none {
-    match idx >= op_results.length {
+    match index >= op_results.length {
         true -> op_results.length,
         false ->
-            match op_results[idx].place_id == place {
-                true -> idx,
-                false -> find_op_result(op_results, place, idx + 1u64)
+            match op_results[index].place_id == place {
+                true -> index,
+                false -> find_op_result(op_results, place, index + 1u64)
             }
     }
 }
@@ -376,9 +377,9 @@ public machine find_projected_read_root(
     match op_idx < op_results.length {
         true -> OptTypeId { found: true, type_id: op_results[op_idx].structural_type },
         false -> {
-            let p: OptParam = find_read_parameter(entry_block, sig_params, arrivals, place);
-            match p.found {
-                true -> OptTypeId { found: true, type_id: p.structural_type },
+            let parameter: OptParam = find_read_parameter(entry_block, sig_params, arrivals, place);
+            match parameter.found {
+                true -> OptTypeId { found: true, type_id: parameter.structural_type },
                 false -> OptTypeId { found: false, type_id: 0u64 }
             }
         }
@@ -514,14 +515,14 @@ public machine resolve_read_geometry(
                                 true -> 8u32,
                                 false -> 0u32
                             };
-                            let off: u32 = spec.geom_byte_offset;
-                            match spec.has_structural_signature && spec.has_ref_root_type && spec.descriptor_source_geom_ok && carrier_ok && expected <= U32_MAX - off
+                            let offset: u32 = spec.geom_byte_offset;
+                            match spec.has_structural_signature && spec.has_ref_root_type && spec.descriptor_source_geom_ok && carrier_ok && expected <= U32_MAX - offset
                                     && spec.geom_readable && spec.length_byte_offset == expected && spec.runtime_indices_match {
                                 true ->
                                     ReadGeometryResult {
                                         found: true,
                                         place_id: spec.place_id,
-                                        byte_offset: off + expected,
+                                        byte_offset: offset + expected,
                                         pointer_slot_count: spec.geom_pointer_slot_count
                                     },
                                 false -> fail

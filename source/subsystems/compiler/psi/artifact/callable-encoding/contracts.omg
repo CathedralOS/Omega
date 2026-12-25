@@ -62,7 +62,7 @@ public data DecodeDispatchResult {
 }
 
 public machine encode_proof_formals(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     start_offset: u64,
     formals: @[ErasedProofFormal]
 ) -> |md|::EncodeResult {
@@ -72,51 +72,60 @@ public machine encode_proof_formals(
                 next_offset: start_offset
             },
         false -> {
-            let r0: |cb|::WriteResult = |cb|::write_u32(buf, start_offset, formals.length as u32);
-            match !r0.ok {
+            let first_value: |cb|::WriteResult = |cb|::write_u32(buffer, start_offset, formals.length as u32);
+            match !first_value.ok {
                 true -> |md|::EncodeResult {
                         status: |md|::CALLABLE_ERR_UNEXPECTED_END,
                         next_offset: start_offset
                     },
-                false -> loop_enc(buf, r0.next_pos, formals, 0u64)
+                false -> loop_enc(buffer, first_value.next_pos, formals, 0u64)
             }
         }
     }
 
     machine loop_enc(
-        buf: @mutable [u8],
-        off: u64,
+        buffer: @mutable [u8],
+        offset: u64,
         formals: @[ErasedProofFormal],
-        i: u64
+        index: u64
     ) -> |md|::EncodeResult
-        requires i <= formals.length
-        terminates by formals.length - i {
-        transition i < formals.length {
+        requires index <= formals.length
+        terminates by formals.length - index {
+        transition index < formals.length {
             true -> {
-                let sk: u8 = formals[i].source_kind;
-                let pos: u32 = formals[i].position;
-                let tid: u32 = formals[i].type_identity;
+                let sk: u8 = formals[index].source_kind;
+                let cursor_position: u32 = formals[index].position;
+                let tid: u32 = formals[index].type_identity;
                 match sk != PROOF_FORMAL_VALUE_PARAM && sk != PROOF_FORMAL_GENERIC_PARAM {
-                    true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_INVALID_TAG, next_offset: off },
+                    true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_INVALID_TAG, next_offset: offset },
                     false ->
                         match tid == |md|::IDENTITY_INDEX_ABSENT {
                             true -> |md|::EncodeResult {
                                     status: |md|::CALLABLE_ERR_EMPTY_TYPE_IDENTITY,
-                                    next_offset: off
+                                    next_offset: offset
                                 },
                             false -> {
-                                let w0: |cb|::WriteResult = |cb|::write_byte(buf, off, sk);
+                                let w0: |cb|::WriteResult = |cb|::write_byte(buffer, offset, sk);
                                 match !w0.ok {
-                                    true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_UNEXPECTED_END, next_offset: off },
+                                    true -> |md|::EncodeResult {
+                                            status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                                            next_offset: offset
+                                        },
                                     false -> {
-                                        let w1: |cb|::WriteResult = |cb|::write_u32(buf, w0.next_pos, pos);
+                                        let w1: |cb|::WriteResult = |cb|::write_u32(buffer, w0.next_pos, cursor_position);
                                         match !w1.ok {
-                                            true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_UNEXPECTED_END, next_offset: off },
+                                            true -> |md|::EncodeResult {
+                                                    status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                                                    next_offset: offset
+                                                },
                                             false -> {
-                                                let w2: |cb|::WriteResult = |cb|::write_u32(buf, w1.next_pos, tid);
+                                                let w2: |cb|::WriteResult = |cb|::write_u32(buffer, w1.next_pos, tid);
                                                 match !w2.ok {
-                                                    true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_UNEXPECTED_END, next_offset: off },
-                                                    false -> loop_enc(buf, w2.next_pos, formals, i + 1u64)
+                                                    true -> |md|::EncodeResult {
+                                                            status: |md|::CALLABLE_ERR_UNEXPECTED_END,
+                                                            next_offset: offset
+                                                        },
+                                                    false -> loop_enc(buffer, w2.next_pos, formals, index + 1u64)
                                                 }
                                             }
                                         }
@@ -126,7 +135,7 @@ public machine encode_proof_formals(
                         }
                 }
             },
-            false -> |md|::EncodeResult { status: |md|::CALLABLE_OK, next_offset: off }
+            false -> |md|::EncodeResult { status: |md|::CALLABLE_OK, next_offset: offset }
         }
     }
 }
@@ -153,9 +162,9 @@ public machine decode_proof_formals(
                 false -> {
                     let count: u64 = opt_cnt.value as u64;
                     let after_cnt: u64 = start_offset + 4u64;
-                    let rem: u64 = bytes.length - after_cnt;
+                    let remaining: u64 = bytes.length - after_cnt;
                     // 9-byte-bounded count check matching tightened Rust decode.
-                    match count > rem / 9u64 {
+                    match count > remaining / 9u64 {
                         true -> DecodeProofFormalsResult {
                                 status: |md|::CALLABLE_ERR_UNEXPECTED_END,
                                 next_offset: start_offset,
@@ -178,51 +187,52 @@ public machine decode_proof_formals(
 
     machine loop_dec(
         bytes: @[u8],
-        off: u64,
+        offset: u64,
         count: u64,
         out_formals: @mutable [ErasedProofFormal],
-        i: u64
+        index: u64
     ) -> DecodeProofFormalsResult
         requires count <= out_formals.length
-        requires i <= count
-        terminates by count - i {
-        transition i < count {
+        requires index <= count
+        terminates by count - index {
+        transition index < count {
             true ->
-                match off < bytes.length && 9u64 <= bytes.length - off && off <= 18446744073709551606u64 {
+                match offset < bytes.length && 9u64 <= bytes.length - offset && offset <= 18446744073709551606u64 {
                     false -> DecodeProofFormalsResult {
                             status: |md|::CALLABLE_ERR_UNEXPECTED_END,
-                            next_offset: off,
-                            count: i
+                            next_offset: offset,
+                            count: index
                         },
                     true -> {
-                        let tag: u8 = bytes[off];
+                        let tag: u8 = bytes[offset];
                         match tag != PROOF_FORMAL_VALUE_PARAM && tag != PROOF_FORMAL_GENERIC_PARAM {
                             true -> DecodeProofFormalsResult {
                                     status: |md|::CALLABLE_ERR_INVALID_TAG,
-                                    next_offset: off,
-                                    count: i
+                                    next_offset: offset,
+                                    count: index
                                 },
                             false -> {
-                                let opt_p: |cb|::OptU32 = |cb|::u32_at(bytes, off + 1u64);
-                                let opt_t: |cb|::OptU32 = |cb|::u32_at(bytes, off + 5u64);
+                                let opt_p: |cb|::OptU32 = |cb|::u32_at(bytes, offset + 1u64);
+                                let opt_t: |cb|::OptU32 = |cb|::u32_at(bytes, offset + 5u64);
                                 match !opt_p.some || !opt_t.some {
                                     true -> DecodeProofFormalsResult {
                                             status: |md|::CALLABLE_ERR_UNEXPECTED_END,
-                                            next_offset: off,
-                                            count: i
+                                            next_offset: offset,
+                                            count: index
                                         },
                                     false ->
                                         match opt_t.value == |md|::IDENTITY_INDEX_ABSENT {
-                                            true -> DecodeProofFormalsResult {
+                                            true ->
+                                                DecodeProofFormalsResult {
                                                     status: |md|::CALLABLE_ERR_EMPTY_TYPE_IDENTITY,
-                                                    next_offset: off,
-                                                    count: i
+                                                    next_offset: offset,
+                                                    count: index
                                                 },
                                             false -> {
-                                                out_formals[i].source_kind = tag;
-                                                out_formals[i].position = opt_p.value;
-                                                out_formals[i].type_identity = opt_t.value;
-                                                loop_dec(bytes, off + 9u64, count, out_formals, i + 1u64)
+                                                out_formals[index].source_kind = tag;
+                                                out_formals[index].position = opt_p.value;
+                                                out_formals[index].type_identity = opt_t.value;
+                                                loop_dec(bytes, offset + 9u64, count, out_formals, index + 1u64)
                                             }
                                         }
                                 }
@@ -230,49 +240,49 @@ public machine decode_proof_formals(
                         }
                     }
                 },
-            false -> DecodeProofFormalsResult { status: |md|::CALLABLE_OK, next_offset: off, count: count }
+            false -> DecodeProofFormalsResult { status: |md|::CALLABLE_OK, next_offset: offset, count: count }
         }
     }
 }
 
 public machine encode_static_dispatch(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     start_offset: u64,
-    d: @StaticRequirementDispatch
+    depth: @StaticRequirementDispatch
 ) -> |md|::EncodeResult {
-    match d.realization == 0u64 {
+    match depth.realization == 0u64 {
         true -> |md|::EncodeResult {
                 status: |md|::CALLABLE_ERR_ZERO_IDENTITY,
                 next_offset: start_offset
             },
         false -> {
-            let w0: |cb|::WriteResult = |cb|::write_u64(buf, start_offset, d.conformance_application_report_fingerprint);
+            let w0: |cb|::WriteResult = |cb|::write_u64(buffer, start_offset, depth.conformance_application_report_fingerprint);
             let w1: |cb|::WriteResult = match w0.ok {
-                true -> |cb|::write_bytes(buf, w0.next_pos, @d.conformance_application_commitment[..]),
+                true -> |cb|::write_bytes(buffer, w0.next_pos, @depth.conformance_application_commitment[..]),
                 false -> w0
             };
             let w2: |cb|::WriteResult = match w1.ok {
-                true -> |cb|::write_u32(buf, w1.next_pos, d.public_requirement_identity),
+                true -> |cb|::write_u32(buffer, w1.next_pos, depth.public_requirement_identity),
                 false -> w1
             };
             let w3: |cb|::WriteResult = match w2.ok {
-                true -> |cb|::write_u32(buf, w2.next_pos, d.declaring_trait_identity),
+                true -> |cb|::write_u32(buffer, w2.next_pos, depth.declaring_trait_identity),
                 false -> w2
             };
             let w4: |cb|::WriteResult = match w3.ok {
-                true -> |cb|::write_u32(buf, w3.next_pos, d.requirement_identity),
+                true -> |cb|::write_u32(buffer, w3.next_pos, depth.requirement_identity),
                 false -> w3
             };
             let w5: |cb|::WriteResult = match w4.ok {
-                true -> |cb|::write_u32(buf, w4.next_pos, d.realization_identity),
+                true -> |cb|::write_u32(buffer, w4.next_pos, depth.realization_identity),
                 false -> w4
             };
             let w6: |cb|::WriteResult = match w5.ok {
-                true -> |cb|::write_u32(buf, w5.next_pos, d.realization_callable_identity),
+                true -> |cb|::write_u32(buffer, w5.next_pos, depth.realization_callable_identity),
                 false -> w5
             };
             let w7: |cb|::WriteResult = match w6.ok {
-                true -> |cb|::write_u64(buf, w6.next_pos, d.realization),
+                true -> |cb|::write_u64(buffer, w6.next_pos, depth.realization),
                 false -> w6
             };
             match w7.ok {
@@ -347,17 +357,17 @@ public machine decode_static_dispatch(
     }
 
     machine copy_32(
-        src: @[u8],
+        source: @[u8],
         out: @mutable [u8; 32],
-        i: u64
+        index: u64
     )
-        requires src.length == 32u64
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires source.length == 32u64
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true -> {
-                out[i] = src[i];
-                copy_32(src, out, i + 1u64)
+                out[index] = source[index];
+                copy_32(source, out, index + 1u64)
             },
             false -> done()
         }

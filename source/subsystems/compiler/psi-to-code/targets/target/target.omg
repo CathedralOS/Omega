@@ -31,16 +31,16 @@ public machine tgt_alpha_caller_saved(
 
 public machine tgt_name_range(
     start: u64,
-    len: u64
+    length: u64
 ) -> |ets|::NameRange {
-    |ets|::name_range(start, len)
+    |ets|::name_range(start, length)
 }
 
 public machine tgt_aarch64_digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    |af|::digest32_eq(a, b)
+    |af|::digest32_eq(left_slice, bytes)
 }
 
 public machine tgt_aarch64_set_from_slice(
@@ -139,10 +139,10 @@ public machine tgt_linux_fs_op_from_syscall(
 }
 
 public machine tgt_bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8 {
-    |tp|::bytes_eq(a, b)
+    |tp|::bytes_eq(left_slice, bytes)
 }
 
 public machine tgt_linux_riscv64(

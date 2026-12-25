@@ -76,16 +76,16 @@ machine seg_pair_less_than(
 machine find_root_place(
     roots: @[RootEntry],
     root_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= roots.length
-    terminates by roots.length - idx {
-    match idx < roots.length {
+    requires index <= roots.length
+    terminates by roots.length - index {
+    match index < roots.length {
         false -> NOT_FOUND,
         true ->
-            match roots[idx].root_id == root_id {
-                true -> roots[idx].place_id,
-                false -> find_root_place(roots, root_id, idx + 1u64)
+            match roots[index].root_id == root_id {
+                true -> roots[index].place_id,
+                false -> find_root_place(roots, root_id, index + 1u64)
             }
     }
 }
@@ -93,21 +93,21 @@ machine find_root_place(
 machine verify_roots_step(
     roots: @[RootEntry],
     places: @[PlaceRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= roots.length
-    terminates by roots.length - idx {
-    match idx < roots.length {
+    requires index <= roots.length
+    terminates by roots.length - index {
+    match index < roots.length {
         false -> true,
         true -> {
-            let entry: RootEntry = roots[idx];
+            let entry: RootEntry = roots[index];
             match entry.place_id < places.length {
                 false -> false,
                 true -> {
                     let row: PlaceRow = places[entry.place_id];
                     match row.origin_kind == ORIGIN_ROOT && row.origin_root_or_parent == entry.root_id {
                         false -> false,
-                        true -> verify_roots_step(roots, places, idx + 1u64)
+                        true -> verify_roots_step(roots, places, index + 1u64)
                     }
                 }
             }
@@ -117,15 +117,15 @@ machine verify_roots_step(
 
 machine clear_indexed_flags(
     indexed: @mutable [bool8],
-    idx: u64
+    index: u64
 )
-    requires idx <= indexed.length
-    terminates by indexed.length - idx {
-    match idx < indexed.length {
+    requires index <= indexed.length
+    terminates by indexed.length - index {
+    match index < indexed.length {
         false -> {},
         true -> {
-            indexed[idx] = false;
-            clear_indexed_flags(indexed, idx + 1u64)
+            indexed[index] = false;
+            clear_indexed_flags(indexed, index + 1u64)
         }
     }
 }
@@ -270,11 +270,11 @@ machine sorted_contains_step(
         false -> false,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let val: u64 = sorted[mid];
-            match val == needle {
+            let value: u64 = sorted[mid];
+            match value == needle {
                 true -> true,
                 false ->
-                    match val < needle {
+                    match value < needle {
                         true -> {
                             let next_lo: u64 = mid + 1u64;
                             match hi - next_lo < hi - lo {
@@ -339,15 +339,15 @@ public machine build_block_log_ranges(
 
 machine reset_ranges_step(
     ranges: @mutable [BlockLogRange],
-    idx: u64
+    index: u64
 )
-    requires idx <= ranges.length
-    terminates by ranges.length - idx {
-    match idx < ranges.length {
+    requires index <= ranges.length
+    terminates by ranges.length - index {
+    match index < ranges.length {
         false -> {},
         true -> {
-            ranges[idx] = BlockLogRange { start: 0u64, end: 0u64 };
-            reset_ranges_step(ranges, idx + 1u64)
+            ranges[index] = BlockLogRange { start: 0u64, end: 0u64 };
+            reset_ranges_step(ranges, index + 1u64)
         }
     }
 }
@@ -355,29 +355,29 @@ machine reset_ranges_step(
 machine fill_ranges_step(
     log: @[LogRowSummary],
     ranges: @mutable [BlockLogRange],
-    idx: u64
+    index: u64
 )
-    requires idx <= log.length
-    terminates by log.length - idx {
-    match idx < log.length {
+    requires index <= log.length
+    terminates by log.length - index {
+    match index < log.length {
         false -> {},
         true -> {
-            let slot: u64 = log[idx].block_slot;
+            let slot: u64 = log[index].block_slot;
             match slot < ranges.length {
                 false -> {},
                 true -> {
-                    let cur: BlockLogRange = ranges[slot];
-                    match cur.start == cur.end {
+                    let current: BlockLogRange = ranges[slot];
+                    match current.start == current.end {
                         true -> {
-                            ranges[slot] = BlockLogRange { start: idx, end: idx + 1u64 };
+                            ranges[slot] = BlockLogRange { start: index, end: index + 1u64 };
                         },
                         false -> {
-                            ranges[slot] = BlockLogRange { start: cur.start, end: idx + 1u64 };
+                            ranges[slot] = BlockLogRange { start: current.start, end: index + 1u64 };
                         }
                     }
                 }
             };
-            fill_ranges_step(log, ranges, idx + 1u64)
+            fill_ranges_step(log, ranges, index + 1u64)
         }
     }
 }
@@ -481,16 +481,16 @@ public machine find_root_bucket(
 machine find_root_bucket_linear(
     buckets: @[RootWriteBucket],
     root_id: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= buckets.length
-    terminates by buckets.length - idx {
-    match idx < buckets.length {
+    requires index <= buckets.length
+    terminates by buckets.length - index {
+    match index < buckets.length {
         false -> NOT_FOUND,
         true ->
-            match buckets[idx].root_id == root_id {
-                true -> idx,
-                false -> find_root_bucket_linear(buckets, root_id, idx + 1u64)
+            match buckets[index].root_id == root_id {
+                true -> index,
+                false -> find_root_bucket_linear(buckets, root_id, index + 1u64)
             }
     }
 }
@@ -507,11 +507,11 @@ machine find_root_bucket_binary(
         false -> NOT_FOUND,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
-            let cur: u64 = buckets[mid].root_id;
-            match cur == root_id {
+            let current: u64 = buckets[mid].root_id;
+            match current == root_id {
                 true -> mid,
                 false ->
-                    match cur < root_id {
+                    match current < root_id {
                         true -> {
                             let next_lo: u64 = mid + 1u64;
                             match hi - next_lo < hi - lo {
@@ -546,16 +546,16 @@ public machine select_reaching_writes_slice(
             match bidx < block_buckets.length {
                 false -> ReachingSlice { use_single_root: true, start: 0u64, end: 0u64 },
                 true -> {
-                    let b: RootWriteBucket = block_buckets[bidx];
-                    match b.offset <= bucket_indices.length && b.len <= bucket_indices.length - b.offset {
+                    let right: RootWriteBucket = block_buckets[bidx];
+                    match right.offset <= bucket_indices.length && right.len <= bucket_indices.length - right.offset {
                         false -> ReachingSlice { use_single_root: true, start: 0u64, end: 0u64 },
                         true -> {
-                            let b_end: u64 = b.offset + b.len;
+                            let b_end: u64 = right.offset + right.len;
                             let clipped_end: u64 = match up_to == NOT_FOUND {
                                 true -> b_end,
-                                false -> partition_bucket_by_pos(log, bucket_indices, b.offset, b_end, up_to)
+                                false -> partition_bucket_by_pos(log, bucket_indices, right.offset, b_end, up_to)
                             };
-                            ReachingSlice { use_single_root: true, start: b.offset, end: clipped_end }
+                            ReachingSlice { use_single_root: true, start: right.offset, end: clipped_end }
                         }
                     }
                 }
@@ -585,37 +585,37 @@ public machine select_reaching_writes_slice(
 
 machine clear_written_roots_step(
     words: @mutable [u64],
-    pos: u64
+    position: u64
 )
-    requires pos <= words.length
-    terminates by words.length - pos {
-    match pos < words.length {
+    requires position <= words.length
+    terminates by words.length - position {
+    match position < words.length {
         false -> {},
         true -> {
-            words[pos] = 0u64;
-            clear_written_roots_step(words, pos + 1u64)
+            words[position] = 0u64;
+            clear_written_roots_step(words, position + 1u64)
         }
     }
 }
 
 machine mark_written_roots_step(
     written_root_ids: @[u64],
-    pos: u64,
+    position: u64,
     prev_has: bool8,
     prev_root: u64,
     words: @mutable [u64]
 ) -> u64
-    requires pos <= written_root_ids.length
-    terminates by written_root_ids.length - pos {
-    match pos < written_root_ids.length {
+    requires position <= written_root_ids.length
+    terminates by written_root_ids.length - position {
+    match position < written_root_ids.length {
         false -> 0u64,
         true -> {
-            let root: u64 = written_root_ids[pos];
+            let root: u64 = written_root_ids[position];
             match root == 0u64 {
-                true -> mark_written_roots_step(written_root_ids, pos + 1u64, prev_has, prev_root, words),
+                true -> mark_written_roots_step(written_root_ids, position + 1u64, prev_has, prev_root, words),
                 false ->
                     match prev_has && prev_root == root {
-                        true -> mark_written_roots_step(written_root_ids, pos + 1u64, true, root, words),
+                        true -> mark_written_roots_step(written_root_ids, position + 1u64, true, root, words),
                         false -> {
                             let slot: u64 = root - 1u64;
                             let word_idx: u64 = slot / 64u64;
@@ -623,7 +623,7 @@ machine mark_written_roots_step(
                             match word_idx < words.length {
                                 true -> {
                                     words[word_idx] = words[word_idx] | (1u64 << bit_idx);
-                                    mark_written_roots_step(written_root_ids, pos + 1u64, true, root, words)
+                                    mark_written_roots_step(written_root_ids, position + 1u64, true, root, words)
                                 },
                                 false -> 1u64
                             }

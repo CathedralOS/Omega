@@ -2,10 +2,10 @@ use fact_tables.omg as ft;
 use reach.omg as rch;
 
 public machine search_mix_u64(
-    acc: u64,
-    v: u64
+    accumulator: u64,
+    value: u64
 ) -> u64 {
-    |ft|::mix_u64(acc, v)
+    |ft|::mix_u64(accumulator, value)
 }
 
 public machine search_is_contiguous_low_bit_mask(
