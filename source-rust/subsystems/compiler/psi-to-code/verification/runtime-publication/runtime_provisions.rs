@@ -123,12 +123,12 @@ impl TerminalRuntimeHostProvision {
 #[derive(Debug, Clone)]
 struct RuntimeHostRequirement<A> {
     boundary: BoundaryMachineId,
-    boundary_identity: String,
-    selected_requirement_identity: String,
+    boundary_identity: std::sync::Arc<str>,
+    selected_requirement_identity: std::sync::Arc<str>,
     source_contract: [u8; 32],
     binding: target_vocabulary::NormalizedForeignCallBinding,
     calling_application: Option<calling_conventions::BoundaryCallingApplication>,
-    native_adapter: Option<Result<A, String>>,
+    native_adapter: Option<Result<A, std::sync::Arc<str>>>,
 }
 
 /// Pre-verified native binding receipts and calling plans, matched back to
@@ -470,23 +470,27 @@ impl TerminalRuntimeHostProvisions<AdmittedRuntimeForeignCall> {
             }
             let native_adapter = binding.foreign_import_locator().map(|locator| {
                 let application = calling_application.as_ref().ok_or_else(|| {
-                    "foreign runtime adapter has no retained complete calling application"
-                        .to_owned()
+                    Arc::<str>::from(
+                        "foreign runtime adapter has no retained complete calling application",
+                    )
                 })?;
                 AdmittedRuntimeForeignCall::from_admission(boundary, application, locator)
+                    .map_err(Arc::from)
             });
             host_requirements.push(RuntimeHostRequirement {
                 boundary: boundary.id,
-                boundary_identity: identities
-                    .text(boundary.identity)
-                    .ok_or("runtime host provision lost its canonical requirement identity")?
-                    .to_owned(),
-                selected_requirement_identity: module
-                    .boundary_machine(boundary.id)
-                    .and_then(|boundary| boundary.declaration.as_ref())
-                    .and_then(|declaration| identities.text(declaration.source.callable))
-                    .ok_or("runtime host provision lost its declared requirement identity")?
-                    .to_owned(),
+                boundary_identity: Arc::from(
+                    identities
+                        .text(boundary.identity)
+                        .ok_or("runtime host provision lost its canonical requirement identity")?,
+                ),
+                selected_requirement_identity: Arc::from(
+                    module
+                        .boundary_machine(boundary.id)
+                        .and_then(|boundary| boundary.declaration.as_ref())
+                        .and_then(|declaration| identities.text(declaration.source.callable))
+                        .ok_or("runtime host provision lost its declared requirement identity")?,
+                ),
                 source_contract: boundary
                     .declaration
                     .as_ref()
@@ -573,9 +577,9 @@ impl<A> TerminalRuntimeHostProvisions<A> {
                     source_contract: row.source_contract,
                     binding: row.binding,
                     calling_application: row.calling_application,
-                    native_adapter: row
-                        .native_adapter
-                        .map(|adapter| adapter.and_then(&mut transform)),
+                    native_adapter: row.native_adapter.map(|adapter| {
+                        adapter.and_then(|value| transform(value).map_err(Arc::from))
+                    }),
                 })
                 .collect(),
             requirements_sorted_by_boundary: self.requirements_sorted_by_boundary,
@@ -590,12 +594,12 @@ impl<A> TerminalRuntimeHostProvisions<A> {
         identities: &terminal_psi::TerminalIdentityTable,
     ) -> bool {
         self.unique_requirement(declaration.id).is_some_and(|row| {
-            identities.text(declaration.identity) == Some(row.boundary_identity.as_str())
+            identities.text(declaration.identity) == Some(row.boundary_identity.as_ref())
                 && declaration
                     .declaration
                     .as_ref()
                     .and_then(|declaration| identities.text(declaration.source.callable))
-                    == Some(row.selected_requirement_identity.as_str())
+                    == Some(row.selected_requirement_identity.as_ref())
                 && declaration
                     .declaration
                     .as_ref()
@@ -654,7 +658,7 @@ impl<T> TerminalRuntimeHostProvisions<Arc<T>> {
         self.first_requirement(boundary)?
             .native_adapter
             .as_ref()
-            .map(|adapter| adapter.as_ref().map(Arc::as_ref).map_err(String::as_str))
+            .map(|adapter| adapter.as_ref().map(Arc::as_ref).map_err(Arc::as_ref))
     }
 }
 

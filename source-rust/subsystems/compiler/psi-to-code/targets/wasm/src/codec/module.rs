@@ -144,8 +144,8 @@ pub enum ImportDesc {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Import {
     pub provider: host_provider_inputs::wasm::WasmProvider,
-    pub module: String,
-    pub name: String,
+    pub module: std::sync::Arc<str>,
+    pub name: std::sync::Arc<str>,
     pub desc: ImportDesc,
 }
 
@@ -159,7 +159,7 @@ pub enum ExportKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Export {
-    pub name: String,
+    pub name: std::sync::Arc<str>,
     pub kind: ExportKind,
     pub index: u32,
 }
@@ -508,14 +508,14 @@ impl PrefixedImm {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefinedFunction {
     pub type_idx: u32,
-    pub name: Option<String>,
+    pub name: Option<std::sync::Arc<str>>,
     pub locals: Vec<ValType>,
     pub body: Vec<Instruction>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CustomSection {
-    pub name: String,
+    pub name: std::sync::Arc<str>,
     pub payload: Vec<u8>,
 }
 
@@ -1370,8 +1370,8 @@ mod tests {
 
         module.imports.push(Import {
             provider: Default::default(),
-            module: "env".to_string(),
-            name: "helper".to_string(),
+            module: std::sync::Arc::from("env"),
+            name: std::sync::Arc::from("helper"),
             desc: ImportDesc::Func(import_sig),
         });
         module.memories.push(MemoryType {
@@ -1391,7 +1391,7 @@ mod tests {
         });
         module.functions.push(DefinedFunction {
             type_idx: main_sig,
-            name: Some("compute".to_string()),
+            name: Some(std::sync::Arc::from("compute")),
             locals: vec![
                 ValType::I32,
                 ValType::I32,
@@ -1414,7 +1414,7 @@ mod tests {
             body: vec![Instruction::LocalGet(0)],
         });
         module.exports.push(Export {
-            name: "compute".to_string(),
+            name: std::sync::Arc::from("compute"),
             kind: ExportKind::Func,
             index: 1,
         });
@@ -1423,7 +1423,7 @@ mod tests {
         });
         module.emit_name_section = true;
         module.custom_sections.push(CustomSection {
-            name: "producers".to_string(),
+            name: std::sync::Arc::from("producers"),
             payload: vec![1, 2, 3, 4, 5],
         });
 
@@ -1434,8 +1434,8 @@ mod tests {
         let contract = ValidationContract {
             expect_memory64: false,
             expected_imports: vec![ExpectedWasmImport {
-                module: "env".to_string(),
-                name: "helper".to_string(),
+                module: std::sync::Arc::from("env"),
+                name: std::sync::Arc::from("helper"),
                 params: vec![ValType::I32],
                 results: vec![ValType::I32],
             }],

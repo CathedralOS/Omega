@@ -142,11 +142,11 @@ impl DirectBoundaryInput {
             binding.provider_type = std::sync::Arc::clone(&self.realization_owner);
         }
         let leaf = direct_boundary_bindings::DirectBoundaryLeaf {
-            declaration_identity: self.declaration_identity.to_string(),
-            callable_identity: self.callable_identity.to_string(),
+            declaration_identity: std::sync::Arc::clone(&self.declaration_identity),
+            callable_identity: std::sync::Arc::clone(&self.callable_identity),
             satisfied_schema,
             plan,
-            satisfied_requirement_identity: requirement.to_owned(),
+            satisfied_requirement_identity: std::sync::Arc::from(requirement),
             execution,
             target_realization: None,
         };
@@ -395,9 +395,9 @@ pub fn direct_compiler_primitive_leaves(
                 (
                     input,
                     direct_boundary_bindings::DirectBoundaryExecution::CheckedMachine {
-                        provider_declaration,
-                        provider_identity,
-                        machine_identity,
+                        provider_declaration: std::sync::Arc::from(provider_declaration),
+                        provider_identity: std::sync::Arc::from(provider_identity),
+                        machine_identity: std::sync::Arc::from(machine_identity),
                     },
                     Some(target_realization),
                 )

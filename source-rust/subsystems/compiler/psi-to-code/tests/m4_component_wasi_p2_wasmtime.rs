@@ -97,8 +97,8 @@ fn component_wasi_p2_hello_stdout_runs_under_wasmtime() {
     ];
     let imports = vec![
         Import {
-            module: "wasi:cli/stdout@0.2.0".to_owned(),
-            name: "get-stdout".to_owned(),
+            module: "wasi:cli/stdout@0.2.0".into(),
+            name: "get-stdout".into(),
             provider: host_provider_inputs::wasm::WasmProvider::for_import(
                 "wasi:cli/stdout@0.2.0",
                 "get-stdout",
@@ -106,8 +106,8 @@ fn component_wasi_p2_hello_stdout_runs_under_wasmtime() {
             desc: ImportDesc::Func(0),
         },
         Import {
-            module: "wasi:io/streams@0.2.0".to_owned(),
-            name: "[method]output-stream.blocking-write-and-flush".to_owned(),
+            module: "wasi:io/streams@0.2.0".into(),
+            name: "[method]output-stream.blocking-write-and-flush".into(),
             provider: host_provider_inputs::wasm::WasmProvider::for_import(
                 "wasi:io/streams@0.2.0",
                 "[method]output-stream.blocking-write-and-flush",
@@ -115,8 +115,8 @@ fn component_wasi_p2_hello_stdout_runs_under_wasmtime() {
             desc: ImportDesc::Func(1),
         },
         Import {
-            module: "wasi:io/streams@0.2.0".to_owned(),
-            name: "[resource-drop]output-stream".to_owned(),
+            module: "wasi:io/streams@0.2.0".into(),
+            name: "[resource-drop]output-stream".into(),
             provider: host_provider_inputs::wasm::WasmProvider::for_import(
                 "wasi:io/streams@0.2.0",
                 "[resource-drop]output-stream",
@@ -128,7 +128,7 @@ fn component_wasi_p2_hello_stdout_runs_under_wasmtime() {
     // Passive data at 0x100: "hello wasi p2!\n" (15 bytes), retptr at 0x200
     let run_fn = DefinedFunction {
         type_idx: 0,
-        name: Some("wasi:cli/run@0.2.0#run".to_owned()),
+        name: Some("wasi:cli/run@0.2.0#run".into()),
         locals: vec![ValType::I32],
         body: vec![
             Instruction::Call(0),
@@ -157,17 +157,17 @@ fn component_wasi_p2_hello_stdout_runs_under_wasmtime() {
         globals: std_globals(65536 + 1024),
         exports: vec![
             Export {
-                name: "memory".to_owned(),
+                name: "memory".into(),
                 kind: ExportKind::Memory,
                 index: 0,
             },
             Export {
-                name: "wasi:cli/run@0.2.0#run".to_owned(),
+                name: "wasi:cli/run@0.2.0#run".into(),
                 kind: ExportKind::Func,
                 index: 3,
             },
             Export {
-                name: "cabi_realloc".to_owned(),
+                name: "cabi_realloc".into(),
                 kind: ExportKind::Func,
                 index: 4,
             },
@@ -185,20 +185,20 @@ fn component_wasi_p2_hello_stdout_runs_under_wasmtime() {
     let core_bytes = core_module.encode();
     let expected_core = vec![
         ExpectedWasmImport {
-            module: "wasi:cli/stdout@0.2.0".to_owned(),
-            name: "get-stdout".to_owned(),
+            module: "wasi:cli/stdout@0.2.0".into(),
+            name: "get-stdout".into(),
             params: vec![],
             results: vec![ValType::I32],
         },
         ExpectedWasmImport {
-            module: "wasi:io/streams@0.2.0".to_owned(),
-            name: "[method]output-stream.blocking-write-and-flush".to_owned(),
+            module: "wasi:io/streams@0.2.0".into(),
+            name: "[method]output-stream.blocking-write-and-flush".into(),
             params: vec![ValType::I32, ValType::I32, ValType::I32, ValType::I32],
             results: vec![],
         },
         ExpectedWasmImport {
-            module: "wasi:io/streams@0.2.0".to_owned(),
-            name: "[resource-drop]output-stream".to_owned(),
+            module: "wasi:io/streams@0.2.0".into(),
+            name: "[resource-drop]output-stream".into(),
             params: vec![ValType::I32],
             results: vec![],
         },
@@ -217,10 +217,10 @@ fn component_wasi_p2_hello_stdout_runs_under_wasmtime() {
             .expect("emit component");
 
     let allowed = vec![
-        "wasi:io/error@0.2.0".to_owned(),
-        "wasi:io/poll@0.2.0".to_owned(),
-        "wasi:io/streams@0.2.0".to_owned(),
-        "wasi:cli/stdout@0.2.0".to_owned(),
+        "wasi:io/error@0.2.0".into(),
+        "wasi:io/poll@0.2.0".into(),
+        "wasi:io/streams@0.2.0".into(),
+        "wasi:cli/stdout@0.2.0".into(),
     ];
     validate_wasm_component_binary(
         &emitted.component_bytes,
@@ -287,8 +287,8 @@ fn component_wasi_p2_env_clocks_fs_realloc_runs_under_wasmtime() {
     ];
     let imports = vec![
         Import {
-            module: "wasi:cli/environment@0.2.0".to_owned(),
-            name: "get-arguments".to_owned(),
+            module: "wasi:cli/environment@0.2.0".into(),
+            name: "get-arguments".into(),
             provider: host_provider_inputs::wasm::WasmProvider::for_import(
                 "wasi:cli/environment@0.2.0",
                 "get-arguments",
@@ -296,8 +296,8 @@ fn component_wasi_p2_env_clocks_fs_realloc_runs_under_wasmtime() {
             desc: ImportDesc::Func(1),
         },
         Import {
-            module: "wasi:clocks/monotonic-clock@0.2.0".to_owned(),
-            name: "now".to_owned(),
+            module: "wasi:clocks/monotonic-clock@0.2.0".into(),
+            name: "now".into(),
             provider: host_provider_inputs::wasm::WasmProvider::for_import(
                 "wasi:clocks/monotonic-clock@0.2.0",
                 "now",
@@ -305,8 +305,8 @@ fn component_wasi_p2_env_clocks_fs_realloc_runs_under_wasmtime() {
             desc: ImportDesc::Func(2),
         },
         Import {
-            module: "wasi:clocks/wall-clock@0.2.0".to_owned(),
-            name: "now".to_owned(),
+            module: "wasi:clocks/wall-clock@0.2.0".into(),
+            name: "now".into(),
             provider: host_provider_inputs::wasm::WasmProvider::for_import(
                 "wasi:clocks/wall-clock@0.2.0",
                 "now",
@@ -314,8 +314,8 @@ fn component_wasi_p2_env_clocks_fs_realloc_runs_under_wasmtime() {
             desc: ImportDesc::Func(1),
         },
         Import {
-            module: "wasi:filesystem/preopens@0.2.0".to_owned(),
-            name: "get-directories".to_owned(),
+            module: "wasi:filesystem/preopens@0.2.0".into(),
+            name: "get-directories".into(),
             provider: host_provider_inputs::wasm::WasmProvider::for_import(
                 "wasi:filesystem/preopens@0.2.0",
                 "get-directories",
@@ -323,8 +323,8 @@ fn component_wasi_p2_env_clocks_fs_realloc_runs_under_wasmtime() {
             desc: ImportDesc::Func(1),
         },
         Import {
-            module: "wasi:filesystem/types@0.2.0".to_owned(),
-            name: "[resource-drop]descriptor".to_owned(),
+            module: "wasi:filesystem/types@0.2.0".into(),
+            name: "[resource-drop]descriptor".into(),
             provider: host_provider_inputs::wasm::WasmProvider::for_import(
                 "wasi:filesystem/types@0.2.0",
                 "[resource-drop]descriptor",
@@ -341,7 +341,7 @@ fn component_wasi_p2_env_clocks_fs_realloc_runs_under_wasmtime() {
     // returns 0 on success, 1 on any failure.
     let run_fn = DefinedFunction {
         type_idx: 0,
-        name: Some("wasi:cli/run@0.2.0#run".to_owned()),
+        name: Some("wasi:cli/run@0.2.0#run".into()),
         locals: vec![ValType::I32],
         body: vec![
             // get-arguments(0x200)
@@ -419,17 +419,17 @@ fn component_wasi_p2_env_clocks_fs_realloc_runs_under_wasmtime() {
         globals: std_globals(65536 + 1024),
         exports: vec![
             Export {
-                name: "memory".to_owned(),
+                name: "memory".into(),
                 kind: ExportKind::Memory,
                 index: 0,
             },
             Export {
-                name: "wasi:cli/run@0.2.0#run".to_owned(),
+                name: "wasi:cli/run@0.2.0#run".into(),
                 kind: ExportKind::Func,
                 index: 5,
             },
             Export {
-                name: "cabi_realloc".to_owned(),
+                name: "cabi_realloc".into(),
                 kind: ExportKind::Func,
                 index: 6,
             },
@@ -518,7 +518,7 @@ fn component_wit_shared_library_exports_compile_and_invoke_in_wasmtime() {
     ];
     let add_fn = DefinedFunction {
         type_idx: 0,
-        name: Some("add".to_owned()),
+        name: Some("add".into()),
         locals: Vec::new(),
         body: vec![
             Instruction::LocalGet(0),
@@ -528,13 +528,13 @@ fn component_wit_shared_library_exports_compile_and_invoke_in_wasmtime() {
     };
     let str_len_fn = DefinedFunction {
         type_idx: 0,
-        name: Some("str_len".to_owned()),
+        name: Some("str_len".into()),
         locals: Vec::new(),
         body: vec![Instruction::LocalGet(1)],
     };
     let sum_point_fn = DefinedFunction {
         type_idx: 0,
-        name: Some("sum_point".to_owned()),
+        name: Some("sum_point".into()),
         locals: Vec::new(),
         body: vec![
             Instruction::LocalGet(0),
@@ -553,27 +553,27 @@ fn component_wit_shared_library_exports_compile_and_invoke_in_wasmtime() {
         globals: std_globals(65536),
         exports: vec![
             Export {
-                name: "memory".to_owned(),
+                name: "memory".into(),
                 kind: ExportKind::Memory,
                 index: 0,
             },
             Export {
-                name: "add".to_owned(),
+                name: "add".into(),
                 kind: ExportKind::Func,
                 index: 0,
             },
             Export {
-                name: "str_len".to_owned(),
+                name: "str_len".into(),
                 kind: ExportKind::Func,
                 index: 1,
             },
             Export {
-                name: "sum_point".to_owned(),
+                name: "sum_point".into(),
                 kind: ExportKind::Func,
                 index: 2,
             },
             Export {
-                name: "cabi_realloc".to_owned(),
+                name: "cabi_realloc".into(),
                 kind: ExportKind::Func,
                 index: 3,
             },
@@ -587,15 +587,15 @@ fn component_wit_shared_library_exports_compile_and_invoke_in_wasmtime() {
     let core_bytes = core_module.encode();
 
     let point_ty = WitType::Record {
-        name: "point".to_owned(),
+        name: "point".into(),
         fields: vec![
             WitRecordField {
-                name: "x".to_owned(),
+                name: "x".into(),
                 ty: WitType::S32,
                 omega_offset: 0,
             },
             WitRecordField {
-                name: "y".to_owned(),
+                name: "y".into(),
                 ty: WitType::S32,
                 omega_offset: 4,
             },
@@ -603,20 +603,20 @@ fn component_wit_shared_library_exports_compile_and_invoke_in_wasmtime() {
     };
     let wit_exports = vec![
         WitExportSpec {
-            raw_export_name: "add".to_owned(),
-            wit_name: "add".to_owned(),
-            core_export_name: "add".to_owned(),
+            raw_export_name: "add".into(),
+            wit_name: "add".into(),
+            core_export_name: "add".into(),
             core_func_idx: 0,
             params: vec![
                 WitParamSpec {
-                    name: "a".to_owned(),
+                    name: "a".into(),
                     ty: WitType::S32,
                     is_structural: false,
                     structural_type: None,
                     group_index: 0,
                 },
                 WitParamSpec {
-                    name: "b".to_owned(),
+                    name: "b".into(),
                     ty: WitType::S32,
                     is_structural: false,
                     structural_type: None,
@@ -629,12 +629,12 @@ fn component_wit_shared_library_exports_compile_and_invoke_in_wasmtime() {
             needs_utf8: false,
         },
         WitExportSpec {
-            raw_export_name: "str_len".to_owned(),
-            wit_name: "str-len".to_owned(),
-            core_export_name: "str_len".to_owned(),
+            raw_export_name: "str_len".into(),
+            wit_name: "str-len".into(),
+            core_export_name: "str_len".into(),
             core_func_idx: 1,
             params: vec![WitParamSpec {
-                name: "s".to_owned(),
+                name: "s".into(),
                 ty: WitType::String,
                 is_structural: false,
                 structural_type: None,
@@ -646,12 +646,12 @@ fn component_wit_shared_library_exports_compile_and_invoke_in_wasmtime() {
             needs_utf8: true,
         },
         WitExportSpec {
-            raw_export_name: "sum_point".to_owned(),
-            wit_name: "sum-point".to_owned(),
-            core_export_name: "sum_point".to_owned(),
+            raw_export_name: "sum_point".into(),
+            wit_name: "sum-point".into(),
+            core_export_name: "sum_point".into(),
             core_func_idx: 2,
             params: vec![WitParamSpec {
-                name: "p".to_owned(),
+                name: "p".into(),
                 ty: point_ty,
                 is_structural: false,
                 structural_type: None,
@@ -801,8 +801,8 @@ fn component_validator_rejects_corrupt_header_truncated_and_ambient_imports() {
         cabi_realloc_func_type(),
     ];
     let imports = vec![Import {
-        module: "wasi:cli/stdout@0.2.0".to_owned(),
-        name: "get-stdout".to_owned(),
+        module: "wasi:cli/stdout@0.2.0".into(),
+        name: "get-stdout".into(),
         provider: host_provider_inputs::wasm::WasmProvider::for_import(
             "wasi:cli/stdout@0.2.0",
             "get-stdout",
@@ -830,17 +830,17 @@ fn component_validator_rejects_corrupt_header_truncated_and_ambient_imports() {
         globals: std_globals(65536),
         exports: vec![
             Export {
-                name: "memory".to_owned(),
+                name: "memory".into(),
                 kind: ExportKind::Memory,
                 index: 0,
             },
             Export {
-                name: "wasi:cli/run@0.2.0#run".to_owned(),
+                name: "wasi:cli/run@0.2.0#run".into(),
                 kind: ExportKind::Func,
                 index: 1,
             },
             Export {
-                name: "cabi_realloc".to_owned(),
+                name: "cabi_realloc".into(),
                 kind: ExportKind::Func,
                 index: 2,
             },

@@ -54,7 +54,7 @@ pub enum ProviderInstallationError {
         caller: MachineId,
         invocation_site: InvocationSite,
         boundary: semantic_vocabulary::BoundaryMachineId,
-        reason: String,
+        reason: std::sync::Arc<str>,
     },
 }
 

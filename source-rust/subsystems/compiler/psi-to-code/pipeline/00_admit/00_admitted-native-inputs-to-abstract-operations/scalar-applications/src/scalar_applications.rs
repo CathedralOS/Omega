@@ -61,7 +61,7 @@ pub fn prepare<'scope>(
     let scopes = proposals
         .iter()
         .filter(|proposal| proposal.application_required)
-        .map(|proposal| proposal.target.clone())
+        .map(|proposal| proposal.target.to_string())
         .collect::<Vec<_>>();
     build_time_evaluation::scalars::prepare_scalar_applications(
         artifact,
@@ -88,7 +88,7 @@ pub fn prepare<'scope>(
             };
             let proposal = proposals
                 .iter()
-                .find(|proposal| proposal.target == scope)
+                .find(|proposal| proposal.target.as_ref() == scope)
                 .ok_or_else(|| format!("scalar checking has no provider inputs for {scope}"))?;
             if proposal.terminal_psi != artifact.view().identity() {
                 return Err("scalar application roots belong to another artifact".into());

@@ -104,7 +104,7 @@ fn foreign_same_stack_bytes(authored: u64) -> u64 {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SourceEvaluatedBindingExecution {
-    requirement_identity: String,
+    requirement_identity: std::sync::Arc<str>,
     provider_plan_report_identity: u64,
     provider_execution_report_identity: u64,
     provider_execution_report_fingerprint: u64,
@@ -277,7 +277,7 @@ fn mint_source_evaluated_imports<'plan>(
         let plan_commitment = SameStackProviderPlanCommitment::from_digest(*digest);
         let locator_digest = locator.identity_digest().as_bytes();
         let execution = SourceEvaluatedBindingExecution {
-            requirement_identity: requirement.to_owned(),
+            requirement_identity: std::sync::Arc::from(requirement),
             provider_plan_report_identity: plan_report_identity,
             provider_execution_report_identity: nonzero(fnv1a(&[
                 b"source-evaluated-import-execution",
@@ -387,7 +387,7 @@ fn prepare_system_calls<'plan>(
             digest,
         } = selected;
         let execution = SourceEvaluatedBindingExecution {
-            requirement_identity: requirement.to_owned(),
+            requirement_identity: std::sync::Arc::from(requirement),
             provider_plan_report_identity: plan_report_identity,
             provider_execution_report_identity: nonzero(fnv1a(&[
                 b"source-evaluated-syscall-execution",

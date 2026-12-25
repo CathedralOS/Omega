@@ -118,7 +118,7 @@ impl<'a> TaskStorage<'a> {
             .map(|site| {
                 Ok(UnresolvedCallSite {
                     frame: identity,
-                    state: identity_text(identities, site.state)?.to_owned(),
+                    state: std::sync::Arc::from(identity_text(identities, site.state)?),
                     statement_index: site.statement_index as usize,
                     call_ordinal: site.call_ordinal as usize,
                     kind: site.kind,

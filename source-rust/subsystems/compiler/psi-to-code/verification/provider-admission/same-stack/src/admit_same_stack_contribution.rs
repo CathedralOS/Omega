@@ -26,7 +26,7 @@
 use wire::fnv1a::Fnv1a;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StackContributionError(pub String);
+pub struct StackContributionError(pub std::sync::Arc<str>);
 
 impl std::fmt::Display for StackContributionError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -44,10 +44,9 @@ macro_rules! normalized_id {
         impl $name {
             pub fn from_normalized_identity(identity: u64) -> Result<Self, StackContributionError> {
                 if identity == 0 {
-                    return Err(StackContributionError(format!(
-                        "normalized {} identity cannot be zero",
-                        $label
-                    )));
+                    return Err(StackContributionError(
+                        format!("normalized {} identity cannot be zero", $label).into(),
+                    ));
                 }
                 Ok(Self(identity))
             }
@@ -229,10 +228,13 @@ pub fn admit_same_stack_contribution(
         ));
     }
     if candidate.provider_plan_report_identity != selected_provider_plan_report_identity {
-        return Err(StackContributionError(format!(
-            "same-stack admission provider-plan report identity 0x{:016x} does not match selected report identity 0x{selected_provider_plan_report_identity:016x}",
-            candidate.provider_plan_report_identity
-        )));
+        return Err(StackContributionError(
+            format!(
+                "same-stack admission provider-plan report identity 0x{:016x} does not match selected report identity 0x{selected_provider_plan_report_identity:016x}",
+                candidate.provider_plan_report_identity
+            )
+            .into(),
+        ));
     }
     if candidate.provider_plan_commitment.is_zero()
         || candidate.provider_plan_commitment != selected_provider_plan_commitment
@@ -253,10 +255,13 @@ pub fn admit_same_stack_contribution(
         ));
     }
     if !candidate.alignment.is_power_of_two() {
-        return Err(StackContributionError(format!(
-            "same-stack admission alignment {} is not a nonzero power of two",
-            candidate.alignment
-        )));
+        return Err(StackContributionError(
+            format!(
+                "same-stack admission alignment {} is not a nonzero power of two",
+                candidate.alignment
+            )
+            .into(),
+        ));
     }
 
     let report_identity =

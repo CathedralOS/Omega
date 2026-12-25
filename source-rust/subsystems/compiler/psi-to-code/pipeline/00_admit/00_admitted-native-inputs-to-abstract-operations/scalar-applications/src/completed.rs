@@ -62,14 +62,14 @@ impl ProductScalarCompletion {
                 proposal
                     .application_roots
                     .as_ref()
-                    .map(|roots| (proposal.target.clone(), roots.clone()))
+                    .map(|roots| (proposal.target.to_string(), roots.clone()))
             })
             .collect::<Vec<_>>();
         let scopes = (!roots.is_empty()).then(|| {
             proposals
                 .iter()
                 .filter(|proposal| proposal.application_required)
-                .map(|proposal| proposal.target.clone())
+                .map(|proposal| proposal.target.to_string())
                 .collect::<Vec<_>>()
         });
         self.completed

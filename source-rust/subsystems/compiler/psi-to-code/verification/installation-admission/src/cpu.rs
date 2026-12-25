@@ -51,7 +51,7 @@ pub struct BodyCpuEffects {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntryCpu {
     pub entry: MachineId,
-    pub effects: Result<BodyCpuEffects, String>,
+    pub effects: Result<BodyCpuEffects, std::sync::Arc<str>>,
     pub masked_refusal: Option<&'static str>,
 }
 
@@ -69,7 +69,9 @@ impl EntryCpu {
         {
             return Err(reason.into());
         }
-        self.effects.as_ref().map_err(Clone::clone)
+        self.effects
+            .as_ref()
+            .map_err(|error| error.as_ref().to_owned())
     }
 }
 

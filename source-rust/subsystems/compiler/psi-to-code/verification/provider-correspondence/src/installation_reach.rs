@@ -6,14 +6,16 @@ use build_providers::selections::InstallationReachResolution;
 use diagnostics::Diagnostic;
 use terminal_psi::{TerminalIdentityTable, TerminalIdentityTableBuilder};
 
+use std::sync::Arc;
+
 pub struct InstallationReachRow {
-    pub requirement_identity: String,
+    pub requirement_identity: Arc<str>,
     pub provider_plan_report_identity: u64,
-    pub provider_name: String,
-    pub realization_name: String,
-    pub upper_bound: Vec<String>, // Conservative checked ceiling retained for comparison.
-    pub concrete_reach: Vec<String>, // Starts as fixed local reach; replaced with the resolved closure.
-    pub dependencies: Vec<String>,   // Unresolved installation-bound requirement identities.
+    pub provider_name: Arc<str>,
+    pub realization_name: Arc<str>,
+    pub upper_bound: Vec<Arc<str>>, // Conservative checked ceiling retained for comparison.
+    pub concrete_reach: Vec<Arc<str>>, // Starts as fixed local reach; replaced with the resolved closure.
+    pub dependencies: Vec<Arc<str>>,   // Unresolved installation-bound requirement identities.
 }
 
 fn publisher_index(rows: &[InstallationReachRow]) -> Vec<usize> {
@@ -23,7 +25,7 @@ fn publisher_index(rows: &[InstallationReachRow]) -> Vec<usize> {
     let key = |position: usize| {
         let row = &rows[position];
         (
-            row.requirement_identity.as_str(),
+            row.requirement_identity.as_ref(),
             row.provider_plan_report_identity,
         )
     };
@@ -45,17 +47,17 @@ fn dependency_target(
     owner_plan: u64,
 ) -> Option<usize> {
     let first = publishers
-        .partition_point(|&position| rows[position].requirement_identity.as_str() < requirement);
+        .partition_point(|&position| rows[position].requirement_identity.as_ref() < requirement);
     let (&position, others) = publishers[first..].split_first()?;
     let publisher = &rows[position];
-    if publisher.requirement_identity != requirement {
+    if publisher.requirement_identity.as_ref() != requirement {
         return None;
     }
     // A single plan can satisfy any owner. Competing plans require an exact match.
     if publisher.provider_plan_report_identity == owner_plan
         || others
             .first()
-            .is_none_or(|&next| rows[next].requirement_identity != requirement)
+            .is_none_or(|&next| rows[next].requirement_identity.as_ref() != requirement)
     {
         return Some(position);
     }
@@ -63,7 +65,7 @@ fn dependency_target(
         .binary_search_by_key(&(requirement, owner_plan), |&candidate| {
             let row = &rows[candidate];
             (
-                row.requirement_identity.as_str(),
+                row.requirement_identity.as_ref(),
                 row.provider_plan_report_identity,
             )
         })
@@ -133,8 +135,16 @@ fn completed_row(
     InstallationReachResolution {
         requirement_identity: identities.intern(&row.requirement_identity),
         provider_plan_report_identity: row.provider_plan_report_identity,
-        upper_bound: row.upper_bound,
-        resolved_row: row.concrete_reach,
+        upper_bound: row
+            .upper_bound
+            .into_iter()
+            .map(|item| item.as_ref().to_owned())
+            .collect(),
+        resolved_row: row
+            .concrete_reach
+            .into_iter()
+            .map(|item| item.as_ref().to_owned())
+            .collect(),
     }
 }
 
@@ -151,7 +161,7 @@ mod tests {
         InstallationReachRow {
             requirement_identity: requirement.into(),
             provider_plan_report_identity: plan,
-            provider_name: format!("provider-{plan}"),
+            provider_name: format!("provider-{plan}").into(),
             realization_name: "checked".into(),
             upper_bound: vec!["X".into(), "Y".into()],
             concrete_reach: fixed.iter().map(|name| (*name).into()).collect(),

@@ -60,7 +60,7 @@ impl TerminalAuthorityPermissionPolicy {
             .map(|row| row.permitted().clone())
             .ok_or_else(|| MissingTerminalAuthorityPermission {
                 service_schema,
-                requirement_identity: requirement_identity.to_owned(),
+                requirement_identity: std::sync::Arc::from(requirement_identity),
             })
     }
 }
@@ -68,7 +68,7 @@ impl TerminalAuthorityPermissionPolicy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MissingTerminalAuthorityPermission {
     service_schema: ServiceSchemaDigest,
-    requirement_identity: String,
+    requirement_identity: std::sync::Arc<str>,
 }
 
 impl MissingTerminalAuthorityPermission {}
@@ -79,7 +79,7 @@ pub enum TerminalAuthorityPermissionPolicyBuildError {
     InvalidRequirement,
     DuplicatePermission {
         service_schema: ServiceSchemaDigest,
-        requirement_identity: String,
+        requirement_identity: std::sync::Arc<str>,
     },
 }
 
@@ -130,10 +130,11 @@ pub fn terminal_authority_permission_policy_with_rows(
                 return Err(
                     TerminalAuthorityPermissionPolicyBuildError::DuplicatePermission {
                         service_schema: pair[0].service_schema(),
-                        requirement_identity: identities
-                            .text(pair[0].requirement_identity())
-                            .unwrap_or_default()
-                            .to_owned(),
+                        requirement_identity: std::sync::Arc::from(
+                            identities
+                                .text(pair[0].requirement_identity())
+                                .unwrap_or_default(),
+                        ),
                     },
                 );
             }

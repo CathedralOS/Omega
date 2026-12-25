@@ -61,7 +61,7 @@ pub(super) fn resolve_installation_reach(
         service_index
             .and_then(|index| module.identities.text(services[index].identity))
             .filter(|name| !name.is_empty())
-            .map(str::to_owned)
+            .map(std::sync::Arc::from)
             .ok_or_else(|| fail(format!("installation reach lost exact service {id:?}")))
     };
     let graph = analyses
@@ -92,7 +92,7 @@ pub(super) fn resolve_installation_reach(
                         .identities
                         .text(dependency.requirement_identity)
                         .filter(|identity| !identity.is_empty())
-                        .map(str::to_owned)
+                        .map(std::sync::Arc::from)
                         .ok_or_else(|| {
                             fail(
                                 "installation reach dependency has no exact callable identity"
@@ -101,25 +101,22 @@ pub(super) fn resolve_installation_reach(
                         })
                 })
                 .collect::<Result<_, _>>()?;
-            let requirement_identity = row
-                .plan
-                .identities
-                .text(row.row.requirement_identity)
-                .to_owned();
-            if module.identities.text(required.identity) != Some(requirement_identity.as_str()) {
+            let requirement_identity = row.plan.identities.text(row.row.requirement_identity);
+            if module.identities.text(required.identity) != Some(requirement_identity) {
                 return Err(fail(
                     "installation reach row differs from its selected requirement".into(),
                 ));
             }
             rows.push(provider_correspondence::InstallationReachRow {
-                requirement_identity,
+                requirement_identity: std::sync::Arc::from(requirement_identity),
                 provider_plan_report_identity: row.plan.report_fingerprint(),
-                provider_name: row.plan.provider_type.clone(),
-                realization_name: module
-                    .identities
-                    .text(supplied.candidate_identity)
-                    .unwrap_or_default()
-                    .to_owned(),
+                provider_name: std::sync::Arc::from(row.plan.provider_type.as_str()),
+                realization_name: std::sync::Arc::from(
+                    module
+                        .identities
+                        .text(supplied.candidate_identity)
+                        .unwrap_or_default(),
+                ),
                 upper_bound: required
                     .published_service_ceiling
                     .iter()

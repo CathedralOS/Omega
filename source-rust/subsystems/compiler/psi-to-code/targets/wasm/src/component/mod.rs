@@ -47,7 +47,7 @@ pub const OMEGA_CABI_MEM_MODULE: &str = "__omega_cabi_mem";
 #[derive(Debug, Clone)]
 pub struct EmittedComponentOutput {
     pub component_bytes: Vec<u8>, // Validated Component Model binary (`\0asm\x0d\x00\x01\x00`).
-    pub wit_text: String, // Deterministic companion `.wit` world text, also embedded in the `wit-world` custom section.
+    pub wit_text: std::sync::Arc<str>, // Deterministic companion `.wit` world text, also embedded in the `wit-world` custom section.
 }
 
 pub fn emit_component_and_wit(
@@ -64,9 +64,10 @@ pub fn emit_component_and_wit(
     // Step 1: Partition internal `__omega_cabi_mem` bridge imports from external component imports
     // so ZERO ambient imports ever reach the ComponentImport section!
     let mut external_core_imports = Vec::with_capacity(core_imports.len());
-    let mut cabi_mem_imports: Vec<(String, String, FuncType)> = Vec::new();
+    let mut cabi_mem_imports: Vec<(std::sync::Arc<str>, std::sync::Arc<str>, FuncType)> =
+        Vec::new();
     for imp in core_imports {
-        if imp.module == OMEGA_CABI_MEM_MODULE {
+        if imp.module.as_ref() == OMEGA_CABI_MEM_MODULE {
             let ImportDesc::Func(tidx) = imp.desc else {
                 return Err("__omega_cabi_mem only supports function imports".to_owned());
             };
@@ -121,7 +122,7 @@ pub fn emit_component_and_wit(
             sort: ComponentSort::Core(CoreSort::Table),
             target: AliasTarget::CoreExport {
                 instance: shim_inst_idx,
-                name: "$imports".to_owned(),
+                name: std::sync::Arc::from("$imports"),
             },
         });
         shim_table_core_idx = Some(table_idx);
@@ -130,7 +131,7 @@ pub fn emit_component_and_wit(
                 sort: ComponentSort::Core(CoreSort::Func),
                 target: AliasTarget::CoreExport {
                     instance: shim_inst_idx,
-                    name: format!("f{k}"),
+                    name: format!("f{k}").into(),
                 },
             });
             debug_assert_ne!(fn_idx, UNASSIGNED_CORE_FUNC);
@@ -142,7 +143,7 @@ pub fn emit_component_and_wit(
                 sort: ComponentSort::Core(CoreSort::Func),
                 target: AliasTarget::CoreExport {
                     instance: shim_inst_idx,
-                    name: format!("f{k}"),
+                    name: format!("f{k}").into(),
                 },
             });
             shim_cabi_mem_core_indices.push(fn_idx);
@@ -170,7 +171,7 @@ pub fn emit_component_and_wit(
     }
 
     // Step 4: Group core imports by their core module string into `CoreInstanceDef::FromExports`.
-    let mut by_core_mod = FlatMap::<String, Vec<(String, u32)>>::new();
+    let mut by_core_mod = FlatMap::<std::sync::Arc<str>, Vec<(std::sync::Arc<str>, u32)>>::new();
     for (slot_idx, slot) in planned.iter().enumerate() {
         let core_fn_idx = slot_core_funcs[slot_idx];
         assert_ne!(
@@ -212,7 +213,7 @@ pub fn emit_component_and_wit(
         sort: ComponentSort::Core(CoreSort::Memory),
         target: AliasTarget::CoreExport {
             instance: main_inst_idx,
-            name: "memory".to_owned(),
+            name: std::sync::Arc::from("memory"),
         },
     });
     let core_realloc_idx = if emit_cabi_realloc {
@@ -220,7 +221,7 @@ pub fn emit_component_and_wit(
             sort: ComponentSort::Core(CoreSort::Func),
             target: AliasTarget::CoreExport {
                 instance: main_inst_idx,
-                name: "cabi_realloc".to_owned(),
+                name: std::sync::Arc::from("cabi_realloc"),
             },
         }))
     } else {
@@ -261,13 +262,13 @@ pub fn emit_component_and_wit(
             let cabi_mem_bytes = build_cabi_mem_core_module()?;
             let cabi_mem_mod_idx = comp.push_core_module(cabi_mem_bytes);
             let cabi_mem_arg_inst = comp.push_core_instance(CoreInstanceDef::FromExports(vec![(
-                "memory".to_owned(),
+                std::sync::Arc::from("memory"),
                 ExportKind::Memory,
                 core_mem_idx,
             )]));
             let cabi_mem_inst = comp.push_core_instance(CoreInstanceDef::Instantiate {
                 module_idx: cabi_mem_mod_idx,
-                args: vec![("mod".to_owned(), cabi_mem_arg_inst)],
+                args: vec![(std::sync::Arc::from("mod"), cabi_mem_arg_inst)],
             });
             for (_, field_name, _) in &cabi_mem_imports {
                 let fn_idx = comp.push_alias(ComponentAlias {
@@ -286,17 +287,17 @@ pub fn emit_component_and_wit(
 
         let mut fixup_exports = Vec::with_capacity(1 + real_shim_funcs.len());
         fixup_exports.push((
-            "$imports".to_owned(),
+            std::sync::Arc::from("$imports"),
             ExportKind::Table,
             shim_table_core_idx.expect("shim table exists"),
         ));
         for (k, &real_fn_idx) in real_shim_funcs.iter().enumerate() {
-            fixup_exports.push((format!("f{k}"), ExportKind::Func, real_fn_idx));
+            fixup_exports.push((format!("f{k}").into(), ExportKind::Func, real_fn_idx));
         }
         let fixup_arg_inst = comp.push_core_instance(CoreInstanceDef::FromExports(fixup_exports));
         let _fixup_inst = comp.push_core_instance(CoreInstanceDef::Instantiate {
             module_idx: fixup_mod_idx,
-            args: vec![("mod".to_owned(), fixup_arg_inst)],
+            args: vec![(std::sync::Arc::from("mod"), fixup_arg_inst)],
         });
     }
 
@@ -314,7 +315,7 @@ pub fn emit_component_and_wit(
             sort: ComponentSort::Core(CoreSort::Func),
             target: AliasTarget::CoreExport {
                 instance: main_inst_idx,
-                name: "wasi:cli/run@0.2.0#run".to_owned(),
+                name: std::sync::Arc::from("wasi:cli/run@0.2.0#run"),
             },
         });
         let comp_run_idx = comp.push_canonical(CanonicalDef::Lift {
@@ -337,7 +338,7 @@ pub fn emit_component_and_wit(
 
     // Step 8: Define WIT types (`list<u8>`, records) and lift/export `wit_exports`.
     if !wit_exports.is_empty() {
-        let mut defined_type_indices = FlatMap::<String, u32>::new();
+        let mut defined_type_indices = FlatMap::<std::sync::Arc<str>, u32>::new();
         let needs_list_u8 = wit_exports.iter().any(|e| {
             e.params.iter().any(|p| uses_list_u8(&p.ty))
                 || e.result.as_ref().is_some_and(|(t, _)| uses_list_u8(t))
@@ -346,10 +347,10 @@ pub fn emit_component_and_wit(
             let list_ty_idx = comp.push_type(ComponentTypeDef::Defined(DefinedType::List(
                 ComponentValType::Primitive(ComponentPrimType::U8),
             )));
-            defined_type_indices.insert("__list_u8".to_owned(), list_ty_idx);
+            defined_type_indices.insert(std::sync::Arc::from("__list_u8"), list_ty_idx);
         }
 
-        let mut records = FlatMap::<String, &[WitRecordField]>::new();
+        let mut records = FlatMap::<std::sync::Arc<str>, &[WitRecordField]>::new();
         for exp in wit_exports {
             for p in &exp.params {
                 p.ty.collect_records(&mut records);
@@ -360,7 +361,7 @@ pub fn emit_component_and_wit(
         }
         // Emit WIT records in topological dependency order; exporting each record type assigns
         // it a component-level type index that downstream records and function signatures reference.
-        let mut emitted_records = FlatSet::<String>::new();
+        let mut emitted_records = FlatSet::<std::sync::Arc<str>>::new();
         while emitted_records.len() < records.len() {
             let mut progressed = false;
             for (rec_name, fields) in &records {
@@ -373,7 +374,7 @@ pub fn emit_component_and_wit(
                 if !deps_ready {
                     continue;
                 }
-                let rec_fields: Vec<(String, ComponentValType)> = fields
+                let rec_fields: Vec<(std::sync::Arc<str>, ComponentValType)> = fields
                     .iter()
                     .map(|f| {
                         (
@@ -444,7 +445,7 @@ pub fn emit_component_and_wit(
 
     Ok(EmittedComponentOutput {
         component_bytes: comp.encode(),
-        wit_text,
+        wit_text: wit_text.into(),
     })
 }
 
@@ -468,7 +469,7 @@ fn uses_list_u8(ty: &WitType) -> bool {
     }
 }
 
-fn record_deps_satisfied(ty: &WitType, defined: &FlatMap<String, u32>) -> bool {
+fn record_deps_satisfied(ty: &WitType, defined: &FlatMap<std::sync::Arc<str>, u32>) -> bool {
     match ty {
         WitType::Record { name, fields } => {
             defined.contains_key(name)
@@ -498,7 +499,7 @@ fn build_shim_core_module(sigs: &[FuncType]) -> Vec<u8> {
     let mut exports = Vec::<Export>::with_capacity(sigs.len() + 1);
 
     exports.push(Export {
-        name: "$imports".to_owned(),
+        name: std::sync::Arc::from("$imports"),
         kind: ExportKind::Table,
         index: 0,
     });
@@ -523,7 +524,7 @@ fn build_shim_core_module(sigs: &[FuncType]) -> Vec<u8> {
             body,
         });
         exports.push(Export {
-            name: format!("f{shim_i}"),
+            name: format!("f{shim_i}").into(),
             kind: ExportKind::Func,
             index: func_idx,
         });
@@ -562,8 +563,8 @@ fn build_fixup_core_module(sigs: &[FuncType]) -> Vec<u8> {
 
     imports.push(Import {
         provider: Default::default(),
-        module: "mod".to_owned(),
-        name: "$imports".to_owned(),
+        module: std::sync::Arc::from("mod"),
+        name: std::sync::Arc::from("$imports"),
         desc: ImportDesc::Table(TableType {
             elem_type: RefType::FuncRef,
             limits: Limits {
@@ -575,12 +576,13 @@ fn build_fixup_core_module(sigs: &[FuncType]) -> Vec<u8> {
         }),
     });
 
+    let mod_name: std::sync::Arc<str> = std::sync::Arc::from("mod");
     for (shim_i, sig) in sigs.iter().enumerate() {
         let type_idx = crate::wasm::lower::imports_exports::intern_type_ref(&mut types, sig);
         imports.push(Import {
             provider: Default::default(),
-            module: "mod".to_owned(),
-            name: format!("f{shim_i}"),
+            module: std::sync::Arc::clone(&mod_name),
+            name: format!("f{shim_i}").into(),
             desc: ImportDesc::Func(type_idx),
         });
         func_indices.push(shim_i as u32);
@@ -627,8 +629,8 @@ fn build_cabi_mem_core_module() -> Result<Vec<u8>, String> {
     ];
     let imports = vec![Import {
         provider: Default::default(),
-        module: "mod".to_owned(),
-        name: "memory".to_owned(),
+        module: std::sync::Arc::from("mod"),
+        name: std::sync::Arc::from("memory"),
         desc: ImportDesc::Memory(MemoryType {
             limits: Limits {
                 min: 0,
@@ -638,10 +640,14 @@ fn build_cabi_mem_core_module() -> Result<Vec<u8>, String> {
             },
         }),
     }];
+    let read_u8: std::sync::Arc<str> = std::sync::Arc::from("read_u8");
+    let read_u32: std::sync::Arc<str> = std::sync::Arc::from("read_u32");
+    let read_u64: std::sync::Arc<str> = std::sync::Arc::from("read_u64");
+    let copy_bytes: std::sync::Arc<str> = std::sync::Arc::from("copy_bytes");
     let functions = vec![
         DefinedFunction {
             type_idx: 0,
-            name: Some("read_u8".to_owned()),
+            name: Some(std::sync::Arc::clone(&read_u8)),
             locals: Vec::new(),
             body: vec![
                 Instruction::LocalGet(0),
@@ -653,7 +659,7 @@ fn build_cabi_mem_core_module() -> Result<Vec<u8>, String> {
         },
         DefinedFunction {
             type_idx: 0,
-            name: Some("read_u32".to_owned()),
+            name: Some(std::sync::Arc::clone(&read_u32)),
             locals: Vec::new(),
             body: vec![
                 Instruction::LocalGet(0),
@@ -665,7 +671,7 @@ fn build_cabi_mem_core_module() -> Result<Vec<u8>, String> {
         },
         DefinedFunction {
             type_idx: 1,
-            name: Some("read_u64".to_owned()),
+            name: Some(std::sync::Arc::clone(&read_u64)),
             locals: Vec::new(),
             body: vec![
                 Instruction::LocalGet(0),
@@ -677,7 +683,7 @@ fn build_cabi_mem_core_module() -> Result<Vec<u8>, String> {
         },
         DefinedFunction {
             type_idx: 2,
-            name: Some("copy_bytes".to_owned()),
+            name: Some(std::sync::Arc::clone(&copy_bytes)),
             locals: Vec::new(),
             body: vec![
                 Instruction::LocalGet(0),
@@ -692,22 +698,22 @@ fn build_cabi_mem_core_module() -> Result<Vec<u8>, String> {
     ];
     let exports = vec![
         Export {
-            name: "read_u8".to_owned(),
+            name: read_u8,
             kind: ExportKind::Func,
             index: 0,
         },
         Export {
-            name: "read_u32".to_owned(),
+            name: read_u32,
             kind: ExportKind::Func,
             index: 1,
         },
         Export {
-            name: "read_u64".to_owned(),
+            name: read_u64,
             kind: ExportKind::Func,
             index: 2,
         },
         Export {
-            name: "copy_bytes".to_owned(),
+            name: copy_bytes,
             kind: ExportKind::Func,
             index: 3,
         },

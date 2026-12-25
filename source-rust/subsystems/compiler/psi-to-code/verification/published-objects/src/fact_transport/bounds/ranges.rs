@@ -76,7 +76,8 @@ pub(super) fn check_machine_ranges_across_stages(
                             detail: format!(
                                 "parameter {:?} range [{}, {}] dropped",
                                 parameter_id, expected_range.min, expected_range.max
-                            ),
+                            )
+                            .into(),
                         });
                     break;
                 }
@@ -95,7 +96,8 @@ pub(super) fn check_machine_ranges_across_stages(
                                 expected_range.max,
                                 actual_range.min,
                                 actual_range.max
-                            ),
+                            )
+                            .into(),
                         });
                     break;
                 }
@@ -114,7 +116,8 @@ pub(super) fn check_machine_ranges_across_stages(
                                 expected_range.max,
                                 actual_range.min,
                                 actual_range.max
-                            ),
+                            )
+                            .into(),
                         });
                     break;
                 }
@@ -154,7 +157,8 @@ pub(super) fn check_machine_ranges_across_stages(
                         detail: format!(
                             "fabricated parameter {:?} range [{}, {}] absent from MachineContract",
                             fabricated_parameter, fabricated_range.min, fabricated_range.max
-                        ),
+                        )
+                        .into(),
                     });
                 break;
             }
@@ -182,7 +186,8 @@ pub(super) fn check_machine_ranges_across_stages(
                             detail: format!(
                                 "return range [{}, {}] dropped",
                                 expected_return.min, expected_return.max
-                            ),
+                            )
+                            .into(),
                         });
                     break;
                 }
@@ -200,7 +205,8 @@ pub(super) fn check_machine_ranges_across_stages(
                                 expected_return.max,
                                 actual_return.min,
                                 actual_return.max
-                            ),
+                            )
+                            .into(),
                         });
                     break;
                 }
@@ -218,7 +224,8 @@ pub(super) fn check_machine_ranges_across_stages(
                                 expected_return.max,
                                 actual_return.min,
                                 actual_return.max
-                            ),
+                            )
+                            .into(),
                         });
                     break;
                 }
@@ -243,7 +250,8 @@ pub(super) fn check_machine_ranges_across_stages(
                         detail: format!(
                             "fabricated return range [{}, {}] absent from MachineContract::ensures",
                             fabricated_return.min, fabricated_return.max
-                        ),
+                        )
+                        .into(),
                     });
                 break;
             }
@@ -269,7 +277,8 @@ pub(super) fn check_machine_ranges_across_stages(
                             detail: format!(
                                 "parameter order ({:?}, {:?}) = {:?} dropped",
                                 left_parameter, right_parameter, expected_order
-                            ),
+                            )
+                            .into(),
                         });
                     break;
                 }
@@ -284,7 +293,8 @@ pub(super) fn check_machine_ranges_across_stages(
                             detail: format!(
                                 "parameter order ({:?}, {:?}) widened from {:?} to {:?}",
                                 left_parameter, right_parameter, expected_order, actual_order
-                            ),
+                            )
+                            .into(),
                         });
                     break;
                 }
@@ -294,13 +304,14 @@ pub(super) fn check_machine_ranges_across_stages(
                     report
                         .violations
                         .push(FactTransportViolation::SilentSubstitution {
-                            stage_boundary,
-                            machine: machine_id,
-                            detail: format!(
-                                "parameter order ({:?}, {:?}) unproved strengthening from {:?} to {:?}",
-                                left_parameter, right_parameter, expected_order, actual_order
-                            ),
-                        });
+                        stage_boundary,
+                        machine: machine_id,
+                        detail: format!(
+                            "parameter order ({:?}, {:?}) unproved strengthening from {:?} to {:?}",
+                            left_parameter, right_parameter, expected_order, actual_order
+                        )
+                        .into(),
+                    });
                     break;
                 }
             }
@@ -349,7 +360,8 @@ pub(super) fn check_machine_ranges_across_stages(
                             detail: format!(
                                 "fabricated parameter order ({:?}, {:?}) = {:?} absent from MachineContract::requires",
                                 left_parameter, right_parameter, fabricated_order
-                            ),
+                            )
+                            .into(),
                         });
                     break;
                 }

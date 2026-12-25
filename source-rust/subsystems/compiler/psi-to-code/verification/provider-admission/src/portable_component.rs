@@ -28,7 +28,7 @@ fn component_references_requirement(
     inventory
         .called_requirement_identities
         .iter()
-        .any(|called| called == requirement)
+        .any(|called| called.as_ref() == requirement)
         || module
             .interfaces
             .provider_candidates
@@ -55,14 +55,14 @@ fn describe_decoded_component_facts(
         .plans()
         .iter()
         .filter_map(|plan| {
-            let mut requirement_identities: Vec<String> = plan
+            let mut requirement_identities: Vec<std::sync::Arc<str>> = plan
                 .rows
                 .iter()
                 .map(|row| plan.identities.text(row.requirement_identity))
                 .filter(|requirement| {
                     component_references_requirement(module, &inventory, plan, requirement)
                 })
-                .map(str::to_owned)
+                .map(std::sync::Arc::from)
                 .collect();
             if requirement_identities.is_empty() {
                 return None;
@@ -85,7 +85,7 @@ fn describe_decoded_component_facts(
     let mut sealed: Vec<(&str, [u8; 32])> = Vec::with_capacity(sealed_capacity);
     for provider in &providers {
         for requirement in &provider.requirement_identities {
-            sealed.push((requirement.as_str(), provider.plan_digest));
+            sealed.push((requirement.as_ref(), provider.plan_digest));
         }
     }
     sealed.sort_by_key(|(requirement, _)| *requirement);
@@ -103,7 +103,7 @@ fn describe_decoded_component_facts(
 
     for requirement_identity in &inventory.called_requirement_identities {
         let sealed_digest = sealed
-            .binary_search_by_key(&requirement_identity.as_str(), |(requirement, _)| {
+            .binary_search_by_key(&requirement_identity.as_ref(), |(requirement, _)| {
                 *requirement
             })
             .ok()
@@ -134,7 +134,7 @@ fn describe_decoded_component_facts(
         assumptions.push(assumption);
         outgoing.push(OutgoingAuthority {
             class: OutgoingAuthorityClass::PortSpaceWrite,
-            identity: format!("port-write:{}:{port}:{value}", service.get()),
+            identity: format!("port-write:{}:{port}:{value}", service.get()).into(),
             evidence: OutgoingEvidence::PhysicalMechanism(assumption),
         });
     }
@@ -148,7 +148,8 @@ fn describe_decoded_component_facts(
                 "register-access:{}:{}",
                 service.get(),
                 operation.catalog_tag()
-            ),
+            )
+            .into(),
             evidence: OutgoingEvidence::PhysicalMechanism(assumption),
         });
     }
@@ -156,7 +157,7 @@ fn describe_decoded_component_facts(
     for service in &inventory.concrete_service_reach {
         outgoing.push(OutgoingAuthority {
             class: OutgoingAuthorityClass::ServiceCeiling,
-            identity: format!("service-ceiling:{}", service.get()),
+            identity: format!("service-ceiling:{}", service.get()).into(),
             evidence: OutgoingEvidence::ModuleDerived,
         });
     }
@@ -167,14 +168,16 @@ fn describe_decoded_component_facts(
         obligations.push(InstallationObligation {
             kind: ObligationKind::ImportBinding,
             identity: import.requirement_identity.clone(),
-            detail: "bind one exact provider occurrence for this import".to_string(),
+            detail: std::sync::Arc::from("bind one exact provider occurrence for this import"),
         });
     }
     for provider in &providers {
         obligations.push(InstallationObligation {
             kind: ObligationKind::ProviderOccurrence,
-            identity: format!("provider-occurrence:{}", hex(&provider.plan_digest)),
-            detail: "admit one retained provider occurrence under a fresh profile".to_string(),
+            identity: format!("provider-occurrence:{}", hex(&provider.plan_digest)).into(),
+            detail: std::sync::Arc::from(
+                "admit one retained provider occurrence under a fresh profile",
+            ),
         });
     }
     for row in &inventory.custody {
@@ -182,7 +185,9 @@ fn describe_decoded_component_facts(
             obligations.push(InstallationObligation {
                 kind: ObligationKind::ResourceAdmission,
                 identity: row.identity.clone(),
-                detail: "admit the per-occurrence resource capacity of this schema".to_string(),
+                detail: std::sync::Arc::from(
+                    "admit the per-occurrence resource capacity of this schema",
+                ),
             });
         }
     }

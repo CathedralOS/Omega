@@ -410,7 +410,7 @@ pub(super) fn audit_selected_word(
             .push(FactTransportViolation::SilentSubstitution {
                 stage_boundary: "stage04_to_stage06",
                 machine: key.0,
-                detail: format!("{reason} on {operator:?} for {:?}", key.1),
+                detail: format!("{reason} on {operator:?} for {:?}", key.1).into(),
             });
         return Err(());
     }

@@ -206,7 +206,13 @@ fn nonzero(value: u64, subject: &str) -> Result<u64, Vec<Diagnostic>> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct TaskPlanDiagnostic(String);
+struct TaskPlanDiagnostic(std::sync::Arc<str>);
+
+impl TaskPlanDiagnostic {
+    fn new(message: impl Into<std::sync::Arc<str>>) -> Self {
+        Self(message.into())
+    }
+}
 
 impl std::fmt::Display for TaskPlanDiagnostic {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -218,9 +224,9 @@ impl std::error::Error for TaskPlanDiagnostic {}
 
 fn validate_alignment(alignment: u64, subject: &str) -> Result<(), TaskPlanDiagnostic> {
     if !alignment.is_power_of_two() {
-        return Err(TaskPlanDiagnostic(format!(
-            "{subject} alignment {alignment} is not a nonzero power of two"
-        )));
+        return Err(TaskPlanDiagnostic(
+            format!("{subject} alignment {alignment} is not a nonzero power of two").into(),
+        ));
     }
     Ok(())
 }

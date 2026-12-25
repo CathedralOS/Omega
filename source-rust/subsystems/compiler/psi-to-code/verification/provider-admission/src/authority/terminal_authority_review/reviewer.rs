@@ -13,13 +13,13 @@ use super::context::ReviewContext;
 enum LeafKey {
     SelectedRequirement(
         ServiceSchemaDigest,
-        String,
+        std::sync::Arc<str>,
         ProviderPlanDigest,
         TerminalAuthorityClosureLeafOrigin,
     ),
     NativeBinding(
         ServiceSchemaDigest,
-        String,
+        std::sync::Arc<str>,
         [u8; 32],
         TerminalAuthorityClosureLeafOrigin,
     ),
@@ -696,7 +696,8 @@ impl<'a> Reviewer<'a> {
         .map_err(|error| {
             format!("native binding exceeds its exact service permission: {error:?}")
         })?;
-        let key = LeafKey::NativeBinding(schema, requirement.to_owned(), receipt, origin);
+        let key =
+            LeafKey::NativeBinding(schema, std::sync::Arc::from(requirement), receipt, origin);
         if !self.insert_leaf(key, leaf) {
             return Err("native binding repeats with a different terminal mechanism".into());
         }
@@ -729,8 +730,12 @@ impl<'a> Reviewer<'a> {
                 "terminal mechanism for `{requirement}` exceeds its exact service permission: {error:?}"
             )
         })?;
-        let key =
-            LeafKey::SelectedRequirement(schema, requirement.to_owned(), provider_plan, origin);
+        let key = LeafKey::SelectedRequirement(
+            schema,
+            std::sync::Arc::from(requirement),
+            provider_plan,
+            origin,
+        );
         if !self.insert_leaf(key, leaf) {
             return Err(format!(
                 "selected provider closure repeats `{requirement}` with a distinct terminal mechanism"

@@ -7,9 +7,9 @@ use service_surface::ServiceSynchronousInvocation;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SynchronousEntryIdentity {
     /// Canonical application identity (or declaration path for authored rows).
-    pub application: String,
+    pub application: std::sync::Arc<str>,
     /// Authored trait declaration path when distinct from `application`.
-    pub declaration: Option<String>,
+    pub declaration: Option<std::sync::Arc<str>>,
     /// Owning package identity of the entry trait, when known.
     pub package: Option<semantic_vocabulary::PackageKeyIdentity>,
 }
@@ -18,7 +18,7 @@ impl SynchronousEntryIdentity {
     pub fn covered_by(&self, allowed: &[ServiceSynchronousInvocation]) -> bool {
         allowed.iter().any(|entry| match entry {
             ServiceSynchronousInvocation::Service(name) => {
-                *name == self.application
+                name.as_str() == self.application.as_ref()
                     || self
                         .declaration
                         .as_deref()
@@ -36,12 +36,12 @@ impl SynchronousEntryIdentity {
     pub(crate) fn as_boundary_target(&self) -> SynchronousBoundaryTarget {
         match (&self.declaration, self.package) {
             (Some(declaration), package) => SynchronousBoundaryTarget::Application {
-                declaration: declaration.clone(),
+                declaration: std::sync::Arc::clone(declaration),
                 package,
-                application: Some(self.application.clone()),
+                application: Some(std::sync::Arc::clone(&self.application)),
             },
             (None, package) => SynchronousBoundaryTarget::Application {
-                declaration: self.application.clone(),
+                declaration: std::sync::Arc::clone(&self.application),
                 package,
                 application: None,
             },
@@ -56,14 +56,14 @@ pub(crate) struct ProviderRowInvocationFacts {
 
 pub(crate) enum SynchronousBoundaryTarget {
     Application {
-        declaration: String,
+        declaration: std::sync::Arc<str>,
         package: Option<semantic_vocabulary::PackageKeyIdentity>,
-        application: Option<String>,
+        application: Option<std::sync::Arc<str>>,
     },
     Selected {
         plan: build_providers::plans::ProviderPlanDigest,
-        requirement: Option<String>,
-        label: String,
+        requirement: Option<std::sync::Arc<str>>,
+        label: std::sync::Arc<str>,
     },
 }
 
@@ -83,7 +83,7 @@ impl SynchronousBoundaryTarget {
                         .receiver_applications
                         .iter()
                         .any(|receiver| {
-                            schema.identity_text(receiver.application) == application
+                            schema.identity_text(receiver.application) == application.as_ref()
                                 && (package.is_none()
                                     || receiver.trait_package_identity == *package)
                         });
@@ -95,7 +95,7 @@ impl SynchronousBoundaryTarget {
                         .any(|receiver| {
                             receiver.argument_identities.is_empty()
                                 && receiver.lifetime_argument_identities.is_empty()
-                                && schema.identity_text(receiver.trait_name) == declaration
+                                && schema.identity_text(receiver.trait_name) == declaration.as_ref()
                                 && (package.is_none()
                                     || receiver.trait_package_identity == *package)
                         });
@@ -107,7 +107,7 @@ impl SynchronousBoundaryTarget {
                 application: None,
             } => {
                 let matches = |name, owner| {
-                    schema.identity_text(name) == declaration
+                    schema.identity_text(name) == declaration.as_ref()
                         && (package.is_none() || owner == *package)
                 };
                 matches(
@@ -131,8 +131,8 @@ impl SynchronousBoundaryTarget {
             return None;
         };
         let mut matching = target.rows.iter().enumerate().filter(|(_, row)| {
-            target.identities.text(row.requirement_identity) == requirement
-                || target.identities.text(row.declared_requirement_identity) == requirement
+            target.identities.text(row.requirement_identity) == requirement.as_ref()
+                || target.identities.text(row.declared_requirement_identity) == requirement.as_ref()
         });
         let (index, _) = matching.next()?;
         matching.next().is_none().then_some(index)
@@ -428,10 +428,12 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                 | ProviderBinding::Syscall { .. }
                 | ProviderBinding::CompilerIntrinsic { .. } => {
                     exact_authored_invocations(source, method).map(|entries| {
+                        let entries: Vec<std::sync::Arc<str>> =
+                            entries.into_iter().map(Into::into).collect();
                         let targets = entries
                             .iter()
                             .map(|declaration| SynchronousBoundaryTarget::Application {
-                                declaration: declaration.clone(),
+                                declaration: std::sync::Arc::clone(declaration),
                                 package: None,
                                 application: None,
                             })

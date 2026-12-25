@@ -102,8 +102,8 @@ pub enum EvidenceGapKind {
     UnknownBoundaryService(BoundaryMachineId),
     ProviderRealization {
         boundary: BoundaryMachineId,
-        target: String,
-        reason: String,
+        target: std::sync::Arc<str>,
+        reason: std::sync::Arc<str>,
     },
     UnknownEntry,
     MissingUnoptimizedBehavior(MachineId),
@@ -1291,8 +1291,8 @@ fn inspect_boundary<'module>(
                     operation: invocation.operation(),
                     kind: EvidenceGapKind::ProviderRealization {
                         boundary,
-                        target: deployment_target.to_owned(),
-                        reason,
+                        target: std::sync::Arc::from(deployment_target),
+                        reason: reason.into(),
                     },
                 });
                 return;

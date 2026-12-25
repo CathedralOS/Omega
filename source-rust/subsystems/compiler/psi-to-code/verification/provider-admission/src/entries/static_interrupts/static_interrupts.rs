@@ -412,7 +412,8 @@ pub(crate) fn admit(
                 || callback.registrar_machine != proposal.machine
                 || callback.registrar != proposal.operation
                 || callback.static_machine_ordinal != proposal.placement.static_machine_ordinal
-                || callback.requirement != proposal.placement.canonical_requirement_overload
+                || callback.requirement.as_str()
+                    != proposal.placement.canonical_requirement_overload.as_ref()
                 || callback.body.contract != proposal.placement.contract_commitment
             {
                 return Err("entry changed its checked callback contract".into());

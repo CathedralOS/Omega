@@ -81,8 +81,8 @@ impl Record for InstallationEnvironmentAssumption {
                 return Err(input.error("unknown x86 interrupt delivery profile"));
             }
             let environment_description_sha256 = read_digest(input)?;
-            let source_provenance = read_provenance(input)?;
-            let caller_provenance = read_provenance(input)?;
+            let source_provenance: std::sync::Arc<str> = read_provenance(input)?.into();
+            let caller_provenance: std::sync::Arc<str> = read_provenance(input)?.into();
             let row = match kind {
                 0 => Self::Bootstrap(BootstrapEnvironmentAssumption {
                     psi,

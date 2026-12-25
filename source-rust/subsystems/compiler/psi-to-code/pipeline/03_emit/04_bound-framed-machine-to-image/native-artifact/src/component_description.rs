@@ -27,8 +27,8 @@ impl StackDemandFacts {
         };
         InstallationObligation {
             kind: ObligationKind::StackProvision,
-            identity,
-            detail: detail.to_string(),
+            identity: identity.into(),
+            detail: detail.into(),
         }
     }
 }

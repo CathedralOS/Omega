@@ -155,7 +155,7 @@ pub fn build_cabi_realloc_function(type_idx: u32) -> DefinedFunction {
 
     DefinedFunction {
         type_idx,
-        name: Some("cabi_realloc".to_owned()),
+        name: Some(std::sync::Arc::from("cabi_realloc")),
         locals: vec![
             ValType::I32,
             ValType::I32,

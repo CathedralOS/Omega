@@ -81,7 +81,7 @@ pub struct BehaviorExclusions {
     services: Vec<ServiceId>,      // Strictly sorted and deduplicated; queried via binary_search.
     /// Canonical service identities authenticated in a consumer or envelope
     /// that have zero declarations in this module's service namespace.
-    absent_service_identities: Vec<String>, // Strictly sorted and deduplicated.
+    absent_service_identities: Vec<std::sync::Arc<str>>, // Strictly sorted and deduplicated.
     physical_authority_classes: Vec<TerminalAuthorityClass>, // Strictly sorted and deduplicated.
 }
 
@@ -92,7 +92,7 @@ impl BehaviorExclusions {
 
     pub(crate) fn from_selections_and_absent_services(
         selections: impl IntoIterator<Item = BehaviorExclusion>,
-        absent_service_identities: Vec<String>,
+        absent_service_identities: Vec<std::sync::Arc<str>>,
     ) -> Self {
         let mut exclusions = Self {
             absent_service_identities,
@@ -154,7 +154,7 @@ impl BehaviorExclusions {
         &self.services
     }
 
-    pub fn absent_service_identities(&self) -> &[String] {
+    pub fn absent_service_identities(&self) -> &[std::sync::Arc<str>] {
         &self.absent_service_identities
     }
 
@@ -196,7 +196,7 @@ impl BehaviorExclusions {
         for identity in canonical.service_identities() {
             match service_index.lookup(identity) {
                 ServiceMatch::Unique(_) => projected.push(PublishedBehaviorExclusion {
-                    kind: PublishedBehaviorExclusionKind::Service(identity.clone()),
+                    kind: PublishedBehaviorExclusionKind::Service(identity.as_ref().to_owned()),
                     source_span: Default::default(),
                 }),
                 ServiceMatch::Ambiguous => {

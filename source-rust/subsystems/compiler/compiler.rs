@@ -816,7 +816,7 @@ impl Program<'_> {
             .settled_target_reach(target.profile.target_name())
             .map(|settled| native_compiler::PrecomputedProgramReach {
                 identity: settled.identity,
-                target: settled.target.clone(),
+                target: std::sync::Arc::from(settled.target.as_str()),
                 demand_roots: settled.demand_roots.clone(),
                 selected_requirements: settled.selected_requirements.clone(),
                 selected_covered_by_entries: settled.selected_covered_by_entries,

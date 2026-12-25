@@ -8,7 +8,7 @@ use wire::fnv1a::Fnv1a;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct UnresolvedCallSite {
     pub(super) frame: u64,
-    pub(super) state: String,
+    pub(super) state: std::sync::Arc<str>,
     pub(super) statement_index: usize,
     pub(super) call_ordinal: usize,
     pub(super) kind: TerminalTaskUnresolvedCallKind,
@@ -53,7 +53,7 @@ pub(super) fn validate_task_stack_frame_summary(
     mut summary: TaskStackFrameSummary,
 ) -> Result<ValidatedTaskStackFrameSummary, TaskPlanDiagnostic> {
     if summary.local_bytes == 0 {
-        return Err(TaskPlanDiagnostic(format!(
+        return Err(TaskPlanDiagnostic::new(format!(
             "task stack frame 0x{:016x} has zero local WCSU",
             summary.frame
         )));
@@ -64,7 +64,7 @@ pub(super) fn validate_task_stack_frame_summary(
     )?;
     for site in &summary.unresolved_calls {
         if site.frame != summary.frame {
-            return Err(TaskPlanDiagnostic(format!(
+            return Err(TaskPlanDiagnostic::new(format!(
                 "task stack frame 0x{:016x} carries an unresolved call site attributed to frame \
                  0x{:016x}",
                 summary.frame, site.frame
@@ -195,13 +195,13 @@ pub(super) fn compose_task_stack_demand(
         frames.sort_unstable_by_key(|(id, _)| *id);
     }
     if let Some(pair) = frames.windows(2).find(|pair| pair[0].0 == pair[1].0) {
-        return Err(TaskPlanDiagnostic(format!(
+        return Err(TaskPlanDiagnostic::new(format!(
             "task WCSU graph duplicates frame 0x{:016x}",
             pair[0].0
         )));
     }
     let Some(root_idx) = find_frame_index(&frames, root) else {
-        return Err(TaskPlanDiagnostic(format!(
+        return Err(TaskPlanDiagnostic::new(format!(
             "task WCSU graph has no root frame 0x{:016x}",
             root
         )));
@@ -209,14 +209,14 @@ pub(super) fn compose_task_stack_demand(
     for (_, summary) in &frames {
         for &call in &summary.summary().calls {
             let Some(callee_idx) = find_frame_index(&frames, call) else {
-                return Err(TaskPlanDiagnostic(format!(
+                return Err(TaskPlanDiagnostic::new(format!(
                     "task stack frame 0x{:016x} calls missing checked frame 0x{:016x}",
                     summary.summary().frame,
                     call
                 )));
             };
             if !summary.summary().may_suspend && frames[callee_idx].1.summary().may_suspend {
-                return Err(TaskPlanDiagnostic(format!(
+                return Err(TaskPlanDiagnostic::new(format!(
                     "non-suspending task stack frame 0x{:016x} cannot call suspending frame 0x{:016x}",
                     summary.summary().frame,
                     call
@@ -234,7 +234,7 @@ pub(super) fn compose_task_stack_demand(
         .find(|(idx, _)| !reachable[*idx])
         .map(|(_, entry)| entry)
     {
-        return Err(TaskPlanDiagnostic(format!(
+        return Err(TaskPlanDiagnostic::new(format!(
             "task WCSU graph contains unreachable frame 0x{:016x}",
             unreachable
         )));
@@ -365,7 +365,7 @@ fn collect_reachable(
         return Ok(());
     }
     if visiting[frame_idx] {
-        return Err(TaskPlanDiagnostic(format!(
+        return Err(TaskPlanDiagnostic::new(format!(
             "task WCSU graph contains a non-lowered call cycle through frame 0x{:016x}",
             frames[frame_idx].0
         )));

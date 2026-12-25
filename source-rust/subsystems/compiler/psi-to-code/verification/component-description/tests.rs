@@ -68,7 +68,7 @@ fn received_component_keeps_its_bytes_and_rejects_unproved_exports_and_assumptio
     });
     let forged = encode_component_description(&description);
     assert!(matches!(verify_component(&forged, &request),
-        Err(ComponentVerificationRejection::UnexpectedDerivedExport(identity)) if identity == "invented export"));
+        Err(ComponentVerificationRejection::UnexpectedDerivedExport(identity)) if identity.as_ref() == "invented export"));
     description.exports.pop();
     let assumption = [42; 32];
     description.assumptions.push(assumption);
@@ -209,7 +209,7 @@ fn assumption_rows_bind_the_review_to_verified_description_bytes() {
     description.assumptions.push(assumption);
     description.entries.push(ComponentEntry {
         kind: ComponentEntryKind::Cleanup,
-        identity: "device shutdown".to_owned(),
+        identity: "device shutdown".into(),
         evidence: EntryEvidence::AssumptionBound(assumption),
     });
     description.entries.sort();
@@ -264,13 +264,12 @@ fn assumption_rows_bind_the_review_to_verified_description_bytes() {
             .verify_native_realization(&native_bytes, locator, &changed_stack)
             .is_err()
     );
-    native
+    let native_entry = native
         .entries
         .iter_mut()
         .find(|row| row.evidence == EntryEvidence::AssumptionBound(assumption))
-        .unwrap()
-        .identity
-        .push_str(" changed");
+        .unwrap();
+    native_entry.identity = format!("{} changed", native_entry.identity).into();
     native.entries.sort();
     assert!(
         proposed
@@ -282,13 +281,12 @@ fn assumption_rows_bind_the_review_to_verified_description_bytes() {
             .is_err()
     );
 
-    description
+    let desc_entry = description
         .entries
         .iter_mut()
         .find(|row| row.evidence == EntryEvidence::AssumptionBound(assumption))
-        .unwrap()
-        .identity
-        .push_str(" v2");
+        .unwrap();
+    desc_entry.identity = format!("{} v2", desc_entry.identity).into();
     description.entries.sort();
     let changed = verify_component(
         &encode_component_description_checked(&description).unwrap(),
