@@ -532,13 +532,46 @@ impl PackageHandoffDeclarations {
                         invalid("native binding has no checked author and occurrence")
                     })?;
                 let application = if let Some(graph) = &operand.application {
+                    let mut anchored_graph = (**graph).clone();
+                    let mut missing_author_source = false;
+                    anchored_graph.remap_source_spans(|span| {
+                        match rejoin_author_id(span.source_id) {
+                            Some(rejoined) => SourceSpan::new(rejoined, span.span),
+                            None => {
+                                missing_author_source = true;
+                                span
+                            }
+                        }
+                    });
+                    if missing_author_source {
+                        return Err(invalid(
+                            "native binding application references a source outside the package",
+                        ));
+                    }
+                    let mut callback_anchors = Vec::new();
                     services
-                        .apply_arguments(&mut selected, graph, author_source)
+                        .apply_arguments_with_anchors(
+                            &mut selected,
+                            &anchored_graph,
+                            author_source,
+                            |argument_handle, declaration| {
+                                callback_anchors.push((argument_handle, declaration));
+                            },
+                        )
                         .map_err(invalid)?;
+                    for (argument_handle, declaration) in callback_anchors {
+                        if anchored_graph.operands.try_get(argument_handle).is_none() {
+                            return Err(invalid(
+                                "native binding callback operand handle out of bounds",
+                            ));
+                        }
+                        anchored_graph.operands.get_mut(argument_handle).declaration =
+                            Some(declaration);
+                    }
                     Some(
                         retained_application::capture_from_side_tables(
-                            (**graph).clone(),
-                            authors,
+                            anchored_graph,
+                            files,
                             selected.identity().to_owned(),
                         )
                         .map_err(invalid)?,
