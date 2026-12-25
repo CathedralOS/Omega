@@ -318,7 +318,6 @@
 88 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment/solver/recolor.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/ipra/ipra.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/post-allocation-manifest/post_allocation_invariants.omg
-100 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/preservation-compute/preservation_compute.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/pressure-rematerialization/application.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/pressure-rematerialization/candidate_and_structure.omg
 92 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/runtime-rematerialization/admission.omg
@@ -611,7 +610,6 @@
 80 source/subsystems/compiler/psi-to-code/verification/provider-admission/bindings/policy_catalog/policy_catalog.omg
 76 source/subsystems/compiler/psi-to-code/verification/provider-admission/bindings/source_imports/source_imports.omg
 68 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/installed_interrupt_helpers/installed_interrupt_helpers.omg
-100 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/static_interrupts/static_interrupts.omg
 72 source/subsystems/compiler/psi-to-code/verification/provider-admission/entries/task_activations/task_activations.omg
 80 source/subsystems/compiler/psi-to-code/verification/provider-admission/task_stack_and_entries.omg
 80 source/subsystems/compiler/psi-to-code/verification/provider-correspondence/bodies.omg
