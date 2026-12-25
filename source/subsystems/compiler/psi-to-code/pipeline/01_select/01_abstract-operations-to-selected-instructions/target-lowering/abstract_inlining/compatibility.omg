@@ -194,6 +194,10 @@ public data AbstractOpDesc [copy] {
     call_result_is_structural: bool8;
     call_result_type_id: u64;
     call_has_external_origins: bool8;
+    borrow_at_origin_resolved: bool8;
+    borrow_at_escapes: bool8;
+    call_result_is_non_escaping_view: bool8;
+    callee_local_borrow_escapes: bool8;
     path_is_case_copy: bool8;
     place_a: u64;
     place_b: u64;
@@ -334,78 +338,179 @@ machine is_u64_present(
     }
 }
 
-// Fail-closed recursive check for borrowed storage inside structural types.
+data BorrowCheckFrame [copy] {
+    field_start: u64;
+    field_count: u64;
+    offset: u64;
+    next_depth: u64;
+}
+
+// Fail-closed iterative check for borrowed storage inside structural types.
+// Uses an explicit stack bounded by `MAX_PLAIN_COPY_TYPE_DEPTH` so native
+// lowering does not encounter non-tail mutual recursion.
 public machine structural_type_contains_borrowed_storage(
     structural_types: @[StructuralTypeDesc],
     fields: @[StructuralFieldDesc],
     type_id: u64,
     depth: u64
 ) -> bool8
-    requires depth <= MAX_PLAIN_COPY_TYPE_DEPTH
-    terminates by (MAX_PLAIN_COPY_TYPE_DEPTH - depth, 0u64, 0u64) {
-    transition depth >= MAX_PLAIN_COPY_TYPE_DEPTH {
-        true -> true,
-        false -> {
-            let type_index: u64 = find_type_index(structural_types, type_id, 0u64);
-            transition type_index < structural_types.length {
-                false -> true,
-                true -> declaration_contains_borrowed_storage(structural_types, fields, structural_types[type_index], depth + 1u64)
+    requires depth <= MAX_PLAIN_COPY_TYPE_DEPTH {
+    mutable stack: [BorrowCheckFrame; 16];
+    let step_budget: u64 = 65536u64;
+    descend_type(structural_types, fields, @mutable stack[..], 0u64, type_id, depth, step_budget)
+
+    machine descend_type(
+        structural_types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        stack: @mutable [BorrowCheckFrame],
+        stack_len: u64,
+        cur_type_id: u64,
+        cur_depth: u64,
+        steps: u64
+    ) -> bool8
+        requires stack_len <= stack.length
+        terminates by (steps, 3u64) {
+        transition steps == 0u64 || cur_depth >= MAX_PLAIN_COPY_TYPE_DEPTH {
+            true -> true,
+            false -> {
+                let type_index: u64 = find_type_index(structural_types, cur_type_id, 0u64);
+                transition type_index < structural_types.length {
+                    false -> true,
+                    true -> inspect_declaration(structural_types, fields, stack, stack_len, structural_types[type_index], cur_depth + 1u64, steps - 1u64)
+                }
             }
         }
     }
 
-    machine declaration_contains_borrowed_storage(
+    machine inspect_declaration(
         structural_types: @[StructuralTypeDesc],
         fields: @[StructuralFieldDesc],
+        stack: @mutable [BorrowCheckFrame],
+        stack_len: u64,
         declaration: StructuralTypeDesc,
-        next_depth: u64
+        next_depth: u64,
+        steps: u64
     ) -> bool8
-        requires next_depth <= MAX_PLAIN_COPY_TYPE_DEPTH
-        terminates by (MAX_PLAIN_COPY_TYPE_DEPTH - next_depth, 2u64, 0u64) {
+        requires stack_len <= stack.length
+        terminates by (steps, 2u64) {
         transition declaration.shape == SHAPE_ELEMENT_VIEW || declaration.shape == SHAPE_REFERENCE {
             true -> true,
             false ->
                 match declaration.shape == SHAPE_BYTE_SEQUENCE {
-                    true -> !declaration.byte_seq_is_bounded_owned,
+                    true ->
+                        match declaration.byte_seq_is_bounded_owned {
+                            false -> true,
+                            true -> resume_stack(structural_types, fields, stack, stack_len, steps)
+                        },
                     false ->
                         match declaration.shape == SHAPE_FIXED_ARRAY {
-                            true -> structural_type_contains_borrowed_storage(structural_types, fields, declaration.element_type_id, next_depth),
-                            false -> {
-                                let field_start: u64 = declaration.field_start;
-                                let field_count: u64 = declaration.field_count;
-                                transition field_start <= fields.length && field_count <= fields.length - field_start {
-                                    false -> true,
-                                    true -> fields_contain_borrowed_storage(structural_types, fields, field_start, field_count, 0u64, next_depth)
-                                }
+                            true ->
+                                match steps == 0u64 {
+                                    true -> true,
+                                    false -> descend_type(structural_types, fields, stack, stack_len, declaration.element_type_id, next_depth, steps - 1u64)
+                                },
+                            false ->
+                                enter_fields(structural_types, fields, stack, stack_len, declaration.field_start, declaration.field_count, next_depth, steps)
+                        }
+                }
+        }
+    }
+
+    machine enter_fields(
+        structural_types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        stack: @mutable [BorrowCheckFrame],
+        stack_len: u64,
+        field_start: u64,
+        field_count: u64,
+        next_depth: u64,
+        steps: u64
+    ) -> bool8
+        requires stack_len <= stack.length
+        terminates by (steps, 1u64) {
+        transition field_start <= fields.length && field_count <= fields.length - field_start {
+            false -> true,
+            true ->
+                match field_count == 0u64 {
+                    true -> resume_stack(structural_types, fields, stack, stack_len, steps),
+                    false ->
+                        match stack_len < stack.length {
+                            false -> true,
+                            true -> {
+                                stack[stack_len] = BorrowCheckFrame {
+                                    field_start: field_start,
+                                    field_count: field_count,
+                                    offset: 0u64,
+                                    next_depth: next_depth
+                                };
+                                resume_stack(structural_types, fields, stack, stack_len + 1u64, steps)
                             }
                         }
                 }
         }
     }
 
-    machine fields_contain_borrowed_storage(
+    machine resume_stack(
         structural_types: @[StructuralTypeDesc],
         fields: @[StructuralFieldDesc],
-        field_start: u64,
-        field_count: u64,
-        offset: u64,
-        next_depth: u64
+        stack: @mutable [BorrowCheckFrame],
+        stack_len: u64,
+        steps: u64
     ) -> bool8
-        requires field_start <= fields.length && field_count <= fields.length - field_start && offset <= field_count && next_depth <= MAX_PLAIN_COPY_TYPE_DEPTH
-        terminates by (MAX_PLAIN_COPY_TYPE_DEPTH - next_depth, 1u64, field_count - offset) {
-        transition offset < field_count {
-            false -> false,
-            true -> {
-                let field: StructuralFieldDesc = fields[field_start + offset];
-                let borrowed_here: bool8 = match field.field_type_tag == FIELD_STRUCTURAL {
-                    true -> structural_type_contains_borrowed_storage(structural_types, fields, field.structural_type_id, next_depth),
-                    false -> field.field_type_tag == FIELD_BYTE_SEQUENCE_BORROWED || field.field_type_tag == FIELD_PREDICATE_BYTE_SEQUENCE
-                };
-                match borrowed_here {
-                    true -> true,
-                    false -> fields_contain_borrowed_storage(structural_types, fields, field_start, field_count, offset + 1u64, next_depth)
+        requires stack_len <= stack.length
+        terminates by (steps, 0u64) {
+        transition steps == 0u64 {
+            true -> true,
+            false ->
+                match stack_len == 0u64 {
+                    true -> false,
+                    false -> {
+                        let top: u64 = stack_len - 1u64;
+                        let frame: BorrowCheckFrame = stack[top];
+                        transition frame.offset >= frame.field_count {
+                            true -> resume_stack(structural_types, fields, stack, top, steps - 1u64),
+                            false ->
+                                match frame.field_start <= fields.length && frame.field_count <= fields.length - frame.field_start {
+                                    false -> true,
+                                    true -> {
+                                        let field: StructuralFieldDesc = fields[frame.field_start + frame.offset];
+                                        stack[top] = BorrowCheckFrame {
+                                            field_start: frame.field_start,
+                                            field_count: frame.field_count,
+                                            offset: frame.offset + 1u64,
+                                            next_depth: frame.next_depth
+                                        };
+                                        resume_borrow_field(structural_types, fields, stack, stack_len, field, frame.next_depth, steps - 1u64)
+                                    }
+                                }
+                        }
+                    }
                 }
-            }
+        }
+    }
+
+    machine resume_borrow_field(
+        structural_types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        stack: @mutable [BorrowCheckFrame],
+        stack_len: u64,
+        field: StructuralFieldDesc,
+        next_depth: u64,
+        steps: u64
+    ) -> bool8
+        requires stack_len <= stack.length
+        terminates by (steps, 2u64) {
+        transition field.field_type_tag == FIELD_STRUCTURAL {
+            true ->
+                match steps == 0u64 {
+                    true -> true,
+                    false -> descend_type(structural_types, fields, stack, stack_len, field.structural_type_id, next_depth, steps - 1u64)
+                },
+            false ->
+                match field.field_type_tag == FIELD_BYTE_SEQUENCE_BORROWED || field.field_type_tag == FIELD_PREDICATE_BYTE_SEQUENCE {
+                    true -> true,
+                    false -> resume_stack(structural_types, fields, stack, stack_len, steps)
+                }
         }
     }
 }
@@ -415,6 +520,12 @@ machine register_event_sound_to_inline(
 ) -> bool8 {
     event_tag == REG_EVENT_CPU_PAUSE || event_tag == REG_EVENT_PREFETCH_READ || event_tag == REG_EVENT_MEMORY_FENCE || event_tag == REG_EVENT_CPU_FEATURE_PROBE
         || event_tag == REG_EVENT_TSC_READ
+}
+
+machine borrow_at_sound_to_inline(
+    operation: AbstractOpDesc
+) -> bool8 {
+    operation.borrow_at_origin_resolved && !operation.borrow_at_escapes && !operation.has_opening && !operation.has_claim_transfers
 }
 
 machine call_structural_sound_to_inline(
@@ -427,13 +538,14 @@ machine call_structural_sound_to_inline(
         false ->
             match operation.call_result_is_structural {
                 false -> true,
-                true ->
-                    operation.call_target_is_machine && !operation.call_has_external_origins && !structural_type_contains_borrowed_storage(
-                        structural_types,
-                        fields,
-                        operation.call_result_type_id,
-                        0u64
-                    )
+                true -> {
+                    let target_ok: bool8 = operation.call_target_is_machine && !operation.call_has_external_origins;
+                    let result_type_known: bool8 = find_type_index(structural_types, operation.call_result_type_id, 0u64) < structural_types.length;
+                    let has_borrowed: bool8 = structural_type_contains_borrowed_storage(structural_types, fields, operation.call_result_type_id, 0u64);
+                    let view_ok: bool8 = !has_borrowed || (result_type_known && operation.call_result_is_non_escaping_view && !operation.callee_local_borrow_escapes
+                        && !operation.borrow_at_escapes);
+                    target_ok && view_ok
+                }
             }
     }
 }
@@ -470,32 +582,46 @@ machine terminator_or_default_sound_to_inline(
     }
 }
 
+machine operation_call_or_default_sound_to_inline(
+    operation: AbstractOpDesc,
+    structural_types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc]
+) -> bool8 {
+    let kind: u8 = operation.kind;
+    transition kind == OP_CALL_SCALAR {
+        true -> !operation.has_suspension_crossing,
+        false ->
+            match kind == OP_CALL_STRUCTURAL {
+                true -> call_structural_sound_to_inline(operation, structural_types, fields),
+                false -> terminator_or_default_sound_to_inline(operation)
+            }
+    }
+}
+
 machine operation_sound_to_inline(
     operation: AbstractOpDesc,
     structural_types: @[StructuralTypeDesc],
     fields: @[StructuralFieldDesc]
 ) -> bool8 {
     let kind: u8 = operation.kind;
-    transition kind == OP_BORROW_AT || kind == OP_BOUNDARY_CALL || kind == OP_EXTERNAL_COMPLETION || kind == OP_PRIVILEGED_OR_ACTIVATION {
+    transition kind == OP_BOUNDARY_CALL || kind == OP_EXTERNAL_COMPLETION || kind == OP_PRIVILEGED_OR_ACTIVATION {
         true -> false,
         false ->
-            match kind == OP_REGISTER_ACCESS {
-                true -> register_event_sound_to_inline(operation.reg_access_event),
+            match kind == OP_BORROW_AT {
+                true -> borrow_at_sound_to_inline(operation),
                 false ->
-                    match kind == OP_CALL_SCALAR {
-                        true -> !operation.has_suspension_crossing,
-                        false ->
-                            match kind == OP_CALL_STRUCTURAL {
-                                true -> call_structural_sound_to_inline(operation, structural_types, fields),
-                                false -> terminator_or_default_sound_to_inline(operation)
-                            }
+                    match kind == OP_REGISTER_ACCESS {
+                        true -> register_event_sound_to_inline(operation.reg_access_event),
+                        false -> operation_call_or_default_sound_to_inline(operation, structural_types, fields)
                     }
             }
     }
 }
 
-// Mirrors `compatibility.rs::callee_is_sound_to_inline` (including `1d6263c1`:
-// refuses `OP_BORROW_AT` because `native_roots` are keyed on un-inlined ops).
+// Permits `OP_BORROW_AT` when its `(origin_machine, origin_operation)` resolves
+// in `native_roots` and does not escape, and permits non-escaping `ElementView` /
+// `Reference` call returns (e.g. `DynamicBuffer::as_mut_slice`). Unresolved,
+// escaping, callee-local, and default-zero descriptors still fail closed.
 public machine callee_is_sound_to_inline(
     header: @CalleeSoundnessHeader,
     operations: @[AbstractOpDesc],
@@ -564,35 +690,65 @@ machine checked_mul_u32(
     }
 }
 
+data PlainCopyFrame [copy] {
+    is_array: bool8;
+    array_len: u64;
+    field_start: u64;
+    field_count: u64;
+    offset: u64;
+    accum_bytes: u32;
+    next_depth: u64;
+}
+
 // Mirrors `compatibility.rs::plain_copyable_value_bytes` (`7cef984b`).
+// Uses an explicit stack bounded by `MAX_PLAIN_COPY_TYPE_DEPTH` so native
+// lowering does not encounter non-tail mutual recursion.
 public machine plain_copyable_value_bytes(
     structural_types: @[StructuralTypeDesc],
     fields: @[StructuralFieldDesc],
     type_id: u64,
     depth: u64
 ) -> OptionalBytes
-    requires depth <= MAX_PLAIN_COPY_TYPE_DEPTH
-    terminates by (MAX_PLAIN_COPY_TYPE_DEPTH - depth, 0u64, 0u64) {
-    let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
-    transition depth >= MAX_PLAIN_COPY_TYPE_DEPTH {
-        true -> invalid,
-        false -> {
-            let type_index: u64 = find_type_index(structural_types, type_id, 0u64);
-            transition type_index < structural_types.length {
-                false -> invalid,
-                true -> plain_copyable_declaration_bytes(structural_types, fields, structural_types[type_index], depth + 1u64)
+    requires depth <= MAX_PLAIN_COPY_TYPE_DEPTH {
+    mutable stack: [PlainCopyFrame; 16];
+    let step_budget: u64 = 65536u64;
+    descend_plain_type(structural_types, fields, @mutable stack[..], 0u64, type_id, depth, step_budget)
+
+    machine descend_plain_type(
+        structural_types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        stack: @mutable [PlainCopyFrame],
+        stack_len: u64,
+        cur_type_id: u64,
+        cur_depth: u64,
+        steps: u64
+    ) -> OptionalBytes
+        requires stack_len <= stack.length
+        terminates by (steps, 5u64) {
+        let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
+        transition steps == 0u64 || cur_depth >= MAX_PLAIN_COPY_TYPE_DEPTH {
+            true -> invalid,
+            false -> {
+                let type_index: u64 = find_type_index(structural_types, cur_type_id, 0u64);
+                transition type_index < structural_types.length {
+                    false -> invalid,
+                    true -> inspect_plain_decl(structural_types, fields, stack, stack_len, structural_types[type_index], cur_depth + 1u64, steps - 1u64)
+                }
             }
         }
     }
 
-    machine plain_copyable_declaration_bytes(
+    machine inspect_plain_decl(
         structural_types: @[StructuralTypeDesc],
         fields: @[StructuralFieldDesc],
+        stack: @mutable [PlainCopyFrame],
+        stack_len: u64,
         declaration: StructuralTypeDesc,
-        next_depth: u64
+        next_depth: u64,
+        steps: u64
     ) -> OptionalBytes
-        requires next_depth <= MAX_PLAIN_COPY_TYPE_DEPTH
-        terminates by (MAX_PLAIN_COPY_TYPE_DEPTH - next_depth, 2u64, 0u64) {
+        requires stack_len <= stack.length
+        terminates by (steps, 4u64) {
         let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
         transition declaration.owns_linear_claim || declaration.multiplicity != MULT_UNRESTRICTED || declaration.has_nominal_cleanup {
             true -> invalid,
@@ -600,86 +756,208 @@ public machine plain_copyable_value_bytes(
                 match declaration.shape == SHAPE_PRIMITIVE_SCALAR {
                     true ->
                         match declaration.scalar_byte_size > 0u32 {
-                            true -> OptionalBytes { valid: true, bytes: declaration.scalar_byte_size },
+                            true -> deliver_bytes(structural_types, fields, stack, stack_len, declaration.scalar_byte_size, steps),
                             false -> invalid
                         },
                     false ->
                         match declaration.shape == SHAPE_FIXED_ARRAY {
-                            true ->
-                                match declaration.array_len_is_literal {
-                                    false -> invalid,
-                                    true -> {
-                                        let element_res: OptionalBytes = plain_copyable_value_bytes(
-                                            structural_types,
-                                            fields,
-                                            declaration.element_type_id,
-                                            next_depth
-                                        );
-                                        match element_res.valid {
-                                            false -> invalid,
-                                            true -> checked_mul_u32(element_res.bytes, declaration.array_len)
-                                        }
-                                    }
-                                },
-                            false ->
-                                match declaration.shape == SHAPE_RECORD {
-                                    false -> invalid,
-                                    true -> {
-                                        let field_start: u64 = declaration.field_start;
-                                        let field_count: u64 = declaration.field_count;
-                                        transition field_start <= fields.length && field_count <= fields.length - field_start {
-                                            false -> invalid,
-                                            true -> sum_record_fields(structural_types, fields, field_start, field_count, 0u64, 0u32, next_depth)
-                                        }
-                                    }
-                                }
+                            true -> enter_array(structural_types, fields, stack, stack_len, declaration, next_depth, steps),
+                            false -> enter_record(structural_types, fields, stack, stack_len, declaration, next_depth, steps)
                         }
                 }
         }
     }
 
-    machine sum_record_fields(
+    machine enter_array(
         structural_types: @[StructuralTypeDesc],
         fields: @[StructuralFieldDesc],
-        field_start: u64,
-        field_count: u64,
-        offset: u64,
-        total_bytes: u32,
-        next_depth: u64
+        stack: @mutable [PlainCopyFrame],
+        stack_len: u64,
+        declaration: StructuralTypeDesc,
+        next_depth: u64,
+        steps: u64
     ) -> OptionalBytes
-        requires field_start <= fields.length && field_count <= fields.length - field_start && offset <= field_count && next_depth <= MAX_PLAIN_COPY_TYPE_DEPTH
-        terminates by (MAX_PLAIN_COPY_TYPE_DEPTH - next_depth, 1u64, field_count - offset) {
-        transition offset < field_count {
-            false -> OptionalBytes { valid: true, bytes: total_bytes },
-            true -> {
-                let field: StructuralFieldDesc = fields[field_start + offset];
-                let field_res: OptionalBytes = match field.field_type_tag == FIELD_STRUCTURAL {
-                    true -> plain_copyable_value_bytes(structural_types, fields, field.structural_type_id, next_depth),
-                    false ->
-                        match field.field_type_tag == FIELD_SCALAR || field.field_type_tag == FIELD_IEEE_FLOAT {
-                            true ->
-                                match field.scalar_byte_size > 0u32 {
-                                    true -> OptionalBytes { valid: true, bytes: field.scalar_byte_size },
-                                    false -> OptionalBytes { valid: false, bytes: 0u32 }
-                                },
-                            false ->
-                                match field.field_type_tag == FIELD_ERASED {
-                                    true -> OptionalBytes { valid: true, bytes: 0u32 },
-                                    false -> OptionalBytes { valid: false, bytes: 0u32 }
-                                }
-                        }
+        requires stack_len <= stack.length
+        terminates by (steps, 3u64) {
+        let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
+        transition steps == 0u64 || !declaration.array_len_is_literal || stack_len >= stack.length {
+            true -> invalid,
+            false -> {
+                stack[stack_len] = PlainCopyFrame {
+                    is_array: true,
+                    array_len: declaration.array_len,
+                    field_start: 0u64,
+                    field_count: 0u64,
+                    offset: 0u64,
+                    accum_bytes: 0u32,
+                    next_depth: next_depth
                 };
-                match field_res.valid {
-                    false -> OptionalBytes { valid: false, bytes: 0u32 },
-                    true -> {
-                        let next_total: OptionalBytes = checked_add_u32(total_bytes, field_res.bytes);
-                        match next_total.valid {
-                            false -> OptionalBytes { valid: false, bytes: 0u32 },
-                            true -> sum_record_fields(structural_types, fields, field_start, field_count, offset + 1u64, next_total.bytes, next_depth)
+                descend_plain_type(structural_types, fields, stack, stack_len + 1u64, declaration.element_type_id, next_depth, steps - 1u64)
+            }
+        }
+    }
+
+    machine enter_record(
+        structural_types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        stack: @mutable [PlainCopyFrame],
+        stack_len: u64,
+        declaration: StructuralTypeDesc,
+        next_depth: u64,
+        steps: u64
+    ) -> OptionalBytes
+        requires stack_len <= stack.length
+        terminates by (steps, 2u64) {
+        let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
+        let field_start: u64 = declaration.field_start;
+        let field_count: u64 = declaration.field_count;
+        transition declaration.shape != SHAPE_RECORD || field_start > fields.length || field_count > fields.length - field_start {
+            true -> invalid,
+            false ->
+                match field_count == 0u64 {
+                    true -> deliver_bytes(structural_types, fields, stack, stack_len, 0u32, steps),
+                    false ->
+                        match stack_len < stack.length {
+                            false -> invalid,
+                            true -> {
+                                stack[stack_len] = PlainCopyFrame {
+                                    is_array: false,
+                                    array_len: 0u64,
+                                    field_start: field_start,
+                                    field_count: field_count,
+                                    offset: 0u64,
+                                    accum_bytes: 0u32,
+                                    next_depth: next_depth
+                                };
+                                resume_plain_stack(structural_types, fields, stack, stack_len + 1u64, steps)
+                            }
+                        }
+                }
+        }
+    }
+
+    machine deliver_bytes(
+        structural_types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        stack: @mutable [PlainCopyFrame],
+        stack_len: u64,
+        child_bytes: u32,
+        steps: u64
+    ) -> OptionalBytes
+        requires stack_len <= stack.length
+        terminates by (steps, 1u64) {
+        let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
+        transition steps == 0u64 {
+            true -> invalid,
+            false ->
+                match stack_len == 0u64 {
+                    true -> OptionalBytes { valid: true, bytes: child_bytes },
+                    false -> {
+                        let top: u64 = stack_len - 1u64;
+                        let frame: PlainCopyFrame = stack[top];
+                        match frame.is_array {
+                            true -> {
+                                let product: OptionalBytes = checked_mul_u32(child_bytes, frame.array_len);
+                                match product.valid {
+                                    false -> invalid,
+                                    true -> deliver_bytes(structural_types, fields, stack, top, product.bytes, steps - 1u64)
+                                }
+                            },
+                            false -> {
+                                let total: OptionalBytes = checked_add_u32(frame.accum_bytes, child_bytes);
+                                match total.valid {
+                                    false -> invalid,
+                                    true -> {
+                                        stack[top] = PlainCopyFrame {
+                                            is_array: false,
+                                            array_len: 0u64,
+                                            field_start: frame.field_start,
+                                            field_count: frame.field_count,
+                                            offset: frame.offset,
+                                            accum_bytes: total.bytes,
+                                            next_depth: frame.next_depth
+                                        };
+                                        resume_plain_stack(structural_types, fields, stack, stack_len, steps - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine resume_plain_stack(
+        structural_types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        stack: @mutable [PlainCopyFrame],
+        stack_len: u64,
+        steps: u64
+    ) -> OptionalBytes
+        requires stack_len <= stack.length
+        terminates by (steps, 0u64) {
+        let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
+        transition steps == 0u64 || stack_len == 0u64 {
+            true -> invalid,
+            false -> {
+                let top: u64 = stack_len - 1u64;
+                let frame: PlainCopyFrame = stack[top];
+                transition frame.offset >= frame.field_count {
+                    true -> deliver_bytes(structural_types, fields, stack, top, frame.accum_bytes, steps - 1u64),
+                    false -> {
+                        transition frame.field_start <= fields.length && frame.field_count <= fields.length - frame.field_start {
+                            false -> invalid,
+                            true -> {
+                                let field: StructuralFieldDesc = fields[frame.field_start + frame.offset];
+                                stack[top] = PlainCopyFrame {
+                                    is_array: false,
+                                    array_len: 0u64,
+                                    field_start: frame.field_start,
+                                    field_count: frame.field_count,
+                                    offset: frame.offset + 1u64,
+                                    accum_bytes: frame.accum_bytes,
+                                    next_depth: frame.next_depth
+                                };
+                                resume_field(structural_types, fields, stack, stack_len, field, frame.next_depth, steps - 1u64)
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+
+    machine resume_field(
+        structural_types: @[StructuralTypeDesc],
+        fields: @[StructuralFieldDesc],
+        stack: @mutable [PlainCopyFrame],
+        stack_len: u64,
+        field: StructuralFieldDesc,
+        next_depth: u64,
+        steps: u64
+    ) -> OptionalBytes
+        requires stack_len <= stack.length
+        terminates by (steps, 2u64) {
+        let invalid: OptionalBytes = OptionalBytes { valid: false, bytes: 0u32 };
+        transition field.field_type_tag == FIELD_STRUCTURAL {
+            true ->
+                match steps == 0u64 {
+                    true -> invalid,
+                    false -> descend_plain_type(structural_types, fields, stack, stack_len, field.structural_type_id, next_depth, steps - 1u64)
+                },
+            false ->
+                match field.field_type_tag == FIELD_SCALAR || field.field_type_tag == FIELD_IEEE_FLOAT {
+                    true ->
+                        match field.scalar_byte_size > 0u32 {
+                            true -> deliver_bytes(structural_types, fields, stack, stack_len, field.scalar_byte_size, steps),
+                            false -> invalid
+                        },
+                    false ->
+                        match field.field_type_tag == FIELD_ERASED {
+                            true -> resume_plain_stack(structural_types, fields, stack, stack_len, steps),
+                            false -> invalid
+                        }
+                }
         }
     }
 }

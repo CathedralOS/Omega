@@ -8,6 +8,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "backend_target_lowering" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/control_flow_and_calls" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calls/function_signature_and_abi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/observations_and_references" }));
     _ = builder.tests.group::<|tltest|::TargetLoweringTests::run, |tltest|::with_tl_bufs>();
     _ = builder.tests.group::<|aitest|::AbstractInliningTests::run, |aitest|::run_abstract_inlining_test>();
 }
