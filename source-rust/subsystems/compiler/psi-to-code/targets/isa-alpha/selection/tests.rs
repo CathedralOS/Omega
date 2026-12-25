@@ -9898,4 +9898,37 @@ fn alpha_o1_constant_shifts_and_bitwise_imm_fast_paths() {
             expected
         );
     }
+
+    // 5. Algebraic identities and u64 power-of-two div/rem bypass DivU64/RemU64 helpers.
+    for &(divisor, input) in &[
+        (1u64, u64::MAX),
+        (2u64, u64::MAX),
+        (8u64, 0x8000_0000_0000_0017u64),
+        (256u64, 0xfedc_ba98_7654_3210u64),
+        (1u64 << 63, u64::MAX),
+        (1u64 << 63, 1u64 << 63),
+        (1u64 << 63, (1u64 << 63) - 1),
+    ] {
+        let constants = [(v(2), divisor)];
+        for op in [Operator::Divide, Operator::Remainder] {
+            let mut sel = selector();
+            sel.known_constants = &constants;
+            sel.arithmetic(op, true, u64_int, v(3), v(1), v(2)).unwrap();
+            assert!(!sel.code.iter().any(|inst| matches!(
+                inst,
+                Instruction::Call(Label::RuntimeHelper(
+                    AlphaRuntimeHelper::DivU64 | AlphaRuntimeHelper::RemU64
+                ))
+            )));
+            let expected = if op == Operator::Divide {
+                input / divisor
+            } else {
+                input % divisor
+            };
+            assert_eq!(
+                eval_selected(&sel.code, &[(v(1), input), (v(2), divisor)], v(3)).unwrap(),
+                expected
+            );
+        }
+    }
 }
