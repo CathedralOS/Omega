@@ -60,7 +60,7 @@ public const MAX_ARRAY_MAP: u64 = |publish|::CANONICAL_MAX_STRUCTURAL_TYPES;
 const SMALL_INDEX_THRESHOLD: u64 = 16u64;
 const MIN_HASH_SLOTS: u64 = 1024u64;
 const MAX_U32_ENTRY_INDEX: u64 = 4294967294u64;
-const MAX_U64: u64 = 18446744073709551615u64;
+public const MAX_U64: u64 = 18446744073709551615u64;
 // Legacy compatibility constant; hash tables grow dynamically as powers of two.
 public const STRUCT_ROW_INDEX_SLOTS: u64 = 2048u64;
 
@@ -3895,6 +3895,46 @@ machine retire_payload(
         && prepare_views(vm, @scope, use_backing, replace, 0u64, 0u64, views)
 }
 
+machine retire_frame_locals(
+    vm: @mutable InterpreterState,
+    index: u64,
+    base: u64,
+    returned: u64
+) -> bool8
+    reaches |vmem|::OsPageMemory
+    requires index > 0u64 {
+    let frames_ro: @[CallFrame] = |dyn|::as_slice::<CallFrame>(@vm.frames);
+    transition index <= frames_ro.length {
+        false -> false,
+        true -> {
+            let result: u64 = match frames_ro[index - 1u64].has_struct_result {
+                true -> returned,
+                false -> 0u64
+            };
+            let count: u64 = vm.byte_field_count;
+            |dyn|::clear::<u64>(@mutable vm.backing_roots);
+            let fields_ro: @[ByteFieldCell] = |dyn|::as_slice::<ByteFieldCell>(@vm.byte_fields);
+            transition count <= fields_ro.length {
+                false -> false,
+                true -> {
+                    let collected: bool8 = collect_backing(@fields_ro[..count], base, result, 0u64, @mutable vm.backing_roots, 0u64) && follow_backing(
+                        @fields_ro[..count],
+                        base,
+                        result,
+                        @mutable vm.backing_roots,
+                        0u64,
+                        count
+                    );
+                    match collected {
+                        false -> false,
+                        true -> retire_payload(vm, Retirement::Locals { base: base, result: result }, true, true)
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine pop_frame(
     vm: @mutable InterpreterState,
     index: u64,
@@ -3910,33 +3950,7 @@ public machine pop_frame(
             let ok: bool8 = match {
                 frame.no_normal || base > vm.next_root_id -> false,
                 index == 0u64 || base == vm.next_root_id -> true,
-                vm.byte_field_count > |dyn|::len::<ByteFieldCell>(@vm.byte_fields) -> false,
-                _ -> {
-                    let result: u64 = match frames_ro[index - 1u64].has_struct_result {
-                        true -> returned,
-                        false -> 0u64
-                    };
-                    let count: u64 = vm.byte_field_count;
-                    |dyn|::clear::<u64>(@mutable vm.backing_roots);
-                    let fields_ro: @[ByteFieldCell] = |dyn|::as_slice::<ByteFieldCell>(@vm.byte_fields);
-                    transition count <= fields_ro.length {
-                        false -> false,
-                        true -> {
-                            let collected: bool8 = collect_backing(@fields_ro[..count], base, result, 0u64, @mutable vm.backing_roots, 0u64) && follow_backing(
-                                @fields_ro[..count],
-                                base,
-                                result,
-                                @mutable vm.backing_roots,
-                                0u64,
-                                count
-                            );
-                            match collected {
-                                false -> false,
-                                true -> retire_payload(vm, Retirement::Locals { base: base, result: result }, true, true)
-                            }
-                        }
-                    }
-                }
+                _ -> retire_frame_locals(vm, index, base, returned)
             };
             transition ok {
                 false -> false,
@@ -7510,5 +7524,45 @@ public machine tmp_scalar_at(
     transition index < scalars.length {
         true -> ScalarLookupResult { found: true, val: scalars[index] },
         false -> ScalarLookupResult { found: false, val: |vals|::zero_val() }
+    }
+}
+
+public machine ensure_tmp_place_slots(
+    vm: @mutable InterpreterState,
+    needed: u64
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    ensure_buffer_len::<PlaceBinding>(@mutable vm.tmp_places, needed) && ensure_buffer_len::<u64>(@mutable vm.tmp_place_qual_start, needed) && ensure_buffer_len::<u64>(
+        @mutable vm.tmp_place_qual_end,
+        needed
+    ) && ensure_buffer_len::<u64>(@mutable vm.tmp_place_proj_qual_start, needed) && ensure_buffer_len::<u64>(@mutable vm.tmp_place_proj_qual_end, needed)
+}
+
+public machine set_tmp_place_plain(
+    vm: @mutable InterpreterState,
+    slot: u64,
+    binding: PlaceBinding
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    transition slot < MAX_U32_ENTRY_INDEX && ensure_tmp_place_slots(vm, slot + 1u64) {
+        false -> false,
+        true -> {
+            let tmp_pl: @mutable [PlaceBinding] = |dyn|::as_mut_slice::<PlaceBinding>(@mutable vm.tmp_places);
+            let tmp_qs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_qual_start);
+            let tmp_qe: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_qual_end);
+            let tmp_pqs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_proj_qual_start);
+            let tmp_pqe: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_proj_qual_end);
+            transition slot < tmp_pl.length && slot < tmp_qs.length && slot < tmp_qe.length && slot < tmp_pqs.length && slot < tmp_pqe.length {
+                false -> false,
+                true -> {
+                    tmp_pl[slot] = binding;
+                    tmp_qs[slot] = 0u64;
+                    tmp_qe[slot] = 0u64;
+                    tmp_pqs[slot] = 0u64;
+                    tmp_pqe[slot] = 0u64;
+                    true
+                }
+            }
+        }
     }
 }

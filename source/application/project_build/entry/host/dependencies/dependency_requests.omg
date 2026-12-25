@@ -238,47 +238,56 @@ machine retain_reach(
                     let has_any: bool8 = resolved.service_count != 0 || resolved.deferred_count != 0 || resolved.inherit_network || resolved.program_count != 0
                         || resolved.remap_count != 0;
                     let network_ok: bool8 = !resolved.inherit_network || host.allow_network;
-                    let programs_ok: bool8 = match resolved.program_count == 0 {
-                        true -> true,
-                        false -> {
-                            mutable timeouts: [u64; MAX_DELEGATED_PROGRAMS];
-                            let prog_count: u64 = resolved.program_count;
-                            let remap_count: u64 = resolved.remap_count;
-                            match host.allow_program_launch && prog_start <= host.programs.length && remap_start <= host.remaps.length && prog_start <= host.remapped_grants.length
-                                    && used <= host.roots.service_paths.length && host.parent_grant_count <= host.parent_grants.length {
-                                false -> false,
-                                true -> {
-                                    let prog_tail: @[|paths|::PathSpan] = @host.programs[prog_start..];
-                                    let remap_tail: @[|sets|::DirectoryRemapSpan] = @host.remaps[remap_start..];
-                                    transition prog_count <= prog_tail.length && remap_count <= remap_tail.length && prog_count <= timeouts.length {
-                                        false -> false,
-                                        true -> {
-                                            let delegated_slice: @[|paths|::PathSpan] = @prog_tail[..prog_count];
-                                            let timeout_slice: @[u64] = @timeouts[..prog_count];
-                                            let remap_slice: @[|sets|::DirectoryRemapSpan] = @remap_tail[..remap_count];
-                                            let checked: |sets|::DelegatedProgramValidationResult = |sets|::validate_and_remap_delegated_programs(
-                                                @host.roots.service_paths[..used],
-                                                delegated_slice,
-                                                timeout_slice,
-                                                @host.parent_grants[..host.parent_grant_count],
-                                                remap_slice,
-                                                @mutable host.remapped_grants[prog_start..]
-                                            );
-                                            match checked.status == |sets|::DELEG_OK {
-                                                true -> {
-                                                    host.remapped_count = prog_start +| checked.count;
-                                                    true
-                                                },
-                                                false -> false
-                                            }
-                                        }
-                                    }
+                    let programs_ok: bool8 = validate_request_programs(host, prog_start, remap_start, used, resolved.program_count, resolved.remap_count);
+                    let remaps_ok: bool8 = resolved.remap_count == 0 || (host.allow_program_launch && resolved.program_count > 0);
+                    resolved.status == |sets|::OPT_OK && has_any && network_ok && programs_ok && remaps_ok
+                }
+            }
+        }
+    }
+
+    machine validate_request_programs(
+        host: @mutable Host,
+        prog_start: u64,
+        remap_start: u64,
+        used: u64,
+        prog_count: u64,
+        remap_count: u64
+    ) -> bool8 {
+        transition prog_count == 0 {
+            true -> true,
+            false -> {
+                mutable timeouts: [u64; MAX_DELEGATED_PROGRAMS];
+                transition host.allow_program_launch && prog_start <= host.programs.length && remap_start <= host.remaps.length && prog_start <= host.remapped_grants.length
+                        && used <= host.roots.service_paths.length && host.parent_grant_count <= host.parent_grants.length {
+                    false -> false,
+                    true -> {
+                        let prog_tail: @[|paths|::PathSpan] = @host.programs[prog_start..];
+                        let remap_tail: @[|sets|::DirectoryRemapSpan] = @host.remaps[remap_start..];
+                        transition prog_count <= prog_tail.length && remap_count <= remap_tail.length && prog_count <= timeouts.length {
+                            false -> false,
+                            true -> {
+                                let delegated_slice: @[|paths|::PathSpan] = @prog_tail[..prog_count];
+                                let timeout_slice: @[u64] = @timeouts[..prog_count];
+                                let remap_slice: @[|sets|::DirectoryRemapSpan] = @remap_tail[..remap_count];
+                                let checked: |sets|::DelegatedProgramValidationResult = |sets|::validate_and_remap_delegated_programs(
+                                    @host.roots.service_paths[..used],
+                                    delegated_slice,
+                                    timeout_slice,
+                                    @host.parent_grants[..host.parent_grant_count],
+                                    remap_slice,
+                                    @mutable host.remapped_grants[prog_start..]
+                                );
+                                match checked.status == |sets|::DELEG_OK {
+                                    true -> {
+                                        host.remapped_count = prog_start +| checked.count;
+                                        true
+                                    },
+                                    false -> false
                                 }
                             }
                         }
-                    };
-                    let remaps_ok: bool8 = resolved.remap_count == 0 || (host.allow_program_launch && resolved.program_count > 0);
-                    resolved.status == |sets|::OPT_OK && has_any && network_ok && programs_ok && remaps_ok
+                    }
                 }
             }
         }

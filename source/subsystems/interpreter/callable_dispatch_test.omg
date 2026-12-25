@@ -107,8 +107,11 @@ public machine test_closed_descriptor_call_enters_selected_machine(
             |fixtures|::require_ok(|engine|::exec_one_op(bytes, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
             |fixtures|::require_ok(|engine|::exec_one_op(bytes, @summary, @bufs.tables, @mutable bufs.vm).kind == 1);
             |fixtures|::require_ok(bufs.vm.frame_depth == 2 && |fixtures|::vm_frame(@bufs.vm, 1).machine_id == 8);
+            bufs.vm.next_root_id = 1u64;
             |fixtures|::require_ok(|engine|::exec_terminator(bytes, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+            |fixtures|::require_ok(bufs.vm.frame_depth == 1);
             |fixtures|::require_ok(|fixtures|::is_complete_unit(|engine|::exec_terminator(bytes, @summary, @bufs.tables, @mutable bufs.vm).event));
+            |fixtures|::require_ok(bufs.vm.frame_depth == 0);
             summary.counts.task_activation_demand_count = 1;
             |fixtures|::require_ok(!|report|::matches_execution_calls(bytes, @summary, @bufs.tables, 0));
             summary.counts.task_activation_demand_count = 0;

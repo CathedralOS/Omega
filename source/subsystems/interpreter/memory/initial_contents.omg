@@ -192,7 +192,7 @@ machine stage_byte_sequence(
                     transition |st|::ensure_buffer_len::<|st|::ByteFieldCell>(@mutable vm.byte_fields, needed_views) && |st|::ensure_buffer_len::<u8>(
                             @mutable vm.byte_arena,
                             needed_arena
-                        ) && (root != 0u64 || |st|::ensure_buffer_len::<|st|::PlaceBinding>(@mutable vm.tmp_places, 1u64)) {
+                        ) && (root != 0u64 || |st|::ensure_tmp_place_slots(vm, 1u64)) {
                         false -> false,
                         true -> {
                             let views_mut: @mutable [|st|::ByteFieldCell] = |dyn|::as_mut_slice::<|st|::ByteFieldCell>(@mutable vm.byte_fields);
@@ -204,11 +204,9 @@ machine stage_byte_sequence(
                                     |st|::copy_slice_to_out(backing, arena_mut, start, 0u64);
                                     match root == 0u64 {
                                         true -> {
-                                            let tmp_mut: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.tmp_places);
-                                            transition tmp_mut.length > 0u64 {
+                                            transition |st|::set_tmp_place_plain(vm, 0u64, sequence) {
                                                 false -> false,
                                                 true -> {
-                                                    tmp_mut[0u64] = sequence;
                                                     vm.byte_arena_used = needed_arena;
                                                     vm.byte_field_count = needed_views;
                                                     vm.next_root_id = sequence.root_id;

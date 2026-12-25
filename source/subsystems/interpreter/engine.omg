@@ -745,22 +745,21 @@ machine stage_context(
             transition {
                 !opaque && shape != |stype|::TAG_RECORD_AUTHORED && shape != |stype|::TAG_RECORD_PACKED -> false,
                 fields.fields_start != fields.fields_end -> false,
-                !|st|::ensure_buffer_len::<|st|::PlaceBinding>(@mutable vm.tmp_places, 2u64) -> false,
+                !|st|::ensure_tmp_place_slots(vm, 2u64) -> false,
                 _ -> {
                     let root: u64 = |st|::fresh_root_id(vm);
-                    let tmp_mut: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.tmp_places);
-                    transition tmp_mut.length > 1u64 {
+                    let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
+                        kind: |st|::PLACE_HOME,
+                        layout: |st|::plain_layout(),
+                        root_id: root,
+                        type_id: type_id,
+                        path: |st|::empty_path(),
+                        ..
+                    };
+                    transition |st|::set_tmp_place_plain(vm, 1u64, binding) {
                         false -> false,
-                        true -> {
-                            tmp_mut[1u64] = |st|::PlaceBinding {
-                                access: |tags|::ACCESS_OWNED,
-                                kind: |st|::PLACE_HOME,
-                                layout: |st|::plain_layout(),
-                                root_id: root,
-                                type_id: type_id,
-                                path: |st|::empty_path(),
-                                ..
-                            };
+                        true ->
                             !opaque || |st|::write_leaf(
                                 vm,
                                 |st|::LeafCell {
@@ -771,7 +770,6 @@ machine stage_context(
                                     ..
                                 }
                             )
-                        }
                     }
                 }
             }
@@ -828,29 +826,22 @@ machine launch_entry(
                 path: |st|::empty_path(),
                 ..
             };
-            transition |st|::ensure_buffer_len::<|st|::PlaceBinding>(@mutable vm.tmp_places, 1u64) {
+            transition |st|::set_tmp_place_plain(vm, 0u64, home) {
                 false -> INIT_ERR_CAPACITY,
                 true -> {
-                    let tmp_mut: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.tmp_places);
-                    transition tmp_mut.length > 0u64 {
-                        false -> INIT_ERR_CAPACITY,
-                        true -> {
-                            tmp_mut[0u64] = home;
-                            let zeroed: [bool8; 1] = [true];
-                            let fields: RecordInputs = input.contents;
-                            transition {
-                                fields.sequence_field_id == 0 && (spans.length != 0 || bytes.length != 0) -> INIT_ERR_MALFORMED,
-                                fields.sequence_field_id != 0 && !|contents|::stage_byte_sequence_field(semantic, stypes, vm, @zeroed[..], 0, fields.sequence_field_id, spans, bytes) ->
-                                    INIT_ERR_MALFORMED,
-                                !|idx|::establish_zero_cases(stypes, vm, home, true) -> INIT_ERR_MALFORMED,
-                                fields.has_scalar && !|st|::apply_zero_initialized_override(vm, @zeroed[..], fields.scalar) -> INIT_ERR_MALFORMED,
-                                owned && !stage_context(stypes, input.context_type, vm) -> INIT_ERR_ENTRY_PARAMS,
-                                !push_call_frame(semantic, machines, stypes, vm, id, 0, count, false) -> INIT_ERR_MALFORMED,
-                                _ -> {
-                                    input.root_id = home.root_id;
-                                    INIT_OK
-                                }
-                            }
+                    let zeroed: [bool8; 1] = [true];
+                    let fields: RecordInputs = input.contents;
+                    transition {
+                        fields.sequence_field_id == 0 && (spans.length != 0 || bytes.length != 0) -> INIT_ERR_MALFORMED,
+                        fields.sequence_field_id != 0 && !|contents|::stage_byte_sequence_field(semantic, stypes, vm, @zeroed[..], 0, fields.sequence_field_id, spans, bytes) ->
+                            INIT_ERR_MALFORMED,
+                        !|idx|::establish_zero_cases(stypes, vm, home, true) -> INIT_ERR_MALFORMED,
+                        fields.has_scalar && !|st|::apply_zero_initialized_override(vm, @zeroed[..], fields.scalar) -> INIT_ERR_MALFORMED,
+                        owned && !stage_context(stypes, input.context_type, vm) -> INIT_ERR_ENTRY_PARAMS,
+                        !push_call_frame(semantic, machines, stypes, vm, id, 0, count, false) -> INIT_ERR_MALFORMED,
+                        _ -> {
+                            input.root_id = home.root_id;
+                            INIT_OK
                         }
                     }
                 }
@@ -2836,35 +2827,28 @@ machine bind_record_value(
         machines > tables.machines.length || types > tables.structural_types.length -> false,
         _ -> {
             let records: @[|structural|::StructuralRow] = @tables.structural_types[..types];
-            transition |st|::ensure_buffer_len::<|st|::PlaceBinding>(@mutable vm.tmp_places, 1u64) {
+            let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                access: |tags|::ACCESS_OWNED,
+                kind: |st|::PLACE_HOME,
+                layout: |st|::plain_layout(),
+                root_id: root,
+                type_id: prepared.record_type,
+                path: |st|::empty_path(),
+                ..
+            };
+            transition |st|::set_tmp_place_plain(vm, 0u64, binding) {
                 false -> false,
-                true -> {
-                    let tmp_mut: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.tmp_places);
-                    transition tmp_mut.length > 0u64 {
-                        false -> false,
-                        true -> {
-                            tmp_mut[0u64] = |st|::PlaceBinding {
-                                access: |tags|::ACCESS_OWNED,
-                                kind: |st|::PLACE_HOME,
-                                layout: |st|::plain_layout(),
-                                root_id: root,
-                                type_id: prepared.record_type,
-                                path: |st|::empty_path(),
-                                ..
-                            };
-                            stage_context(records, prepared.context_type, vm) && push_call_frame(
-                                semantic,
-                                @tables.machines[..machines],
-                                records,
-                                vm,
-                                prepared.machine_id,
-                                0,
-                                2,
-                                false
-                            )
-                        }
-                    }
-                }
+                true ->
+                    stage_context(records, prepared.context_type, vm) && push_call_frame(
+                        semantic,
+                        @tables.machines[..machines],
+                        records,
+                        vm,
+                        prepared.machine_id,
+                        0,
+                        2,
+                        false
+                    )
             }
         }
     }
@@ -3103,7 +3087,8 @@ machine finish_record(
     let serial: u64 = vm.waiting.serial;
     transition {
         !pending.available -> finished(event, receiver),
-        receiver == 0 || depth == 0 || depth > |st|::MAX_CALL_DEPTH || serial == 18446744073709551615u64 -> finished(RunEvent::Unavailable, 0),
+        receiver == 0 || depth == 0 || depth > |dyn|::len::<|st|::CallFrame>(@vm.frames) || serial == 18446744073709551615u64 ->
+            finished(RunEvent::Unavailable, 0),
         _ -> finish_record_with_binding(|requests|::binding(artifact, calls), receiver, pending, event, vm)
     }
 }

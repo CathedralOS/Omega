@@ -62,6 +62,14 @@ public machine start(
             workspace.published_entry = machine_id as u64;
             workspace.published_length = written;
             vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
+            // Preserve monotonic request serials across fresh InterpreterState instances
+            // sharing the same InterpreterWorkspace session (`host.last_serial`).
+            match vm.waiting.serial < workspace.dependencies.host.last_serial {
+                true -> {
+                    vm.waiting.serial = workspace.dependencies.host.last_serial;
+                },
+                false -> {}
+            };
             |receiver|::invoke_compiled_build(
                 @artifact[..written],
                 fingerprint,
