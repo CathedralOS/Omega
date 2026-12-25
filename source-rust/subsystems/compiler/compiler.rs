@@ -824,15 +824,17 @@ impl Program<'_> {
                 closed: settled.closed.clone(),
                 analyses: settled.take_analyses(),
             });
-        native_compiler::prepare_source_cohort_program_with_reach_and_timings(
-            authorized,
-            &compiled.behavior_exclusions,
-            native_bindings,
-            precomputed_reach,
+        native_compiler::prepare_source_cohort_program(
+            native_compiler::SourceCohortProgramRequest {
+                authorization: authorized,
+                exclusions: &compiled.behavior_exclusions,
+                native_bindings,
+                precomputed_reach,
+                target,
+                engine,
+                test_entries: cohort_entries,
+            },
             |package, profile| suppliers.publish(package, profile),
-            target,
-            engine,
-            cohort_entries,
             timings,
             |policy| {
                 verify_runtime_consent(
