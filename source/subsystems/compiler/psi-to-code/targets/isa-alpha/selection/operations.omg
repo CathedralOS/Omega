@@ -2241,6 +2241,33 @@ machine copy_bytes(
         byte_count == 0u64 -> true,
         !|frame|::read_home(t, out, func, op.source_left_preg, op.source_left_spill_slot, 5u8) || !|frame|::read_home(t, out, func, op.source_right_preg, op.source_right_spill_slot, 6u8) ->
             false,
+        byte_count == 1u64 -> {
+            |tape|::pair(t, out, |tape|::LOADB, 3u8, 5u8);
+            |tape|::pair(t, out, |tape|::STOREB, 6u8, 3u8);
+            true
+        },
+        byte_count == 8u64 -> {
+            |tape|::pair(t, out, |tape|::LOAD, 3u8, 5u8);
+            |tape|::pair(t, out, |tape|::STORE, 6u8, 3u8);
+            true
+        },
+        byte_count == 16u64 -> {
+            let step_reg: u8 = match t.r2_is_eight {
+                true -> 2u8,
+                false -> {
+                    |tape|::immediate(t, out, 4u8, 8u64);
+                    4u8
+                }
+            };
+            // Load both 8-byte words before storing either so overlapping regions stay exact.
+            |tape|::pair(t, out, |tape|::LOAD, 3u8, 5u8);
+            |tape|::pair(t, out, |tape|::ADD, 5u8, step_reg);
+            |tape|::pair(t, out, |tape|::LOAD, 7u8, 5u8);
+            |tape|::pair(t, out, |tape|::STORE, 6u8, 3u8);
+            |tape|::pair(t, out, |tape|::ADD, 6u8, step_reg);
+            |tape|::pair(t, out, |tape|::STORE, 6u8, 7u8);
+            true
+        },
         _ -> {
             // Self-copy is a no-op.
             |tape|::pair(t, out, |tape|::JEQ, 5u8, 6u8);
@@ -2257,35 +2284,63 @@ machine copy_bytes(
             |tape|::pair(t, out, |tape|::JLT, 13u8, 14u8);
             let backward_patch: u64 = |tape|::forward(t, out);
 
-            // Forward 8-byte word loop while remaining >= 8.
-            |tape|::immediate(t, out, 4u8, 8u64);
-            let fwd_word_head: u64 = t.length;
-            |tape|::pair(t, out, |tape|::JLT, 7u8, 4u8);
-            let fwd_tail_patch: u64 = |tape|::forward(t, out);
-            |tape|::pair(t, out, |tape|::LOAD, 3u8, 5u8);
-            |tape|::pair(t, out, |tape|::STORE, 6u8, 3u8);
-            |tape|::pair(t, out, |tape|::ADD, 5u8, 4u8);
-            |tape|::pair(t, out, |tape|::ADD, 6u8, 4u8);
-            |tape|::pair(t, out, |tape|::SUB, 7u8, 4u8);
-            |tape|::byte(t, out, |tape|::JMP);
-            |tape|::word(t, out, fwd_word_head);
-
-            // Forward 1-byte tail loop.
-            |tape|::resolve(t, out, fwd_tail_patch);
-            |tape|::immediate(t, out, 4u8, 1u64);
-            let fwd_byte_head: u64 = t.length;
-            |tape|::byte(t, out, |tape|::JZ);
-            |tape|::byte(t, out, 7u8);
-            let fwd_done_patch: u64 = |tape|::forward(t, out);
-            |tape|::pair(t, out, |tape|::LOADB, 3u8, 5u8);
-            |tape|::pair(t, out, |tape|::STOREB, 6u8, 3u8);
-            |tape|::pair(t, out, |tape|::ADD, 5u8, 4u8);
-            |tape|::pair(t, out, |tape|::ADD, 6u8, 4u8);
-            |tape|::pair(t, out, |tape|::SUB, 7u8, 4u8);
-            |tape|::byte(t, out, |tape|::JMP);
-            |tape|::word(t, out, fwd_byte_head);
-            |tape|::byte(t, out, |tape|::JMP);
-            let skip_backward_patch: u64 = |tape|::forward(t, out);
+            // Forward 8-byte word loop when count >= 8, followed by 1-byte tail when count % 8 != 0.
+            let has_tail: bool8 = (byte_count & 7u64) != 0u64;
+            let fwd_done_patch: u64 = match byte_count >= 8u64 {
+                true -> {
+                    let step_reg: u8 = match t.r2_is_eight {
+                        true -> 2u8,
+                        false -> {
+                            |tape|::immediate(t, out, 4u8, 8u64);
+                            4u8
+                        }
+                    };
+                    let fwd_word_head: u64 = t.length;
+                    |tape|::pair(t, out, |tape|::JLT, 7u8, step_reg);
+                    let fwd_word_exit: u64 = |tape|::forward(t, out);
+                    |tape|::pair(t, out, |tape|::LOAD, 3u8, 5u8);
+                    |tape|::pair(t, out, |tape|::STORE, 6u8, 3u8);
+                    |tape|::pair(t, out, |tape|::ADD, 5u8, step_reg);
+                    |tape|::pair(t, out, |tape|::ADD, 6u8, step_reg);
+                    |tape|::pair(t, out, |tape|::SUB, 7u8, step_reg);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    |tape|::word(t, out, fwd_word_head);
+                    match has_tail {
+                        false -> fwd_word_exit,
+                        true -> {
+                            |tape|::resolve(t, out, fwd_word_exit);
+                            |tape|::immediate(t, out, 4u8, 1u64);
+                            let fwd_byte_head: u64 = t.length;
+                            |tape|::byte(t, out, |tape|::JZ);
+                            |tape|::byte(t, out, 7u8);
+                            let tail_done: u64 = |tape|::forward(t, out);
+                            |tape|::pair(t, out, |tape|::LOADB, 3u8, 5u8);
+                            |tape|::pair(t, out, |tape|::STOREB, 6u8, 3u8);
+                            |tape|::pair(t, out, |tape|::ADD, 5u8, 4u8);
+                            |tape|::pair(t, out, |tape|::ADD, 6u8, 4u8);
+                            |tape|::pair(t, out, |tape|::SUB, 7u8, 4u8);
+                            |tape|::byte(t, out, |tape|::JMP);
+                            |tape|::word(t, out, fwd_byte_head);
+                            tail_done
+                        }
+                    }
+                },
+                false -> {
+                    |tape|::immediate(t, out, 4u8, 1u64);
+                    let fwd_byte_head: u64 = t.length;
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 7u8);
+                    let tail_done: u64 = |tape|::forward(t, out);
+                    |tape|::pair(t, out, |tape|::LOADB, 3u8, 5u8);
+                    |tape|::pair(t, out, |tape|::STOREB, 6u8, 3u8);
+                    |tape|::pair(t, out, |tape|::ADD, 5u8, 4u8);
+                    |tape|::pair(t, out, |tape|::ADD, 6u8, 4u8);
+                    |tape|::pair(t, out, |tape|::SUB, 7u8, 4u8);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    |tape|::word(t, out, fwd_byte_head);
+                    tail_done
+                }
+            };
 
             // Backward 1-byte loop for overlapping copies where dst > src.
             |tape|::resolve(t, out, backward_patch);
@@ -2307,7 +2362,6 @@ machine copy_bytes(
             |tape|::word(t, out, bwd_head);
 
             |tape|::resolve(t, out, fwd_done_patch);
-            |tape|::resolve(t, out, skip_backward_patch);
             |tape|::resolve(t, out, bwd_done_patch);
             |tape|::resolve(t, out, done_same);
             true
@@ -2316,8 +2370,9 @@ machine copy_bytes(
 }
 
 // Emits zero-initialization of `byte_count` bytes at `destination` (dst_ptr).
-// Uses 8-byte word stores followed by a 1-byte tail loop. Clobbers only
-// scratch registers `R3..R7`, preserving `R0..R2` and all allocatable `R16..R31`.
+// Uses O(1) direct stores for 1/8/16 bytes, or 8-byte word stores followed by
+// a 1-byte tail loop when `byte_count % 8 != 0`. Clobbers only scratch
+// registers `R3..R7`, preserving `R0..R2` and all allocatable `R16..R31`.
 machine zero_bytes(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -2329,31 +2384,70 @@ machine zero_bytes(
         byte_count > ALPHA_MAX_BULK_BYTES -> false,
         byte_count == 0u64 -> true,
         !|frame|::read_home(t, out, func, op.destination_preg, op.destination_spill_slot, 5u8) -> false,
+        byte_count == 1u64 -> {
+            |tape|::immediate(t, out, 7u8, 0u64);
+            |tape|::pair(t, out, |tape|::STOREB, 5u8, 7u8);
+            true
+        },
+        byte_count == 8u64 -> {
+            |tape|::immediate(t, out, 7u8, 0u64);
+            |tape|::pair(t, out, |tape|::STORE, 5u8, 7u8);
+            true
+        },
+        byte_count == 16u64 -> {
+            let step_reg: u8 = match t.r2_is_eight {
+                true -> 2u8,
+                false -> {
+                    |tape|::immediate(t, out, 4u8, 8u64);
+                    4u8
+                }
+            };
+            |tape|::immediate(t, out, 7u8, 0u64);
+            |tape|::pair(t, out, |tape|::STORE, 5u8, 7u8);
+            |tape|::pair(t, out, |tape|::ADD, 5u8, step_reg);
+            |tape|::pair(t, out, |tape|::STORE, 5u8, 7u8);
+            true
+        },
         _ -> {
             |tape|::immediate(t, out, 6u8, byte_count);
             |tape|::immediate(t, out, 7u8, 0u64);
-            |tape|::immediate(t, out, 4u8, 8u64);
-            let word_head: u64 = t.length;
-            |tape|::pair(t, out, |tape|::JLT, 6u8, 4u8);
-            let tail_patch: u64 = |tape|::forward(t, out);
-            |tape|::pair(t, out, |tape|::STORE, 5u8, 7u8);
-            |tape|::pair(t, out, |tape|::ADD, 5u8, 4u8);
-            |tape|::pair(t, out, |tape|::SUB, 6u8, 4u8);
-            |tape|::byte(t, out, |tape|::JMP);
-            |tape|::word(t, out, word_head);
-
-            |tape|::resolve(t, out, tail_patch);
-            |tape|::immediate(t, out, 4u8, 1u64);
-            let byte_head: u64 = t.length;
-            |tape|::byte(t, out, |tape|::JZ);
-            |tape|::byte(t, out, 6u8);
-            let done_patch: u64 = |tape|::forward(t, out);
-            |tape|::pair(t, out, |tape|::STOREB, 5u8, 7u8);
-            |tape|::pair(t, out, |tape|::ADD, 5u8, 4u8);
-            |tape|::pair(t, out, |tape|::SUB, 6u8, 4u8);
-            |tape|::byte(t, out, |tape|::JMP);
-            |tape|::word(t, out, byte_head);
-            |tape|::resolve(t, out, done_patch);
+            match byte_count >= 8u64 {
+                true -> {
+                    let step_reg: u8 = match t.r2_is_eight {
+                        true -> 2u8,
+                        false -> {
+                            |tape|::immediate(t, out, 4u8, 8u64);
+                            4u8
+                        }
+                    };
+                    let word_head: u64 = t.length;
+                    |tape|::pair(t, out, |tape|::JLT, 6u8, step_reg);
+                    let tail_patch: u64 = |tape|::forward(t, out);
+                    |tape|::pair(t, out, |tape|::STORE, 5u8, 7u8);
+                    |tape|::pair(t, out, |tape|::ADD, 5u8, step_reg);
+                    |tape|::pair(t, out, |tape|::SUB, 6u8, step_reg);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    |tape|::word(t, out, word_head);
+                    |tape|::resolve(t, out, tail_patch);
+                },
+                false -> {}
+            };
+            match (byte_count & 7u64) != 0u64 {
+                true -> {
+                    |tape|::immediate(t, out, 4u8, 1u64);
+                    let byte_head: u64 = t.length;
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 6u8);
+                    let done_patch: u64 = |tape|::forward(t, out);
+                    |tape|::pair(t, out, |tape|::STOREB, 5u8, 7u8);
+                    |tape|::pair(t, out, |tape|::ADD, 5u8, 4u8);
+                    |tape|::pair(t, out, |tape|::SUB, 6u8, 4u8);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    |tape|::word(t, out, byte_head);
+                    |tape|::resolve(t, out, done_patch);
+                },
+                false -> {}
+            };
             true
         }
     }

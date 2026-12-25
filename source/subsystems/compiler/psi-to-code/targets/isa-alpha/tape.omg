@@ -211,32 +211,37 @@ public machine pair(
     a: u8,
     b: u8
 ) {
-    byte(t, out, opcode);
-    byte(t, out, a);
-    byte(t, out, b);
-    match t.const_tracking && a < 32u8 {
-        true ->
-            match opcode == MOV {
+    transition opcode == MOV && a == b {
+        true -> {},
+        false -> {
+            byte(t, out, opcode);
+            byte(t, out, a);
+            byte(t, out, b);
+            match t.const_tracking && a < 32u8 {
                 true ->
-                    match b < 32u8 && t.known_const_valid[b as u64] {
-                        true -> {
-                            t.known_const_valid[a as u64] = true;
-                            t.known_const_value[a as u64] = t.known_const_value[b as u64];
-                        },
-                        false -> {
-                            t.known_const_valid[a as u64] = false;
-                        }
+                    match opcode == MOV {
+                        true ->
+                            match b < 32u8 && t.known_const_valid[b as u64] {
+                                true -> {
+                                    t.known_const_valid[a as u64] = true;
+                                    t.known_const_value[a as u64] = t.known_const_value[b as u64];
+                                },
+                                false -> {
+                                    t.known_const_valid[a as u64] = false;
+                                }
+                            },
+                        false ->
+                            match opcode == ADD || opcode == SUB || opcode == MUL || opcode == DIV || opcode == MOD || opcode == LOAD || opcode == LOADB {
+                                true -> {
+                                    t.known_const_valid[a as u64] = false;
+                                },
+                                false -> {}
+                            }
                     },
-                false ->
-                    match opcode == ADD || opcode == SUB || opcode == MUL || opcode == DIV || opcode == MOD || opcode == LOAD || opcode == LOADB {
-                        true -> {
-                            t.known_const_valid[a as u64] = false;
-                        },
-                        false -> {}
-                    }
-            },
-        false -> {}
-    };
+                false -> {}
+            };
+        }
+    }
 }
 
 // Local branches within an instruction expansion use absolute tape offsets.
