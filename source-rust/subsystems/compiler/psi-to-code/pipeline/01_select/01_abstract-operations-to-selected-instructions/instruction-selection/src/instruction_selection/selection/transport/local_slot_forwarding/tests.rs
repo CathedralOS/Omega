@@ -1883,3 +1883,125 @@ fn forward_local_slot_loads_preserves_provenance_on_operation_continuation() {
         "Load64 with non-empty operations/values provenance must not be deleted on OperationContinuation block"
     );
 }
+
+#[test]
+fn forward_local_slot_loads_propagates_across_jump_with_program_counter_implicit_defs() {
+    use register_model::RegisterUnitId;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedSuccessor,
+        SelectedSuccessorRole, SelectedTerminator,
+    };
+
+    let target_block = semantic_vocabulary::BlockId::new(2).unwrap();
+    let slot = LocalStorageSlotId::StructuralBlockParameter {
+        block: target_block,
+        place: PlaceId::new(44).unwrap(),
+    };
+
+    let mut jump_inst = inst(90, SelectedInstructionKind::Jump, Vec::new());
+    jump_inst.implicit_uses = [RegisterUnitId(162)].as_slice().into();
+    jump_inst.implicit_defs = [RegisterUnitId(162)].as_slice().into();
+
+    let block0_insts = vec![
+        inst(
+            0,
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(42),
+            },
+            vec![op(0, 0, RegisterOperandAccess::Def)],
+        ),
+        inst(
+            1,
+            SelectedInstructionKind::Store64 {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            },
+            vec![op(0, 0, RegisterOperandAccess::Use)],
+        ),
+    ];
+    let block1_insts = vec![
+        inst(
+            2,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot),
+                byte_offset: 0,
+            },
+            vec![op(0, 1, RegisterOperandAccess::Def)],
+        ),
+        inst(
+            3,
+            SelectedInstructionKind::Load64 { byte_offset: 0 },
+            vec![
+                op(0, 1, RegisterOperandAccess::Use),
+                op(1, 2, RegisterOperandAccess::Def),
+            ],
+        ),
+        inst(
+            4,
+            SelectedInstructionKind::WrappingAddI64,
+            vec![
+                op(0, 2, RegisterOperandAccess::Use),
+                op(1, 2, RegisterOperandAccess::Use),
+                op(2, 3, RegisterOperandAccess::Def),
+            ],
+        ),
+    ];
+
+    let vregs = vec![
+        vreg(0, 0, u64_ty()),
+        vreg(1, 2, u64_ty()),
+        vreg(2, 3, u64_ty()),
+        vreg(3, 4, u64_ty()),
+    ];
+    let mut func = make_view_function(block1_insts, vregs, Vec::new(), 3);
+    let return_term = func.blocks[0].terminator.clone();
+    let b1_insts = std::mem::take(&mut func.blocks[0].instructions);
+    func.blocks[0].instructions = block0_insts;
+    func.blocks[0].terminator = SelectedTerminator::Jump {
+        instruction: jump_inst,
+        successor: SelectedSuccessor {
+            role: SelectedSuccessorRole::EdgeTransferContinuation,
+            psi_edge: None,
+            block: SelectedBlockId(1),
+            source_target: target_block,
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        },
+    };
+    func.blocks.push(SelectedBlock {
+        id: SelectedBlockId(1),
+        origin: SelectedBlockOrigin::Source(target_block),
+        instructions: b1_insts,
+        terminator: return_term,
+    });
+    std::sync::Arc::make_mut(&mut func.contracts)
+        .local_storage_slots
+        .push(selected_instructions::SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: 16,
+            alignment: 8,
+            reason: selected_instructions::StackSlotReason::for_test_slot(slot),
+        });
+
+    let mut cfg = None;
+    assert!(
+        super::forward_local_slot_loads(&mut func, &mut cfg),
+        "Store64 must forward across Jump carrying PC implicit_defs into single-predecessor block"
+    );
+    assert!(
+        !func.blocks[1]
+            .instructions
+            .iter()
+            .any(|i| matches!(i.kind, SelectedInstructionKind::Load64 { .. })),
+        "forwarded Load64 in successor block must be removed"
+    );
+    let consumer = func.blocks[1]
+        .instructions
+        .iter()
+        .find(|i| i.kind == SelectedInstructionKind::WrappingAddI64)
+        .expect("consumer instruction must remain");
+    assert_eq!(consumer.operands[0].virtual_register, VirtualRegisterId(0));
+    assert_eq!(consumer.operands[1].virtual_register, VirtualRegisterId(0));
+}

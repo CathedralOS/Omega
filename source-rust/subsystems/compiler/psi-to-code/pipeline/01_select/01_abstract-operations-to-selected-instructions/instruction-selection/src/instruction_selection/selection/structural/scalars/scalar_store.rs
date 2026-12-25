@@ -10,6 +10,100 @@ use crate::instruction_selection::structural_inputs::structural_reference_input:
     scalar_field_fragments,
 };
 
+fn try_direct_float_store(
+    builder: &mut Builder<'_>,
+    value: semantic_vocabulary::ValueId,
+    scalar_type: semantic_vocabulary::ScalarType,
+    storage_scalar: semantic_vocabulary::ScalarType,
+    codec: runtime_abi::ScalarStorageCodec,
+    byte_offset: u32,
+) -> Result<
+    Option<(
+        selected_instructions::SelectedInstructionKind,
+        register_model::RegisterConstraintKey,
+        selected_instructions::VirtualRegisterId,
+    )>,
+    SelectedInstructionError,
+> {
+    let Some(canonical) = runtime_abi::ScalarStorageCodec::from_scalar(storage_scalar) else {
+        return Ok(None);
+    };
+    if codec != canonical {
+        return Ok(None);
+    }
+    let Some((store_kind, store_key)) = (match (scalar_type, codec.byte_size()) {
+        (
+            semantic_vocabulary::ScalarType::IeeeFloat(
+                semantic_vocabulary::IeeeFloatFormat::Binary32,
+            ),
+            4,
+        ) => builder.constraints.packed_store_32.map(|key| {
+            (
+                selected_instructions::SelectedInstructionKind::PackedStore32 { byte_offset },
+                key,
+            )
+        }),
+        (
+            semantic_vocabulary::ScalarType::IeeeFloat(
+                semantic_vocabulary::IeeeFloatFormat::Binary64,
+            ),
+            8,
+        ) => builder.constraints.packed_store_64.map(|key| {
+            (
+                selected_instructions::SelectedInstructionKind::PackedStore64 { byte_offset },
+                key,
+            )
+        }),
+        _ => None,
+    }) else {
+        return Ok(None);
+    };
+    let Some(store_vec_class) = builder
+        .catalog
+        .constraint(store_key)
+        .and_then(|row| row.operands.get(1))
+        .map(|operand| operand.class)
+    else {
+        return Ok(None);
+    };
+    if let Some((vec_reg, _, existing_type)) = builder.live_float_registers.lookup_with_site(value)
+        && existing_type.as_checking() == scalar_type
+        && builder.registers[vec_reg.0 as usize].class == store_vec_class
+    {
+        return Ok(Some((store_kind, store_key, vec_reg)));
+    }
+    let Some((_, float_reg, site, scalar)) = builder.resolve_float64(value) else {
+        return Ok(None);
+    };
+    if scalar.as_checking() != scalar_type {
+        return Ok(None);
+    }
+    if builder.registers[float_reg.0 as usize].class == store_vec_class {
+        return Ok(Some((store_kind, store_key, float_reg)));
+    }
+    let Some(bridge_key) = builder.constraints.float64_to_vector128 else {
+        return Ok(None);
+    };
+    let Some(bridge_row) = builder.catalog.constraint(bridge_key) else {
+        return Ok(None);
+    };
+    if bridge_row.operands.len() != 2
+        || bridge_row.operands[0].class != builder.registers[float_reg.0 as usize].class
+        || bridge_row.operands[1].class != store_vec_class
+    {
+        return Ok(None);
+    }
+    let vec_reg = builder.register(value, site, scalar)?;
+    builder.registers[vec_reg.0 as usize].class = store_vec_class;
+    builder.emit(
+        selected_instructions::SelectedInstructionKind::Float64ToVector128,
+        bridge_key,
+        &[float_reg, vec_reg],
+        crate::instruction_selection::selection::scalar_graph::value_provenance(value),
+    )?;
+    Ok(Some((store_kind, store_key, vec_reg)))
+}
+
 pub(crate) fn emit(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     row: &LegalizedScalarInstruction,
@@ -157,6 +251,30 @@ pub(crate) fn emit(
         )
         && matches!(codec.byte_size(), 1 | 2 | 4 | 8)
     {
+        if let Some((store_kind, store_key, float_reg)) = try_direct_float_store(
+            builder,
+            value.value,
+            value.scalar_type,
+            storage_scalar,
+            codec,
+            0,
+        )? {
+            let address = super::super::runtime_address::scalar_reference_address(
+                builder,
+                row,
+                destination.place(),
+                pointer,
+            )?;
+            let mut values = Vec::with_capacity(indices.len() + 1);
+            values.extend(indices.iter().map(|index| index.operand.value));
+            values.push(value.value);
+            return builder.emit(
+                store_kind,
+                store_key,
+                &[address, float_reg],
+                operation_provenance(row, values),
+            );
+        }
         let (_, register, _, scalar) = builder
             .resolve_or_materialize_gpr(value.value)?
             .ok_or_else(invalid)?;
@@ -233,9 +351,10 @@ pub(crate) fn emit(
             byte_offset,
         );
     }
-    let (_, register, _, scalar) = builder
-        .resolve_or_materialize_gpr(value.value)?
-        .ok_or_else(|| invalid())?;
+    let (_, _, _, scalar) = builder
+        .resolve(value.value)
+        .or_else(|| builder.resolve_float64(value.value))
+        .ok_or_else(invalid)?;
     if scalar.as_checking() != value.scalar_type {
         return Err(invalid());
     }
@@ -343,6 +462,25 @@ pub(crate) fn emit(
     let mut values = Vec::with_capacity(indices.len() + 1);
     values.extend(indices.iter().map(|index| index.operand.value));
     values.push(value.value);
+    if let Some((store_kind, store_key, float_reg)) = try_direct_float_store(
+        builder,
+        value.value,
+        value.scalar_type,
+        storage_scalar,
+        codec,
+        displacement,
+    )? {
+        builder.emit(
+            store_kind,
+            store_key,
+            &[address, float_reg],
+            operation_provenance(row, values),
+        )?;
+        return Ok(());
+    }
+    let (_, register, _, _) = builder
+        .resolve_or_materialize_gpr(value.value)?
+        .ok_or_else(invalid)?;
     builder.emit_store(
         displacement,
         u8::try_from(byte_size).map_err(|_| invalid())?,
