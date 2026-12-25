@@ -48,7 +48,7 @@ impl NamedSource {
             .iter()
             .any(|binding| match &binding.implementation {
                 RootBindingSelection::Described(description) => {
-                    description.declaration.source().path.as_path() == self.path.as_ref()
+                    description.declaration.source().path.as_ref() == self.path.as_ref()
                 }
                 RootBindingSelection::AuthoredPath(name) => {
                     name.as_ref() != "build" && self.syntax.free_machines(name).next().is_some()
@@ -61,7 +61,7 @@ impl NamedSource {
         files: &source_compiler::representations::source_inputs::SourceMap,
     ) -> Result<Option<source_admission::RetainedDeclaration>, Vec<Diagnostic>> {
         let Some(file) = files.selected_files().find(|file| {
-            file.path.as_path() == self.path.as_ref()
+            file.path.as_ref() == self.path.as_ref()
                 && file.dependency_scope == DependencyScope::Product
         }) else {
             return Ok(None);
@@ -193,7 +193,7 @@ fn parse_entry(
 ) -> Result<RetainedSourceParse, Vec<Diagnostic>> {
     let unit = LoadedSource {
         source_id: SourceId(usize::MAX),
-        path: path.to_owned(),
+        path: Box::from(path),
         source,
         origin: None,
         scope: DependencyScope::Build,
@@ -385,7 +385,7 @@ impl StageRoots {
                     .sources
                     .selected_files()
                     .find(|file| {
-                        file.path.as_path() == path.as_ref()
+                        file.path.as_ref() == path.as_ref()
                             && file.dependency_scope == DependencyScope::Build
                     })
                     .map(|file| file.source_span(*name))

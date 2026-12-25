@@ -29,7 +29,7 @@ fn loaded(texts: &[&str]) -> LoadedSources {
         .enumerate()
         .map(|(index, text)| LoadedSource {
             source_id: SourceId(index),
-            path: format!("source-{index}.omg").into(),
+            path: std::path::PathBuf::from(format!("source-{index}.omg")).into_boxed_path(),
             source: Arc::from(*text),
             ..Default::default()
         })
@@ -325,7 +325,7 @@ fn retained_file_keeps_fresh_files_on_shared_pages_in_capture_order() {
     let files: Vec<LoadedSource> = (0..13)
         .map(|index| LoadedSource {
             source_id: SourceId(index),
-            path: format!("File{index}.omg").into(),
+            path: std::path::PathBuf::from(format!("File{index}.omg")).into_boxed_path(),
             source: Arc::from(format!("data File{index} {{}}")),
             ..Default::default()
         })

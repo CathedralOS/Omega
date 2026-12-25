@@ -458,7 +458,7 @@ pub mod test_support {
             self.0
                 .files
                 .selected_files()
-                .any(|file| file.path == expected)
+                .any(|file| file.path.as_ref() == expected.as_path())
         }
 
         pub fn run(self) -> CheckedHandle {

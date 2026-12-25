@@ -11,7 +11,6 @@ use source_provenance::{DependencyScope, PackageKeyIdentity};
 use source_text::{SourceId, SourceSpan};
 use std::borrow::Cow;
 use std::hash::BuildHasher;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 impl SourceMap {
@@ -129,7 +128,7 @@ impl SourceMap {
 
     pub fn matching_source_ids(&self, path: &std::path::Path) -> Vec<u64> {
         self.files()
-            .filter(|file| file.path == path)
+            .filter(|file| file.path.as_ref() == path)
             .map(|file| file.source_id.0 as u64)
             .collect()
     }
@@ -216,7 +215,7 @@ impl SourceMap {
                     package_root: file.package_root.to_string_lossy(),
                 }
             } else {
-                let root = (row.root_hash, file.package_root.as_path());
+                let root = (row.root_hash, file.package_root.as_ref());
                 let root_ordinal = match distinct_roots.get(&root) {
                     Some(&ordinal) => ordinal,
                     None => {
@@ -361,8 +360,8 @@ impl SourceMap {
                 }
                 continue;
             }
-            let left_root = left.package_root.as_path();
-            let right_root = right.package_root.as_path();
+            let left_root = left.package_root.as_ref();
+            let right_root = right.package_root.as_ref();
             if let Some((_, existing_right)) = root_pairs
                 .iter()
                 .find(|(existing_left, _)| *existing_left == left_root)
@@ -455,8 +454,8 @@ impl SourceMap {
             } else {
                 let placeholder = SourceFile {
                     source_id: file.source_id,
-                    path: PathBuf::new(),
-                    package_root: PathBuf::new(),
+                    path: Box::from(std::path::Path::new("")),
+                    package_root: Box::from(std::path::Path::new("")),
                     package_identity: None,
                     dependency_scope: DependencyScope::Product,
                     origin: SourceOrigin::User,

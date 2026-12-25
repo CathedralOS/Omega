@@ -199,7 +199,7 @@ impl ParsedUnitTable {
         } else {
             let handle = entry_handle(self.entries.len());
             self.entries.push(RetainedUnitEntry {
-                path: Arc::from(file.path.as_path()),
+                path: Arc::from(file.path.as_ref()),
                 key,
                 unit: Arc::clone(&unit),
             });
@@ -286,7 +286,7 @@ impl ParsedUnitTable {
                     if InFlightParses::contains(&active, key, path) {
                         waited_indices.push(index);
                     } else {
-                        let entry = (key, Arc::<Path>::from(path.as_path()));
+                        let entry = (key, Arc::<Path>::from(path.as_ref()));
                         active.push(entry.clone());
                         claimed_keys.push(entry);
                         claimed_indices.push(index);
@@ -388,7 +388,7 @@ mod tests {
     fn file(index: usize) -> LoadedSource {
         LoadedSource {
             source_id: SourceId(index),
-            path: format!("file-{index}.omg").into(),
+            path: PathBuf::from(format!("file-{index}.omg")).into_boxed_path(),
             source: Arc::from("data Item {}"),
             ..Default::default()
         }

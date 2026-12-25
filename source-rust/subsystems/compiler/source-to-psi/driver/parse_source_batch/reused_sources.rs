@@ -33,7 +33,7 @@ fn core_sources() -> Vec<(PathBuf, Arc<str>)> {
 fn loaded(source_id: usize, path: &std::path::Path, source: &Arc<str>) -> LoadedSource {
     LoadedSource {
         source_id: SourceId(source_id),
-        path: path.to_path_buf(),
+        path: Box::from(path),
         source: source.clone(),
         ..Default::default()
     }
@@ -100,7 +100,7 @@ fn adopted_discovery_parse_equals_a_fresh_parse_at_admitted_coordinates() {
         let actual = SourceInput(admitted())
             .append_reusing(&mut adopted, &mut CompileTimings::default(), |source| {
                 offered += 1;
-                assert_eq!(source.path, *path);
+                assert_eq!(source.path.as_ref(), path.as_path());
                 Some(&units[index])
             })
             .unwrap();

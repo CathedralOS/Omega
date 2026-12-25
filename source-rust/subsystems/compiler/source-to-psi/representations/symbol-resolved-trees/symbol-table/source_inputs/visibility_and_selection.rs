@@ -202,7 +202,7 @@ impl SourceMap {
             let unnamed = file
                 .package_identity
                 .is_none()
-                .then_some((file.package_root.as_path(), file.origin));
+                .then_some((file.package_root.as_ref(), file.origin));
             names.push((file.package_identity, unnamed, file.dependency_scope, name));
         }
         names.sort_unstable_by(|left, right| left.3.cmp(right.3));
@@ -385,7 +385,7 @@ impl SourceMap {
         for file in self.selected_files() {
             if file.origin == SourceOrigin::User
                 && file.package_identity.is_none()
-                && file.package_root != root
+                && file.package_root.as_ref() != root
             {
                 return Err(format!(
                     "source {} has no supplied owner outside the anonymous capture",
@@ -424,7 +424,7 @@ impl SourceMap {
         let mut to_rebind = Vec::new();
         for file in self.selected_files() {
             if file.origin == SourceOrigin::User && file.package_identity.is_none() {
-                if file.package_root != root {
+                if file.package_root.as_ref() != root {
                     return Err(format!(
                         "source {} has no supplied owner outside the anonymous capture",
                         file.path.display()
@@ -440,9 +440,9 @@ impl SourceMap {
         for file in to_rebind {
             let new_id = self
                 .select_checked_instance(
-                    file.path,
+                    file.path.into_path_buf(),
                     file.source,
-                    file.package_root,
+                    file.package_root.into_path_buf(),
                     Some(identity),
                     file.origin,
                     file.resolution_stratum,
@@ -504,7 +504,7 @@ impl SourceMap {
             self.source_is_selected(file.source_id)
                 && file.origin == SourceOrigin::User
                 && file.dependency_scope == DependencyScope::Build
-                && file.package_root.as_path() == returned.root.as_ref()
+                && file.package_root == returned.root
                 && file.package_identity == Some(returned.build)
         })
     }
@@ -526,7 +526,7 @@ impl SourceMap {
             self.source_is_selected(file.source_id)
                 && file.origin == SourceOrigin::User
                 && file.dependency_scope == DependencyScope::Product
-                && file.package_root.as_path() == returned.root.as_ref()
+                && file.package_root == returned.root
                 && file.package_identity == Some(returned.product)
         })
     }
@@ -635,8 +635,7 @@ impl SourceMap {
             return self.product_dependencies.get(&owner);
         }
         let (root, dependencies) = self.query_dependencies.as_ref()?;
-        (file.origin == SourceOrigin::User && file.package_root.as_path() == root.as_ref())
-            .then_some(dependencies)
+        (file.origin == SourceOrigin::User && file.package_root == *root).then_some(dependencies)
     }
 
     pub fn add(&mut self, path: PathBuf, source: String) -> &SourceFile {
@@ -723,8 +722,8 @@ impl SourceMap {
         });
         let file = SourceFile {
             source_id: SourceId(self.files.len()),
-            path,
-            package_root,
+            path: path.into_boxed_path(),
+            package_root: package_root.into_boxed_path(),
             package_identity,
             dependency_scope,
             origin,

@@ -569,7 +569,7 @@ impl ImmutableSourceParseCheckpoint {
                             .filter(|file| {
                                 file.dependency_scope == source_provenance::DependencyScope::Product
                             })
-                            .map(|file| file.path.as_path())
+                            .map(|file| file.path.as_ref())
                             .collect();
                         paths.sort_unstable();
                         paths

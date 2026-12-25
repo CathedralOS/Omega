@@ -85,7 +85,7 @@ fn generated_files_can_import_the_checked_base_and_one_another() {
             .parsed
             .files
             .selected_files()
-            .any(|file| file.path == root.join("build.omg"))
+            .any(|file| file.path.as_ref() == root.join("build.omg").as_path())
     );
     assert!(build.parsed.files.selected_files().all(|file| {
         file.resolution_stratum

@@ -72,7 +72,7 @@ impl SourceEntryContract {
     // Build-scoped copy or impostor file can never spoof a physical entry trait.
     pub(crate) fn owns(&self, file: &source_admission::SourceFile) -> bool {
         file.package_identity == self.package_owner
-            && file.package_root.as_path() == self.installed_root.as_ref()
+            && file.package_root == self.installed_root
             && file.path.strip_prefix(&file.package_root).ok()
                 == Some(std::path::Path::new(self.relative_source))
             && file.resolution_stratum == source_admission::SourceResolutionStratum::Base
@@ -95,7 +95,7 @@ impl SourceEntryContract {
         relative: &str,
     ) -> bool {
         file.package_identity == self.package_owner
-            && file.package_root.as_path() == self.installed_root.as_ref()
+            && file.package_root == self.installed_root
             && file.path.strip_prefix(&file.package_root).ok()
                 == Some(std::path::Path::new(relative))
             && file.resolution_stratum == source_admission::SourceResolutionStratum::Base
@@ -155,8 +155,11 @@ mod tests {
         };
         let mut file = SourceFile {
             source_id: source_text::SourceId(0),
-            path: contract.installed_root.join(contract.relative_source),
-            package_root: contract.installed_root.to_path_buf(),
+            path: contract
+                .installed_root
+                .join(contract.relative_source)
+                .into_boxed_path(),
+            package_root: contract.installed_root.clone(),
             package_identity: None,
             dependency_scope: DependencyScope::Product,
             origin: SourceOrigin::ToolchainContract,
@@ -174,16 +177,23 @@ mod tests {
         assert!(!contract.owns(&file));
         contract.package_owner = file.package_identity;
         assert!(contract.owns(&file));
-        file.package_root = "/dependency".into();
-        file.path = file.package_root.join(contract.relative_source);
+        file.package_root = std::path::Path::new("/dependency").into();
+        file.path = file
+            .package_root
+            .join(contract.relative_source)
+            .into_boxed_path();
         assert!(!contract.owns(&file));
-        file.package_root = contract.installed_root.to_path_buf();
+        file.package_root = contract.installed_root.clone();
         file.path = file
             .package_root
             .join("impostor")
-            .join(contract.relative_source);
+            .join(contract.relative_source)
+            .into_boxed_path();
         assert!(!contract.owns(&file));
-        file.path = file.package_root.join(contract.relative_source);
+        file.path = file
+            .package_root
+            .join(contract.relative_source)
+            .into_boxed_path();
         file.dependency_scope = DependencyScope::Build;
         assert!(!contract.owns(&file));
         file.dependency_scope = DependencyScope::Product;

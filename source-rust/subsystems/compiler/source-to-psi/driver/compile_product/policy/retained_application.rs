@@ -207,8 +207,8 @@ mod tests {
     fn sample_file(id: usize, name: &str, bytes: &str) -> SourceFile {
         SourceFile {
             source_id: SourceId(id),
-            path: PathBuf::from(format!("/pkg/{name}")),
-            package_root: PathBuf::from("/pkg"),
+            path: PathBuf::from(format!("/pkg/{name}")).into_boxed_path(),
+            package_root: std::path::Path::new("/pkg").into(),
             package_identity: None,
             dependency_scope: DependencyScope::Build,
             origin: SourceOrigin::default(),
@@ -264,7 +264,7 @@ mod tests {
         assert_eq!(app_a, app_b);
         assert_eq!(
             app_a.sources.get(SourceId(0)).unwrap().path,
-            PathBuf::from("/pkg/entry.omg")
+            std::path::Path::new("/pkg/entry.omg").into()
         );
         assert!(app_a.sources.get(SourceId(1)).is_none());
     }
@@ -363,7 +363,7 @@ mod tests {
         assert_eq!(retained.identity.as_ref(), "Entry::run");
         assert_eq!(
             retained.sources.get(SourceId(0)).unwrap().path,
-            PathBuf::from("/pkg/entry.omg")
+            std::path::Path::new("/pkg/entry.omg").into()
         );
 
         // Positive: reanchor maps canonical SourceId(0) -> receiving SourceId(7) across Build -> Product.

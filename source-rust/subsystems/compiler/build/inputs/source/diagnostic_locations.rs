@@ -29,7 +29,7 @@ pub fn attribute_diagnostics(
             .map(str::to_string);
         diagnostic.resolved_location = Some(diagnostics::ResolvedSourceLocation {
             package,
-            path: file.path.clone(),
+            path: file.path.to_path_buf(),
             line: position.line as u32,
             column: position.column as u32,
         });

@@ -132,7 +132,7 @@ impl FileImportAdvisories {
             let shared_path = match &last_root_path {
                 Some((last_id, path)) if *last_id == span.source_id => Arc::clone(path),
                 _ => {
-                    let path: Arc<Path> = Arc::from(file.path.as_path());
+                    let path: Arc<Path> = Arc::from(file.path.as_ref());
                     last_root_path = Some((span.source_id, Arc::clone(&path)));
                     path
                 }
@@ -161,7 +161,7 @@ impl FileImportAdvisories {
                 if summary.imports.is_empty() {
                     continue;
                 }
-                let file_path: Arc<Path> = Arc::from(file.path.as_path());
+                let file_path: Arc<Path> = Arc::from(file.path.as_ref());
                 incoming.reserve(summary.imports.len());
                 for import in &summary.imports {
                     let seen = import.qualifiers.iter().any(|usage| {
@@ -205,7 +205,7 @@ impl FileImportAdvisories {
                             ))
                         });
                     let file_path = Arc::clone(
-                        shared_path.get_or_insert_with(|| Arc::from(file.path.as_path())),
+                        shared_path.get_or_insert_with(|| Arc::from(file.path.as_ref())),
                     );
                     incoming.push((
                         AdvisoryKey {
@@ -279,9 +279,9 @@ impl FileImportAdvisories {
         // straight to `issuer.path` and stop at the first path boundary.
         let start = self
             .0
-            .partition_point(|(key, _)| key.path.as_ref() < issuer.path.as_path());
+            .partition_point(|(key, _)| key.path.as_ref() < issuer.path.as_ref());
         for (key, usage) in &mut self.0[start..] {
-            if key.path.as_ref() != issuer.path {
+            if key.path.as_ref() != issuer.path.as_ref() {
                 break;
             }
             if usage.alias.as_ref() == name && key.source == issuer.source {
@@ -340,8 +340,8 @@ mod tests {
 
         let issuer = SourceFile {
             source_id: SourceId(1),
-            path: path_b.clone(),
-            package_root: PathBuf::from("."),
+            path: path_b.clone().into_boxed_path(),
+            package_root: Path::new(".").into(),
             source: Arc::clone(&src_b),
             origin: SourceOrigin::User,
             package_identity: None,
@@ -373,8 +373,8 @@ mod tests {
         imports.upsert_import_ref(&path, 0, &first, "x", false);
         let issuer = SourceFile {
             source_id: SourceId(9),
-            path,
-            package_root: PathBuf::from("."),
+            path: path.into_boxed_path(),
+            package_root: Path::new(".").into(),
             source: first,
             origin: SourceOrigin::User,
             package_identity: None,
@@ -435,8 +435,8 @@ mod tests {
         let build_id = SourceId(0);
         let files = crate::source_inputs::SourceMap::from_files(vec![SourceFile {
             source_id: build_id,
-            path: PathBuf::from("build.omg"),
-            package_root: PathBuf::from("."),
+            path: Path::new("build.omg").into(),
+            package_root: Path::new(".").into(),
             source: Arc::from(
                 "use helper.omg as helper;\nuse unused.omg as unused;\nmachine build_entry() -> u64 reaches none { |helper|::value() }\n",
             ),

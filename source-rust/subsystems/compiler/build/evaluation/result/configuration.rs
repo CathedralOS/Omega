@@ -57,8 +57,8 @@ impl ExecutedBuildEntry {
         let default_path =
             std::path::Path::new(source_admission::source_identity::DEFAULT_BUILD_PATH);
         let toolchain_default = file.origin == source_admission::SourceOrigin::Toolchain
-            && file.path == default_path
-            && file.package_root == default_path
+            && file.path.as_ref() == default_path
+            && file.package_root.as_ref() == default_path
             && file.package_identity.is_none()
             && file.dependency_scope == source_provenance::DependencyScope::Build;
         if !toolchain_default {

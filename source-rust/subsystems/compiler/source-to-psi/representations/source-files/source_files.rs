@@ -19,7 +19,7 @@
 
 use arena::{Arena, HandleSpan};
 use source_text::SourceId;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 mod file_set;
@@ -40,7 +40,7 @@ fn empty_source_text() -> Arc<str> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadedSource {
     pub source_id: SourceId,
-    pub path: PathBuf,
+    pub path: Box<Path>,
     pub source: Arc<str>,
     pub origin: Option<SourceOrigin>,
     pub scope: DependencyScope,
@@ -50,7 +50,7 @@ impl Default for LoadedSource {
     fn default() -> Self {
         Self {
             source_id: SourceId::default(),
-            path: PathBuf::default(),
+            path: Box::from(Path::new("")),
             source: empty_source_text(),
             origin: None,
             scope: DependencyScope::Product,
@@ -98,7 +98,7 @@ impl SourceOrigin {
 mod tests {
     use super::{DependencyScope, LoadedSource, LoadedSources, SourceOrigin};
     use source_text::SourceId;
-    use std::path::PathBuf;
+    use std::path::Path;
     use std::sync::Arc;
 
     #[test]
@@ -121,14 +121,14 @@ mod tests {
         let loaded: LoadedSources = [
             LoadedSource {
                 source_id: SourceId(1),
-                path: PathBuf::from("main.omg"),
+                path: Path::new("main.omg").into(),
                 source: Arc::from("data"),
                 origin: Some(SourceOrigin::User),
                 scope: DependencyScope::Product,
             },
             LoadedSource {
                 source_id: SourceId(2),
-                path: PathBuf::from("core.omg"),
+                path: Path::new("core.omg").into(),
                 source: Arc::from(""),
                 origin: Some(SourceOrigin::ToolchainLibrary),
                 scope: DependencyScope::Build,

@@ -36,7 +36,7 @@ pub(crate) fn load_source_files(
                         ]
                     })?;
                 Ok(SourceContents {
-                    path,
+                    path: path.into_boxed_path(),
                     source,
                     scope,
                 })
@@ -115,7 +115,7 @@ mod tests {
             .into_iter()
             .enumerate()
         {
-            assert_eq!(batch[position].path, path);
+            assert_eq!(batch[position].path.as_ref(), path.as_path());
             assert_eq!(batch[position].scope, scope);
             assert_eq!(batch[position].source.as_ref(), source);
         }

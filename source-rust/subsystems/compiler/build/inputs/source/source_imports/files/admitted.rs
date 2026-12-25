@@ -18,10 +18,9 @@ enum FileOwner {
 
 impl FileOwner {
     fn of(source: &SourceFile) -> Self {
-        source.package_identity.map_or_else(
-            || Self::Root(Box::from(source.package_root.as_path())),
-            Self::Package,
-        )
+        source
+            .package_identity
+            .map_or_else(|| Self::Root(source.package_root.clone()), Self::Package)
     }
 }
 
@@ -378,7 +377,7 @@ pub(crate) fn build_product_file_imports(
                         .sources
                         .product_owner_at(source.source_span(import.span))
                         .map_or_else(
-                            || FileOwner::Root(source.package_root.as_path().into()),
+                            || FileOwner::Root(source.package_root.clone()),
                             FileOwner::Package,
                         ),
                     path.as_ref(),

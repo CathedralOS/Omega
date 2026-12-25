@@ -444,8 +444,8 @@ mod tests {
         let sources = crate::source_inputs::SourceMap::from_files(vec![
             source_admission::SourceFile {
                 source_id: product_id,
-                path: std::path::PathBuf::from("service.omg"),
-                package_root: std::path::PathBuf::from("."),
+                path: std::path::Path::new("service.omg").into(),
+                package_root: std::path::Path::new(".").into(),
                 source: Arc::from("boundary trait Clock { machine now() -> u64 reaches none; }"),
                 origin: source_admission::SourceOrigin::User,
                 package_identity: Some(pkg),
@@ -454,8 +454,8 @@ mod tests {
             },
             source_admission::SourceFile {
                 source_id: build_id,
-                path: std::path::PathBuf::from("build.omg"),
-                package_root: std::path::PathBuf::from("."),
+                path: std::path::Path::new("build.omg").into(),
+                package_root: std::path::Path::new(".").into(),
                 source: Arc::from("boundary trait BuildOnly { machine skip() reaches none; }"),
                 origin: source_admission::SourceOrigin::User,
                 package_identity: Some(pkg),

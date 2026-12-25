@@ -56,12 +56,14 @@ fn collection_catalog_keeps_its_build_product_and_query_source_cohorts() {
         let files = parsed
             .files
             .selected_files()
-            .filter(|file| file.path == indexing && file.dependency_scope == scope)
+            .filter(|file| {
+                file.path.as_ref() == indexing.as_path() && file.dependency_scope == scope
+            })
             .collect::<Vec<_>>();
         let [file] = files.as_slice() else {
             panic!("one captured collection catalog in {scope:?}, found {files:?}")
         };
-        assert_eq!(file.package_root, core);
+        assert_eq!(file.package_root.as_ref(), core.as_path());
         assert_eq!(file.origin, SourceOrigin::Toolchain);
         assert_eq!(file.resolution_stratum, SourceResolutionStratum::Base);
         assert_eq!(
@@ -90,7 +92,7 @@ fn collection_catalog_keeps_its_build_product_and_query_source_cohorts() {
         .expect("the initial Build source assembly");
     let build_source = collection_source(&build.parsed, source_provenance::DependencyScope::Build);
     assert!(!build.parsed.files.selected_files().any(|file| {
-        file.path == indexing
+        file.path.as_ref() == indexing.as_path()
             && file.dependency_scope == source_provenance::DependencyScope::Product
     }));
     let continuation = build
@@ -141,7 +143,7 @@ fn collection_catalog_keeps_its_build_product_and_query_source_cohorts() {
             .files
             .selected_files()
             .filter(|file| {
-                file.path == root
+                file.path.as_ref() == root.as_path()
                     && file.origin == SourceOrigin::User
                     && file.dependency_scope == source_provenance::DependencyScope::Product
             })
@@ -414,7 +416,7 @@ fn successor_selects_only_the_requested_build_from_its_frozen_package() {
         storage
             .sources
             .selected_files()
-            .any(|file| file.path == root.join("helper.omg"))
+            .any(|file| file.path.as_ref() == root.join("helper.omg").as_path())
     );
     let subject = storage
         .product_subject_sources(&mut Default::default())
@@ -708,7 +710,7 @@ fn alternate_build_entry_excludes_sibling_root_build_entry_from_product_scope() 
             .parsed
             .files
             .selected_files()
-            .any(|file| file.path == sibling_build
+            .any(|file| file.path.as_ref() == sibling_build.as_path()
                 && file.dependency_scope == DependencyScope::Product),
         "sibling build.omg must not enter Product scope implicitly"
     );

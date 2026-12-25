@@ -1314,7 +1314,7 @@ public machine main() -> u64 { 0u64 }";
             .collect();
         assert_eq!(
             anchored_sources,
-            vec![Path::new("sys/thread/thread.omg").to_path_buf()]
+            vec![Path::new("sys/thread/thread.omg").into()]
         );
 
         let reanchored =

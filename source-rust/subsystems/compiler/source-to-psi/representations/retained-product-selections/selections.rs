@@ -211,8 +211,8 @@ mod tests {
     fn retained_decl(kind: symbols::SymbolKind, start: usize, end: usize) -> RetainedDeclaration {
         let source = source_admission::SourceFile {
             source_id: SourceId(0),
-            path: std::path::PathBuf::from("demo.omg"),
-            package_root: std::path::PathBuf::from("."),
+            path: std::path::Path::new("demo.omg").into(),
+            package_root: std::path::Path::new(".").into(),
             package_identity: None,
             dependency_scope: Default::default(),
             origin: source_admission::SourceOrigin::User,

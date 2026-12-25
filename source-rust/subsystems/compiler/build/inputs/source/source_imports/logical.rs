@@ -485,7 +485,7 @@ pub(super) fn prepopulate_shared_inventories_batch(
                 root_index,
                 path_index,
                 LoadedSource {
-                    path: path.to_path_buf(),
+                    path: path.clone(),
                     source,
                     origin: Some(origin_for(&state.root, path)),
                     scope: DependencyScope::Product,
@@ -603,7 +603,7 @@ pub(super) fn prepopulate_shared_inventories_batch(
                 candidates.push((
                     unit_index,
                     LoadedSource {
-                        path: path.to_path_buf(),
+                        path: path.clone(),
                         source: text,
                         origin: Some(origin_for(&state.root, &path)),
                         scope: DependencyScope::Product,
@@ -1171,7 +1171,7 @@ impl LogicalSourceInventory {
             filesystem
                 .read_to_string(path)
                 .map(|source| LoadedSource {
-                    path: path.clone(),
+                    path: Box::from(path.as_path()),
                     source,
                     origin: Some(origin_for(path)),
                     scope: DependencyScope::Product,
@@ -1434,7 +1434,7 @@ mod tests {
             let path = capture_root().join(filename);
             let source = filesystem.read_to_string(&path).unwrap();
             let loaded = LoadedSource {
-                path,
+                path: path.into_boxed_path(),
                 source,
                 scope: DependencyScope::Product,
                 ..Default::default()
@@ -1496,7 +1496,7 @@ mod tests {
         fn changed_parser_origin_misses_with_identical_path_and_bytes() {
             let mut catalogue = CompilationSources::default();
             let toolchain = LoadedSource {
-                path: capture_root().join("unit.omg"),
+                path: capture_root().join("unit.omg").into_boxed_path(),
                 source: Arc::from(TEXT),
                 origin: Some(SourceOrigin::Toolchain),
                 ..Default::default()

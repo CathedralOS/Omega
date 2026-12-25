@@ -324,7 +324,7 @@ fn seed_described_entries(
         if source.origin == source_admission::SourceOrigin::User
             && source.resolution_stratum == source_admission::SourceResolutionStratum::Base
             && source.dependency_scope == source_provenance::DependencyScope::Product
-            && packages.package_root(owner) == Some(source.package_root.as_path())
+            && packages.package_root(owner) == Some(source.package_root.as_ref())
             && packages.package_for_source(&source.path) == Some(owner)
             && closure
                 .get_or_insert_with(|| packages.dependency_closure())
@@ -333,7 +333,7 @@ fn seed_described_entries(
             && capture.has_captured_namespace(&source.package_root)
             && capture.file_bytes_eq(&source.path, source.source.as_bytes())
         {
-            imports.seed(source.path.clone(), source.dependency_scope);
+            imports.seed(source.path.to_path_buf(), source.dependency_scope);
         }
     }
 }

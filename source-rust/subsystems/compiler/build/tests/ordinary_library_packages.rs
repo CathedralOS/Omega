@@ -197,7 +197,10 @@ fn alternate_compatible_system_revision_supplies_entry_contract_without_bundled_
     );
     assert!(
         product.source().parsed.files.selected_files().any(|file| {
-            file.path == alt_os.join("entry/platforms/linux/x86_64/entry.omg")
+            file.path.as_ref()
+                == alt_os
+                    .join("entry/platforms/linux/x86_64/entry.omg")
+                    .as_path()
                 && file.package_identity == Some(alt_id)
                 && file.origin == SourceOrigin::User
         }),

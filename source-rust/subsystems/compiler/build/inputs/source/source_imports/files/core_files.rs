@@ -470,7 +470,7 @@ mod tests {
             text
         );
         let mut source = source_admission::LoadedSource {
-            path: direct,
+            path: direct.into_boxed_path(),
             source: text,
             scope: source_provenance::DependencyScope::Build,
             source_id: source_text::SourceId(5),
@@ -585,7 +585,7 @@ public machine entry() { |api|::ping(); }
             let path = files.resolve(&root, name).unwrap();
             let text = files.read(&path, &filesystem).unwrap();
             let loaded = source_admission::LoadedSource {
-                path,
+                path: path.into_boxed_path(),
                 source: text,
                 scope: source_provenance::DependencyScope::Build,
                 source_id: source_text::SourceId(id),

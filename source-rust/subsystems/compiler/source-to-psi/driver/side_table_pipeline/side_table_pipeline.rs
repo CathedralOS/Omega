@@ -167,10 +167,10 @@ fn append_toolchain_core_unit(
 ) -> Result<(), Vec<Diagnostic>> {
     let core_root = Path::new("core");
     let path = core_root.join(relative);
-    if sources
-        .files()
-        .any(|file| file.origin == source_admission::SourceOrigin::Toolchain && file.path == path)
-    {
+    if sources.files().any(|file| {
+        file.origin == source_admission::SourceOrigin::Toolchain
+            && file.path.as_ref() == path.as_path()
+    }) {
         return Ok(());
     }
     let source_id = sources
@@ -436,7 +436,7 @@ impl SideTablePipelineRequest {
             );
             let loaded: source_files::LoadedSources = std::iter::once(source_files::LoadedSource {
                 source_id,
-                path: file_path.clone(),
+                path: file_path.clone().into_boxed_path(),
                 source: source_text,
                 origin: Some(origin),
                 scope: source_provenance::DependencyScope::Product,

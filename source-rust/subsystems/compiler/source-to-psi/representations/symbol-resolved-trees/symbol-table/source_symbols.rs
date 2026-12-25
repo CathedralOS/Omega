@@ -128,7 +128,7 @@ pub fn is_build_protocol(symbols: &SymbolTable, declaration: SymbolHandle, name:
         .and_then(|span| symbols.source_file(span))
         .is_some_and(|source| {
             source.origin == source_admission::SourceOrigin::Toolchain
-                && source.path == std::path::Path::new("<build-prelude>")
+                && source.path.as_ref() == std::path::Path::new("<build-prelude>")
         })
 }
 
@@ -305,8 +305,8 @@ mod installed_core_custody {
             let root = PathBuf::from(root);
             SourceFile {
                 source_id: source_text::SourceId(0),
-                path: root.join(relative),
-                package_root: root,
+                path: root.join(relative).into_boxed_path(),
+                package_root: root.into_boxed_path(),
                 package_identity: None,
                 dependency_scope: source_provenance::DependencyScope::Build,
                 origin,

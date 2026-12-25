@@ -24,7 +24,7 @@
 
 use source_provenance::PackageKeyIdentity;
 use source_text::{SourceId, SourceSpan, Span};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 use std::sync::Arc;
 use symbols::SymbolKind;
 
@@ -120,8 +120,8 @@ use source_provenance::DependencyScope;
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct SourceFile {
     pub source_id: SourceId,
-    pub path: PathBuf,
-    pub package_root: PathBuf, // Canonical package directory selected by the frontend.
+    pub path: Box<Path>,
+    pub package_root: Box<Path>, // Canonical package directory selected by the frontend.
     pub package_identity: Option<PackageKeyIdentity>, // Reconciled package identity when admitted by a package graph.
     pub dependency_scope: DependencyScope, // Dependency context (`Product` vs `Build`) this instance was checked under.
     pub origin: SourceOrigin,
@@ -146,11 +146,12 @@ impl SourceFile {
 
     /// The admitted filename relative to its source root, independent of the host checkout.
     pub fn logical_filename(&self) -> Result<String, String> {
-        let root = if self.package_root == std::path::Path::new(".") && self.path.is_relative() {
-            std::path::Path::new("")
-        } else {
-            &self.package_root
-        };
+        let root =
+            if self.package_root.as_ref() == std::path::Path::new(".") && self.path.is_relative() {
+                std::path::Path::new("")
+            } else {
+                &self.package_root
+            };
         let mut relative = self.path.strip_prefix(root).map_err(|_| {
             format!(
                 "source `{}` is outside its owning root",
@@ -187,7 +188,7 @@ impl SourceFile {
 
 #[derive(Debug)]
 pub struct SourceContents {
-    pub path: PathBuf,
+    pub path: Box<Path>,
     pub source: Arc<str>,
     pub scope: DependencyScope,
 }
@@ -544,8 +545,8 @@ mod directory_tests {
 
         let earlier = SourceFile {
             source_id: SourceId(3),
-            path: "/pkg/src/main.omg".into(),
-            package_root: "/pkg".into(),
+            path: Path::new("/pkg/src/main.omg").into(),
+            package_root: Path::new("/pkg").into(),
             package_identity: None,
             dependency_scope: DependencyScope::Product,
             origin: SourceOrigin::User,

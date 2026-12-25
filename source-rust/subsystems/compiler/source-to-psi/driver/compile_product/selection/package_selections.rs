@@ -213,11 +213,11 @@ impl PackageHandoffDeclarations {
         // file that continues its capture, avoiding O(events * files) full-text comparisons.
         let mut selected_by_path: Vec<(&std::path::Path, &source_admission::SourceFile)> = files
             .selected_files()
-            .map(|file| (file.path.as_path(), file))
+            .map(|file| (file.path.as_ref(), file))
             .collect();
         selected_by_path.sort_unstable_by_key(|&(path, _)| path);
         let rejoin_by_path = |original: &source_admission::SourceFile| -> Option<SourceId> {
-            let target_path = original.path.as_path();
+            let target_path = original.path.as_ref();
             let start = selected_by_path.partition_point(|&(path, _)| path < target_path);
             let mut found = None;
             for &(path, file) in &selected_by_path[start..] {
@@ -611,11 +611,11 @@ fn capture_service_descriptions_without_materializing(
     let primary = source.parsed.roots.first().copied()?;
     let mut selected_by_path: Vec<(&std::path::Path, &source_admission::SourceFile)> = files
         .selected_files()
-        .map(|file| (file.path.as_path(), file))
+        .map(|file| (file.path.as_ref(), file))
         .collect();
     selected_by_path.sort_unstable_by_key(|&(path, _)| path);
     let rejoin_by_path = |original: &source_admission::SourceFile| -> Option<SourceId> {
-        let target_path = original.path.as_path();
+        let target_path = original.path.as_ref();
         let start = selected_by_path.partition_point(|&(path, _)| path < target_path);
         let mut found = None;
         for &(path, file) in &selected_by_path[start..] {
@@ -762,7 +762,7 @@ fn capture_service_descriptions_without_materializing(
                 (None, None) => {
                     occurrence_root == &item_file.package_root
                         || item_file.package_root.starts_with(occurrence_root)
-                        || occurrence_root == std::path::Path::new(".")
+                        || occurrence_root.as_ref() == std::path::Path::new(".")
                 }
                 (Some(_), None) | (None, Some(_)) => false,
             };
@@ -3142,7 +3142,6 @@ mod tests {
     use application_identity::const_value::CanonicalConstValue;
     use source_admission::{SourceFile, SourceOrigin, SourceResolutionStratum};
     use source_text::Span;
-    use std::path::PathBuf;
     use std::sync::Arc;
 
     fn test_source_map() -> (SourceMap, SourceId, SourceId) {
@@ -3174,8 +3173,8 @@ machine build() {}
             resolution_stratum: SourceResolutionStratum::Base,
             dependency_scope: DependencyScope::Product,
             package_identity: None,
-            path: PathBuf::from("main/provider.omg"),
-            package_root: PathBuf::from("."),
+            path: std::path::Path::new("main/provider.omg").into(),
+            package_root: std::path::Path::new(".").into(),
             source: Arc::from(provider_source),
         };
         let build_file = SourceFile {
@@ -3184,8 +3183,8 @@ machine build() {}
             resolution_stratum: SourceResolutionStratum::Base,
             dependency_scope: DependencyScope::Build,
             package_identity: None,
-            path: PathBuf::from("build.omg"),
-            package_root: PathBuf::from("."),
+            path: std::path::Path::new("build.omg").into(),
+            package_root: std::path::Path::new(".").into(),
             source: Arc::from(build_source),
         };
         let map = SourceMap::from_files(vec![provider_file, build_file]);

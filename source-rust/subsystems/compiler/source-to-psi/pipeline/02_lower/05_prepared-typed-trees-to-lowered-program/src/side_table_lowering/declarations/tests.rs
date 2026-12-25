@@ -1595,8 +1595,8 @@ fn checked_float_body_requires_exact_core_revision_and_executable_source() {
     let sources = SourceMap::from_files(vec![
         SourceFile {
             source_id: core_id,
-            path: PathBuf::from("core").join(core_path),
-            package_root: PathBuf::from("core"),
+            path: PathBuf::from("core").join(core_path).into_boxed_path(),
+            package_root: std::path::Path::new("core").into(),
             package_identity: None,
             dependency_scope: DependencyScope::Product,
             origin: SourceOrigin::Toolchain,
@@ -1605,8 +1605,8 @@ fn checked_float_body_requires_exact_core_revision_and_executable_source() {
         },
         SourceFile {
             source_id: spoof_id,
-            path: PathBuf::from("core").join(core_path),
-            package_root: PathBuf::from("core"),
+            path: PathBuf::from("core").join(core_path).into_boxed_path(),
+            package_root: std::path::Path::new("core").into(),
             package_identity: None,
             dependency_scope: DependencyScope::Product,
             origin: SourceOrigin::User,
@@ -1615,8 +1615,8 @@ fn checked_float_body_requires_exact_core_revision_and_executable_source() {
         },
         SourceFile {
             source_id: build_id,
-            path: PathBuf::from("core").join(core_path),
-            package_root: PathBuf::from("core"),
+            path: PathBuf::from("core").join(core_path).into_boxed_path(),
+            package_root: std::path::Path::new("core").into(),
             package_identity: None,
             dependency_scope: DependencyScope::Build,
             origin: SourceOrigin::Toolchain,

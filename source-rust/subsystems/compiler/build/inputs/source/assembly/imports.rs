@@ -550,7 +550,7 @@ fn collect_parsed_units(
         if let Some(unit) = storage.take_retained_unit(&file.path) {
             *slot = Some(unit);
         } else if let Some(entry) = &storage.entry
-            && entry.path.as_ref() == file.path.as_path()
+            && entry.path.as_ref() == file.path.as_ref()
         {
             *slot = Some(std::sync::Arc::clone(&entry.syntax));
         } else {

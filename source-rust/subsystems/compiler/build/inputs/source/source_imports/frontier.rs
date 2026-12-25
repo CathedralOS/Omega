@@ -393,7 +393,8 @@ impl SourceStorage {
             return Ok(false);
         };
         let local = capture.sources().selected_files().any(|file| {
-            file.origin == SourceOrigin::User && file.package_root == self.default_package_root
+            file.origin == SourceOrigin::User
+                && file.package_root.as_ref() == self.default_package_root.as_path()
         });
         let owner = local.then(|| capture.completed_owner([])).transpose()?;
         self.sources = std::sync::Arc::unwrap_or_clone(capture.sources);
@@ -499,7 +500,8 @@ impl SourceStorage {
                 } else {
                     self.default_package_identity
                 };
-                file.package_root == self.default_package_root && file.package_identity == owner
+                file.package_root.as_ref() == self.default_package_root.as_path()
+                    && file.package_identity == owner
             })
             .map(|file| file.source_id)
             .collect()
@@ -678,7 +680,7 @@ impl SourceStorage {
                     file.dependency_scope == source_provenance::DependencyScope::Build
                         && file.path.starts_with(root)
                 })
-                .map(|file| file.path.clone()),
+                .map(|file| file.path.to_path_buf()),
         );
         let inventory = super::logical::owner_inventory(
             &mut self.package_roots,
@@ -1108,7 +1110,7 @@ impl SourceStorage {
         for file in self.sources.selected_files().filter(|file| {
             file.origin == SourceOrigin::User
                 && (file.package_identity.is_none()
-                    || file.package_root == self.default_package_root)
+                    || file.package_root.as_ref() == self.default_package_root.as_path())
         }) {
             let path = filesystem.canonicalize(&file.path).map_err(|error| {
                 refuse(format!(
@@ -1116,7 +1118,7 @@ impl SourceStorage {
                     file.path.display()
                 ))
             })?;
-            if file.package_root == self.default_package_root
+            if file.package_root.as_ref() == self.default_package_root.as_path()
                 && file.package_identity.is_some_and(|owner| {
                     owner != inputs.root()
                         && !(file.dependency_scope == source_provenance::DependencyScope::Build
@@ -1165,7 +1167,7 @@ impl SourceStorage {
         let mut correspondence = Vec::new();
         for file in previous.selected_files() {
             let current = if file.origin == SourceOrigin::User
-                && file.package_root == self.default_package_root
+                && file.package_root.as_ref() == self.default_package_root.as_path()
                 && file.package_identity == self.default_package_identity
             {
                 let current =
@@ -1310,7 +1312,7 @@ impl SourceStorage {
         let contracts = self
             .sources
             .toolchain_source_identities_matching(|file| {
-                file.package_root != core.canonical_live_root()
+                file.package_root.as_ref() != core.canonical_live_root()
             })
             .map_err(|reason| {
                 vec![
@@ -1645,7 +1647,7 @@ impl SourceStorage {
         let admitted = catalogue
             .admit_checked_instance(
                 &mut self.sources,
-                contents.path,
+                contents.path.into_path_buf(),
                 contents.source,
                 package_root,
                 package_identity,
@@ -1954,7 +1956,7 @@ mod tests {
             storage
                 .admit_source(
                     source_admission::SourceContents {
-                        path: PathBuf::from("shared.omg"),
+                        path: std::path::Path::new("shared.omg").into(),
                         source: text.clone(),
                         scope,
                     },
@@ -1970,7 +1972,7 @@ mod tests {
                 .sources
                 .insert_many(loaded.into_iter().map(|loaded| ParsedSourceSummary {
                     source_id: loaded.source_id,
-                    path: loaded.path.into_boxed_path(),
+                    path: loaded.path,
                     source: loaded.source,
                     origin: loaded.origin,
                     root_items: Default::default(),
@@ -2044,7 +2046,7 @@ mod tests {
             storage
                 .admit_source(
                     source_admission::SourceContents {
-                        path: core.join("float/float.omg"),
+                        path: core.join("float/float.omg").into_boxed_path(),
                         source: text,
                         scope: DependencyScope::Build,
                     },

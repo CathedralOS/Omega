@@ -1956,7 +1956,7 @@ pub(in super::super) fn compile_product_for_extent_target(
             && definition.is_public
             && definition.machines.is_empty()
             && definition.type_parameters.is_empty())
-        .then_some((file.path.as_path(), file.source.as_ref(), span.span))
+        .then_some((file.path.as_ref(), file.source.as_ref(), span.span))
     };
     let applications_for = |owner| -> Result<Vec<String>, Vec<Diagnostic>> {
         let service_id = extra_root_machines.service_for_symbol(owner).or_else(|| {

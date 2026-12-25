@@ -1588,7 +1588,7 @@ impl<'a> SideTableContext<'a> {
             && declaration.is_public
             && declaration.machines.is_empty()
             && declaration.type_parameters.is_empty())
-        .then_some((file.path.as_path(), file.source.as_ref(), span.span))
+        .then_some((file.path.as_ref(), file.source.as_ref(), span.span))
     }
 
     pub(in super::super) fn resolve_assembly_service_key(
