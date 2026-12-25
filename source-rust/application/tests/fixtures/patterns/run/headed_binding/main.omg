@@ -1,5 +1,5 @@
 data Pair { first: i32; second: i32; }
-data Other { first: i32; second: i32; }
+public data Other { first: i32; second: i32; }
 machine second_of(pair: @Pair) -> i32 {
     let Pair { first as _, second } = pair;
     second
