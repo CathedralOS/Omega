@@ -34,6 +34,7 @@ public const LAYOUT_ERR_CAPACITY: u8 = 4u8;
 
 // Maximum nonnegative i32-addressable frame extent (matches `frame-admission::MAX_FRAME_BYTES`).
 public const MAX_FRAME_BYTES: u64 = 2147483647u64;
+public const WIDE_LOCAL_SLOT_ALIGNMENT_THRESHOLD_BYTES: u32 = 16u32;
 
 public data TargetFrameContract [copy] {
     abi: u8;
@@ -199,6 +200,17 @@ machine max_u64(
     match left > right {
         true -> left,
         false -> right
+    }
+}
+
+public machine local_slot_placement_alignment(
+    byte_size: u32,
+    alignment: u64,
+    stack_align: u64
+) -> u64 {
+    match byte_size >= WIDE_LOCAL_SLOT_ALIGNMENT_THRESHOLD_BYTES {
+        true -> stack_align,
+        false -> min_u64(alignment, stack_align)
     }
 }
 
@@ -672,7 +684,7 @@ machine place_local_slots(
             match s_size == 0u64 || !is_power_of_two_u64(s_align) || dup {
                 true -> LocalPlaceRes { status: LAYOUT_ERR_NON_CANONICAL, extent: extent },
                 false -> {
-                    let eff_align: u64 = min_u64(s_align, stack_align);
+                    let eff_align: u64 = local_slot_placement_alignment(slot.byte_size, s_align, stack_align);
                     let res_bytes: CheckedU64 = reserved_slot_bytes(s_size, s_align, stack_align);
                     match !res_bytes.ok {
                         true -> LocalPlaceRes { status: LAYOUT_ERR_OVERFLOW, extent: extent },
@@ -858,6 +870,7 @@ machine any_local_needs_aligned_activation(
     index: u64,
     count: u64,
     entry_residue: u64,
+    stack_align: u64,
     local_slots: @[LocalSlotIn]
 ) -> bool8
     requires index <= count
@@ -866,10 +879,12 @@ machine any_local_needs_aligned_activation(
     match index >= count {
         true -> false,
         false -> {
-            let align: u64 = local_slots[index].alignment as u64;
-            match align > 0u64 && (entry_residue % align) != 0u64 {
+            let slot: LocalSlotIn = local_slots[index];
+            let align: u64 = slot.alignment as u64;
+            let required_align: u64 = max_u64(align, local_slot_placement_alignment(slot.byte_size, align, stack_align));
+            match required_align > 0u64 && (entry_residue % required_align) != 0u64 {
                 true -> true,
-                false -> any_local_needs_aligned_activation(index + 1u64, count, entry_residue, local_slots)
+                false -> any_local_needs_aligned_activation(index + 1u64, count, entry_residue, stack_align, local_slots)
             }
         }
     }
@@ -1113,7 +1128,7 @@ machine finalize_custody_and_probe(
     requires contract.commit_granule_bytes > 0u64 {
     match contract.continuation_kind {
         0u8 -> {
-            let locals_need_aligned: bool8 = any_local_needs_aligned_activation(0u64, local_count, contract.entry_residue_bytes, local_slots);
+            let locals_need_aligned: bool8 = any_local_needs_aligned_activation(0u64, local_count, contract.entry_residue_bytes, stack_align, local_slots);
             let need_residue: bool8 = contains_call || locals_need_aligned || (contract.abi == ABI_MICROSOFT_X64 && used_area_bytes != 0u64);
             let frame_res: CheckedU64 = match need_residue {
                 true -> align_to_residue(used_area_bytes, stack_align, contract.entry_residue_bytes),

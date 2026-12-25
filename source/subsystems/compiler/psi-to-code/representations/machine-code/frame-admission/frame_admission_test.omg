@@ -677,6 +677,17 @@ public machine test_local_frame_padding_reuse()
     // Third slot sees empty gap and does not take.
     let t3: |fl|::LocalPaddingTakeResult = |fl|::local_frame_padding_take(t2.next, 4u32, 4u16, 16u16);
     require_true(!t3.taken);
+
+    // Wide slots (>= 16 bytes) promote placement alignment to ABI stack alignment (16 bytes).
+    require_true(|fl|::local_slot_placement_alignment(8u32, 4u16, 16u16) == 4u64);
+    require_true(|fl|::local_slot_placement_alignment(16u32, 1u16, 16u16) == 16u64);
+    require_true(|fl|::local_slot_placement_alignment(65600u32, 4u16, 16u16) == 16u64);
+    let misaligned_wide_gap: |fl|::LocalFramePadding = |fl|::local_frame_padding_record(empty_pad, 8u64, 24u64);
+    let wide_reject: |fl|::LocalPaddingTakeResult = |fl|::local_frame_padding_take(misaligned_wide_gap, 16u32, 1u16, 16u16);
+    require_true(!wide_reject.taken);
+    let aligned_wide_gap: |fl|::LocalFramePadding = |fl|::local_frame_padding_record(empty_pad, 16u64, 32u64);
+    let wide_take: |fl|::LocalPaddingTakeResult = |fl|::local_frame_padding_take(aligned_wide_gap, 16u32, 1u16, 16u16);
+    require_true(wide_take.taken && wide_take.offset == 16u64);
 }
 
 public machine test_wired_all_frame_admission_entrypoints()

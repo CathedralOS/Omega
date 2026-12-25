@@ -1596,3 +1596,92 @@ fn bare_leaf_has_no_prologue_or_epilogue_work() {
         assert_ne!(nonleaf.frame_size_bytes, 0, "{target:?}");
     }
 }
+
+#[test]
+fn wide_low_alignment_locals_align_to_stack_boundary_without_changing_abi_alignment() {
+    use selected_instructions::{LocalStorageSlotId, SelectedLocalStorageSlot, StackSlotReason};
+    use semantic_vocabulary::{OperationId, PlaceId};
+
+    let buffer_slot_id = LocalStorageSlotId::Structural {
+        operation: OperationId::new(42).unwrap(),
+        place: PlaceId::new(1).unwrap(),
+    };
+    let large_buffer = SelectedLocalStorageSlot {
+        id: buffer_slot_id,
+        byte_size: 65_600,
+        alignment: 4,
+        reason: StackSlotReason::for_test_slot(buffer_slot_id),
+    };
+    let slots = [spill(0), spill(1), spill(2), large_buffer.clone(), spill(3)];
+
+    for target in [
+        NativeTarget::linux_x64(),
+        NativeTarget::macos_x64(),
+        NativeTarget::windows_x64(),
+        NativeTarget::linux_arm64(),
+        NativeTarget::macos_arm64(),
+        NativeTarget::windows_arm64(),
+    ] {
+        let environment =
+            register_environment::baseline_target_register_environment(target).unwrap();
+        let abi = frame_unwind_policy(target).unwrap().abi;
+        // Windows ARM64 places the 8-byte saved link register below locals, so locals
+        // begin at offset 8; two 8-byte spills reach offset 24 (mod 16 == 8) there,
+        // while three 8-byte spills reach base + 24 (mod 16 == 8) on the other targets.
+        let target_slots = if target == NativeTarget::windows_arm64() {
+            vec![spill(0), spill(1), large_buffer.clone(), spill(2)]
+        } else {
+            slots.to_vec()
+        };
+        let buffer_index = target_slots.len() - 2;
+        let trailing_spill_index = target_slots.len() - 1;
+        let layout = frame(&environment, abi, CaseShape::Call, (&[], &target_slots)).unwrap();
+        let unaligned_extent = layout.local_storage_slots[buffer_index - 1].frame_offset_bytes + 8;
+        assert_eq!(unaligned_extent % 16, 8, "{target:?}");
+
+        // The 65,600-byte 4-aligned aggregate promotes from `unaligned_extent` (mod 16 == 8)
+        // to 16-byte placement at `unaligned_extent + 8`, preserves its ABI alignment (4),
+        // and lets the trailing 8-byte spill reuse the `[unaligned_extent, unaligned_extent + 8)` gap.
+        let placed_buffer = &layout.local_storage_slots[buffer_index];
+        assert_eq!(
+            placed_buffer.frame_offset_bytes,
+            unaligned_extent + 8,
+            "{target:?}"
+        );
+        assert_eq!(placed_buffer.frame_offset_bytes % 16, 0, "{target:?}");
+        assert_eq!(placed_buffer.alignment_bytes, 4, "{target:?}");
+        assert_eq!(placed_buffer.reserved_size_bytes(16), 65_600, "{target:?}");
+        assert_eq!(
+            layout.local_storage_slots[trailing_spill_index].frame_offset_bytes, unaligned_extent,
+            "{target:?}"
+        );
+    }
+
+    // A leaf x86-64 function with a >= 16-byte, 1-byte-aligned local must still
+    // align its activation frame to the ABI entry residue (8 mod 16) so post-prologue
+    // RSP is 16-byte aligned for the wide stack slot.
+    let byte_array_id = LocalStorageSlotId::Structural {
+        operation: OperationId::new(43).unwrap(),
+        place: PlaceId::new(2).unwrap(),
+    };
+    let byte_array = SelectedLocalStorageSlot {
+        id: byte_array_id,
+        byte_size: 32,
+        alignment: 1,
+        reason: StackSlotReason::for_test_slot(byte_array_id),
+    };
+    let sysv =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let leaf_layout = frame(
+        &sysv,
+        FrameAbiPreservationConvention::SystemVAMD64,
+        CaseShape::Bare,
+        (&[], &[byte_array]),
+    )
+    .unwrap();
+    assert_eq!(leaf_layout.local_storage_slots[0].frame_offset_bytes, 0);
+    assert_eq!(leaf_layout.local_storage_slots[0].alignment_bytes, 1);
+    assert_eq!(leaf_layout.frame_size_bytes % 16, 8);
+    assert_eq!(leaf_layout.frame_size_bytes, 40);
+}

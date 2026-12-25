@@ -181,8 +181,9 @@ public machine test_sysv_amd64_red_zone_and_call_frames()
     };
     mutable placed: [|fl|::PlacedLocalSlot; 2] = [zl, zl];
 
-    // 1. Leaf function with 24 bytes of spill-only locals -> fits inside 128-byte red zone!
-    //    frame_size = 24, red_zone_resident = 24, committed = 0.
+    // 1. Leaf function with an 8-byte spill and a 16-byte spill -> fits inside 128-byte red zone!
+    //    The 16-byte spill promotes to 16-byte placement at offset 16 (extent 32), and aligning
+    //    to SysV entry residue 8 mod 16 gives frame_size = 40, red_zone_resident = 40, committed = 0.
     let spills: [|fl|::LocalSlotIn; 2] = [
         |fl|::LocalSlotIn {
             slot_id: 1u64,
@@ -214,8 +215,10 @@ public machine test_sysv_amd64_red_zone_and_call_frames()
         @mutable placed[..]
     );
     assert_eq_u8(r_rz.status, |fl|::LAYOUT_OK);
-    assert_eq_u64(r_rz.frame_size_bytes, 24u64);
-    assert_eq_u64(r_rz.red_zone_resident_bytes, 24u64);
+    assert_eq_u64(placed[0u64].frame_offset_bytes, 0u64);
+    assert_eq_u64(placed[1u64].frame_offset_bytes, 16u64);
+    assert_eq_u64(r_rz.frame_size_bytes, 40u64);
+    assert_eq_u64(r_rz.red_zone_resident_bytes, 40u64);
     assert_eq_u64(r_rz.committed_bytes, 0u64);
 
     // 2. Same locals WITH contains_call = true -> no red zone, aligned to residue 8 mod 16 (24 -> 24, committed = 24).
@@ -275,8 +278,9 @@ public machine test_microsoft_x64_shadow_and_stack_probe()
     let empty_loans: [u64; 1] = [0u64];
 
     // 1. Outgoing arg at offset 32 (size 8 -> outgoing_extent = 40), plus 8192-byte local:
-    //    local at 40, local_extent = 8232 -> aligned to residue 8 mod 16 = 8232!
-    //    committed = 8232 > 4096 -> probe_touches = div_ceil(8232, 4096) = 3!
+    //    wide local (>= 16 B) promotes to 16-byte placement at offset 48 (preserving ABI alignment 8),
+    //    local_extent = 8240 -> aligned to residue 8 mod 16 = 8248!
+    //    committed = 8248 > 4096 -> probe_touches = div_ceil(8248, 4096) = 3!
     let out_ok: [|fl|::OutgoingArgSlotIn; 1] = [|fl|::OutgoingArgSlotIn { slot_id: 1u64, invocation_site: 10u64, is_value_copy: false, abi_stack_byte_offset: 32u32, byte_size: 8u32, alignment: 8u32 }];
     let big_local: [|fl|::LocalSlotIn; 1] = [|fl|::LocalSlotIn { slot_id: 5u64, is_spill: false, byte_size: 8192u32, alignment: 8u32 }];
     let second_value: |fl|::FunctionFrameLayoutResult = |fl|::plan_function_frame_layout(
@@ -298,7 +302,9 @@ public machine test_microsoft_x64_shadow_and_stack_probe()
     assert_eq_u8(second_value.status, |fl|::LAYOUT_OK);
     assert_eq_u32(second_value.outgoing_shadow_bytes, 32u32);
     assert_eq_u64(second_value.outgoing_byte_size, 40u64);
-    assert_eq_u64(second_value.frame_size_bytes, 8232u64);
+    assert_eq_u64(placed[0u64].frame_offset_bytes, 48u64);
+    assert_eq_u32(placed[0u64].alignment_bytes, 8u32);
+    assert_eq_u64(second_value.frame_size_bytes, 8248u64);
     assert_eq_u32(second_value.probe_touches, 3u32);
 
     // 2. Overlapping outgoing args at the same invocation site refuse LAYOUT_ERR_NON_CANONICAL.
