@@ -83,7 +83,8 @@ The storage runtime also appears in every generated expression that can
 continue or stop. Its private `stepV`, `stepI`, `stepE` and
 `stepP` helpers return `NextV`, `NextI`, `NextE` or `NextP` when execution
 can continue. The matching `Stop` variant carries the entire terminal outcome.
-The checked store uses `checkV` and a bound integer uses `stepB`. Delta
+The checked store uses `checkV`, a bound integer uses `stepB`, a bound view or
+array `.len` uses `stepL`, and a checked pure scalar outcome uses `stepC`. Delta
 parentheses delimit tokens, so the emitter omits whitespace beside them
 in these repeated patterns. This saves space in the construction profile
 without changing the operands or the order of the arms. The compiler and
@@ -227,7 +228,13 @@ operand. A trap in either operand still stops evaluation.
 The six integer comparisons lower directly to Delta equality and signed
 ordering. Both operands run in source order, including when the comparison
 uses reversed values to express `>` or `<=`. A trapping operand preserves
-the output produced before it. [Comparison controls](../../../tests/bootstrap/independent/epsilon/storage/stored_binary_operands.epsilon)
+the output produced before it. Two-arm boolean transitions and short-circuit
+`&&`/`||` chains branch directly on unboxed comparison results (up to a bounded
+nesting depth so generated Delta stays within Gamma's lexical nesting limit),
+skipping redundant boolean tag checks on statically boolean operands while
+preserving `Trap 7` on non-boolean values. Direct immutable local reads of
+`.len` and record fields bypass `EpsilonEvaluatorValue` boxing and `stepV`.
+[Comparison controls](../../../tests/bootstrap/independent/epsilon/storage/stored_binary_operands.epsilon)
 
 On the forwarding control the stored module shrank from 17,504 to 15,384
 bytes. The seed evaluator and both compiled versions preserve output produced

@@ -260,6 +260,89 @@
         ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
         ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))
 
+(def epsilon_delta_stored_scalar_transition_arms ((context EpsilonDeltaContext)
+  (subject EpsilonExpression) (arms EpsilonArmList) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
+  (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
+    (let coordinate Int (epsilon_expression_start subject)
+      (if (epsilon_delta_is_total_scalar subject 0)
+        (match (epsilon_delta_total_scalar context subject)
+          ((EpsilonDeltaCompiled scalarText)
+            (epsilon_delta_stored_arms context arms scalarText store output))
+          ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+          ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+          ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))
+        (let pureSubj Int (epsilon_delta_stored_scalar_preserves_effects context subject 0)
+          (let scalar Bytes (epsilon_pool_gen_scalar pool coordinate)
+            (let armStore Bytes (if pureSubj store (epsilon_pool_gen_store pool coordinate))
+              (let armOut Bytes (if pureSubj output (epsilon_pool_gen_output pool coordinate))
+                (match (epsilon_delta_stored_arms context arms scalar armStore armOut)
+                  ((EpsilonDeltaCompiled armText)
+                    (epsilon_delta_stored_scalar_bind context subject store output
+                      scalar armStore armOut pureSubj armText))
+                  ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+                  ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+                  ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))))))))
+
+(def epsilon_delta_pattern_bool_tag ((references EpsilonRuntimeReferences) (pattern EpsilonPattern)) Int
+  (match (epsilon_runtime_find_complete_transition_pattern pattern references)
+    (NoEpsilonTransitionPatternKind 0)
+    ((OneEpsilonTransitionPatternKind kind)
+      (match kind
+        ((EpsilonScalarPatternSelector value) (if (eq value 1) 1 (if (eq value 0) 2 0)))
+        (EpsilonTransitionWildcard 3)
+        ((EpsilonSumCasePattern owner caseValue) 0)))))
+
+(def epsilon_delta_stored_boolean_transition ((context EpsilonDeltaContext)
+  (subject EpsilonExpression) (firstCont EpsilonContinuation) (secondCont EpsilonContinuation)
+  (swap Int) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
+  (let pool EpsilonDeltaPool (epsilon_delta_context_pool context)
+    (let coordinate Int (epsilon_expression_start subject)
+      (let pureCond Int (epsilon_delta_stored_scalar_preserves_effects context subject 1)
+        (let armStore Bytes (if pureCond store (epsilon_pool_gen_store pool coordinate))
+          (let armOut Bytes (if pureCond output (epsilon_pool_gen_output pool coordinate))
+            (match (epsilon_delta_stored_continuation context firstCont armStore armOut)
+              ((EpsilonDeltaCompiled firstText)
+                (match (epsilon_delta_stored_continuation context secondCont armStore armOut)
+                  ((EpsilonDeltaCompiled secondText)
+                    (let onTrue Bytes (if swap secondText firstText)
+                      (let onFalse Bytes (if swap firstText secondText)
+                        (epsilon_delta_stored_branch context subject store output
+                          armStore armOut pureCond onTrue onFalse 0 8))))
+                  ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+                  ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+                  ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
+              ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+              ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+              ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))))))
+
+(def epsilon_delta_stored_scalar_transition ((context EpsilonDeltaContext)
+  (subject EpsilonExpression) (arms EpsilonArmList) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
+  (match context
+    ((EpsilonDeltaContextAt source catalog references declaration writes pool)
+      (if (epsilon_delta_is_boolean_expression subject)
+        (match arms
+          (NoEpsilonArms (epsilon_delta_stored_scalar_transition_arms context subject arms store output))
+          ((MoreEpsilonArms arm1 rest1)
+            (match rest1
+              (NoEpsilonArms (epsilon_delta_stored_scalar_transition_arms context subject arms store output))
+              ((MoreEpsilonArms arm2 rest2)
+                (match rest2
+                  (NoEpsilonArms
+                    (match arm1
+                      ((EpsilonArmSyntax s1 e1 pat1 cont1)
+                        (match arm2
+                          ((EpsilonArmSyntax s2 e2 pat2 cont2)
+                            (let t1 Int (epsilon_delta_pattern_bool_tag references pat1)
+                              (let t2 Int (epsilon_delta_pattern_bool_tag references pat2)
+                                (if (if (eq t1 1) (if (eq t2 2) 1 (eq t2 3)) 0)
+                                  (epsilon_delta_stored_boolean_transition context subject cont1 cont2 0 store output)
+                                  (if (if (eq t1 2) (if (eq t2 1) 1 (eq t2 3)) 0)
+                                    (epsilon_delta_stored_boolean_transition context subject cont1 cont2 1 store output)
+                                    (epsilon_delta_stored_scalar_transition_arms context subject arms store output))))))))))
+                  ((MoreEpsilonArms arm3 rest3)
+                    (epsilon_delta_stored_scalar_transition_arms context subject arms store output)))))))
+        (epsilon_delta_stored_scalar_transition_arms context subject arms store output)))))
+
 (def epsilon_delta_stored_transition ((context EpsilonDeltaContext)
   (terminal EpsilonTerminal) (subject EpsilonExpression) (arms EpsilonArmList)
   (store Bytes) (output Bytes)) EpsilonDeltaCompilation
@@ -290,21 +373,7 @@
                   ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
                   ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
               (EpsilonScalarTransitionSubject
-                (let operand EpsilonDeltaScalarOperand (epsilon_delta_scalar_operand context subject)
-                  (match (epsilon_delta_stored_operand context subject operand store output)
-                    ((EpsilonDeltaCompiled subjectText)
-                      (match (epsilon_delta_operand_result pool operand coordinate subjectText store output)
-                        ((EpsilonDeltaScalarResultAt scalar nextStore nextOutput)
-                          (match (epsilon_delta_stored_arms context arms scalar nextStore nextOutput)
-                            ((EpsilonDeltaCompiled armText)
-                              (EpsilonDeltaCompiled (epsilon_emit_stored_operand_then pool operand coordinate
-                                subjectText armText)))
-                            ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-                            ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-                            ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))
-                    ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-                    ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-                    ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))))))))
+                (epsilon_delta_stored_scalar_transition context subject arms store output)))))))))
 
 (def epsilon_delta_stored_terminal ((context EpsilonDeltaContext)
   (terminal EpsilonOptionalTerminal) (store Bytes) (output Bytes)) EpsilonDeltaCompilation

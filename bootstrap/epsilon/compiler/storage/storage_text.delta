@@ -162,3 +162,55 @@
                       (bytes_concat (epsilon_pool_decimal pool coordinate)
                         (bytes_concat ")((NextP "
                           (bytes_concat fields (bytes_concat rp_sp (bytes_concat continuation stop_plc))))))))))))))))))
+
+(def epsilon_emit_stored_let_int ((pool EpsilonDeltaPool) (scalarName Bytes) (intExpr Bytes) (continuation Bytes)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match atoms
+        ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+          (epsilon_pool_call pool let_tok (epsilon_pool_spaced pool scalarName
+            (epsilon_pool_spaced pool int_tok (epsilon_pool_spaced pool intExpr continuation)))))))))
+
+(def epsilon_emit_stored_let_effects ((pool EpsilonDeltaPool) (targetStore Bytes) (storeVal Bytes)
+  (targetOutput Bytes) (outputVal Bytes) (continuation Bytes)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match atoms
+        ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+          (match names
+            ((EpsilonPoolNamesAt ep_store ep_output ep_receiver ep_floor ep_input_store ep_local ep_owned home_under val_type store_type rt_int no_place)
+              (epsilon_pool_call pool let_tok (epsilon_pool_spaced pool targetStore
+                (epsilon_pool_spaced pool store_type (epsilon_pool_spaced pool storeVal
+                  (epsilon_pool_call pool let_tok (epsilon_pool_spaced pool targetOutput
+                    (epsilon_pool_spaced pool bytes_tok (epsilon_pool_spaced pool outputVal continuation)))))))))))))))
+
+(def epsilon_emit_stored_binding_step_named ((pool EpsilonDeltaPool) (stepExpr Bytes) (scalarName Bytes)
+  (continuation Bytes)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match bind
+        ((EpsilonPoolBindAt binding_step stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
+          (match binding_step
+            ((EpsilonPoolBindingStepAt opening next stop)
+              (match steps2
+                ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp store_let_out bytes_sp eval_int eval_internal)
+                  (bytes_concat "(match " (bytes_concat stepExpr
+                    (bytes_concat "((NextB " (bytes_concat scalarName
+                      (bytes_concat rp_sp (bytes_concat continuation stop)))))))))))))))
+
+(def epsilon_emit_stored_scalar_step_named ((pool EpsilonDeltaPool) (coordinate Int) (expression Bytes)
+  (scalarName Bytes) (storeName Bytes) (outputName Bytes) (continuation Bytes)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match atoms
+        ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+          (match steps
+            ((EpsilonPoolStepsAt val_step chk_step cont_val stop_val sc_step cont_sc stop_sc eff_step cont_eff stop_eff plc_step stop_plc)
+              (match steps2
+                ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp store_let_out bytes_sp eval_int eval_internal)
+                  (bytes_concat sc_step (bytes_concat expression (bytes_concat sp
+                    (bytes_concat (epsilon_pool_decimal pool coordinate)
+                      (bytes_concat ")((NextI " (bytes_concat scalarName (bytes_concat sp
+                        (bytes_concat storeName (bytes_concat sp (bytes_concat outputName
+                          (bytes_concat rp_sp (bytes_concat continuation stop_sc)))))))))))))))))))))
+
