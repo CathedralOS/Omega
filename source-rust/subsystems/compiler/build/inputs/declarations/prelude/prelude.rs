@@ -14,8 +14,8 @@ mod targets;
 use std::sync::{Arc, OnceLock};
 
 pub struct BuildPrelude {
-    pub declarations: String, // Concatenated root-level Build declarations installed as `<build-prelude>`.
-    pub modules: Vec<(&'static str, String)>, // `(namespace, source)` pairs installed as `<build-prelude>/<namespace>/mod.omg`.
+    pub declarations: Arc<str>, // Shared root-level Build declarations installed as `<build-prelude>`.
+    pub modules: Vec<(&'static str, Arc<str>)>, // `(namespace, source)` pairs installed as `<build-prelude>/<namespace>/mod.omg`.
 }
 
 pub(crate) struct SharedBuildPrelude {
@@ -62,11 +62,11 @@ pub(crate) fn shared_build_prelude() -> &'static SharedBuildPrelude {
 pub fn build_prelude() -> BuildPrelude {
     let shared = shared_build_prelude();
     BuildPrelude {
-        declarations: shared.declarations.as_ref().to_owned(),
+        declarations: Arc::clone(&shared.declarations),
         modules: shared
             .modules
             .iter()
-            .map(|&(namespace, ref source)| (namespace, source.as_ref().to_owned()))
+            .map(|&(namespace, ref source)| (namespace, Arc::clone(source)))
             .collect(),
     }
 }
@@ -114,11 +114,11 @@ mod shared_tests {
             assert!(Arc::ptr_eq(ls, rs));
         }
         let owned = build_prelude();
-        assert_eq!(owned.declarations.as_str(), first.declarations.as_ref());
+        assert!(Arc::ptr_eq(&owned.declarations, &first.declarations));
         assert_eq!(owned.modules.len(), first.modules.len());
         for ((on, os), (sn, ss)) in owned.modules.iter().zip(&first.modules) {
             assert_eq!(on, sn);
-            assert_eq!(os.as_str(), ss.as_ref());
+            assert!(Arc::ptr_eq(os, ss));
         }
     }
 

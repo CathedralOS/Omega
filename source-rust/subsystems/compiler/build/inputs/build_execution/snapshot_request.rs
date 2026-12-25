@@ -6,8 +6,8 @@ use diagnostics::Diagnostic;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildSnapshotRequest {
-    profile_name: Option<String>, // Root entry override; never inherited by child activations.
-    arguments: std::sync::Arc<[String]>, // Invocation arguments; never inherited by child activations.
+    profile_name: Option<Box<str>>, // Root entry override; never inherited by child activations.
+    arguments: std::sync::Arc<[std::sync::Arc<str>]>, // Invocation arguments; never inherited by child activations.
     directories: super::BuildDirectoryMappings, // Extra live or successor directories scoped to this activation.
     delegated_filesystem: Option<super::DelegatedFilesystem>, // Optional parent-delegated filesystem authority.
     required_outputs: Vec<Vec<u8>>, // Package-relative paths declared as required outputs before evaluation.
@@ -63,8 +63,8 @@ impl BuildSnapshotRequest {
     /// Select a root entry independently of the target profile. Neither
     /// this selection nor its inputs are inherited by other activations.
     pub fn with_invocation(mut self, profile_name: Option<String>, arguments: Vec<String>) -> Self {
-        self.profile_name = profile_name;
-        self.arguments = arguments.into();
+        self.profile_name = profile_name.map(String::into_boxed_str);
+        self.arguments = arguments.into_iter().map(std::sync::Arc::from).collect();
         self
     }
 
@@ -72,7 +72,7 @@ impl BuildSnapshotRequest {
         self.profile_name.as_deref()
     }
 
-    pub fn arguments(&self) -> std::sync::Arc<[String]> {
+    pub fn arguments(&self) -> std::sync::Arc<[std::sync::Arc<str>]> {
         self.arguments.clone()
     }
 

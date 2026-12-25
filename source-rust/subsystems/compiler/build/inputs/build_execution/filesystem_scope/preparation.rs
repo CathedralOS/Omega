@@ -132,9 +132,10 @@ pub fn prepare_filesystem_scope(
                         .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
                 ]
             })?;
-            build_machine_filesystem_scope.build_dir = canonical_root.join("output");
+            build_machine_filesystem_scope.build_dir =
+                canonical_root.join("output").into_boxed_path();
             build_machine_filesystem_scope.admitted_build_dir_key =
-                super::overlap_key(&build_machine_filesystem_scope.build_dir);
+                super::overlap_key(&build_machine_filesystem_scope.build_dir).into_boxed_path();
             build_machine_filesystem_scope.sponsor = Some(sponsor);
         }
         let captured_input = match build_snapshot.capture() {

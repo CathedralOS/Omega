@@ -185,7 +185,9 @@ fn copying_the_issued_prelude_does_not_issue_a_build_receiver() {
         String::from_utf8_lossy(&issued.stderr)
     );
 
-    let mut project_source = package_compilation::build_declarations::build_prelude().declarations;
+    let mut project_source = package_compilation::build_declarations::build_prelude()
+        .declarations
+        .to_string();
     project_source.push_str(entry);
     std::fs::write(root.join("build.omg"), project_source).unwrap();
     let refused = project::omega(root, &["--check", "build.omg"]);

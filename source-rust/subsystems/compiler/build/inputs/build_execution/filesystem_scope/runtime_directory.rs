@@ -88,9 +88,10 @@ impl BuildDirectory {
             Backing::Staging { directory, scope } => {
                 let directory = directory.subtree(relative)?;
                 let mut scope = (**scope).clone();
-                scope
+                scope.build_dir = scope
                     .build_dir
-                    .push(std::str::from_utf8(relative).map_err(|_| io::ErrorKind::InvalidInput)?);
+                    .join(std::str::from_utf8(relative).map_err(|_| io::ErrorKind::InvalidInput)?)
+                    .into_boxed_path();
                 Ok(Self::output(directory, scope))
             }
         }

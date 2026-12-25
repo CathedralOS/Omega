@@ -983,7 +983,7 @@ fn an_artifact_only_build_requests_its_scoped_filesystem_once() {
             sources: PlanningSources::Captured(acquired.source_capture()),
             execution: BuildExecutionInputs {
                 profile: Some(profile),
-                directory: Some(staging.path().join("output")),
+                directory: Some(staging.path().join("output").into_boxed_path()),
                 filesystem_sponsor: Some(sponsor),
                 restricted_grants: Some(Box::new(Consent(Arc::clone(&requests)))),
                 ..Default::default()

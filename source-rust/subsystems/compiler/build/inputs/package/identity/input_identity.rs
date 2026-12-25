@@ -467,7 +467,7 @@ mod tests {
                     purpose: DependencyPurpose::Product,
                     max_reach: DependencyReach::from_checked_services(std::iter::empty::<&str>()),
                     alias: None,
-                    source: BuildDependencySource::Path("../dep".to_owned()),
+                    source: BuildDependencySource::Path("../dep".into()),
                 },
                 package: dep,
             }])

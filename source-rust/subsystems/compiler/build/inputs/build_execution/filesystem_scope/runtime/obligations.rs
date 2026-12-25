@@ -136,13 +136,13 @@ impl BuildFilesystemRuntime {
             String::from_utf8_lossy(&row.relative_path),
             String::from_utf8_lossy(diagnostic)
         );
-        self.refused = Some(reason.clone());
+        self.refused = Some(Box::from(reason.as_str()));
         Err(reason)
     }
 
     pub fn finish(self) -> Result<BuildFilesystemEffects, String> {
         if let Some(reason) = self.refused {
-            return Err(reason);
+            return Err(reason.into());
         }
         if self.incomplete_attempt.is_some() {
             return Err("Build filesystem operation did not complete".into());
