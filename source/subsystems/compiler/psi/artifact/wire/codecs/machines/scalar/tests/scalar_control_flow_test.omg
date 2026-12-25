@@ -5,6 +5,9 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use codecs/values/semantic_prefix.omg as names;
 use codecs/machines/scalar_machine_body.omg as body;
 use codecs/machines/records/closed_callbacks.omg as callbacks;
+use codecs/machines/records/edge_predicates.omg as guarantees;
+use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
+use codecs/machines/structural_cases.omg as cases;
 use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use codecs/machines/scalar/rows/scalar_crash_routes.omg as crash_routes;
 use {wire}/codec_bytes.omg as bytes;
@@ -1979,4 +1982,141 @@ public machine test_proves_dispatch_arrival_branch_bound_and_header_lookup_twins
         @ops[..],
         @arguments[..]
     ));
+}
+
+public machine test_proves_dispatch_arrival_case_interval_and_nonmonotonic_obligations_twins()
+    satisfies ScalarControlFlowTests::run
+    crashes? Trap {
+    // Wire predicate on header 2 (offset 4..87): `v2 <= 255u64`, 1 arrival (edge 1, obl 3).
+    mutable proof: [u8; 87];
+    |fixtures|::require_true(|bytes|::write_bytes(
+        @mutable proof[..],
+        4,
+        "\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\xff\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0"
+    ).ok);
+    mutable spans: [|proof_crash|::InvariantSpan; 1] = [|proof_crash|::InvariantSpan { start: 4, end: proof.length }];
+
+    mutable rows: |body|::ScalarBlocks;
+    mutable rows_rows: [|body|::ScalarBlock; 2];
+    mutable rows_params: [|body|::ScalarValue; 1];
+    mutable rows_rt_rows: [|body|::RuntimeIndex; 1];
+    rows.count = 2;
+    rows.param_count = 1;
+    rows.cases.count = 1;
+    rows.cases.arms[0] = |cases|::Arm { edge: 1, target: 2, first: 0, count: 1, .. };
+    rows.cases.used = 1;
+    rows.cases.bounds[0] = |ranges|::ScalarInterval {
+        valid: true,
+        lo: 0i128,
+        hi: 255i128,
+        ty: |body|::unsigned_type(64),
+        ..
+    };
+    rows_params[0] = |body|::ScalarValue { id: 2, scalar_type: |body|::unsigned_type(64) };
+    rows_rows[0] = |body|::ScalarBlock {
+        id: 1,
+        op_count: 2,
+        exit: |body|::ScalarExit::StructuralCase { dispatch: |cases|::Dispatch { first: 0, count: 1,.. } },
+        ..
+    };
+    rows_rows[1] = |body|::ScalarBlock {
+        id: 2,
+        first_param: 0,
+        param_count: 1,
+        exit: |body|::ScalarExit::Return { edge: 2, value: 2 },
+        ..
+    };
+
+    // Two distinct checked-integer ops with non-monotonic obligation IDs (2 then 1).
+    mutable ops: [|body|::ScalarOperation; 2];
+    ops[0] = |body|::ScalarOperation {
+        id: 1,
+        kind: |structural|::OP_EXACT_INTEGER_ADD,
+        obligation: 2,
+        result: |body|::ScalarValue { id: 3, scalar_type: |body|::unsigned_type(64) },
+        ..
+    };
+    ops[1] = |body|::ScalarOperation {
+        id: 2,
+        kind: |structural|::OP_EXACT_INTEGER_ADD,
+        obligation: 1,
+        result: |body|::ScalarValue { id: 4, scalar_type: |body|::unsigned_type(64) },
+        ..
+    };
+    let arguments: [u64; 1] = [0];
+    let checked: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
+        ok: true,
+        entry_block: 1,
+        block_count: 2,
+        operation_count: 2,
+        has_safety_obligations: true,
+        ..
+    };
+
+    // Positive twin: StructuralCase payload interval [0, 255] proves `v2 <= 255`
+    // and non-monotonic distinct operation obligations (2, 1) are accepted.
+    |fixtures|::require_true(|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @rows_rt_rows[..],
+        @checked,
+        @ops[..],
+        @arguments[..]
+    ));
+
+    // Negative twin 1: wider payload interval [0, 300] cannot prove `v2 <= 255`.
+    rows.cases.bounds[0].hi = 300i128;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @rows_rt_rows[..],
+        @checked,
+        @ops[..],
+        @arguments[..]
+    ));
+
+    // Negative twin 2: duplicate operation obligations (2, 2) still fail closed.
+    rows.cases.bounds[0].hi = 255i128;
+    ops[1].obligation = 2;
+    |fixtures|::require_true(!|body|::proves_dispatch_arrival_with_rt(
+        @proof[..],
+        @spans[..],
+        1,
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @rows_rt_rows[..],
+        @checked,
+        @ops[..],
+        @arguments[..]
+    ));
+}
+
+public machine test_forwarded_clauses_match_twins()
+    satisfies ScalarControlFlowTests::run
+    crashes? Trap {
+    // Encode two framed 1-clause normal guarantees:
+    // caller (0..33): clause_id=1, row_count=1, CASE_MEMBERSHIP(root=5, path=[], case=2)
+    // callee (33..66): clause_id=1, row_count=1, CASE_MEMBERSHIP(root=2, path=[], case=2)
+    mutable buf: [u8; 66];
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable buf[..], 0, "\x01\0\0\0\0\0\0\0\x01\0\0\0\x0d\x05\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0").ok);
+    |fixtures|::require_true(|bytes|::write_bytes(@mutable buf[..], 33, "\x01\0\0\0\0\0\0\0\x01\0\0\0\x0d\x02\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0").ok);
+
+    // Positive twin: exact (caller_res=5 -> callee_res=2) structural match succeeds.
+    |fixtures|::require_true(|guarantees|::forwarded_clauses_match(@buf[..], 0, 33, 33, 66, 1, 5, 2, 0, 0));
+
+    // Negative twin 1: mismatched result wire identity fails closed.
+    |fixtures|::require_true(!|guarantees|::forwarded_clauses_match(@buf[..], 0, 33, 33, 66, 1, 6, 2, 0, 0));
+
+    // Negative twin 2: altered case tag in callee fails closed.
+    buf[58] = 3;
+    |fixtures|::require_true(!|guarantees|::forwarded_clauses_match(@buf[..], 0, 33, 33, 66, 1, 5, 2, 0, 0));
 }

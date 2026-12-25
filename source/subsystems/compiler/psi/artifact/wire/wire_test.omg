@@ -813,10 +813,10 @@ public machine test_toolchain_callable_header()
     row[27] = 5;
     require_true(matches_header(@row[..], false, false, true));
     row[16] = 1;
-    row[27] = 3; // UnownedUser is valid for supplied standalone application bodies
+    row[27] = 3; // UnownedUser is valid for standalone package-free bodies
     require_true(machine_header_matches(@row[..], false, true));
-    row[16] = 0; // UnownedUser cannot stand in for a package-free boundary contract
-    require_true(!matches_header(@row[..], false, false, true));
+    row[16] = 0; // UnownedUser is also valid for standalone package-free boundary declarations
+    require_true(matches_header(@row[..], false, false, true));
     row[16] = 1;
     row[27] = 4; // Missing custody cannot stand in for a toolchain contract.
     require_true(!machine_header_matches(@row[..], false, true));

@@ -213,12 +213,12 @@ machine matching_custody(
     let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
     transition {
         !tag.ok -> false,
-        // Package-free toolchain declarations carry Toolchain (bundled
-        // `{omega}` library machines and boundaries such as ProcessExit/Console)
-        // or ToolchainContract custody; standalone application machines carry
-        // UnownedUser when supplying a body. Missing (4) always fails closed.
+        // Package-free declarations carry Toolchain (bundled `{omega}` library
+        // machines and boundaries), ToolchainContract, or UnownedUser
+        // (standalone/un-packaged application bodies and boundary traits).
+        // Missing (4) and Package (1) without a digest always fail closed.
         package.start == package.end ->
-            tag.value == |providers|::CUSTODY_TOOLCHAIN_CONTRACT || tag.value == |providers|::CUSTODY_TOOLCHAIN || (supplies_body && tag.value == |providers|::CUSTODY_UNOWNED_USER),
+            tag.value == |providers|::CUSTODY_TOOLCHAIN_CONTRACT || tag.value == |providers|::CUSTODY_TOOLCHAIN || tag.value == |providers|::CUSTODY_UNOWNED_USER,
         tag.value != |providers|::CUSTODY_PACKAGE || !byte_is(bytes, cursor_position, 1) -> false,
         _ -> {
             let owner: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, cursor_position, 32);

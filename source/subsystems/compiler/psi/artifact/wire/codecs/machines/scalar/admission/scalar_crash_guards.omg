@@ -6,10 +6,12 @@ use codecs/machines/structural_cases.omg as cases;
 use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 use {psi_declaration_encoding}/terms/proposition_reader.omg as prop_reader;
 use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/error.omg as err;
 use codecs/structural/structural_operation_encode.omg as structural;
 use codecs/layout/native_record_places.omg as local_records;
 use {wire}/cursor.omg;
+use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
 use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/machines/scalar/rows/scalar_row_fields.omg as row_fields;
 use codecs/machines/scalar/admission/scalar_leaf_checks.omg as leaf_checks;
@@ -18,6 +20,7 @@ use codecs/machines/scalar/admission/scalar_value_checks.omg as value_checks;
 use codecs/machines/scalar/rows/scalar_formations.omg as formations;
 use codecs/machines/scalar/calls/scalar_call_linking.omg as call_linking;
 use codecs/machines/scalar/calls/scalar_range_evidence.omg as range_evidence;
+use codecs/layout/record_inputs.omg as inputs;
 
 // CrashCoverage requires the site's predicates *and* route coverage.
 // Derive a fact from control flow independently of the wire assertions.
@@ -438,49 +441,81 @@ public machine proves_dispatch_arrival_with_rt(
     ops: @[|scalar|::ScalarOperation],
     arguments: @[u64]
 ) -> bool8 {
+    let empty_records: [|inputs|::Input; 0] = [];
+    mutable empty_locals: |local_records|::Locals;
+    proves_dispatch_arrival_with_records(bytes, spans, owner, table, block_rows, block_params, @empty_records[..], rt_rows, @empty_locals, body, ops, arguments)
+}
+
+public machine proves_dispatch_arrival_with_records(
+    bytes: @[u8],
+    spans: @[|proof_crash|::InvariantSpan],
+    owner: u64,
+    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    locals: @|local_records|::Locals,
+    body: @|scalar|::ScalarBodyResult,
+    ops: @[|scalar|::ScalarOperation],
+    arguments: @[u64]
+) -> bool8 {
     transition {
         owner == 0 || owner > spans.length || !body.ok || body.operation_count > ops.length -> false,
         body.has_guarded_call || !|crash_routes|::unconditional(body.routes) || body.has_trapping_integer -> false,
         _ -> {
             let span: |proof_crash|::InvariantSpan = spans[owner - 1];
-            let prior: u64 = body.call_obligation_count +| body.reference_obligation_count +| body.crash_exit_count;
-            let checked: u64 = checked_sites(@table.runtime_indices, rt_rows, @ops[..body.operation_count], prior, 0, 0, 0);
+            let s0: u64 = span.start;
+            let s1: u64 = span.end;
+            let prior: u64 = body.result_bound.count +| body.call_obligation_count +| body.reference_obligation_count +| body.crash_exit_count;
+            let acyclic: bool8 = body.tail_count == 0 && !body.cyclic;
+            let checked: u64 = checked_sites(@table.runtime_indices, rt_rows, @ops[..body.operation_count], prior, acyclic, 0, 0, 0);
             mutable empty: |local_records|::Locals;
-            span.start != 0 && span.start < span.end && span.end <= bytes.length && body.last_call_obligation <= prior +| checked && checked <= body.operation_count *| 2
-                && body.has_safety_obligations == (checked != 0) && headers(
-                @bytes[span.start..span.end],
-                owner,
-                table,
-                block_rows,
-                block_params,
-                body,
-                @ops[..body.operation_count],
-                arguments,
-                @empty,
-                prior +| checked,
-                0,
-                0,
-                body.block_count
-            )
+            transition {
+                s0 == 0 || s0 >= s1 || s1 > bytes.length -> false,
+                acyclic && body.last_call_obligation > prior +| checked -> false,
+                checked > body.operation_count *| 2 -> false,
+                body.has_safety_obligations != (checked != 0) -> false,
+                _ ->
+                    headers(
+                        @bytes[s0..s1],
+                        owner,
+                        table,
+                        block_rows,
+                        block_params,
+                        record_rows,
+                        locals,
+                        body,
+                        @ops[..body.operation_count],
+                        arguments,
+                        @empty,
+                        prior +| checked,
+                        0,
+                        0,
+                        body.block_count
+                    )
+            }
         }
     }
 
     // Checked arithmetic and runtime-indexed bounds own one obligation per
-    // site. Walk in execution-table order so duplicate IDs never inflate count.
+    // site. Verify uniqueness against all prior operations so non-monotonic
+    // block ordering never falsely rejects while duplicate IDs never inflate count.
     machine checked_sites(
         runtime_indices: @|scalar|::RuntimeIndexPool,
         rt_rows: @[|scalar|::RuntimeIndex],
         ops: @[|scalar|::ScalarOperation],
         prior: u64,
+        acyclic: bool8,
         index: u64,
-        last: u64,
+        max_obl: u64,
         count: u64
     ) -> u64
         requires index <= ops.length
         terminates by ops.length - index {
         transition {
             index == ops.length ->
-                match last <= prior +| count {
+                match !acyclic || max_obl <= prior +| count {
                     true -> count,
                     false -> ops.length *| 2 +| 1
                 },
@@ -496,33 +531,66 @@ public machine proves_dispatch_arrival_with_rt(
                 };
                 transition {
                     op.runtime_index_slot != 0 && rt_obl == 0 -> ops.length *| 2 +| 1,
-                    op.obligation != 0 && (op.obligation <= last || !|leaf_checks|::native_checked_integer(op.kind)) -> ops.length *| 2 +| 1,
+                    op.obligation != 0 && !|leaf_checks|::native_checked_integer(op.kind) -> ops.length *| 2 +| 1,
+                    op.obligation != 0 && has_prior_obligation(runtime_indices, rt_rows, ops, index, op.obligation) -> ops.length *| 2 +| 1,
+                    rt_obl != 0 && (rt_obl == op.obligation || has_prior_obligation(runtime_indices, rt_rows, ops, index, rt_obl)) -> ops.length *| 2 +| 1,
+                    rt_outer_obl != 0 && (rt_outer_obl == op.obligation || rt_outer_obl == rt_obl || has_prior_obligation(runtime_indices, rt_rows, ops, index, rt_outer_obl)) ->
+                        ops.length *| 2 +| 1,
                     _ -> {
-                        let next_last1: u64 = match op.obligation != 0 {
+                        let next_max1: u64 = match op.obligation > max_obl {
                             true -> op.obligation,
-                            false -> last
+                            false -> max_obl
                         };
                         let next_count1: u64 = match op.obligation != 0 {
                             true -> count +| 1,
                             false -> count
                         };
-                        let next_last2: u64 = match rt_outer_obl > next_last1 {
+                        let next_max2: u64 = match rt_outer_obl > next_max1 {
                             true -> rt_outer_obl,
-                            false -> next_last1
+                            false -> next_max1
                         };
                         let next_count2: u64 = match rt_outer_obl != 0 {
                             true -> next_count1 +| 1,
                             false -> next_count1
                         };
-                        let next_last3: u64 = match rt_obl > next_last2 {
+                        let next_max3: u64 = match rt_obl > next_max2 {
                             true -> rt_obl,
-                            false -> next_last2
+                            false -> next_max2
                         };
                         let next_count3: u64 = match rt_obl != 0 {
                             true -> next_count2 +| 1,
                             false -> next_count2
                         };
-                        checked_sites(runtime_indices, rt_rows, ops, prior, index + 1, next_last3, next_count3)
+                        checked_sites(runtime_indices, rt_rows, ops, prior, acyclic, index + 1, next_max3, next_count3)
+                    }
+                }
+            }
+        }
+
+        machine has_prior_obligation(
+            runtime_indices: @|scalar|::RuntimeIndexPool,
+            rt_rows: @[|scalar|::RuntimeIndex],
+            ops: @[|scalar|::ScalarOperation],
+            remaining: u64,
+            wanted: u64
+        ) -> bool8
+            requires remaining <= ops.length
+            terminates by remaining {
+            transition remaining == 0 {
+                true -> false,
+                false -> {
+                    let prev: |scalar|::ScalarOperation = ops[remaining - 1];
+                    let prev_rt: u64 = match prev.runtime_index_slot != 0 {
+                        true -> |scalar|::get_runtime_index(runtime_indices, rt_rows, prev.runtime_index_slot).obligation,
+                        false -> 0
+                    };
+                    let prev_outer: u64 = match prev.runtime_index_slot != 0 {
+                        true -> |scalar|::get_runtime_index(runtime_indices, rt_rows, prev.runtime_index_slot).outer_obligation,
+                        false -> 0
+                    };
+                    transition prev.obligation == wanted || prev_rt == wanted || prev_outer == wanted {
+                        true -> true,
+                        false -> has_prior_obligation(runtime_indices, rt_rows, ops, remaining - 1, wanted)
                     }
                 }
             }
@@ -535,6 +603,8 @@ public machine proves_dispatch_arrival_with_rt(
         table: @|scalar|::ScalarBlocks,
         block_rows: @[|scalar|::ScalarBlock],
         block_params: @[|scalar|::ScalarValue],
+        record_rows: @[|inputs|::Input],
+        locals: @|local_records|::Locals,
         body: @|scalar|::ScalarBodyResult,
         ops: @[|scalar|::ScalarOperation],
         arguments: @[u64],
@@ -550,9 +620,27 @@ public machine proves_dispatch_arrival_with_rt(
         let header: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable cursor_position);
         transition {
             left == 0 || !machine_id.ok || machine_id.value != owner || !header.ok || header.value <= previous || header.value == body.entry_block -> false,
-            !arrival(bytes, @mutable cursor_position, empty, table, block_rows, block_params, body, ops, arguments, prior, header.value) -> false,
+            !arrival(bytes, @mutable cursor_position, empty, locals, table, block_rows, block_params, record_rows, body, ops, arguments, prior, header.value) ->
+                false,
             cursor_position.offset == bytes.length -> true,
-            _ -> headers(bytes, owner, table, block_rows, block_params, body, ops, arguments, empty, prior, cursor_position.offset, header.value, left - 1)
+            _ ->
+                headers(
+                    bytes,
+                    owner,
+                    table,
+                    block_rows,
+                    block_params,
+                    record_rows,
+                    locals,
+                    body,
+                    ops,
+                    arguments,
+                    empty,
+                    prior,
+                    cursor_position.offset,
+                    header.value,
+                    left - 1
+                )
         }
     }
 
@@ -560,9 +648,11 @@ public machine proves_dispatch_arrival_with_rt(
         bytes: @[u8],
         cursor_position: @mutable |cursor|::Cursor,
         empty: @|local_records|::Locals,
+        locals: @|local_records|::Locals,
         table: @|scalar|::ScalarBlocks,
         block_rows: @[|scalar|::ScalarBlock],
         block_params: @[|scalar|::ScalarValue],
+        record_rows: @[|inputs|::Input],
         body: @|scalar|::ScalarBodyResult,
         ops: @[|scalar|::ScalarOperation],
         arguments: @[u64],
@@ -572,7 +662,23 @@ public machine proves_dispatch_arrival_with_rt(
         let source: u64 = unique_predecessor(table, block_rows, body, header);
         let slot: u64 = |scalar|::block_index(block_rows, body, header, body.block_count);
         transition {
-            source >= |scalar|::MAX_BLOCKS || source >= block_rows.length || slot >= table.count || slot >= block_rows.length -> false,
+            slot >= table.count || slot >= block_rows.length -> false,
+            source >= |scalar|::MAX_BLOCKS || source >= block_rows.length ->
+                multi_predecessor_view_arrival(
+                    bytes,
+                    cursor_position,
+                    locals,
+                    table,
+                    block_rows,
+                    block_params,
+                    record_rows,
+                    body,
+                    ops,
+                    arguments,
+                    prior,
+                    slot,
+                    header
+                ),
             _ -> {
                 let row: |scalar|::ScalarBlock = block_rows[source];
                 let target: |scalar|::ScalarBlock = block_rows[slot];
@@ -589,11 +695,17 @@ public machine proves_dispatch_arrival_with_rt(
                             param_start > block_params.length || param_count > block_params.length - param_start -> false,
                             param_start +| param_count > table.param_count -> false,
                             _ -> {
-                                let direct: |guarantees|::Witness = match arg_count == 1 && param_start < block_params.length && arg_start < arguments.length {
-                                    true -> binding(table, block_rows, body, ops, row.id, block_params[param_start], arguments[arg_start]),
-                                    false -> |guarantees|::Witness { .. }
-                                };
-                                let edge: |guarantees|::Witness = match direct.parameter != 0 {
+                                let direct: |guarantees|::Witness = binding_any(
+                                    table,
+                                    block_rows,
+                                    body,
+                                    ops,
+                                    row.id,
+                                    @block_params[param_start..param_start + param_count],
+                                    @arguments[arg_start..arg_start + arg_count],
+                                    0
+                                );
+                                let branch_w: |guarantees|::Witness = match direct.parameter != 0 {
                                     true -> direct,
                                     false -> {
                                         let branch: |scalar|::BooleanGuard = branch_fact(
@@ -615,11 +727,54 @@ public machine proves_dispatch_arrival_with_rt(
                                         )
                                     }
                                 };
+                                let edge: |guarantees|::Witness = match branch_w.parameter != 0 {
+                                    true -> branch_w,
+                                    false ->
+                                        case_payload_witness(
+                                            table,
+                                            block_rows,
+                                            block_params,
+                                            body,
+                                            source,
+                                            @block_params[param_start..param_start + param_count],
+                                            @arguments[arg_start..arg_start + arg_count],
+                                            0
+                                        )
+                                };
                                 edge.parameter != 0 && |guarantees|::predicate(bytes, empty, cursor_position, edge) && |row_fields|::count_is(
                                     bytes,
                                     cursor_position,
                                     1
                                 ) && arrival_id(bytes, cursor_position, table, block_rows, body, source, successor.edge, prior)
+                            }
+                        }
+                    },
+                    |scalar|::ScalarExit::StructuralCase { dispatch } -> {
+                        let arm_slot: u64 = unique_case_arm_for_target(@table.cases, dispatch.first, dispatch.count, header, table.cases.arms.length);
+                        transition arm_slot >= table.cases.count || arm_slot >= table.cases.arms.length {
+                            true -> false,
+                            false -> {
+                                let arm: |cases|::Arm = table.cases.arms[arm_slot];
+                                let param_start: u64 = target.first_param;
+                                let param_count: u64 = target.param_count;
+                                transition {
+                                    arm.count == 0 || arm.count != param_count -> false,
+                                    param_start > block_params.length || param_count > block_params.length - param_start -> false,
+                                    param_start +| param_count > table.param_count -> false,
+                                    _ -> {
+                                        let edge: |guarantees|::Witness = direct_arm_witness(
+                                            @table.cases,
+                                            arm,
+                                            @block_params[param_start..param_start + param_count],
+                                            0
+                                        );
+                                        edge.parameter != 0 && |guarantees|::predicate(bytes, empty, cursor_position, edge) && |row_fields|::count_is(
+                                            bytes,
+                                            cursor_position,
+                                            1
+                                        ) && arrival_id(bytes, cursor_position, table, block_rows, body, source, arm.edge, prior)
+                                    }
+                                }
                             }
                         }
                     },
@@ -647,13 +802,27 @@ public machine proves_dispatch_arrival_with_rt(
                                     body.operation_count,
                                     |scalar|::BooleanGuard { value: condition, expected: take_true }
                                 );
-                                let edge: |guarantees|::Witness = branch_bound_witness(
+                                let bound_w: |guarantees|::Witness = branch_bound_witness(
                                     ops,
                                     body.operation_count,
                                     fact,
                                     @block_params[param_start..param_start + param_count],
                                     @arguments[arg_start..arg_start + arg_count]
                                 );
+                                let edge: |guarantees|::Witness = match bound_w.parameter != 0 {
+                                    true -> bound_w,
+                                    false ->
+                                        binding_any(
+                                            table,
+                                            block_rows,
+                                            body,
+                                            ops,
+                                            row.id,
+                                            @block_params[param_start..param_start + param_count],
+                                            @arguments[arg_start..arg_start + arg_count],
+                                            0
+                                        )
+                                };
                                 edge.parameter != 0 && |guarantees|::predicate(bytes, empty, cursor_position, edge) && |row_fields|::count_is(
                                     bytes,
                                     cursor_position,
@@ -663,6 +832,461 @@ public machine proves_dispatch_arrival_with_rt(
                         }
                     },
                     _ -> false
+                }
+            }
+        }
+    }
+
+    // Verify an inductive `param <= byte_view.length` arrival invariant on a
+    // multi-predecessor loop header by checking every incoming CFG edge:
+    // base edges must establish `arg <= view.length` from entry requirements
+    // or literal 0, and back-edges must pass `param + 1` on the same view
+    // under a dominating `param < view.length` guard. Fails closed otherwise.
+    machine multi_predecessor_view_arrival(
+        bytes: @[u8],
+        cursor_position: @mutable |cursor|::Cursor,
+        locals: @|local_records|::Locals,
+        table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
+        record_rows: @[|inputs|::Input],
+        body: @|scalar|::ScalarBodyResult,
+        ops: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        prior: u64,
+        slot: u64,
+        header: u64
+    ) -> bool8
+        requires slot < block_rows.length {
+        mutable prop_r: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+        let pred: |proposition|::Statement = |prop_reader|::read(@mutable prop_r, bytes, |prop_reader|::Mode::Framed);
+        cursor_position.offset = prop_r.offset;
+        transition pred.status != |err|::CODEC_OK || pred.rows != 1 || pred.tag != |proposition|::LESS_OR_EQUAL || pred.operands.left >= pred.operands.right
+                || pred.operands.right >= pred.end || pred.end > bytes.length {
+            true -> false,
+            false -> {
+                let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+                mutable lhs_r: |wire|::WireReader = |wire|::WireReader { offset: pred.operands.left };
+                let lhs_cnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable lhs_r, bytes);
+                let lhs_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable lhs_r, bytes);
+                let lhs_id: |wire|::ReadU64Result = |wire|::read_id(@mutable lhs_r, bytes);
+                let lhs_ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable lhs_r, bytes);
+                mutable rhs_r: |wire|::WireReader = |wire|::WireReader { offset: pred.operands.right };
+                let rhs_cnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable rhs_r, bytes);
+                let rhs_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable rhs_r, bytes);
+                let rhs_root: |wire|::ReadU64Result = |wire|::read_id(@mutable rhs_r, bytes);
+                mutable rhs_path: |local_records|::FieldPath;
+                let rhs_ps: u8 = |local_records|::read_field_path(@mutable rhs_r, bytes, false, @mutable rhs_path);
+                let rhs_ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable rhs_r, bytes);
+                let view_place: u64 = |local_records|::local_id(locals, rhs_root.value);
+                let param_val: u64 = lhs_id.value;
+                let target: |scalar|::ScalarBlock = block_rows[slot];
+                let param_ord: u64 = find_scalar_param_ord(block_params, target.first_param, target.param_count, param_val, 0);
+                let view_params: |inputs|::Span = target.transfers.parameters;
+                let view_param_count: u64 = view_params.count as u64;
+                let view_ord: u64 = find_view_param_ord(record_rows, view_params, view_param_count, view_place, 0);
+                let is_block_view: bool8 = view_ord < view_param_count;
+                let formal_count: u64 = body.layout.parameters.span.count as u64;
+                let arr_count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
+                let total_in: u64 = count_incoming_edges(@table.cases, block_rows, body.first_block, body.block_count, header, 0, 0);
+                transition {
+                    lhs_cnt.status != |err|::CODEC_OK || lhs_cnt.value != 1u32 || lhs_tag.status != |err|::CODEC_OK || lhs_tag.value != 1u8 -> false,
+                    lhs_id.status != |err|::CODEC_OK || param_val == 0 || lhs_ty.status != |err|::CODEC_OK || !|scalar|::same_type(|scalar|::admitted_type(lhs_ty.value), u64_ty) || lhs_r.offset != pred.operands.right ->
+                        false,
+                    rhs_cnt.status != |err|::CODEC_OK || rhs_cnt.value != 1u32 || rhs_tag.status != |err|::CODEC_OK || rhs_tag.value != 36u8 -> false,
+                    rhs_root.status != |err|::CODEC_OK || view_place == 0 || view_place > locals.slots.length || !locals.slots[view_place - 1].byte_view ->
+                        false,
+                    rhs_ps != |err|::CODEC_OK || rhs_path.len != 0u64 || rhs_ty.status != |err|::CODEC_OK || !|scalar|::same_type(|scalar|::admitted_type(rhs_ty.value), u64_ty) || rhs_r.offset != pred.end ->
+                        false,
+                    param_ord >= target.param_count || (!is_block_view && view_place > formal_count) -> false,
+                    !arr_count.ok || (arr_count.value as u64) < 2u64 || total_in != (arr_count.value as u64) -> false,
+                    _ ->
+                        verify_arrival_list(
+                            bytes,
+                            cursor_position,
+                            locals,
+                            table,
+                            block_rows,
+                            record_rows,
+                            body,
+                            ops,
+                            arguments,
+                            prior,
+                            header,
+                            param_val,
+                            param_ord,
+                            view_place,
+                            is_block_view,
+                            view_ord,
+                            0u64,
+                            arr_count.value as u64
+                        )
+                }
+            }
+        }
+
+        machine find_scalar_param_ord(
+            block_params: @[|scalar|::ScalarValue],
+            first_param: u64,
+            param_count: u64,
+            wanted: u64,
+            idx: u64
+        ) -> u64
+            requires idx <= param_count
+            terminates by param_count - idx {
+            transition idx == param_count {
+                true -> param_count,
+                false -> {
+                    let at: u64 = first_param +| idx;
+                    transition at < block_params.length && block_params[at].id == wanted && |scalar|::same_type(
+                            block_params[at].scalar_type,
+                            |scalar|::unsigned_type(64u16)
+                        ) {
+                        true -> idx,
+                        false -> find_scalar_param_ord(block_params, first_param, param_count, wanted, idx + 1)
+                    }
+                }
+            }
+        }
+
+        machine find_view_param_ord(
+            record_rows: @[|inputs|::Input],
+            span: |inputs|::Span,
+            count: u64,
+            wanted: u64,
+            idx: u64
+        ) -> u64
+            requires idx <= count
+            terminates by count - idx {
+            transition idx == count {
+                true -> count,
+                false -> {
+                    let at: u64 = (span.first as u64) +| idx;
+                    transition at < record_rows.length && record_rows[at].place == wanted {
+                        true -> idx,
+                        false -> find_view_param_ord(record_rows, span, count, wanted, idx + 1)
+                    }
+                }
+            }
+        }
+
+        machine count_incoming_edges(
+            cases_table: @|cases|::Table,
+            block_rows: @[|scalar|::ScalarBlock],
+            first_block: u64,
+            block_count: u64,
+            header: u64,
+            idx: u64,
+            acc: u64
+        ) -> u64
+            requires idx <= block_count
+            terminates by block_count - idx {
+            transition {
+                idx == block_count -> acc,
+                first_block >= block_rows.length || idx >= block_rows.length - first_block -> 0u64,
+                _ -> {
+                    let row: |scalar|::ScalarBlock = block_rows[first_block + idx];
+                    transition row.exit {
+                        |scalar|::ScalarExit::Jump { successor } ->
+                            count_incoming_edges(
+                                cases_table,
+                                block_rows,
+                                first_block,
+                                block_count,
+                                header,
+                                idx + 1,
+                                acc +| match successor.target == header {
+                                    true -> 1u64,
+                                    false -> 0u64
+                                }
+                            ),
+                        |scalar|::ScalarExit::Conditional { when_true, when_false,.. } ->
+                            count_incoming_edges(
+                                cases_table,
+                                block_rows,
+                                first_block,
+                                block_count,
+                                header,
+                                idx + 1,
+                                acc +| match when_true.target == header {
+                                    true -> 1u64,
+                                    false -> 0u64
+                                } +| match when_false.target == header {
+                                    true -> 1u64,
+                                    false -> 0u64
+                                }
+                            ),
+                        |scalar|::ScalarExit::StructuralCase { dispatch } ->
+                            match |cases|::has_target(cases_table, dispatch, header) {
+                                true -> 0u64,
+                                false -> count_incoming_edges(cases_table, block_rows, first_block, block_count, header, idx + 1, acc)
+                            },
+                        _ -> count_incoming_edges(cases_table, block_rows, first_block, block_count, header, idx + 1, acc)
+                    }
+                }
+            }
+        }
+
+        machine req_matches_view(
+            requirements: @|conditions|::Conditions,
+            val_id: u64,
+            view_place: u64,
+            remaining: u64
+        ) -> bool8
+            terminates by remaining {
+            transition remaining == 0 || remaining > requirements.rows.length {
+                true -> false,
+                false -> {
+                    let row: |conditions|::Comparison = requirements.rows[remaining - 1];
+                    let ok_rel: bool8 = row.relation == |proposition|::LESS_OR_EQUAL || row.relation == |proposition|::LESS || row.relation == |proposition|::EQUAL;
+                    let matched: bool8 = ok_rel && |conditions|::value_id(row.left) == val_id && match row.right {
+                        |conditions|::Term::Field { place, slot } -> place == view_place && slot == 1u64,
+                        _ -> false
+                    };
+                    transition matched {
+                        true -> true,
+                        false -> req_matches_view(requirements, val_id, view_place, remaining - 1)
+                    }
+                }
+            }
+        }
+
+        machine dominated_by_strict_view_bound(
+            table: @|scalar|::ScalarBlocks,
+            block_rows: @[|scalar|::ScalarBlock],
+            body: @|scalar|::ScalarBodyResult,
+            ops: @[|scalar|::ScalarOperation],
+            target: u64,
+            val_id: u64,
+            view_place: u64,
+            remaining: u64
+        ) -> bool8
+            terminates by remaining {
+            let pred_slot: u64 = unique_predecessor(table, block_rows, body, target);
+            transition remaining == 0 || target == body.entry_block || pred_slot >= |scalar|::MAX_BLOCKS || pred_slot >= block_rows.length {
+                true -> false,
+                false -> {
+                    let pred: |scalar|::ScalarBlock = block_rows[pred_slot];
+                    transition pred.exit {
+                        |scalar|::ScalarExit::Jump { .. } ->
+                            dominated_by_strict_view_bound(table, block_rows, body, ops, pred.id, val_id, view_place, remaining - 1),
+                        |scalar|::ScalarExit::StructuralCase { .. } ->
+                            dominated_by_strict_view_bound(table, block_rows, body, ops, pred.id, val_id, view_place, remaining - 1),
+                        |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
+                            let ok_here: bool8 = match when_true.target != when_false.target {
+                                false -> false,
+                                true -> {
+                                    let raw: |scalar|::BooleanGuard = |scalar|::BooleanGuard { value: condition, expected: when_true.target == target };
+                                    let norm: |scalar|::BooleanGuard = normalize_guard(ops, ops.length, raw);
+                                    let cmp_idx: u64 = producer(ops, ops.length, norm.value);
+                                    match norm.value != 0 && norm.expected && cmp_idx < ops.length && ops[cmp_idx].kind == |scalar|::INTEGER_LESS_THAN
+                                            && ops[cmp_idx].left == val_id {
+                                        false -> false,
+                                        true -> {
+                                            let len_idx: u64 = producer(ops, cmp_idx, ops[cmp_idx].right);
+                                            len_idx < cmp_idx && len_idx < ops.length && ops[len_idx].left == view_place && (ops[len_idx].kind == |structural|::OP_BYTE_SEQUENCE_LENGTH
+                                                || ops[len_idx].kind == |structural|::OP_ELEMENT_VIEW_LENGTH || (ops[len_idx].kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD
+                                                && ops[len_idx].constant == 1u64))
+                                        }
+                                    }
+                                }
+                            };
+                            transition ok_here {
+                                true -> true,
+                                false -> dominated_by_strict_view_bound(table, block_rows, body, ops, pred.id, val_id, view_place, remaining - 1)
+                            }
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+
+        machine proves_incoming_edge(
+            locals: @|local_records|::Locals,
+            table: @|scalar|::ScalarBlocks,
+            block_rows: @[|scalar|::ScalarBlock],
+            record_rows: @[|inputs|::Input],
+            body: @|scalar|::ScalarBodyResult,
+            ops: @[|scalar|::ScalarOperation],
+            arguments: @[u64],
+            pred_id: u64,
+            succ: |scalar|::ScalarSuccessor,
+            xfer_span: |inputs|::Span,
+            param_val: u64,
+            param_ord: u64,
+            view_place: u64,
+            is_block_view: bool8,
+            view_ord: u64
+        ) -> bool8 {
+            let arg_at: u64 = succ.argument_start +| param_ord;
+            transition param_ord >= succ.argument_count || arg_at >= arguments.length {
+                true -> false,
+                false -> {
+                    let arg_val: u64 = arguments[arg_at];
+                    let arg_view_place: u64 = match is_block_view {
+                        false -> view_place,
+                        true -> {
+                            let va: u64 = (xfer_span.first as u64) +| view_ord;
+                            match view_ord < (xfer_span.count as u64) && va < record_rows.length && record_rows[va].projection.position == 0 {
+                                true -> record_rows[va].place,
+                                false -> 0u64
+                            }
+                        }
+                    };
+                    transition arg_view_place == 0 || arg_view_place > locals.slots.length || !locals.slots[arg_view_place - 1].byte_view {
+                        true -> false,
+                        false -> {
+                            let arg_op: u64 = producer(ops, ops.length, arg_val);
+                            let is_zero: bool8 = arg_op < ops.length && ops[arg_op].kind == |scalar|::INTEGER_CONSTANT && ops[arg_op].constant == 0u64;
+                            let is_step: bool8 = match arg_view_place == view_place && arg_op < ops.length && ops[arg_op].kind == |structural|::OP_EXACT_INTEGER_ADD {
+                                false -> false,
+                                true -> {
+                                    let add_op: |scalar|::ScalarOperation = ops[arg_op];
+                                    let r_idx: u64 = producer(ops, arg_op, add_op.right);
+                                    let l_idx: u64 = producer(ops, arg_op, add_op.left);
+                                    (add_op.left == param_val && r_idx < arg_op && ops[r_idx].kind == |scalar|::INTEGER_CONSTANT && ops[r_idx].constant == 1u64)
+                                        || (add_op.right == param_val && l_idx < arg_op && ops[l_idx].kind == |scalar|::INTEGER_CONSTANT && ops[l_idx].constant == 1u64)
+                                }
+                            };
+                            is_zero || req_matches_view(@body.requirements, arg_val, arg_view_place, body.requirements.count) || (is_step && dominated_by_strict_view_bound(
+                                table,
+                                block_rows,
+                                body,
+                                ops,
+                                pred_id,
+                                param_val,
+                                view_place,
+                                body.block_count
+                            ))
+                        }
+                    }
+                }
+            }
+        }
+
+        machine verify_arrival_list(
+            bytes: @[u8],
+            cursor_position: @mutable |cursor|::Cursor,
+            locals: @|local_records|::Locals,
+            table: @|scalar|::ScalarBlocks,
+            block_rows: @[|scalar|::ScalarBlock],
+            record_rows: @[|inputs|::Input],
+            body: @|scalar|::ScalarBodyResult,
+            ops: @[|scalar|::ScalarOperation],
+            arguments: @[u64],
+            prior: u64,
+            header: u64,
+            param_val: u64,
+            param_ord: u64,
+            view_place: u64,
+            is_block_view: bool8,
+            view_ord: u64,
+            prev_edge: u64,
+            remaining: u64
+        ) -> bool8
+            terminates by remaining {
+            transition remaining == 0 {
+                true -> true,
+                false -> {
+                    let edge_res: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+                    let obl_res: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+                    let edge_id: u64 = edge_res.value;
+                    let pred_slot: u64 = |formations|::unique_edge_source(table, block_rows, body, edge_id, 0, |scalar|::MAX_BLOCKS);
+                    let before: u64 = earlier_arrivals(block_rows, body.first_block, body.block_count, edge_id, 0);
+                    let expected: u64 = prior +| before +| 1;
+                    let obl_ok: bool8 = obl_res.ok && obl_res.value != 0 && (body.cyclic || body.tail_count != 0 || obl_res.value >= expected);
+                    transition !edge_res.ok || edge_id == 0 || edge_id <= prev_edge || !obl_ok || pred_slot >= |scalar|::MAX_BLOCKS || pred_slot >= block_rows.length {
+                        true -> false,
+                        false -> {
+                            let pred: |scalar|::ScalarBlock = block_rows[pred_slot];
+                            let edge_ok: bool8 = match pred.exit {
+                                |scalar|::ScalarExit::Jump { successor } ->
+                                    successor.target == header && successor.edge == edge_id && proves_incoming_edge(
+                                        locals,
+                                        table,
+                                        block_rows,
+                                        record_rows,
+                                        body,
+                                        ops,
+                                        arguments,
+                                        pred.id,
+                                        successor,
+                                        pred.transfers.taken,
+                                        param_val,
+                                        param_ord,
+                                        view_place,
+                                        is_block_view,
+                                        view_ord
+                                    ),
+                                |scalar|::ScalarExit::Conditional { when_true, when_false,.. } ->
+                                    match {
+                                        when_true.target == header && when_true.edge == edge_id ->
+                                            proves_incoming_edge(
+                                                locals,
+                                                table,
+                                                block_rows,
+                                                record_rows,
+                                                body,
+                                                ops,
+                                                arguments,
+                                                pred.id,
+                                                when_true,
+                                                pred.transfers.taken,
+                                                param_val,
+                                                param_ord,
+                                                view_place,
+                                                is_block_view,
+                                                view_ord
+                                            ),
+                                        when_false.target == header && when_false.edge == edge_id ->
+                                            proves_incoming_edge(
+                                                locals,
+                                                table,
+                                                block_rows,
+                                                record_rows,
+                                                body,
+                                                ops,
+                                                arguments,
+                                                pred.id,
+                                                when_false,
+                                                pred.transfers.other,
+                                                param_val,
+                                                param_ord,
+                                                view_place,
+                                                is_block_view,
+                                                view_ord
+                                            ),
+                                        _ -> false
+                                    },
+                                _ -> false
+                            };
+                            transition edge_ok {
+                                false -> false,
+                                true ->
+                                    verify_arrival_list(
+                                        bytes,
+                                        cursor_position,
+                                        locals,
+                                        table,
+                                        block_rows,
+                                        record_rows,
+                                        body,
+                                        ops,
+                                        arguments,
+                                        prior,
+                                        header,
+                                        param_val,
+                                        param_ord,
+                                        view_place,
+                                        is_block_view,
+                                        view_ord,
+                                        edge_id,
+                                        remaining - 1
+                                    )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -738,6 +1362,160 @@ public machine proves_dispatch_arrival_with_rt(
         }
     }
 
+    machine unique_case_arm_for_target(
+        cases_table: @|cases|::Table,
+        arm: u64,
+        remaining: u64,
+        target: u64,
+        found: u64
+    ) -> u64
+        terminates by remaining {
+        transition {
+            remaining == 0 -> found,
+            arm >= cases_table.count || arm >= cases_table.arms.length -> cases_table.arms.length,
+            cases_table.arms[arm].target != target -> unique_case_arm_for_target(cases_table, arm + 1, remaining - 1, target, found),
+            found != cases_table.arms.length -> cases_table.arms.length,
+            _ -> unique_case_arm_for_target(cases_table, arm + 1, remaining - 1, target, arm)
+        }
+    }
+
+    machine direct_arm_witness(
+        cases_table: @|cases|::Table,
+        arm: |cases|::Arm,
+        formals: @[|scalar|::ScalarValue],
+        index: u64
+    ) -> |guarantees|::Witness
+        requires index <= formals.length
+        terminates by formals.length - index {
+        transition {
+            index == formals.length || index >= arm.count -> |guarantees|::Witness { .. },
+            _ -> {
+                let bound_idx: u64 = arm.first +| index;
+                transition bound_idx < cases_table.used && bound_idx < cases_table.bounds.length {
+                    false -> direct_arm_witness(cases_table, arm, formals, index + 1),
+                    true -> {
+                        let iv: |ranges|::ScalarInterval = cases_table.bounds[bound_idx];
+                        let formal: |scalar|::ScalarValue = formals[index];
+                        transition iv.valid && |scalar|::same_type(iv.ty, formal.scalar_type) {
+                            true -> |guarantees|::Witness {
+                                    parameter: formal.id,
+                                    carrier: formal.scalar_type,
+                                    has_interval: true,
+                                    interval: iv,
+                                    ..
+                                },
+                            false -> direct_arm_witness(cases_table, arm, formals, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_param_pos(
+        params: @[|scalar|::ScalarValue],
+        wanted: u64,
+        pos: u64
+    ) -> u64
+        requires pos <= params.length
+        terminates by params.length - pos {
+        transition {
+            pos == params.length -> params.length,
+            params[pos].id == wanted -> pos,
+            _ -> find_param_pos(params, wanted, pos + 1)
+        }
+    }
+
+    machine case_payload_witness_arm(
+        cases_table: @|cases|::Table,
+        arm: |cases|::Arm,
+        src_params: @[|scalar|::ScalarValue],
+        formals: @[|scalar|::ScalarValue],
+        actuals: @[u64],
+        index: u64
+    ) -> |guarantees|::Witness
+        requires index <= formals.length
+        terminates by formals.length - index {
+        let invalid: |guarantees|::Witness = |guarantees|::Witness { .. };
+        transition index == formals.length || index >= actuals.length {
+            true -> invalid,
+            false -> {
+                let pos: u64 = find_param_pos(src_params, actuals[index], 0);
+                let bound_idx: u64 = arm.first +| pos;
+                transition pos < src_params.length && pos < arm.count && bound_idx < cases_table.used && bound_idx < cases_table.bounds.length {
+                    false -> case_payload_witness_arm(cases_table, arm, src_params, formals, actuals, index + 1),
+                    true -> {
+                        let iv: |ranges|::ScalarInterval = cases_table.bounds[bound_idx];
+                        let formal: |scalar|::ScalarValue = formals[index];
+                        transition iv.valid && |scalar|::same_type(iv.ty, formal.scalar_type) {
+                            true -> |guarantees|::Witness {
+                                    parameter: formal.id,
+                                    carrier: formal.scalar_type,
+                                    has_interval: true,
+                                    interval: iv,
+                                    ..
+                                },
+                            false -> case_payload_witness_arm(cases_table, arm, src_params, formals, actuals, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine case_payload_witness(
+        table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
+        body: @|scalar|::ScalarBodyResult,
+        source_slot: u64,
+        formals: @[|scalar|::ScalarValue],
+        actuals: @[u64],
+        index: u64
+    ) -> |guarantees|::Witness
+        requires index <= formals.length {
+        let invalid: |guarantees|::Witness = |guarantees|::Witness { .. };
+        transition {
+            index == formals.length || index >= actuals.length || source_slot >= block_rows.length -> invalid,
+            _ -> {
+                let src_row: |scalar|::ScalarBlock = block_rows[source_slot];
+                let pred_slot: u64 = unique_predecessor(table, block_rows, body, src_row.id);
+                let src_param_start: u64 = src_row.first_param;
+                let src_param_count: u64 = src_row.param_count;
+                transition pred_slot >= |scalar|::MAX_BLOCKS || pred_slot >= block_rows.length || src_param_start > block_params.length || src_param_count > block_params.length - src_param_start {
+                    true -> invalid,
+                    false -> {
+                        let pred_row: |scalar|::ScalarBlock = block_rows[pred_slot];
+                        match pred_row.exit {
+                            |scalar|::ScalarExit::StructuralCase { dispatch } -> {
+                                let arm_slot: u64 = unique_case_arm_for_target(
+                                    @table.cases,
+                                    dispatch.first,
+                                    dispatch.count,
+                                    src_row.id,
+                                    table.cases.arms.length
+                                );
+                                transition arm_slot >= table.cases.count || arm_slot >= table.cases.arms.length {
+                                    true -> invalid,
+                                    false ->
+                                        case_payload_witness_arm(
+                                            @table.cases,
+                                            table.cases.arms[arm_slot],
+                                            @block_params[src_param_start..src_param_start + src_param_count],
+                                            formals,
+                                            actuals,
+                                            index
+                                        )
+                                }
+                            },
+                            _ -> invalid
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine arrival_id(
         bytes: @[u8],
         cursor_position: @mutable |cursor|::Cursor,
@@ -803,6 +1581,30 @@ public machine proves_dispatch_arrival_with_rt(
         match (successor.argument_count != 0 || has_structural) && successor.edge < edge {
             true -> 1,
             false -> 0
+        }
+    }
+
+    machine binding_any(
+        table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        body: @|scalar|::ScalarBodyResult,
+        ops: @[|scalar|::ScalarOperation],
+        block: u64,
+        formals: @[|scalar|::ScalarValue],
+        actuals: @[u64],
+        index: u64
+    ) -> |guarantees|::Witness
+        requires index <= formals.length
+        terminates by formals.length - index {
+        transition {
+            index == formals.length || index >= actuals.length -> |guarantees|::Witness { .. },
+            _ -> {
+                let candidate: |guarantees|::Witness = binding(table, block_rows, body, ops, block, formals[index], actuals[index]);
+                transition candidate.parameter != 0 {
+                    true -> candidate,
+                    false -> binding_any(table, block_rows, body, ops, block, formals, actuals, index + 1)
+                }
+            }
         }
     }
 

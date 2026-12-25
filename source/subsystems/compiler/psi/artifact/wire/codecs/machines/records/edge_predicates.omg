@@ -1,10 +1,13 @@
 // Evaluate a canonical proposition on one edge. The term decoder owns
 // row references and arities. Each live handle has one truth value.
 use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
 use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/layout/native_record_places.omg as homes;
 use {psi_declaration_encoding}/terms/proposition_table.omg as proposition;
 use {psi_declaration_encoding}/terms/terms_table_and_fields.omg as terms;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as err;
 use {wire}/cursor.omg;
@@ -24,6 +27,14 @@ public data Witness [copy] {
     bound_relation: u8;
     bound_upper: bool8;
     bound_constant: |conditions|::Term;
+    // A proved closed interval on the destination parameter (e.g., from a
+    // StructuralCase payload data invariant such as ByteRead::Byte).
+    has_interval: bool8;
+    interval: |ranges|::ScalarInterval;
+    // A proved upper bound on the active sum variant's scalar payload field
+    // against a byte-view formal's length (e.g., `result.count <= out_line.length`).
+    payload_len_place: u64;
+    payload_slot: u64;
 }
 
 public machine proves(
@@ -211,6 +222,82 @@ machine reduce(
                 _ -> false
             }
         },
+        edge.has_interval && tag >= |proposition|::EQUAL && tag <= |proposition|::LESS_OR_EQUAL -> {
+            let row: |proposition|::Statement = |proposition|::Statement {
+                status: |err|::CODEC_OK,
+                start: start,
+                end: end,
+                tag: tag,
+                operands: operands,
+                rows: 1,
+                ..
+            };
+            let goal: |conditions|::Comparison = |conditions|::comparison(bytes, locals, 0, row);
+            transition {
+                edge.parameter == 0 || !edge.interval.valid || edge.interval.lo > edge.interval.hi || !|scalar|::same_type(edge.carrier, goal.ty) || !|scalar|::same_type(edge.interval.ty, goal.ty) ->
+                    false,
+                |conditions|::value_id(goal.left) == edge.parameter && goal.right in |conditions|::Term::Constant -> {
+                    values[base] = interval_implies(edge.interval, goal.relation, true, goal.right, goal.ty);
+                    true
+                },
+                |conditions|::value_id(goal.right) == edge.parameter && goal.left in |conditions|::Term::Constant -> {
+                    values[base] = interval_implies(edge.interval, goal.relation, false, goal.left, goal.ty);
+                    true
+                },
+                _ -> false
+            }
+        },
+        tag == |proposition|::LESS_OR_EQUAL && edge.source != 0 && edge.source <= locals.slots.length && edge.payload_len_place != 0 && edge.payload_slot != 0 -> {
+            let home: |homes|::Place = locals.slots[edge.source - 1];
+            let lhs_end: u64 = operands.right;
+            let rhs_end: u64 = end;
+            transition operands.left < lhs_end && lhs_end < rhs_end && rhs_end <= bytes.length {
+                false -> false,
+                true -> {
+                    mutable lhs_r: |wire|::WireReader = |wire|::WireReader { offset: operands.left };
+                    let lhs_cnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable lhs_r, bytes);
+                    let lhs_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable lhs_r, bytes);
+                    let lhs_root: |wire|::ReadU64Result = |wire|::read_id(@mutable lhs_r, bytes);
+                    mutable lhs_path: |homes|::FieldPath;
+                    let lhs_ps: u8 = |homes|::read_field_path(@mutable lhs_r, bytes, false, @mutable lhs_path);
+                    let lhs_ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable lhs_r, bytes);
+                    mutable rhs_r: |wire|::WireReader = |wire|::WireReader { offset: operands.right };
+                    let rhs_cnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable rhs_r, bytes);
+                    let rhs_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable rhs_r, bytes);
+                    let rhs_root: |wire|::ReadU64Result = |wire|::read_id(@mutable rhs_r, bytes);
+                    mutable rhs_path: |homes|::FieldPath;
+                    let rhs_ps: u8 = |homes|::read_field_path(@mutable rhs_r, bytes, false, @mutable rhs_path);
+                    let rhs_ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable rhs_r, bytes);
+                    let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64u16);
+                    transition {
+                        lhs_cnt.status != |err|::CODEC_OK || lhs_cnt.value != 1u32 || lhs_tag.status != |err|::CODEC_OK || lhs_tag.value != 35u8 -> false,
+                        lhs_root.status != |err|::CODEC_OK || |homes|::local_id(locals, lhs_root.value) != locals.result_place -> false,
+                        lhs_ps != |err|::CODEC_OK || lhs_path.len != 2u64 || lhs_path.segments[0].tag != |paths|::SEG_CASE || lhs_path.segments[1].tag != |paths|::SEG_FIELD ->
+                            false,
+                        lhs_ty.status != |err|::CODEC_OK || !|scalar|::same_type(|scalar|::admitted_type(lhs_ty.value), u64_ty) || lhs_r.offset != lhs_end ->
+                            false,
+                        rhs_cnt.status != |err|::CODEC_OK || rhs_cnt.value != 1u32 || rhs_tag.status != |err|::CODEC_OK || rhs_tag.value != 36u8 -> false,
+                        rhs_root.status != |err|::CODEC_OK || |homes|::local_id(locals, rhs_root.value) != edge.payload_len_place -> false,
+                        rhs_ps != |err|::CODEC_OK || rhs_path.len != 0u64 -> false,
+                        rhs_ty.status != |err|::CODEC_OK || !|scalar|::same_type(|scalar|::admitted_type(rhs_ty.value), u64_ty) || rhs_r.offset != rhs_end ->
+                            false,
+                        _ -> {
+                            let case_key: u64 = lhs_path.segments[0].value;
+                            let field_key: u64 = lhs_path.segments[1].value;
+                            let case_info: |homes|::CaseFields = |homes|::case_fields(locals, home, case_key, home.case_count);
+                            let slot: u64 = |homes|::payload_position(locals, home, case_info, field_key);
+                            transition case_info.bit != 0 && slot != 0 {
+                                false -> false,
+                                true -> {
+                                    values[base] = case_key == home.selected_case && case_info.count == 1 && case_info.width == 1 && edge.payload_slot == 1;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         tag == |proposition|::EQUAL && edge.parameter != 0 -> {
             mutable left: |wire|::WireReader = |wire|::WireReader { offset: operands.left };
             let test: |proposition|::BooleanTest = |proposition|::read_boolean_test(bytes, @mutable left);
@@ -292,6 +379,57 @@ machine bound_implies(
     }
 }
 
+machine interval_implies(
+    iv: |ranges|::ScalarInterval,
+    goal_relation: u8,
+    param_on_left: bool8,
+    goal_constant: |conditions|::Term,
+    ty: |scalar|::ScalarType
+) -> bool8 {
+    match goal_constant {
+        |conditions|::Term::Constant { bits } -> {
+            transition !iv.valid || iv.lo > iv.hi || ty.width == 0 || ty.width > 64 {
+                true -> false,
+                false -> {
+                    let bound_value: i128 = match ty.signed {
+                        false -> bits as i128,
+                        true ->
+                            match ty.width == 64u16 {
+                                true ->
+                                    match bits >= 9223372036854775808u64 {
+                                        false -> bits as i128,
+                                        true -> (bits as i128) -% 18446744073709551616i128
+                                    },
+                                false -> {
+                                    let sign_bit: u64 = 1u64 <<% ((ty.width as u64) - 1u64);
+                                    match (bits & sign_bit) != 0u64 {
+                                        false -> bits as i128,
+                                        true -> (bits as i128) -% (1i128 <<% (ty.width as i128))
+                                    }
+                                }
+                            }
+                    };
+                    match {
+                        goal_relation == |proposition|::EQUAL -> iv.lo == bound_value && iv.hi == bound_value,
+                        goal_relation == |proposition|::LESS ->
+                            match param_on_left {
+                                true -> iv.hi < bound_value,
+                                false -> bound_value < iv.lo
+                            },
+                        goal_relation == |proposition|::LESS_OR_EQUAL ->
+                            match param_on_left {
+                                true -> iv.hi <= bound_value,
+                                false -> bound_value <= iv.lo
+                            },
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
 machine combine(
     values: @[bool8],
     all: bool8
@@ -301,5 +439,210 @@ machine combine(
         values.length == 0 -> all,
         values[0] != all -> !all,
         _ -> combine(@values[1..], all)
+    }
+}
+
+// Verify that a pass-through sum-returning wrapper's normal guarantee clauses
+// are structurally identical to its callee's proved normal guarantee clauses
+// under the exact `(caller_res -> callee_res, caller_param -> callee_param)`
+// place-identity substitution. Any unsupported row tag or mismatched byte fails closed.
+public machine forwarded_clauses_match(
+    bytes: @[u8],
+    caller_start: u64,
+    caller_end: u64,
+    callee_start: u64,
+    callee_end: u64,
+    count: u64,
+    caller_res: u64,
+    callee_res: u64,
+    caller_param: u64,
+    callee_param: u64
+) -> bool8 {
+    transition {
+        count == 0 || caller_res == 0 || callee_res == 0 -> false,
+        caller_start >= caller_end || caller_end > bytes.length || callee_start >= callee_end || callee_end > bytes.length -> false,
+        _ -> {
+            mutable cr: |wire|::WireReader = |wire|::WireReader { offset: caller_start };
+            mutable kr: |wire|::WireReader = |wire|::WireReader { offset: callee_start };
+            match_clause_list(bytes, @mutable cr, @mutable kr, count, count, caller_res, callee_res, caller_param, callee_param) && cr.offset == caller_end
+                && kr.offset == callee_end
+        }
+    }
+
+    machine match_clause_list(
+        bytes: @[u8],
+        cr: @mutable |wire|::WireReader,
+        kr: @mutable |wire|::WireReader,
+        total: u64,
+        remaining: u64,
+        caller_res: u64,
+        callee_res: u64,
+        caller_param: u64,
+        callee_param: u64
+    ) -> bool8
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let expected_id: u64 = (total -| remaining) +| 1;
+                let cid: |wire|::ReadU64Result = |wire|::read_id(cr, bytes);
+                let kid: |wire|::ReadU64Result = |wire|::read_id(kr, bytes);
+                let cb: |terms|::TermTableBeginResult = |terms|::term_table_begin(cr, bytes, 1);
+                let kb: |terms|::TermTableBeginResult = |terms|::term_table_begin(kr, bytes, 1);
+                mutable cs: |terms|::TermTableStack = cb.stack;
+                mutable ks: |terms|::TermTableStack = kb.stack;
+                transition {
+                    cid.status != |err|::CODEC_OK || kid.status != |err|::CODEC_OK || cid.value != expected_id || kid.value != expected_id -> false,
+                    cb.status != |err|::CODEC_OK || kb.status != |err|::CODEC_OK || cb.stack.row_count == 0 || cb.stack.row_count != kb.stack.row_count -> false,
+                    !match_rows(bytes, cr, kr, @mutable cs, @mutable ks, cb.stack.row_count, caller_res, callee_res, caller_param, callee_param) -> false,
+                    _ -> match_clause_list(bytes, cr, kr, total, remaining - 1, caller_res, callee_res, caller_param, callee_param)
+                }
+            }
+        }
+    }
+
+    machine match_rows(
+        bytes: @[u8],
+        cr: @mutable |wire|::WireReader,
+        kr: @mutable |wire|::WireReader,
+        cs: @mutable |terms|::TermTableStack,
+        ks: @mutable |terms|::TermTableStack,
+        remaining: u32,
+        caller_res: u64,
+        callee_res: u64,
+        caller_param: u64,
+        callee_param: u64
+    ) -> bool8
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> |terms|::term_table_finish_single_root(cs) == |err|::CODEC_OK && |terms|::term_table_finish_single_root(ks) == |err|::CODEC_OK,
+            false -> {
+                let c_start: u64 = cr.offset;
+                let k_start: u64 = kr.offset;
+                mutable c_ops: |proposition|::Operands;
+                mutable k_ops: |proposition|::Operands;
+                transition {
+                    c_start >= bytes.length || k_start >= bytes.length -> false,
+                    |proposition|::decode_proposition_row(cr, bytes, cs, @mutable c_ops) != |err|::CODEC_OK -> false,
+                    |proposition|::decode_proposition_row(kr, bytes, ks, @mutable k_ops) != |err|::CODEC_OK -> false,
+                    cs.len != ks.len -> false,
+                    _ -> {
+                        let c_tag: u8 = bytes[c_start];
+                        let k_tag: u8 = bytes[k_start];
+                        let row_ok: bool8 = c_tag == k_tag && match {
+                            c_tag == |proposition|::TRUTH || c_tag == |proposition|::FALSEHOOD || c_tag == |proposition|::CONJUNCTION || c_tag == |proposition|::DISJUNCTION || c_tag == |proposition|::IMPLICATION ->
+                                bytes_equal(bytes, c_start, cr.offset, k_start, kr.offset),
+                            c_tag == |proposition|::CASE_MEMBERSHIP ->
+                                match_case_membership(bytes, c_start + 1, cr.offset, k_start + 1, kr.offset, caller_res, callee_res),
+                            c_tag >= |proposition|::EQUAL && c_tag <= |proposition|::LESS_OR_EQUAL ->
+                                match_term_bytes(bytes, c_ops.left, c_ops.right, k_ops.left, k_ops.right, caller_res, callee_res, caller_param, callee_param)
+                                    && match_term_bytes(
+                                    bytes,
+                                    c_ops.right,
+                                    cr.offset,
+                                    k_ops.right,
+                                    kr.offset,
+                                    caller_res,
+                                    callee_res,
+                                    caller_param,
+                                    callee_param
+                                ),
+                            _ -> false
+                        };
+                        transition row_ok && |terms|::term_table_push_row(cs) == |err|::CODEC_OK && |terms|::term_table_push_row(ks) == |err|::CODEC_OK {
+                            true -> match_rows(bytes, cr, kr, cs, ks, remaining - 1, caller_res, callee_res, caller_param, callee_param),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine match_case_membership(
+        bytes: @[u8],
+        c_off: u64,
+        c_end: u64,
+        k_off: u64,
+        k_end: u64,
+        caller_res: u64,
+        callee_res: u64
+    ) -> bool8 {
+        mutable cr: |wire|::WireReader = |wire|::WireReader { offset: c_off };
+        mutable kr: |wire|::WireReader = |wire|::WireReader { offset: k_off };
+        let c_root: |wire|::ReadU64Result = |wire|::read_id(@mutable cr, bytes);
+        let k_root: |wire|::ReadU64Result = |wire|::read_id(@mutable kr, bytes);
+        c_root.status == |err|::CODEC_OK && k_root.status == |err|::CODEC_OK && c_root.value == caller_res && k_root.value == callee_res && bytes_equal(
+            bytes,
+            cr.offset,
+            c_end,
+            kr.offset,
+            k_end
+        )
+    }
+
+    machine match_term_bytes(
+        bytes: @[u8],
+        c_start: u64,
+        c_end: u64,
+        k_start: u64,
+        k_end: u64,
+        caller_res: u64,
+        callee_res: u64,
+        caller_param: u64,
+        callee_param: u64
+    ) -> bool8 {
+        transition bytes_equal(bytes, c_start, c_end, k_start, k_end) {
+            true -> true,
+            false -> {
+                mutable cr: |wire|::WireReader = |wire|::WireReader { offset: c_start };
+                mutable kr: |wire|::WireReader = |wire|::WireReader { offset: k_start };
+                let c_cnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable cr, bytes);
+                let k_cnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable kr, bytes);
+                let c_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable cr, bytes);
+                let k_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable kr, bytes);
+                let c_root: |wire|::ReadU64Result = |wire|::read_id(@mutable cr, bytes);
+                let k_root: |wire|::ReadU64Result = |wire|::read_id(@mutable kr, bytes);
+                let root_maps: bool8 = (c_root.value == caller_res && k_root.value == callee_res) || (caller_param != 0 && callee_param != 0 && c_root.value == caller_param
+                    && k_root.value == callee_param);
+                c_cnt.status == |err|::CODEC_OK && k_cnt.status == |err|::CODEC_OK && c_cnt.value == 1u32 && k_cnt.value == 1u32 && c_tag.status == |err|::CODEC_OK
+                    && k_tag.status == |err|::CODEC_OK && c_tag.value == k_tag.value && (c_tag.value == 35u8 || c_tag.value == 36u8) && c_root.status == |err|::CODEC_OK
+                    && k_root.status == |err|::CODEC_OK && root_maps && bytes_equal(bytes, cr.offset, c_end, kr.offset, k_end)
+            }
+        }
+    }
+
+    machine bytes_equal(
+        bytes: @[u8],
+        a_start: u64,
+        a_end: u64,
+        b_start: u64,
+        b_end: u64
+    ) -> bool8 {
+        transition a_start <= a_end && b_start <= b_end && a_end <= bytes.length && b_end <= bytes.length {
+            false -> false,
+            true -> {
+                let a: @[u8] = @bytes[a_start..a_end];
+                let b: @[u8] = @bytes[b_start..b_end];
+                transition a.length == b.length {
+                    false -> false,
+                    true -> step(a, b, 0)
+                }
+            }
+        }
+
+        machine step(
+            a: @[u8],
+            b: @[u8],
+            idx: u64
+        ) -> bool8
+            requires idx <= a.length && a.length == b.length
+            terminates by a.length - idx {
+            transition {
+                idx == a.length -> true,
+                a[idx] != b[idx] -> false,
+                _ -> step(a, b, idx + 1)
+            }
+        }
     }
 }

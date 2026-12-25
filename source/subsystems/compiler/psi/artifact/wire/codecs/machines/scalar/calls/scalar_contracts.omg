@@ -27,6 +27,7 @@ use codecs/machines/scalar/admission/scalar_value_checks.omg as value_checks;
 use codecs/machines/scalar/admission/scalar_crash_guards.omg as crash_guards;
 use codecs/machines/scalar/calls/scalar_call_linking.omg as call_linking;
 use codecs/machines/scalar/calls/scalar_range_evidence.omg as range_evidence;
+use codecs/machines/structural_cases.omg as cases;
 
 // An authored list is optional. Both lists must agree with the checked
 // publication when present, including their order and multiplicity.
@@ -159,6 +160,7 @@ public machine normal_clauses(
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
+    block_transfers: @[|inputs|::BlockInputs],
     arguments: @[u64],
     params: @[|scalar|::ScalarValue],
     ops: @mutable [|scalar|::ScalarOperation],
@@ -185,6 +187,7 @@ public machine normal_clauses(
                 record_rows,
                 rt_rows,
                 rr_rows,
+                block_transfers,
                 arguments,
                 params,
                 ops,
@@ -342,6 +345,7 @@ machine structural_returns(
     record_rows: @[|inputs|::Input],
     rt_rows: @[|scalar|::RuntimeIndex],
     rr_rows: @[|inputs|::RecordResult],
+    block_transfers: @[|inputs|::BlockInputs],
     arguments: @[u64],
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
@@ -373,17 +377,90 @@ machine structural_returns(
                         true -> fact.value,
                         false -> 0u64
                     };
-                    let edge: |guarantees|::Witness = |guarantees|::Witness {
-                        source: source,
-                        parameter: parameter,
-                        expected: fact.expected,
-                        ..
-                    };
                     cursor_position.offset = start;
                     let stop: u64 = row.first_op +| row.op_count;
                     let proved: bool8 = match {
                         source == 0 || source > locals.slots.length || stop > ops.length -> false,
-                        locals.slots[source - 1].case_count != 0 -> |guarantees|::proves(bytes, cursor_position, locals, edge, body.result_bound.count),
+                        locals.slots[source - 1].case_count != 0 && locals.slots[source - 1].selected_case != 0 -> {
+                            let bound_place: u64 = proved_sum_payload_len_place(
+                                locals,
+                                table,
+                                block_rows,
+                                block_params,
+                                record_rows,
+                                block_transfers,
+                                body,
+                                ops,
+                                stop,
+                                arguments,
+                                row.id,
+                                source,
+                                locals.slots[source - 1].selected_case
+                            );
+                            let edge: |guarantees|::Witness = |guarantees|::Witness {
+                                source: source,
+                                parameter: parameter,
+                                expected: fact.expected,
+                                payload_len_place: bound_place,
+                                payload_slot: match bound_place != 0 {
+                                    true -> 1u64,
+                                    false -> 0u64
+                                },
+                                ..
+                            };
+                            let bound_wire: u64 = match bound_place != 0 {
+                                true -> locals.wire_base +| bound_place,
+                                false -> 0u64
+                            };
+                            let param_consistent: bool8 = bound_wire == 0 || body.result_bound.clause_param_wire_id == 0 || body.result_bound.clause_param_wire_id == bound_wire;
+                            match param_consistent && |guarantees|::proves(bytes, cursor_position, locals, edge, body.result_bound.count) {
+                                true -> {
+                                    body.result_bound.clause_start = start;
+                                    body.result_bound.clause_end = cursor_position.offset;
+                                    body.result_bound.clause_result_wire_id = locals.wire_base +| locals.result_place;
+                                    body.result_bound.direct_proved = true;
+                                    match bound_wire != 0 {
+                                        true -> {
+                                            body.result_bound.clause_param_wire_id = bound_wire;
+                                        },
+                                        false -> {}
+                                    };
+                                    true
+                                },
+                                false -> false
+                            }
+                        },
+                        locals.slots[source - 1].case_count != 0 -> {
+                            let call_slot: u64 = find_sum_producer_call(table, rr_rows, @ops[..stop], source, stop);
+                            transition call_slot >= stop || call_slot >= ops.length {
+                                true -> false,
+                                false -> {
+                                    let call_op: |scalar|::ScalarOperation = ops[call_slot];
+                                    let fwd_param: u64 = forwarded_byte_view_param(
+                                        locals,
+                                        @table.records,
+                                        record_rows,
+                                        call_op.record_arguments,
+                                        body.layout.parameters.span.count as u64
+                                    );
+                                    let same_callee: bool8 = body.result_bound.forwarded_callee == 0 || body.result_bound.forwarded_callee == call_op.callee;
+                                    let same_param: bool8 = (body.result_bound.forwarded_callee == 0 && body.result_bound.clause_param_wire_id == 0)
+                                        || body.result_bound.clause_param_wire_id == fwd_param;
+                                    transition call_op.callee != 0 && (call_op.external in |scalar|::ExternalCall::None) && same_callee && same_param
+                                            && skip_framed_normal_clauses(bytes, cursor_position, body.result_bound.count, body.result_bound.count) {
+                                        false -> false,
+                                        true -> {
+                                            body.result_bound.forwarded_callee = call_op.callee;
+                                            body.result_bound.clause_start = start;
+                                            body.result_bound.clause_end = cursor_position.offset;
+                                            body.result_bound.clause_result_wire_id = locals.wire_base +| locals.result_place;
+                                            body.result_bound.clause_param_wire_id = fwd_param;
+                                            true
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         _ -> {
                             let fields: |returns|::Span = |returns|::prove(
                                 bytes,
@@ -419,6 +496,7 @@ machine structural_returns(
                                 record_rows,
                                 rt_rows,
                                 rr_rows,
+                                block_transfers,
                                 arguments,
                                 params,
                                 ops,
@@ -440,6 +518,7 @@ machine structural_returns(
                         record_rows,
                         rt_rows,
                         rr_rows,
+                        block_transfers,
                         arguments,
                         params,
                         ops,
@@ -448,6 +527,1178 @@ machine structural_returns(
                         slot + 1,
                         witnessed
                     )
+            }
+        }
+    }
+}
+
+machine find_sum_producer_call(
+    table: @|scalar|::ScalarBlocks,
+    rr_rows: @[|inputs|::RecordResult],
+    ops: @[|scalar|::ScalarOperation],
+    source: u64,
+    remaining: u64
+) -> u64
+    requires remaining <= ops.length
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> ops.length,
+        false -> {
+            let idx: u64 = remaining - 1;
+            let op: |scalar|::ScalarOperation = ops[idx];
+            let rec: |inputs|::RecordResult = |scalar|::get_record_result(@table.record_results, rr_rows, op.record_result_slot);
+            transition op.kind == |scalar|::SCALAR_CALL && op.record_result_slot != 0 && rec.place == source {
+                true -> idx,
+                false -> find_sum_producer_call(table, rr_rows, ops, source, idx)
+            }
+        }
+    }
+}
+
+machine forwarded_byte_view_param(
+    locals: @|local_records|::Locals,
+    records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
+    span: |inputs|::Span,
+    formal_count: u64
+) -> u64 {
+    let first: u64 = span.first as u64;
+    transition span.count == 1 && first < records.count && first < record_rows.length {
+        false -> 0u64,
+        true -> {
+            let input: |inputs|::Input = record_rows[first];
+            transition input.place != 0 && input.place <= formal_count && input.place <= locals.slots.length && input.projection.position == 0
+                    && locals.slots[input.place - 1].byte_view {
+                true -> locals.wire_base +| input.place,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine skip_framed_normal_clauses(
+    bytes: @[u8],
+    cursor_position: @mutable |cursor|::Cursor,
+    total: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
+            let row: |proposition|::Statement = |tables|::read(@mutable reader, bytes, |tables|::Mode::Framed);
+            cursor_position.offset = reader.offset;
+            transition id.ok && id.value == (total -| remaining) +| 1 && row.status == |err|::CODEC_OK {
+                true -> skip_framed_normal_clauses(bytes, cursor_position, total, remaining - 1),
+                false -> false
+            }
+        }
+    }
+}
+
+// Prove `init_val <= out_line.length` for a single-field u64 sum constructor
+// from entry `requires`, a dominating `<` / `<=` branch guard along the
+// unique-predecessor chain (crossing `Jump`, `StructuralCase`, and enclosing
+// `Conditional` edges), or `x + 1` under a dominating `x < out_line.length`
+// guard. Returns the 1-based local place of `out_line`, or 0 when unproved.
+machine proved_sum_payload_len_place(
+    locals: @|local_records|::Locals,
+    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    record_rows: @[|inputs|::Input],
+    block_transfers: @[|inputs|::BlockInputs],
+    body: @|scalar|::ScalarBodyResult,
+    ops: @[|scalar|::ScalarOperation],
+    stop: u64,
+    arguments: @[u64],
+    block_id: u64,
+    source: u64,
+    selected_case: u64
+) -> u64
+    requires stop <= ops.length {
+    let visible: u64 = match body.operation_count < ops.length {
+        true -> body.operation_count,
+        false -> ops.length
+    };
+    let ctor_idx: u64 = find_case_ctor(@ops[..stop], source, selected_case, stop);
+    transition ctor_idx >= stop || ctor_idx >= ops.length {
+        true -> 0u64,
+        false -> {
+            let ctor: |scalar|::ScalarOperation = ops[ctor_idx];
+            let arg_start: u64 = ctor.argument_start;
+            transition ctor.argument_count != 1u64 || arg_start >= arguments.length {
+                true -> 0u64,
+                false -> {
+                    let init_val: u64 = arguments[arg_start];
+                    let from_req: u64 = req_len_place(locals, @body.requirements, init_val, body.requirements.count);
+                    transition from_req != 0 {
+                        true -> from_req,
+                        false -> {
+                            let from_guard: u64 = dominating_len_place(
+                                locals,
+                                table,
+                                block_rows,
+                                block_params,
+                                record_rows,
+                                block_transfers,
+                                body,
+                                @ops[..visible],
+                                arguments,
+                                block_id,
+                                init_val,
+                                false,
+                                body.block_count
+                            );
+                            transition from_guard != 0 {
+                                true -> from_guard,
+                                false -> {
+                                    let from_loop: u64 = loop_param_len_place(
+                                        locals,
+                                        table,
+                                        block_rows,
+                                        block_params,
+                                        record_rows,
+                                        block_transfers,
+                                        body,
+                                        @ops[..visible],
+                                        arguments,
+                                        init_val
+                                    );
+                                    transition from_loop != 0 {
+                                        true -> from_loop,
+                                        false ->
+                                            step_plus_one_len_place(
+                                                locals,
+                                                table,
+                                                block_rows,
+                                                block_params,
+                                                record_rows,
+                                                block_transfers,
+                                                body,
+                                                @ops[..stop],
+                                                @ops[..visible],
+                                                arguments,
+                                                block_id,
+                                                ctor_idx,
+                                                init_val
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine step_plus_one_len_place(
+        locals: @|local_records|::Locals,
+        table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
+        record_rows: @[|inputs|::Input],
+        block_transfers: @[|inputs|::BlockInputs],
+        body: @|scalar|::ScalarBodyResult,
+        stop_ops: @[|scalar|::ScalarOperation],
+        visible_ops: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        block_id: u64,
+        ctor_idx: u64,
+        init_val: u64
+    ) -> u64 {
+        let prod_idx: u64 = |crash_guards|::producer(stop_ops, ctor_idx, init_val);
+        transition prod_idx < ctor_idx && prod_idx < stop_ops.length && stop_ops[prod_idx].kind == |structural|::OP_EXACT_INTEGER_ADD {
+            false -> 0u64,
+            true -> {
+                let add_op: |scalar|::ScalarOperation = stop_ops[prod_idx];
+                let r_idx: u64 = |crash_guards|::producer(stop_ops, prod_idx, add_op.right);
+                let l_idx: u64 = |crash_guards|::producer(stop_ops, prod_idx, add_op.left);
+                let base_val: u64 = match {
+                    r_idx < prod_idx && stop_ops[r_idx].kind == |scalar|::INTEGER_CONSTANT && stop_ops[r_idx].constant == 1u64 -> add_op.left,
+                    l_idx < prod_idx && stop_ops[l_idx].kind == |scalar|::INTEGER_CONSTANT && stop_ops[l_idx].constant == 1u64 -> add_op.right,
+                    _ -> 0u64
+                };
+                match base_val != 0 {
+                    true ->
+                        dominating_len_place(
+                            locals,
+                            table,
+                            block_rows,
+                            block_params,
+                            record_rows,
+                            block_transfers,
+                            body,
+                            visible_ops,
+                            arguments,
+                            block_id,
+                            base_val,
+                            true,
+                            body.block_count
+                        ),
+                    false -> 0u64
+                }
+            }
+        }
+    }
+
+    // Prove `init_val <= byte_view.length` by induction when `init_val` is a
+    // block parameter of a header block whose every incoming edge passes either
+    // a value proved `<= byte_view.length` (from entry `requires` or literal 0)
+    // or `init_val + 1` under a dominating `init_val < byte_view.length` guard.
+    machine loop_param_len_place(
+        locals: @|local_records|::Locals,
+        table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
+        record_rows: @[|inputs|::Input],
+        block_transfers: @[|inputs|::BlockInputs],
+        body: @|scalar|::ScalarBodyResult,
+        ops: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        init_val: u64
+    ) -> u64 {
+        let header_slot: u64 = find_param_block(block_rows, block_params, body.first_block, body.block_count, init_val, 0);
+        transition header_slot >= block_rows.length || header_slot < body.first_block {
+            true -> 0u64,
+            false -> {
+                let header: |scalar|::ScalarBlock = block_rows[header_slot];
+                let param_ordinal: u64 = find_param_ordinal(block_params, header.first_param, header.param_count, init_val, 0);
+                transition param_ordinal >= header.param_count {
+                    true -> 0u64,
+                    false ->
+                        check_incoming_edges(
+                            locals,
+                            table,
+                            block_rows,
+                            block_params,
+                            record_rows,
+                            block_transfers,
+                            body,
+                            ops,
+                            arguments,
+                            header.id,
+                            param_ordinal,
+                            init_val,
+                            0,
+                            0,
+                            false
+                        )
+                }
+            }
+        }
+
+        machine find_param_ordinal(
+            block_params: @[|scalar|::ScalarValue],
+            first_param: u64,
+            param_count: u64,
+            wanted: u64,
+            idx: u64
+        ) -> u64
+            requires idx <= param_count
+            terminates by param_count - idx {
+            transition idx == param_count {
+                true -> param_count,
+                false -> {
+                    let at: u64 = first_param +| idx;
+                    transition at < block_params.length && block_params[at].id == wanted {
+                        true -> idx,
+                        false -> find_param_ordinal(block_params, first_param, param_count, wanted, idx + 1)
+                    }
+                }
+            }
+        }
+
+        machine find_param_block(
+            block_rows: @[|scalar|::ScalarBlock],
+            block_params: @[|scalar|::ScalarValue],
+            first_block: u64,
+            block_count: u64,
+            wanted: u64,
+            slot: u64
+        ) -> u64
+            requires slot <= block_count
+            terminates by block_count - slot {
+            transition slot == block_count || first_block >= block_rows.length || slot >= block_rows.length - first_block {
+                true -> block_rows.length,
+                false -> {
+                    let row: |scalar|::ScalarBlock = block_rows[first_block + slot];
+                    let ord: u64 = find_param_ordinal(block_params, row.first_param, row.param_count, wanted, 0);
+                    transition ord < row.param_count {
+                        true -> first_block + slot,
+                        false -> find_param_block(block_rows, block_params, first_block, block_count, wanted, slot + 1)
+                    }
+                }
+            }
+        }
+
+        machine is_zero_const(
+            ops: @[|scalar|::ScalarOperation],
+            val_id: u64
+        ) -> bool8 {
+            let idx: u64 = |crash_guards|::producer(ops, ops.length, val_id);
+            idx < ops.length && ops[idx].kind == |scalar|::INTEGER_CONSTANT && ops[idx].constant == 0u64
+        }
+
+        machine is_step_plus_one(
+            ops: @[|scalar|::ScalarOperation],
+            val_id: u64,
+            base_val: u64
+        ) -> bool8 {
+            let prod_idx: u64 = |crash_guards|::producer(ops, ops.length, val_id);
+            transition prod_idx < ops.length && ops[prod_idx].kind == |structural|::OP_EXACT_INTEGER_ADD {
+                false -> false,
+                true -> {
+                    let add_op: |scalar|::ScalarOperation = ops[prod_idx];
+                    let r_idx: u64 = |crash_guards|::producer(ops, prod_idx, add_op.right);
+                    let l_idx: u64 = |crash_guards|::producer(ops, prod_idx, add_op.left);
+                    (add_op.left == base_val && r_idx < prod_idx && ops[r_idx].kind == |scalar|::INTEGER_CONSTANT && ops[r_idx].constant == 1u64)
+                        || (add_op.right == base_val && l_idx < prod_idx && ops[l_idx].kind == |scalar|::INTEGER_CONSTANT && ops[l_idx].constant == 1u64)
+                }
+            }
+        }
+
+        machine edge_proves_step_or_dom(
+            locals: @|local_records|::Locals,
+            table: @|scalar|::ScalarBlocks,
+            block_rows: @[|scalar|::ScalarBlock],
+            block_params: @[|scalar|::ScalarValue],
+            record_rows: @[|inputs|::Input],
+            block_transfers: @[|inputs|::BlockInputs],
+            body: @|scalar|::ScalarBodyResult,
+            ops: @[|scalar|::ScalarOperation],
+            arguments: @[u64],
+            pred_id: u64,
+            arg_val: u64,
+            init_val: u64
+        ) -> u64 {
+            let from_dom: u64 = dominating_len_place(
+                locals,
+                table,
+                block_rows,
+                block_params,
+                record_rows,
+                block_transfers,
+                body,
+                ops,
+                arguments,
+                pred_id,
+                arg_val,
+                false,
+                body.block_count
+            );
+            transition from_dom != 0 {
+                true -> from_dom,
+                false ->
+                    match is_step_plus_one(ops, arg_val, init_val) {
+                        true ->
+                            dominating_len_place(
+                                locals,
+                                table,
+                                block_rows,
+                                block_params,
+                                record_rows,
+                                block_transfers,
+                                body,
+                                ops,
+                                arguments,
+                                pred_id,
+                                init_val,
+                                true,
+                                body.block_count
+                            ),
+                        false -> 0u64
+                    }
+            }
+        }
+
+        // Returns: 0 = failed, 1..=N = specific byte_view place proved,
+        // `ANY_PLACE` = proved for any byte_view (literal 0).
+        machine edge_proves_place(
+            locals: @|local_records|::Locals,
+            table: @|scalar|::ScalarBlocks,
+            block_rows: @[|scalar|::ScalarBlock],
+            block_params: @[|scalar|::ScalarValue],
+            record_rows: @[|inputs|::Input],
+            block_transfers: @[|inputs|::BlockInputs],
+            body: @|scalar|::ScalarBodyResult,
+            ops: @[|scalar|::ScalarOperation],
+            arguments: @[u64],
+            pred_id: u64,
+            edge: |scalar|::ScalarSuccessor,
+            param_ordinal: u64,
+            init_val: u64
+        ) -> u64 {
+            let arg_idx: u64 = edge.argument_start +| param_ordinal;
+            transition param_ordinal >= edge.argument_count || arg_idx >= arguments.length {
+                true -> 0u64,
+                false -> {
+                    let arg_val: u64 = arguments[arg_idx];
+                    transition is_zero_const(ops, arg_val) {
+                        true -> 18446744073709551615u64,
+                        false -> {
+                            let from_req: u64 = req_len_place(locals, @body.requirements, arg_val, body.requirements.count);
+                            transition from_req != 0 {
+                                true -> from_req,
+                                false ->
+                                    edge_proves_step_or_dom(
+                                        locals,
+                                        table,
+                                        block_rows,
+                                        block_params,
+                                        record_rows,
+                                        block_transfers,
+                                        body,
+                                        ops,
+                                        arguments,
+                                        pred_id,
+                                        arg_val,
+                                        init_val
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine merge_place(
+            current: u64,
+            next_p: u64
+        ) -> u64 {
+            let any_p: u64 = 18446744073709551615u64;
+            match {
+                next_p == 0 -> 0u64,
+                next_p == any_p ->
+                    match current == 0 {
+                        true -> any_p,
+                        false -> current
+                    },
+                current == 0 || current == any_p || current == next_p -> next_p,
+                _ -> 0u64
+            }
+        }
+
+        machine merge_conditional_branch(
+            locals: @|local_records|::Locals,
+            table: @|scalar|::ScalarBlocks,
+            block_rows: @[|scalar|::ScalarBlock],
+            block_params: @[|scalar|::ScalarValue],
+            record_rows: @[|inputs|::Input],
+            block_transfers: @[|inputs|::BlockInputs],
+            body: @|scalar|::ScalarBodyResult,
+            ops: @[|scalar|::ScalarOperation],
+            arguments: @[u64],
+            pred_id: u64,
+            condition: u64,
+            when_true: |scalar|::ScalarSuccessor,
+            when_false: |scalar|::ScalarSuccessor,
+            header_id: u64,
+            param_ordinal: u64,
+            init_val: u64,
+            proved_place: u64
+        ) -> u64 {
+            let p1: u64 = match when_true.target == header_id {
+                false -> proved_place,
+                true -> {
+                    let direct: u64 = edge_proves_place(
+                        locals,
+                        table,
+                        block_rows,
+                        block_params,
+                        record_rows,
+                        block_transfers,
+                        body,
+                        ops,
+                        arguments,
+                        pred_id,
+                        when_true,
+                        param_ordinal,
+                        init_val
+                    );
+                    let arg_idx: u64 = when_true.argument_start +| param_ordinal;
+                    let via_cond: u64 = match direct == 0 && when_true.target != when_false.target && param_ordinal < when_true.argument_count
+                            && arg_idx < arguments.length {
+                        true -> {
+                            let norm: |scalar|::BooleanGuard = |crash_guards|::normalize_guard(
+                                ops,
+                                ops.length,
+                                |scalar|::BooleanGuard { value: condition, expected: true }
+                            );
+                            guard_len_place(locals, block_rows, record_rows, block_transfers, body, ops, norm, arguments[arg_idx], false)
+                        },
+                        false -> direct
+                    };
+                    merge_place(proved_place, via_cond)
+                }
+            };
+            transition when_true.target == header_id && p1 == 0 {
+                true -> 0u64,
+                false ->
+                    match when_false.target == header_id {
+                        false -> p1,
+                        true ->
+                            merge_place(
+                                p1,
+                                edge_proves_place(
+                                    locals,
+                                    table,
+                                    block_rows,
+                                    block_params,
+                                    record_rows,
+                                    block_transfers,
+                                    body,
+                                    ops,
+                                    arguments,
+                                    pred_id,
+                                    when_false,
+                                    param_ordinal,
+                                    init_val
+                                )
+                            )
+                    }
+            }
+        }
+
+        machine check_incoming_edges(
+            locals: @|local_records|::Locals,
+            table: @|scalar|::ScalarBlocks,
+            block_rows: @[|scalar|::ScalarBlock],
+            block_params: @[|scalar|::ScalarValue],
+            record_rows: @[|inputs|::Input],
+            block_transfers: @[|inputs|::BlockInputs],
+            body: @|scalar|::ScalarBodyResult,
+            ops: @[|scalar|::ScalarOperation],
+            arguments: @[u64],
+            header_id: u64,
+            param_ordinal: u64,
+            init_val: u64,
+            slot: u64,
+            proved_place: u64,
+            saw_edge: bool8
+        ) -> u64
+            requires slot <= body.block_count
+            terminates by body.block_count - slot {
+            let any_p: u64 = 18446744073709551615u64;
+            transition {
+                slot == body.block_count ->
+                    match saw_edge && proved_place != 0 && proved_place != any_p {
+                        true -> proved_place,
+                        false -> 0u64
+                    },
+                body.first_block >= block_rows.length || slot >= block_rows.length - body.first_block -> 0u64,
+                _ -> {
+                    let pred: |scalar|::ScalarBlock = block_rows[body.first_block + slot];
+                    transition pred.exit {
+                        |scalar|::ScalarExit::Jump { successor } ->
+                            match successor.target == header_id {
+                                false ->
+                                    check_incoming_edges(
+                                        locals,
+                                        table,
+                                        block_rows,
+                                        block_params,
+                                        record_rows,
+                                        block_transfers,
+                                        body,
+                                        ops,
+                                        arguments,
+                                        header_id,
+                                        param_ordinal,
+                                        init_val,
+                                        slot + 1,
+                                        proved_place,
+                                        saw_edge
+                                    ),
+                                true -> {
+                                    let next_p: u64 = merge_place(
+                                        proved_place,
+                                        edge_proves_place(
+                                            locals,
+                                            table,
+                                            block_rows,
+                                            block_params,
+                                            record_rows,
+                                            block_transfers,
+                                            body,
+                                            ops,
+                                            arguments,
+                                            pred.id,
+                                            successor,
+                                            param_ordinal,
+                                            init_val
+                                        )
+                                    );
+                                    transition next_p == 0 {
+                                        true -> 0u64,
+                                        false ->
+                                            check_incoming_edges(
+                                                locals,
+                                                table,
+                                                block_rows,
+                                                block_params,
+                                                record_rows,
+                                                block_transfers,
+                                                body,
+                                                ops,
+                                                arguments,
+                                                header_id,
+                                                param_ordinal,
+                                                init_val,
+                                                slot + 1,
+                                                next_p,
+                                                true
+                                            )
+                                    }
+                                }
+                            },
+                        |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
+                            let p2: u64 = merge_conditional_branch(
+                                locals,
+                                table,
+                                block_rows,
+                                block_params,
+                                record_rows,
+                                block_transfers,
+                                body,
+                                ops,
+                                arguments,
+                                pred.id,
+                                condition,
+                                when_true,
+                                when_false,
+                                header_id,
+                                param_ordinal,
+                                init_val,
+                                proved_place
+                            );
+                            let hits_header: bool8 = when_true.target == header_id || when_false.target == header_id;
+                            transition hits_header && p2 == 0 {
+                                true -> 0u64,
+                                false ->
+                                    check_incoming_edges(
+                                        locals,
+                                        table,
+                                        block_rows,
+                                        block_params,
+                                        record_rows,
+                                        block_transfers,
+                                        body,
+                                        ops,
+                                        arguments,
+                                        header_id,
+                                        param_ordinal,
+                                        init_val,
+                                        slot + 1,
+                                        p2,
+                                        saw_edge || hits_header
+                                    )
+                            }
+                        },
+                        |scalar|::ScalarExit::StructuralCase { dispatch } ->
+                            match |cases|::has_target(@table.cases, dispatch, header_id) {
+                                true -> 0u64,
+                                false ->
+                                    check_incoming_edges(
+                                        locals,
+                                        table,
+                                        block_rows,
+                                        block_params,
+                                        record_rows,
+                                        block_transfers,
+                                        body,
+                                        ops,
+                                        arguments,
+                                        header_id,
+                                        param_ordinal,
+                                        init_val,
+                                        slot + 1,
+                                        proved_place,
+                                        saw_edge
+                                    )
+                            },
+                        _ ->
+                            check_incoming_edges(
+                                locals,
+                                table,
+                                block_rows,
+                                block_params,
+                                record_rows,
+                                block_transfers,
+                                body,
+                                ops,
+                                arguments,
+                                header_id,
+                                param_ordinal,
+                                init_val,
+                                slot + 1,
+                                proved_place,
+                                saw_edge
+                            )
+                    }
+                }
+            }
+        }
+    }
+
+    machine dominating_len_place(
+        locals: @|local_records|::Locals,
+        table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
+        record_rows: @[|inputs|::Input],
+        block_transfers: @[|inputs|::BlockInputs],
+        body: @|scalar|::ScalarBodyResult,
+        ops: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        target: u64,
+        val_id: u64,
+        strict_only: bool8,
+        remaining: u64
+    ) -> u64
+        terminates by remaining {
+        let from_req: u64 = match strict_only {
+            true -> 0u64,
+            false -> req_len_place(locals, @body.requirements, val_id, body.requirements.count)
+        };
+        let pred_slot: u64 = |crash_guards|::unique_predecessor(table, block_rows, body, target);
+        transition {
+            from_req != 0 -> from_req,
+            remaining == 0 || target == body.entry_block || pred_slot >= |scalar|::MAX_BLOCKS || pred_slot >= block_rows.length -> 0u64,
+            _ -> {
+                let pred: |scalar|::ScalarBlock = block_rows[pred_slot];
+                let tgt_slot: u64 = |scalar|::block_index(block_rows, body, target, body.block_count);
+                let param_ord: u64 = match tgt_slot < block_rows.length {
+                    true -> find_block_param_ord(block_params, block_rows[tgt_slot].first_param, block_rows[tgt_slot].param_count, val_id, 0),
+                    false -> 18446744073709551615u64
+                };
+                let is_param: bool8 = tgt_slot < block_rows.length && param_ord < block_rows[tgt_slot].param_count;
+                transition pred.exit {
+                    |scalar|::ScalarExit::Jump { successor } -> {
+                        let mapped: u64 = map_edge_arg(arguments, successor, is_param, param_ord, val_id);
+                        transition mapped == 0 {
+                            true -> 0u64,
+                            false ->
+                                dominating_len_place(
+                                    locals,
+                                    table,
+                                    block_rows,
+                                    block_params,
+                                    record_rows,
+                                    block_transfers,
+                                    body,
+                                    ops,
+                                    arguments,
+                                    pred.id,
+                                    mapped,
+                                    strict_only,
+                                    remaining - 1
+                                )
+                        }
+                    },
+                    |scalar|::ScalarExit::StructuralCase { .. } ->
+                        match is_param {
+                            true -> 0u64,
+                            false ->
+                                dominating_len_place(
+                                    locals,
+                                    table,
+                                    block_rows,
+                                    block_params,
+                                    record_rows,
+                                    block_transfers,
+                                    body,
+                                    ops,
+                                    arguments,
+                                    pred.id,
+                                    val_id,
+                                    strict_only,
+                                    remaining - 1
+                                )
+                        },
+                    |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
+                        let mapped: u64 = match {
+                            !is_param -> val_id,
+                            when_true.target == target && when_false.target != target -> map_edge_arg(arguments, when_true, true, param_ord, val_id),
+                            when_false.target == target && when_true.target != target -> map_edge_arg(arguments, when_false, true, param_ord, val_id),
+                            _ -> 0u64
+                        };
+                        transition mapped == 0 {
+                            true -> 0u64,
+                            false -> {
+                                let found: u64 = match when_true.target != when_false.target {
+                                    false -> 0u64,
+                                    true -> {
+                                        let raw: |scalar|::BooleanGuard = |scalar|::BooleanGuard { value: condition, expected: when_true.target == target };
+                                        let norm: |scalar|::BooleanGuard = |crash_guards|::normalize_guard(ops, ops.length, raw);
+                                        guard_len_place(locals, block_rows, record_rows, block_transfers, body, ops, norm, mapped, strict_only)
+                                    }
+                                };
+                                transition found != 0 {
+                                    true -> found,
+                                    false ->
+                                        dominating_len_place(
+                                            locals,
+                                            table,
+                                            block_rows,
+                                            block_params,
+                                            record_rows,
+                                            block_transfers,
+                                            body,
+                                            ops,
+                                            arguments,
+                                            pred.id,
+                                            mapped,
+                                            strict_only,
+                                            remaining - 1
+                                        )
+                                }
+                            }
+                        }
+                    },
+                    _ -> 0u64
+                }
+            }
+        }
+
+        machine find_block_param_ord(
+            block_params: @[|scalar|::ScalarValue],
+            first_param: u64,
+            param_count: u64,
+            wanted: u64,
+            idx: u64
+        ) -> u64
+            requires idx <= param_count
+            terminates by param_count - idx {
+            transition idx == param_count {
+                true -> param_count,
+                false -> {
+                    let at: u64 = first_param +| idx;
+                    transition at < block_params.length && block_params[at].id == wanted {
+                        true -> idx,
+                        false -> find_block_param_ord(block_params, first_param, param_count, wanted, idx + 1)
+                    }
+                }
+            }
+        }
+
+        machine map_edge_arg(
+            arguments: @[u64],
+            edge: |scalar|::ScalarSuccessor,
+            is_param: bool8,
+            param_ord: u64,
+            val_id: u64
+        ) -> u64 {
+            match is_param {
+                false -> val_id,
+                true -> {
+                    let arg_idx: u64 = edge.argument_start +| param_ord;
+                    match param_ord < edge.argument_count && arg_idx < arguments.length {
+                        true -> arguments[arg_idx],
+                        false -> 0u64
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_case_ctor(
+        ops: @[|scalar|::ScalarOperation],
+        source: u64,
+        selected_case: u64,
+        remaining: u64
+    ) -> u64
+        requires remaining <= ops.length
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> ops.length,
+            false -> {
+                let idx: u64 = remaining - 1;
+                let op: |scalar|::ScalarOperation = ops[idx];
+                transition |scalar|::case_constructor(op.kind) && op.left == source && op.right == selected_case {
+                    true -> idx,
+                    false -> find_case_ctor(ops, source, selected_case, idx)
+                }
+            }
+        }
+    }
+
+    machine req_len_place(
+        locals: @|local_records|::Locals,
+        requirements: @|conditions|::Conditions,
+        val_id: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining {
+        transition remaining == 0 || remaining > requirements.rows.length {
+            true -> 0u64,
+            false -> {
+                let row: |conditions|::Comparison = requirements.rows[remaining - 1];
+                let ok_rel: bool8 = row.relation == |proposition|::LESS_OR_EQUAL || row.relation == |proposition|::LESS || row.relation == |proposition|::EQUAL;
+                let matched_place: u64 = match ok_rel && |conditions|::value_id(row.left) == val_id {
+                    true ->
+                        match row.right {
+                            |conditions|::Term::Field { place, slot } ->
+                                match slot == 1 && place != 0 && place <= locals.slots.length && locals.slots[place - 1].byte_view {
+                                    true -> place,
+                                    false -> 0u64
+                                },
+                            _ -> 0u64
+                        },
+                    false -> 0u64
+                };
+                transition matched_place != 0 {
+                    true -> matched_place,
+                    false -> req_len_place(locals, requirements, val_id, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine guard_len_place(
+        locals: @|local_records|::Locals,
+        block_rows: @[|scalar|::ScalarBlock],
+        record_rows: @[|inputs|::Input],
+        block_transfers: @[|inputs|::BlockInputs],
+        body: @|scalar|::ScalarBodyResult,
+        ops: @[|scalar|::ScalarOperation],
+        fact: |scalar|::BooleanGuard,
+        val_id: u64,
+        strict_only: bool8
+    ) -> u64 {
+        let cmp_idx: u64 = |crash_guards|::producer(ops, ops.length, fact.value);
+        transition fact.value == 0 || !fact.expected || cmp_idx >= ops.length {
+            true -> 0u64,
+            false -> {
+                let cmp: |scalar|::ScalarOperation = ops[cmp_idx];
+                let rel_ok: bool8 = cmp.kind == |scalar|::INTEGER_LESS_THAN || (!strict_only && (cmp.kind == |scalar|::INTEGER_LESS_OR_EQUAL || cmp.kind == |scalar|::INTEGER_EQUAL));
+                transition rel_ok && cmp.left == val_id {
+                    false -> 0u64,
+                    true -> {
+                        let len_idx: u64 = |crash_guards|::producer(ops, cmp_idx, cmp.right);
+                        let is_len_op: bool8 = len_idx < cmp_idx && len_idx < ops.length && (ops[len_idx].kind == |structural|::OP_BYTE_SEQUENCE_LENGTH
+                            || ops[len_idx].kind == |structural|::OP_ELEMENT_VIEW_LENGTH || (ops[len_idx].kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD
+                            && ops[len_idx].constant == 1u64));
+                        transition is_len_op {
+                            false -> 0u64,
+                            true -> canonical_byte_view_formal(locals, block_rows, record_rows, block_transfers, body, ops[len_idx].left)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Resolve a byte-view place to its invariant entry formal place across
+    // loop-carried structural block transfers (`B1 -> B2(out_line)` +
+    // `B11 -> B2(b2_view)`). Fails closed unless every incoming edge passes
+    // either the same formal place or `place` itself.
+    machine canonical_byte_view_formal(
+        locals: @|local_records|::Locals,
+        block_rows: @[|scalar|::ScalarBlock],
+        record_rows: @[|inputs|::Input],
+        block_transfers: @[|inputs|::BlockInputs],
+        body: @|scalar|::ScalarBodyResult,
+        place: u64
+    ) -> u64 {
+        let formal_count: u64 = body.layout.parameters.span.count as u64;
+        transition {
+            place == 0 || place > locals.slots.length || !locals.slots[place - 1].byte_view -> 0u64,
+            place <= formal_count -> place,
+            _ -> {
+                let owner_block_id: u64 = locals.slots[place - 1].block;
+                let owner_slot: u64 = |scalar|::block_index(block_rows, body, owner_block_id, body.block_count);
+                let owner_off: u64 = owner_slot -| body.first_block;
+                transition owner_block_id == 0 || owner_slot >= block_rows.length || owner_slot < body.first_block || owner_off >= block_transfers.length {
+                    true -> 0u64,
+                    false -> {
+                        let bparams: |inputs|::Span = block_transfers[owner_off].parameters;
+                        let bparam_count: u64 = bparams.count as u64;
+                        let ord: u64 = find_struct_param_ord(record_rows, bparams, bparam_count, place, 0);
+                        transition ord >= bparam_count {
+                            true -> 0u64,
+                            false ->
+                                scan_view_edges(locals, block_rows, record_rows, block_transfers, body, owner_block_id, place, ord, formal_count, 0, 0, false)
+                        }
+                    }
+                }
+            }
+        }
+
+        machine find_struct_param_ord(
+            record_rows: @[|inputs|::Input],
+            span: |inputs|::Span,
+            count: u64,
+            wanted: u64,
+            idx: u64
+        ) -> u64
+            requires idx <= count
+            terminates by count - idx {
+            transition idx == count {
+                true -> count,
+                false -> {
+                    let at: u64 = (span.first as u64) +| idx;
+                    transition at < record_rows.length && record_rows[at].place == wanted {
+                        true -> idx,
+                        false -> find_struct_param_ord(record_rows, span, count, wanted, idx + 1)
+                    }
+                }
+            }
+        }
+
+        machine check_transfer_edge(
+            record_rows: @[|inputs|::Input],
+            edge_span: |inputs|::Span,
+            place: u64,
+            ord: u64,
+            formal_count: u64,
+            current: u64
+        ) -> u64 {
+            let at: u64 = (edge_span.first as u64) +| ord;
+            transition ord >= (edge_span.count as u64) || at >= record_rows.length {
+                true -> 0u64,
+                false -> {
+                    let inp: |inputs|::Input = record_rows[at];
+                    transition {
+                        inp.projection.position != 0 -> 0u64,
+                        inp.place == place ->
+                            match current == 0 {
+                                true -> 18446744073709551615u64,
+                                false -> current
+                            },
+                        inp.place != 0 && inp.place <= formal_count ->
+                            match current == 0 || current == 18446744073709551615u64 || current == inp.place {
+                                true -> inp.place,
+                                false -> 0u64
+                            },
+                        _ -> 0u64
+                    }
+                }
+            }
+        }
+
+        machine scan_view_edges(
+            locals: @|local_records|::Locals,
+            block_rows: @[|scalar|::ScalarBlock],
+            record_rows: @[|inputs|::Input],
+            block_transfers: @[|inputs|::BlockInputs],
+            body: @|scalar|::ScalarBodyResult,
+            owner_block_id: u64,
+            place: u64,
+            ord: u64,
+            formal_count: u64,
+            slot: u64,
+            current: u64,
+            saw: bool8
+        ) -> u64
+            requires slot <= body.block_count
+            terminates by body.block_count - slot {
+            let self_only: u64 = 18446744073709551615u64;
+            transition {
+                slot == body.block_count ->
+                    match saw && current != 0 && current != self_only && current <= locals.slots.length && locals.slots[current - 1].byte_view {
+                        true -> current,
+                        false -> 0u64
+                    },
+                body.first_block >= block_rows.length || slot >= block_rows.length - body.first_block || slot >= block_transfers.length -> 0u64,
+                _ -> {
+                    let pred: |scalar|::ScalarBlock = block_rows[body.first_block + slot];
+                    let xfer: |inputs|::BlockInputs = block_transfers[slot];
+                    transition pred.exit {
+                        |scalar|::ScalarExit::Jump { successor } ->
+                            match successor.target == owner_block_id {
+                                false ->
+                                    scan_view_edges(
+                                        locals,
+                                        block_rows,
+                                        record_rows,
+                                        block_transfers,
+                                        body,
+                                        owner_block_id,
+                                        place,
+                                        ord,
+                                        formal_count,
+                                        slot + 1,
+                                        current,
+                                        saw
+                                    ),
+                                true -> {
+                                    let nxt: u64 = check_transfer_edge(record_rows, xfer.taken, place, ord, formal_count, current);
+                                    transition nxt == 0 {
+                                        true -> 0u64,
+                                        false ->
+                                            scan_view_edges(
+                                                locals,
+                                                block_rows,
+                                                record_rows,
+                                                block_transfers,
+                                                body,
+                                                owner_block_id,
+                                                place,
+                                                ord,
+                                                formal_count,
+                                                slot + 1,
+                                                nxt,
+                                                true
+                                            )
+                                    }
+                                }
+                            },
+                        |scalar|::ScalarExit::Conditional { when_true, when_false,.. } -> {
+                            let n1: u64 = match when_true.target == owner_block_id {
+                                false -> current,
+                                true -> check_transfer_edge(record_rows, xfer.taken, place, ord, formal_count, current)
+                            };
+                            let s1: bool8 = saw || when_true.target == owner_block_id;
+                            transition when_true.target == owner_block_id && n1 == 0 {
+                                true -> 0u64,
+                                false -> {
+                                    let n2: u64 = match when_false.target == owner_block_id {
+                                        false -> n1,
+                                        true -> check_transfer_edge(record_rows, xfer.other, place, ord, formal_count, n1)
+                                    };
+                                    let s2: bool8 = s1 || when_false.target == owner_block_id;
+                                    transition when_false.target == owner_block_id && n2 == 0 {
+                                        true -> 0u64,
+                                        false ->
+                                            scan_view_edges(
+                                                locals,
+                                                block_rows,
+                                                record_rows,
+                                                block_transfers,
+                                                body,
+                                                owner_block_id,
+                                                place,
+                                                ord,
+                                                formal_count,
+                                                slot + 1,
+                                                n2,
+                                                s2
+                                            )
+                                    }
+                                }
+                            }
+                        },
+                        _ ->
+                            scan_view_edges(
+                                locals,
+                                block_rows,
+                                record_rows,
+                                block_transfers,
+                                body,
+                                owner_block_id,
+                                place,
+                                ord,
+                                formal_count,
+                                slot + 1,
+                                current,
+                                saw
+                            )
+                    }
+                }
             }
         }
     }
