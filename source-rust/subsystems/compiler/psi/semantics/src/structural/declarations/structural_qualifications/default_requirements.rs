@@ -520,19 +520,123 @@ impl<'a> DefaultRequirements<'a> {
     }
 
     /// Whether any declared place in this machine carries a structural domain
-    /// or a type with default restoration requirements, or the machine builds
-    /// zero-initialized structural storage. When `false`, every operation in
-    /// this machine has an empty `DefaultRequirement` list.
+    /// or reaches a type with default restoration requirements (including
+    /// through `Reference` referents, `ElementView` elements, and
+    /// `RepresentationView` segments), or the machine builds zero-initialized
+    /// structural storage. When `false`, every operation in this machine has
+    /// an empty `DefaultRequirement` list.
     pub fn machine_has_any_defaults(&self) -> Judged<bool> {
         for &(_, ty, ref memberships) in &self.declared.declared {
             if !memberships.is_empty() || self.type_has_defaults(ty)? {
                 return Ok(true);
             }
         }
-        Ok(self
+        if self
             .machine
             .operations()
-            .any(|operation| matches!(operation.kind, OperationKind::EstablishZeroedStructural {})))
+            .any(|operation| matches!(operation.kind, OperationKind::EstablishZeroedStructural {}))
+        {
+            return Ok(true);
+        }
+        if !self.type_defaults.iter().any(|&has_defaults| has_defaults) {
+            return Ok(false);
+        }
+        // `type_has_defaults` intentionally skips `Reference` and `ElementView`
+        // targets because they are not inline descendants of a lender, yet
+        // `EstablishReference { storage: Some(_) }`, writes through borrowed
+        // references/element views, and `RepresentationView` projections can
+        // still owe default clauses on their target types.
+        let mut seen = vec![false; self.types.len()];
+        let mut pending = Vec::new();
+        let enqueue =
+            |target: StructuralTypeId, seen: &mut [bool], pending: &mut Vec<StructuralTypeId>| {
+                if let Some(position) = self.type_position(target)
+                    && !std::mem::replace(&mut seen[position], true)
+                {
+                    pending.push(target);
+                }
+            };
+        for &(_, ty, _) in &self.declared.declared {
+            enqueue(ty, &mut seen, &mut pending);
+        }
+        for operation in self.machine.operations() {
+            for (used, _) in operation.kind.storage_uses() {
+                let segments: &[StructuralPathSegment] = match used {
+                    terminal_psi::StructuralStorageUse::Projection(projection) => projection.path,
+                    terminal_psi::StructuralStorageUse::Element { descriptor, path } => {
+                        for segment in descriptor.path {
+                            if let StructuralPathSegment::RepresentationView {
+                                structural_type,
+                                ..
+                            } = *segment
+                            {
+                                enqueue(structural_type, &mut seen, &mut pending);
+                            }
+                        }
+                        path
+                    }
+                    terminal_psi::StructuralStorageUse::Type(target) => {
+                        enqueue(target, &mut seen, &mut pending);
+                        continue;
+                    }
+                    terminal_psi::StructuralStorageUse::Place(_)
+                    | terminal_psi::StructuralStorageUse::Canonical { .. }
+                    | terminal_psi::StructuralStorageUse::ObservedField { .. } => continue,
+                };
+                for segment in segments {
+                    if let StructuralPathSegment::RepresentationView {
+                        structural_type, ..
+                    } = *segment
+                    {
+                        enqueue(structural_type, &mut seen, &mut pending);
+                    }
+                }
+            }
+            for argument in operation.kind.structural_arguments() {
+                for segment in &argument.path {
+                    if let StructuralPathSegment::RepresentationView {
+                        structural_type, ..
+                    } = *segment
+                    {
+                        enqueue(structural_type, &mut seen, &mut pending);
+                    }
+                }
+            }
+        }
+        while let Some(ty) = pending.pop() {
+            if self.type_has_defaults(ty)? {
+                return Ok(true);
+            }
+            let declaration = self.declaration(ty)?;
+            match &declaration.shape {
+                StructuralTypeShape::Reference { referent, .. } => {
+                    enqueue(*referent, &mut seen, &mut pending);
+                }
+                StructuralTypeShape::ElementView { element, .. }
+                | StructuralTypeShape::FixedArray { element, .. } => {
+                    enqueue(*element, &mut seen, &mut pending);
+                }
+                StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+                | StructuralTypeShape::TargetSum { .. } => {
+                    for (_, field) in declaration.shape.fields_with_case() {
+                        if let terminal_psi::StructuralFieldType::Structural(nested) =
+                            field.field_type
+                        {
+                            enqueue(nested, &mut seen, &mut pending);
+                        }
+                    }
+                }
+                StructuralTypeShape::PrimitiveScalar(_)
+                | StructuralTypeShape::AtomicCell(_)
+                | StructuralTypeShape::ByteSequence(_)
+                | StructuralTypeShape::Opaque
+                | StructuralTypeShape::BorrowingOpaque { .. }
+                | StructuralTypeShape::TypeParameter => {}
+            }
+        }
+        Ok(false)
     }
 
     /// Whether `(root, path)` has any declared whole or projected domain membership.
