@@ -394,12 +394,25 @@ pub(super) fn validate_bodies_into(
         sorted_index_by_u64_id(&catalog.sets, set_id.get(), |row| row.id.get())
             .map(|set_index| catalog.sets[set_index].domains.as_slice())
     };
+    let sorted_bodies: std::borrow::Cow<'_, [MachineId]> =
+        if bodies.windows(2).all(|pair| pair[0] < pair[1]) {
+            std::borrow::Cow::Borrowed(bodies)
+        } else {
+            let mut copy = bodies.to_vec();
+            copy.sort_unstable();
+            copy.dedup();
+            std::borrow::Cow::Owned(copy)
+        };
+    let body_selected = |machine_id: MachineId| sorted_bodies.binary_search(&machine_id).is_ok();
     for coercion in &catalog.coercions {
         let (machine_index, machine) = lookup_machine(coercion.machine).ok_or(
             ScalarQualificationError::MalformedStructuralFoundation(
                 "scalar coercion lost its machine",
             ),
         )?;
+        if !body_selected(machine.id) {
+            continue;
+        }
         let view = machine_views[machine_index]
             .get_or_insert_with(|| MachineValidationView::build(machine));
         let source = view.value(coercion.source).ok_or(
@@ -566,6 +579,9 @@ pub(super) fn validate_bodies_into(
                 "scalar return lost its machine",
             ),
         )?;
+        if !body_selected(machine.id) {
+            continue;
+        }
         let view = machine_views[machine_index]
             .get_or_insert_with(|| MachineValidationView::build(machine));
         let result = machine
@@ -785,6 +801,9 @@ pub(super) fn validate_bodies_into(
         }
     }
     for machine in &module.machines {
+        if !body_selected(machine.id) {
+            continue;
+        }
         let declared_values = std::cell::OnceCell::new();
         for block in &machine.blocks {
             let successors: [Option<(EdgeId, semantic_vocabulary::BlockId, &[ValueId])>; 2] =
