@@ -877,23 +877,6 @@ data AdmittedInputBuffersOutcome {
     case Ok(bufs: AdmittedInputBuffers);
 }
 
-machine ad_alloc_zeroed<T [copy]>(
-    length: u64
-) -> |dyn|::CreateOutcome<T>
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<T>(length) {
-        |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as raw } ->
-            match |dyn|::resize_zeroed::<T>(move raw, length) {
-                |dyn|::GrowOutcome::Failed { buffer as back } -> {
-                    |dyn|::release::<T>(move back);
-                    |dyn|::CreateOutcome::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
-            }
-    }
-}
-
 machine ad_release(
     bufs: AdmittedInputBuffers
 )
@@ -921,7 +904,7 @@ machine ad_release(
 machine ad_alloc(
 ) -> AdmittedInputBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match ad_alloc_zeroed::<u8>(65536u64) {
+    match |dyn|::allocate_zeroed::<u8>(65536u64) {
         |dyn|::CreateOutcome::Failed -> {
             AdmittedInputBuffersOutcome::Failed
         },
@@ -933,7 +916,7 @@ machine ad_alloc_1(
     ad_types: |dyn|::DynamicBuffer<u8>
 ) -> AdmittedInputBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match ad_alloc_zeroed::<|abstract_ir|::ScalarBinding>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::ScalarBinding>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move ad_types);
             AdmittedInputBuffersOutcome::Failed
@@ -947,7 +930,7 @@ machine ad_alloc_2(
     ad_bindings: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding>
 ) -> AdmittedInputBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match ad_alloc_zeroed::<u32>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
+    match |dyn|::allocate_zeroed::<u32>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move ad_types);
             |dyn|::release::<|abstract_ir|::ScalarBinding>(move ad_bindings);
@@ -963,7 +946,7 @@ machine ad_alloc_3(
     ad_args: |dyn|::DynamicBuffer<u32>
 ) -> AdmittedInputBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match ad_alloc_zeroed::<u16>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
+    match |dyn|::allocate_zeroed::<u16>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move ad_types);
             |dyn|::release::<|abstract_ir|::ScalarBinding>(move ad_bindings);
@@ -981,7 +964,7 @@ machine ad_alloc_4(
     ad_ev_idx: |dyn|::DynamicBuffer<u16>
 ) -> AdmittedInputBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match ad_alloc_zeroed::<|abstract_ir|::IntegerEvidence>(|abstract_ir|::MAX_INTEGER_EVIDENCE) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::IntegerEvidence>(|abstract_ir|::MAX_INTEGER_EVIDENCE) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move ad_types);
             |dyn|::release::<|abstract_ir|::ScalarBinding>(move ad_bindings);
@@ -1001,7 +984,7 @@ machine ad_alloc_5(
     ad_ev_rows: |dyn|::DynamicBuffer<|abstract_ir|::IntegerEvidence>
 ) -> AdmittedInputBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match ad_alloc_zeroed::<|abstract_ir|::AdmittedFunctionInput>(|abstract_ir|::MAX_ABSTRACT_FUNCTIONS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::AdmittedFunctionInput>(|abstract_ir|::MAX_ABSTRACT_FUNCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move ad_types);
             |dyn|::release::<|abstract_ir|::ScalarBinding>(move ad_bindings);
@@ -1023,7 +1006,7 @@ machine ad_alloc_6(
     ad_fns: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedFunctionInput>
 ) -> AdmittedInputBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match ad_alloc_zeroed::<|abstract_ir|::AdmittedBlockInput>(|abstract_ir|::MAX_ABSTRACT_BLOCKS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::AdmittedBlockInput>(|abstract_ir|::MAX_ABSTRACT_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move ad_types);
             |dyn|::release::<|abstract_ir|::ScalarBinding>(move ad_bindings);
@@ -1048,7 +1031,7 @@ machine ad_alloc_7(
     ad_blks: |dyn|::DynamicBuffer<|abstract_ir|::AdmittedBlockInput>
 ) -> AdmittedInputBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match ad_alloc_zeroed::<|abstract_ir|::AdmittedOpInput>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::AdmittedOpInput>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move ad_types);
             |dyn|::release::<|abstract_ir|::ScalarBinding>(move ad_bindings);
@@ -1091,23 +1074,6 @@ data BatchProgramBuffersOutcome {
     case Ok(bufs: BatchProgramBuffers);
 }
 
-machine bt_alloc_zeroed<T [copy]>(
-    length: u64
-) -> |dyn|::CreateOutcome<T>
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<T>(length) {
-        |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as raw } ->
-            match |dyn|::resize_zeroed::<T>(move raw, length) {
-                |dyn|::GrowOutcome::Failed { buffer as back } -> {
-                    |dyn|::release::<T>(move back);
-                    |dyn|::CreateOutcome::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
-            }
-    }
-}
-
 machine bt_release(
     bufs: BatchProgramBuffers
 )
@@ -1135,7 +1101,7 @@ machine bt_release(
 machine bt_alloc(
 ) -> BatchProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match bt_alloc_zeroed::<|abstract_ir|::AbstractFunctionEntry>(|abstract_ir|::MAX_BATCH_FUNCTIONS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractFunctionEntry>(|abstract_ir|::MAX_BATCH_FUNCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             BatchProgramBuffersOutcome::Failed
         },
@@ -1147,7 +1113,7 @@ machine bt_alloc_1(
     bt_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>
 ) -> BatchProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match bt_alloc_zeroed::<|abstract_ir|::AbstractBlockEntry>(|abstract_ir|::MAX_BATCH_BLOCKS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractBlockEntry>(|abstract_ir|::MAX_BATCH_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
             BatchProgramBuffersOutcome::Failed
@@ -1161,7 +1127,7 @@ machine bt_alloc_2(
     bt_blocks: |dyn|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>
 ) -> BatchProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match bt_alloc_zeroed::<|abstract_ir|::AbstractTerminatorEntry>(|abstract_ir|::MAX_BATCH_BLOCKS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractTerminatorEntry>(|abstract_ir|::MAX_BATCH_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
             |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
@@ -1177,7 +1143,7 @@ machine bt_alloc_3(
     bt_terminators: |dyn|::DynamicBuffer<|abstract_ir|::AbstractTerminatorEntry>
 ) -> BatchProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match bt_alloc_zeroed::<|abstract_ir|::AbstractOperationEntry>(|abstract_ir|::MAX_BATCH_OPERATIONS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractOperationEntry>(|abstract_ir|::MAX_BATCH_OPERATIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
             |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
@@ -1195,7 +1161,7 @@ machine bt_alloc_4(
     bt_operations: |dyn|::DynamicBuffer<|abstract_ir|::AbstractOperationEntry>
 ) -> BatchProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match bt_alloc_zeroed::<u32>(|abstract_ir|::MAX_BATCH_ARGUMENTS) {
+    match |dyn|::allocate_zeroed::<u32>(|abstract_ir|::MAX_BATCH_ARGUMENTS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
             |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
@@ -1216,7 +1182,7 @@ machine bt_alloc_5(
     bt_arguments: |dyn|::DynamicBuffer<u32>
 ) -> BatchProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match bt_alloc_zeroed::<|abstract_ir|::ScalarBinding>(|abstract_ir|::MAX_BATCH_BINDINGS) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::ScalarBinding>(|abstract_ir|::MAX_BATCH_BINDINGS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
             |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
@@ -1239,7 +1205,7 @@ machine bt_alloc_6(
     bt_bindings: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding>
 ) -> BatchProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match bt_alloc_zeroed::<|proof|::AcceptedObligationFactRecord>(|abstract_ir|::MAX_BATCH_FACTS) {
+    match |dyn|::allocate_zeroed::<|proof|::AcceptedObligationFactRecord>(|abstract_ir|::MAX_BATCH_FACTS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
             |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
@@ -1264,7 +1230,7 @@ machine bt_alloc_7(
     bt_facts: |dyn|::DynamicBuffer<|proof|::AcceptedObligationFactRecord>
 ) -> BatchProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match bt_alloc_zeroed::<u8>(65536u64) {
+    match |dyn|::allocate_zeroed::<u8>(65536u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
             |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
