@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // Store stdout then stderr for each registration, in execution order. A
 // present zero-length slot requires silence. Omitted slots impose no check.
 // Keeping only lengths lets a replacement resize one packed byte range
@@ -457,7 +458,18 @@ machine write_bytes_prefix(
     terminates by bytes.length - index {
     transition {
         index == bytes.length -> true,
-        index >= output.length -> false,
+        bytes.length > output.length -> false,
+        bytes.length >= 32u64 && index <= bytes.length - 32u64 -> {
+            |byte_obs|::store_u64_le(output, index, |byte_obs|::load_u64_le(bytes, index));
+            |byte_obs|::store_u64_le(output, index + 8u64, |byte_obs|::load_u64_le(bytes, index + 8u64));
+            |byte_obs|::store_u64_le(output, index + 16u64, |byte_obs|::load_u64_le(bytes, index + 16u64));
+            |byte_obs|::store_u64_le(output, index + 24u64, |byte_obs|::load_u64_le(bytes, index + 24u64));
+            write_bytes_prefix(output, bytes, index + 32u64)
+        },
+        bytes.length >= 8u64 && index <= bytes.length - 8u64 -> {
+            |byte_obs|::store_u64_le(output, index, |byte_obs|::load_u64_le(bytes, index));
+            write_bytes_prefix(output, bytes, index + 8u64)
+        },
         _ -> {
             output[index] = bytes[index];
             write_bytes_prefix(output, bytes, index + 1u64)
