@@ -8,7 +8,7 @@ use terminal_psi::TerminalPsiIdentity;
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct CheckedProgramEntryTerminalReceipt {
     source_signature_identity: [u8; 32], // Digest of the checked source entry signature.
-    source_machine_name: String,
+    source_machine_name: Box<str>,
     declaration: terminal_psi::NominalDeclarationIdentity,
     terminal_psi_identity: TerminalPsiIdentity, // Published module identity this receipt attests to.
     terminal_entry: MachineId,                  // Entry machine inside the published module.
@@ -17,14 +17,14 @@ pub struct CheckedProgramEntryTerminalReceipt {
 impl CheckedProgramEntryTerminalReceipt {
     pub fn new(
         source_signature_identity: [u8; 32],
-        source_machine_name: String,
+        source_machine_name: impl Into<Box<str>>,
         declaration: terminal_psi::NominalDeclarationIdentity,
         terminal_psi_identity: TerminalPsiIdentity,
         terminal_entry: MachineId,
     ) -> Self {
         Self {
             source_signature_identity,
-            source_machine_name,
+            source_machine_name: source_machine_name.into(),
             declaration,
             terminal_psi_identity,
             terminal_entry,

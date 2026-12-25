@@ -39,14 +39,14 @@ pub(crate) fn issue(
             Some(_) if module.identities.text(declaration).is_none() => {
                 Err("entry schema lost its canonical declaration identity".into())
             }
-            Some(Err(reason)) => Err(reason.clone()),
-            Some(Ok(owners)) => owners.entry_requester(view, declaration),
+            Some(Err(reason)) => Err(reason.as_str().into()),
+            Some(Ok(owners)) => owners.entry_requester(view, declaration).map_err(Box::from),
         };
         entry_custody.push((declaration, custody));
     }
 
     let calling_custody = match owners {
-        Some(Err(reason)) => Err(reason.clone()),
+        Some(Err(reason)) => Err(reason.as_str().into()),
         _ if module.interfaces.calling_policy_requests.is_empty() => Ok(Vec::new()),
         None => Err("provider policies lost their source selection custody".into()),
         Some(Ok(owners)) => {
@@ -64,7 +64,7 @@ pub(crate) fn issue(
             }
             Ok(calling
                 .into_iter()
-                .map(|id| (id, owners.requester(view, id)))
+                .map(|id| (id, owners.requester(view, id).map_err(Box::from)))
                 .collect())
         }
     };

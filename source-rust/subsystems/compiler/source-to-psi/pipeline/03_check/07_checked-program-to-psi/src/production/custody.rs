@@ -42,8 +42,8 @@ impl ProducedTerminalProgram {
     ) -> Self {
         self.exported_machines
             .push(psi_publication_records::ExportedMachine {
-                target: target.to_owned(),
-                declaration_path: declaration_path.to_owned(),
+                target: target.into(),
+                declaration_path: declaration_path.into(),
                 machine,
             });
         self

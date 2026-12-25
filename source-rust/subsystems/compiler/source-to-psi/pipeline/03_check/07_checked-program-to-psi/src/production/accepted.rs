@@ -800,7 +800,7 @@ fn collect_calling_locations(
             Some((
                 *row.request.declaration.as_ref().ok()?,
                 psi_publication_records::CallingRelationshipLocation {
-                    path: origin.path.clone(),
+                    path: origin.path.as_str().into(),
                     line: origin.line,
                     column: origin.column,
                 },

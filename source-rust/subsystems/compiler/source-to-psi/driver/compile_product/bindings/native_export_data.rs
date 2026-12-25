@@ -673,7 +673,8 @@ pub fn materialize_exported_data_objects_from_side_tables(
     for export in exports {
         let target_name = export.target.canonical_name().to_owned();
         if objects.iter().any(|existing| {
-            existing.target == target_name && existing.declaration_path == export.declaration_path
+            existing.target.as_ref() == target_name
+                && existing.declaration_path.as_ref() == export.declaration_path
         }) {
             continue;
         }
@@ -768,8 +769,8 @@ pub fn materialize_exported_data_objects_from_side_tables(
         relocations.sort_by_key(|reloc| reloc.offset);
         let align = layout_entry.byte_alignment.max(1);
         objects.push(checked_program_to_psi::ExportedDataObject {
-            target: target_name,
-            declaration_path: export.declaration_path.clone(),
+            target: target_name.into(),
+            declaration_path: export.declaration_path.as_str().into(),
             bytes,
             align,
             relocations,

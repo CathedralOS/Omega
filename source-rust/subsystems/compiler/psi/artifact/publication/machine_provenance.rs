@@ -6,7 +6,7 @@ use source_text::SourceSpan;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TerminalMachineProvenance {
-    machines: Vec<(MachineId, (String, Option<SourceSpan>))>, // Strictly ascending by `MachineId`; dense IDs often sit at `id - 1`.
+    machines: Vec<(MachineId, (Box<str>, Option<SourceSpan>))>, // Strictly ascending by `MachineId`; dense IDs often sit at `id - 1`.
     callers: Vec<(MachineId, MachineId)>, // Strictly ascending by callee `MachineId`, mapping callee -> first-seen caller in BFS from root.
 }
 
@@ -25,7 +25,7 @@ impl record_storage::Record for TerminalMachineProvenance {
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
         input.record(|input| {
-            let machines = Vec::<(MachineId, (String, Option<SourceSpan>))>::read(input)?;
+            let machines = Vec::<(MachineId, (Box<str>, Option<SourceSpan>))>::read(input)?;
             if !machines.windows(2).all(|pair| pair[0].0 < pair[1].0) {
                 return Err(input.error("machine provenance rows are not strictly ascending"));
             }
@@ -44,7 +44,7 @@ impl record_storage::Record for TerminalMachineProvenance {
 }
 
 impl TerminalMachineProvenance {
-    fn machine_entry(&self, machine: MachineId) -> Option<&(String, Option<SourceSpan>)> {
+    fn machine_entry(&self, machine: MachineId) -> Option<&(Box<str>, Option<SourceSpan>)> {
         let first = self.machines.first()?;
         if machine <= first.0 {
             return (machine == first.0).then_some(&first.1);
@@ -112,6 +112,7 @@ impl TerminalMachineProvenance {
             callers: Vec::new(),
         };
         if let Some((name, span)) = name {
+            let name: Box<str> = Box::from(name);
             if let Some(slot) = entry
                 .get()
                 .checked_sub(1)
@@ -119,44 +120,44 @@ impl TerminalMachineProvenance {
                 && let Some((id, slot_entry)) = provenance.machines.get_mut(slot)
                 && *id == entry
             {
-                *slot_entry = (name.to_owned(), span);
+                *slot_entry = (name, span);
             } else if let Some(&(last, _)) = provenance.machines.last() {
                 if entry >= last {
                     if entry == last {
                         let last_index = provenance.machines.len() - 1;
-                        provenance.machines[last_index].1 = (name.to_owned(), span);
+                        provenance.machines[last_index].1 = (name, span);
                     } else {
-                        provenance.machines.push((entry, (name.to_owned(), span)));
+                        provenance.machines.push((entry, (name, span)));
                     }
                 } else {
                     let first = provenance.machines[0].0;
                     let last_index = provenance.machines.len() - 1;
                     if entry <= first {
                         if entry == first {
-                            provenance.machines[0].1 = (name.to_owned(), span);
+                            provenance.machines[0].1 = (name, span);
                         } else {
-                            provenance.machines.push((entry, (name.to_owned(), span)));
+                            provenance.machines.push((entry, (name, span)));
                             provenance.machines.rotate_right(1);
                         }
                     } else if last_index <= 1 {
-                        provenance.machines.push((entry, (name.to_owned(), span)));
+                        provenance.machines.push((entry, (name, span)));
                         provenance.machines[1..].rotate_right(1);
                     } else {
                         match provenance.machines[1..last_index]
                             .binary_search_by_key(&entry, |&(id, _)| id)
                         {
                             Ok(offset) => {
-                                provenance.machines[1 + offset].1 = (name.to_owned(), span);
+                                provenance.machines[1 + offset].1 = (name, span);
                             }
                             Err(offset) => {
-                                provenance.machines.push((entry, (name.to_owned(), span)));
+                                provenance.machines.push((entry, (name, span)));
                                 provenance.machines[1 + offset..].rotate_right(1);
                             }
                         }
                     }
                 }
             } else {
-                provenance.machines.push((entry, (name.to_owned(), span)));
+                provenance.machines.push((entry, (name, span)));
             }
         }
         let behaviors = &module.execution.unoptimized_behavior;
@@ -324,7 +325,13 @@ impl TerminalMachineProvenance {
         provenance
     }
 
-    pub fn name(&mut self, machine: MachineId, name: String, span: Option<SourceSpan>) {
+    pub fn name(
+        &mut self,
+        machine: MachineId,
+        name: impl Into<Box<str>>,
+        span: Option<SourceSpan>,
+    ) {
+        let name = name.into();
         if let Some(&(last, _)) = self.machines.last() {
             if last < machine {
                 self.machines.push((machine, (name, span)));
@@ -362,7 +369,7 @@ impl TerminalMachineProvenance {
     fn named_ancestor(
         &self,
         machine: MachineId,
-    ) -> Option<(MachineId, &(String, Option<SourceSpan>))> {
+    ) -> Option<(MachineId, &(Box<str>, Option<SourceSpan>))> {
         let mut current = machine;
         // Bounding hops by `callers.len()` guards against cycles in malformed persisted tables.
         for _ in 0..=self.callers.len() {
@@ -375,7 +382,7 @@ impl TerminalMachineProvenance {
     }
 
     pub fn exact_name(&self, machine: MachineId) -> Option<&str> {
-        self.machine_entry(machine).map(|(name, _)| name.as_str())
+        self.machine_entry(machine).map(|(name, _)| name.as_ref())
     }
 
     pub fn label(&self, machine: MachineId) -> String {
@@ -444,7 +451,7 @@ mod tests {
             },
         ];
         let mut names = TerminalMachineProvenance::default();
-        names.name(entry, "generic declaration label".into(), None);
+        names.name(entry, "generic declaration label", None);
         let rooted = names.for_root(&module, entry, Some(("selected application", None)));
         assert!(rooted.label(cleanup).contains("selected application"));
         assert!(!rooted.label(other).contains("selected application"));
@@ -547,8 +554,8 @@ mod tests {
         let m3 = MachineId::new(3).unwrap();
 
         let mut valid = TerminalMachineProvenance::default();
-        valid.name(m2, "helper".into(), None);
-        valid.name(m1, "entry".into(), None);
+        valid.name(m2, "helper", None);
+        valid.name(m1, "entry", None);
         let valid_bytes = record_storage::encode(&valid, Default::default()).unwrap();
         let raw_valid = RawTerminalMachineProvenance {
             machines: vec![(m1, ("entry".into(), None)), (m2, ("helper".into(), None))],

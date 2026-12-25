@@ -354,12 +354,12 @@ fn close_program_demand(
     }
     if let Some(metadata) = artifact.publication_metadata() {
         for export in metadata.exported_machines() {
-            if export.target == target_name {
+            if export.target.as_ref() == target_name {
                 roots.insert(export.machine);
             }
         }
         for data in metadata.exported_data() {
-            if data.target == target_name {
+            if data.target.as_ref() == target_name {
                 for relocation in &data.relocations {
                     roots.insert(relocation.target_machine);
                 }

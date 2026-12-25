@@ -33,7 +33,7 @@ pub(crate) fn refuse_at_calling_declaration(
     {
         diagnostic.resolved_location = Some(diagnostics::ResolvedSourceLocation {
             package: None,
-            path: std::path::PathBuf::from(&location.path),
+            path: std::path::PathBuf::from(location.path.as_ref()),
             line: location.line,
             column: location.column,
         });
