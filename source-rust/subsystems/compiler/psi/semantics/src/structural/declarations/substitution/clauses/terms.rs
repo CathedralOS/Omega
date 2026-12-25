@@ -55,8 +55,11 @@ pub(super) fn bound_term<Error: From<&'static str>>(
         ScalarTerm::DeclarationApplication { arguments, .. } if arguments.is_empty() => {
             return Ok(term.clone());
         }
-        ScalarTerm::Application { .. }
-        | semantic_vocabulary::scalar_integer_literal!()
+        ScalarTerm::Application {
+            application,
+            scalar_type,
+        } => return bindings.application(*application, *scalar_type),
+        semantic_vocabulary::scalar_integer_literal!()
         | ScalarTerm::Boolean(_)
         | ScalarTerm::IeeeFloatLiteral(_) => return Ok(term.clone()),
         _ => {}
@@ -130,8 +133,11 @@ pub(super) fn bound_term<Error: From<&'static str>>(
                 ScalarTerm::DeclarationApplication { arguments, .. } if arguments.is_empty() => {
                     term
                 }
-                ScalarTerm::Application { .. }
-                | semantic_vocabulary::scalar_integer_literal!()
+                ScalarTerm::Application {
+                    application,
+                    scalar_type,
+                } => bindings.application(*application, *scalar_type)?,
+                semantic_vocabulary::scalar_integer_literal!()
                 | ScalarTerm::Boolean(_)
                 | ScalarTerm::IeeeFloatLiteral(_) => term,
                 _ => {

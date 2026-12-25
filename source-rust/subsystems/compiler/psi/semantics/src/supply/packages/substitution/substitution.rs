@@ -231,6 +231,35 @@ impl Substitution<'_> {
         true
     }
 
+    fn identity_application_matches(
+        &self,
+        public_name: &str,
+        actual_name: &str,
+        witnesses: &[(&str, &str)],
+    ) -> bool {
+        let substitutions: Vec<_> = witnesses.iter().map(|&(name, _)| name).collect();
+        let Some(arguments) = application_identity::type_identity::package_applications::supplied(
+            public_name,
+            actual_name,
+            &substitutions,
+        ) else {
+            return false;
+        };
+        !arguments.is_empty()
+            && arguments.iter().all(|&(formal, argument)| {
+                witnesses
+                    .iter()
+                    .enumerate()
+                    .any(|(index, &(public, concrete))| {
+                        formal == public
+                            && (argument == concrete
+                                || self.type_index.find(self.actual[index]).is_some_and(|row| {
+                                    primitive_domain_argument(&row.shape, concrete, argument)
+                                }))
+                    })
+            })
+    }
+
     fn domain(
         &self,
         module: &TerminalModule,
@@ -252,36 +281,69 @@ impl Substitution<'_> {
         ) else {
             return false;
         };
-        let substitutions: Vec<_> = witnesses.iter().map(|&(name, _)| name).collect();
-        let Some(arguments) = application_identity::type_identity::package_applications::supplied(
-            public_name,
-            actual_name,
-            &substitutions,
-        ) else {
-            return false;
-        };
-        if arguments.is_empty()
-            || !arguments.iter().all(|&(formal, argument)| {
-                witnesses
-                    .iter()
-                    .enumerate()
-                    .any(|(index, &(public, concrete))| {
-                        formal == public
-                            && (argument == concrete
-                                || self.type_index.find(self.actual[index]).is_some_and(|row| {
-                                    primitive_domain_argument(&row.shape, concrete, argument)
-                                }))
-                    })
-            })
+        if public.identity == actual.identity && public.subject_identity == actual.subject_identity
         {
             return false;
         }
-        // Preserve subject, carrier, establishment routes, predicate,
-        // prerequisite memberships, access policy and content contract.
+        let public_carrier_name = self
+            .type_index
+            .find(public.carrier)
+            .and_then(|row| module.identities.text(row.identity));
+        let actual_carrier_name = self
+            .type_index
+            .find(actual.carrier)
+            .and_then(|row| module.identities.text(row.identity));
+        let identity_matches = if public.identity == actual.identity {
+            true
+        } else if let (Some(public_family), Some(actual_family)) = (
+            public_carrier_name.and_then(|carrier| {
+                terminal_psi::StructuralDomainDeclaration::carrier_qualified_family(
+                    public_name,
+                    carrier,
+                )
+            }),
+            actual_carrier_name.and_then(|carrier| {
+                terminal_psi::StructuralDomainDeclaration::carrier_qualified_family(
+                    actual_name,
+                    carrier,
+                )
+            }),
+        ) {
+            public_family == actual_family
+                || self.identity_application_matches(public_family, actual_family, &witnesses)
+        } else {
+            self.identity_application_matches(public_name, actual_name, &witnesses)
+        };
+        if !identity_matches {
+            return false;
+        }
+        if public.carrier != actual.carrier
+            && !self.check(
+                module,
+                vec![Comparison::Storage(public.carrier, actual.carrier)],
+            )
+        {
+            return false;
+        }
+        if public.subject_identity != actual.subject_identity {
+            let (Some(public_subject), Some(actual_subject)) = (
+                module.identities.text(public.subject_identity),
+                module.identities.text(actual.subject_identity),
+            ) else {
+                return false;
+            };
+            if !self.identity_application_matches(public_subject, actual_subject, &witnesses) {
+                return false;
+            }
+        }
+        // Preserve establishment routes, predicate, prerequisite memberships,
+        // access policy and content contract.
         let mut expected = public.clone();
         expected.id = actual.id;
         expected.semantic_domain = actual.semantic_domain;
         expected.identity = actual.identity;
+        expected.carrier = actual.carrier;
+        expected.subject_identity = actual.subject_identity;
         expected == *actual
     }
 
@@ -359,6 +421,39 @@ impl Substitution<'_> {
         for (public, opened) in expected.proof.ensures.iter_mut().zip(&actual.proof.ensures) {
             public.obligation = opened.obligation;
         }
+        let mut changed_places: Vec<(
+            semantic_vocabulary::PlaceId,
+            StructuralTypeId,
+            StructuralTypeId,
+        )> = expected
+            .proof
+            .structural_parameters
+            .iter()
+            .zip(&actual.proof.structural_parameters)
+            .filter(|(pub_param, act_param)| {
+                pub_param.place == act_param.place
+                    && pub_param.structural_type != act_param.structural_type
+            })
+            .map(|(pub_param, act_param)| {
+                (
+                    pub_param.place,
+                    pub_param.structural_type,
+                    act_param.structural_type,
+                )
+            })
+            .collect();
+        if let (Some(pub_res), Some(act_res)) = (
+            expected.proof_result.structural(),
+            actual.proof_result.structural(),
+        ) && pub_res.place == act_res.place
+            && pub_res.structural_type != act_res.structural_type
+        {
+            changed_places.push((
+                pub_res.place,
+                pub_res.structural_type,
+                act_res.structural_type,
+            ));
+        }
         if !self.parameters(
             module,
             &mut expected.structural_parameters,
@@ -372,6 +467,56 @@ impl Substitution<'_> {
         ) || !self.result(module, &mut expected, actual, nested)
         {
             return false;
+        }
+        if !changed_places.is_empty() {
+            for clause in &mut expected.proof.requires {
+                let Some(mapped) = requirements::remap_place_proposition(
+                    module,
+                    self.public,
+                    self.actual,
+                    &changed_places,
+                    clause,
+                ) else {
+                    return false;
+                };
+                *clause = mapped;
+            }
+            for clause in &mut expected.proof.source_checked_requires {
+                let Some(mapped) = requirements::remap_place_proposition(
+                    module,
+                    self.public,
+                    self.actual,
+                    &changed_places,
+                    clause,
+                ) else {
+                    return false;
+                };
+                *clause = mapped;
+            }
+            for clause in &mut expected.proof.ensures {
+                let Some(mapped) = requirements::remap_place_proposition(
+                    module,
+                    self.public,
+                    self.actual,
+                    &changed_places,
+                    &clause.proposition,
+                ) else {
+                    return false;
+                };
+                clause.proposition = mapped;
+            }
+            for entry in &mut expected.proof.outcome_specific_ensures {
+                let Some(mapped) = requirements::remap_place_proposition(
+                    module,
+                    self.public,
+                    self.actual,
+                    &changed_places,
+                    &entry.proposition,
+                ) else {
+                    return false;
+                };
+                entry.proposition = mapped;
+            }
         }
         // This equality includes the proof header, checked effects, evidence
         // lanes, reference regions, scalar qualifications and result.

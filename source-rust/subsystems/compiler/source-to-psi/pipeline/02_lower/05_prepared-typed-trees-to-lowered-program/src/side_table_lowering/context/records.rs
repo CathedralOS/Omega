@@ -33,13 +33,21 @@ impl<'a> SideTableContext<'a> {
                 if let Some(arg_ty) = TypeId::new(*raw_arg)
                     && let Some(row) = self.typed.type_pool.row(arg_ty)
                     && row.kind == TypeKind::Data
-                    && let Some(rec_id) = self.record_for_symbol(row.data_first)
-                    && let Some(rec) = self.records.get(rec_id)
                 {
-                    if rec.declaration_identity.is_type_application() {
-                        return rec.identity.as_ref().to_owned();
+                    if let Some(rec_id) = self.record_for_symbol(row.data_first)
+                        && let Some(rec) = self.records.get(rec_id)
+                    {
+                        if rec.declaration_identity.is_type_application() {
+                            return rec.identity.as_ref().to_owned();
+                        }
+                        return compound(TypeForm::Named, [atom(Label::Name, &rec.identity)]);
                     }
-                    return compound(TypeForm::Named, [atom(Label::Name, &rec.identity)]);
+                    if let Some(name) = self.nominal_index_label(arg) {
+                        return compound(
+                            TypeForm::Named,
+                            [atom(Label::Name, &format!("{name}@{}", row.data_first))],
+                        );
+                    }
                 }
                 compound(TypeForm::Named, [atom(Label::Name, &format!("#{raw_arg}"))])
             }
@@ -425,6 +433,14 @@ impl<'a> SideTableContext<'a> {
                                 return compound(
                                     TypeForm::Named,
                                     [atom(Label::Name, &rec.identity)],
+                                );
+                            }
+                            if let Some(name) =
+                                self.nominal_index_label(&CanonicalGenericArg::Raw(raw_arg))
+                            {
+                                return compound(
+                                    TypeForm::Named,
+                                    [atom(Label::Name, &format!("{name}@{}", arg_row.data_first))],
                                 );
                             }
                         }

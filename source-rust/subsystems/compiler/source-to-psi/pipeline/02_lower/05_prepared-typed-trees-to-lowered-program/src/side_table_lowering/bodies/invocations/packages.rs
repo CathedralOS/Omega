@@ -7,6 +7,67 @@ use semantic_vocabulary::StructuralTypeId;
 use typed_trees::package_openings::PackageOpeningHandle;
 use typed_trees::side_table::TypeKind;
 
+fn canonical_witness_type_identity(identity: &str) -> std::sync::Arc<str> {
+    if identity.starts_with("named(") || identity.starts_with("generic(") {
+        std::sync::Arc::from(identity)
+    } else {
+        use application_identity::type_identity::encoding::{atom, compound};
+        use application_identity::type_identity::vocabulary::{Label, TypeForm};
+        std::sync::Arc::from(compound(TypeForm::Named, [atom(Label::Name, identity)]))
+    }
+}
+
+fn substitute_canonical_generic_arg(
+    arg: &crate::side_table_lowering::context::CanonicalGenericArg,
+    binders: &[StructuralTypeId],
+    opened: &[StructuralTypeId],
+) -> crate::side_table_lowering::context::CanonicalGenericArg {
+    use crate::side_table_lowering::context::CanonicalGenericArg;
+    match arg {
+        CanonicalGenericArg::Witness(record) => {
+            if let Some(position) = binders.iter().position(|binder| binder == record)
+                && let Some(&actual) = opened.get(position)
+            {
+                CanonicalGenericArg::Witness(actual)
+            } else {
+                CanonicalGenericArg::Witness(*record)
+            }
+        }
+        CanonicalGenericArg::GenericInstance { owner_symbol, args } => {
+            CanonicalGenericArg::GenericInstance {
+                owner_symbol: *owner_symbol,
+                args: args
+                    .iter()
+                    .map(|nested| substitute_canonical_generic_arg(nested, binders, opened))
+                    .collect(),
+            }
+        }
+        CanonicalGenericArg::ConformanceValue {
+            trait_symbol,
+            trait_args,
+            members,
+        } => CanonicalGenericArg::ConformanceValue {
+            trait_symbol: *trait_symbol,
+            trait_args: trait_args
+                .iter()
+                .map(|nested| substitute_canonical_generic_arg(nested, binders, opened))
+                .collect(),
+            members: members.clone(),
+        },
+        CanonicalGenericArg::Reference { access, inner } => CanonicalGenericArg::Reference {
+            access: *access,
+            inner: std::sync::Arc::new(substitute_canonical_generic_arg(inner, binders, opened)),
+        },
+        CanonicalGenericArg::Slice(inner) => CanonicalGenericArg::Slice(std::sync::Arc::new(
+            substitute_canonical_generic_arg(inner, binders, opened),
+        )),
+        CanonicalGenericArg::ValueIndex
+        | CanonicalGenericArg::Raw(_)
+        | CanonicalGenericArg::ConstU64(_)
+        | CanonicalGenericArg::ConstBool(_) => arg.clone(),
+    }
+}
+
 impl BodyLowerer<'_, '_> {
     pub(super) fn package_receiver(&self, receiver: ExpressionHandle) -> bool {
         if self.context.package_schemas.is_empty() {
@@ -50,6 +111,7 @@ impl BodyLowerer<'_, '_> {
         };
         let mut new_identity = original.identity.as_ref().to_owned();
         let mut changed = false;
+        let mut replacements: Vec<(std::sync::Arc<str>, std::sync::Arc<str>)> = Vec::new();
         for (&formal, &actual) in binders.iter().zip(opened) {
             let (Some(formal_rec), Some(actual_rec)) = (
                 self.context.records.get(formal),
@@ -57,14 +119,16 @@ impl BodyLowerer<'_, '_> {
             ) else {
                 continue;
             };
+            let formal_id = canonical_witness_type_identity(&formal_rec.identity);
+            let actual_id = canonical_witness_type_identity(&actual_rec.identity);
             if application_identity::type_identity::package_applications::uses(
                 &new_identity,
-                &formal_rec.identity,
+                &formal_id,
             ) {
-                new_identity = new_identity
-                    .replace(formal_rec.identity.as_ref(), actual_rec.identity.as_ref());
+                new_identity = new_identity.replace(formal_id.as_ref(), actual_id.as_ref());
                 changed = true;
             }
+            replacements.push((formal_id, actual_id));
         }
         if !changed {
             return Ok(None);
@@ -74,119 +138,588 @@ impl BodyLowerer<'_, '_> {
                 return Ok(Some(existing_id));
             }
         }
-        let replacements: Vec<(std::sync::Arc<str>, std::sync::Arc<str>)> = binders
-            .iter()
-            .zip(opened)
-            .filter_map(|(&formal, &actual)| {
-                let formal_id = self.context.records.get(formal)?.identity.clone();
-                let actual_id = self.context.records.get(actual)?.identity.clone();
-                Some((formal_id, actual_id))
-            })
-            .collect();
         let mut cloned = original;
         cloned.identity = std::sync::Arc::from(new_identity);
-        let substitute_qualification =
-            |context: &mut SideTableContext<'_>, value_type: &mut ValueType| {
-                let qual = value_type.qualification();
-                if qual.domains.is_empty() {
-                    return;
-                }
-                let mut new_domains = crate::body::DomainSet::EMPTY;
-                let mut domain_changed = false;
-                for domain in qual.domains.members() {
-                    let mut mapped = domain;
-                    if let Some(domain_index) = domain.identity.0.checked_sub(1)
-                        && let Some((sym, canonical_args, labels, arg_identities)) = context
-                            .generic_access_domains
-                            .get(domain_index as usize)
-                            .cloned()
-                        && sym == domain.declaration.arena_index()
-                    {
-                        let mut new_ids = arg_identities.clone();
-                        let mut id_changed = false;
-                        for id_str in &mut new_ids {
-                            for (formal_id, actual_id) in &replacements {
-                                if id_str.contains(formal_id.as_ref()) {
-                                    *id_str = std::sync::Arc::from(
-                                        id_str.replace(formal_id.as_ref(), actual_id.as_ref()),
-                                    );
-                                    id_changed = true;
-                                }
+        let substitute_qualification = |context: &mut SideTableContext<'_>,
+                                        value_type: &mut ValueType,
+                                        rec_changed: bool| {
+            let qual = value_type.qualification();
+            if qual.domains.is_empty() {
+                return;
+            }
+            let mut new_domains = crate::body::DomainSet::EMPTY;
+            let mut domain_changed = false;
+            for domain in qual.domains.members() {
+                let mut mapped = domain;
+                let mut entry_changed = false;
+                if let Some(domain_index) = domain.identity.0.checked_sub(1)
+                    && let Some((sym, canonical_args, labels, arg_identities)) = context
+                        .generic_access_domains
+                        .get(domain_index as usize)
+                        .cloned()
+                    && sym == domain.declaration.arena_index()
+                {
+                    let mut new_ids = arg_identities.clone();
+                    let mut id_changed = false;
+                    for id_str in &mut new_ids {
+                        for (formal_id, actual_id) in &replacements {
+                            if id_str.contains(formal_id.as_ref()) {
+                                *id_str = std::sync::Arc::from(
+                                    id_str.replace(formal_id.as_ref(), actual_id.as_ref()),
+                                );
+                                id_changed = true;
                             }
-                        }
-                        if id_changed {
-                            let new_pos = if let Some(existing) = context
-                                .generic_access_domains
-                                .iter()
-                                .position(|(domain_symbol, _, _, ids)| {
-                                    *domain_symbol == sym && ids == &new_ids
-                                }) {
-                                existing
-                            } else {
-                                let next = context.generic_access_domains.len();
-                                context.generic_access_domains.push((
-                                    sym,
-                                    canonical_args,
-                                    labels,
-                                    new_ids,
-                                ));
-                                next
-                            };
-                            mapped = crate::body::DomainInstance {
-                                declaration: domain.declaration,
-                                identity: semantic_vocabulary::SemanticDomainId(new_pos as u32 + 1),
-                            };
-                            let carrier = match *value_type {
-                                ValueType::Record(rec, _, _) => Some(ValueType::record(rec)),
-                                ValueType::Scalar(scalar, _) => Some(ValueType::plain(scalar)),
-                                ValueType::Rigid(_) => None,
-                            };
-                            if !context
-                                .issued_domains
-                                .iter()
-                                .any(|(issued_domain, _)| *issued_domain == mapped)
-                            {
-                                context.issued_domains.push((mapped, carrier));
-                            }
-                            domain_changed = true;
                         }
                     }
-                    new_domains = new_domains.with(mapped).unwrap_or(new_domains);
+                    if id_changed {
+                        let new_pos = if let Some(existing) = context
+                            .generic_access_domains
+                            .iter()
+                            .position(|(domain_symbol, _, _, ids)| {
+                                *domain_symbol == sym && ids == &new_ids
+                            }) {
+                            existing
+                        } else {
+                            let next = context.generic_access_domains.len();
+                            context.generic_access_domains.push((
+                                sym,
+                                canonical_args,
+                                labels,
+                                new_ids,
+                            ));
+                            next
+                        };
+                        mapped = crate::body::DomainInstance {
+                            declaration: domain.declaration,
+                            identity: semantic_vocabulary::SemanticDomainId(new_pos as u32 + 1),
+                        };
+                        entry_changed = true;
+                        domain_changed = true;
+                    }
                 }
-                if domain_changed {
-                    let new_qual = crate::body::Qualification {
-                        policy: qual.policy,
-                        domains: new_domains,
+                if entry_changed || rec_changed {
+                    let carrier = match *value_type {
+                        ValueType::Record(rec, _, _) => Some(ValueType::record(rec)),
+                        ValueType::Scalar(scalar, _) => Some(ValueType::plain(scalar)),
+                        ValueType::Rigid(_) => None,
                     };
-                    *value_type = match *value_type {
-                        ValueType::Record(rec, _, regions) => {
-                            ValueType::Record(rec, new_qual, regions)
-                        }
-                        ValueType::Scalar(scalar, _) => ValueType::Scalar(scalar, new_qual),
-                        other => other,
-                    };
+                    if !context
+                        .issued_domains
+                        .iter()
+                        .any(|(issued_domain, issued_carrier)| {
+                            *issued_domain == mapped && *issued_carrier == carrier
+                        })
+                    {
+                        context.issued_domains.push((mapped, carrier));
+                    }
                 }
-            };
+                new_domains = new_domains.with(mapped).unwrap_or(new_domains);
+            }
+            if domain_changed {
+                let new_qual = crate::body::Qualification {
+                    policy: qual.policy,
+                    domains: new_domains,
+                };
+                *value_type = match *value_type {
+                    ValueType::Record(rec, _, regions) => ValueType::Record(rec, new_qual, regions),
+                    ValueType::Scalar(scalar, _) => ValueType::Scalar(scalar, new_qual),
+                    other => other,
+                };
+            }
+        };
         match &mut cloned.shape {
             StorageShape::Record(fields) => {
                 for field in fields {
-                    substitute_qualification(self.context, &mut field.value_type);
+                    let mut rec_changed = false;
+                    if let ValueType::Record(field_rec, qual, regions) = field.value_type
+                        && let Some(substituted_rec) =
+                            self.substitute_nominal_record_witnesses(field_rec, binders, opened)?
+                    {
+                        field.value_type = ValueType::Record(substituted_rec, qual, regions);
+                        rec_changed = substituted_rec != field_rec;
+                    }
+                    substitute_qualification(self.context, &mut field.value_type, rec_changed);
                 }
             }
             StorageShape::Sum(cases) => {
                 for case in cases {
                     for field in &mut case.fields {
-                        substitute_qualification(self.context, &mut field.value_type);
+                        let mut rec_changed = false;
+                        if let ValueType::Record(field_rec, qual, regions) = field.value_type
+                            && let Some(substituted_rec) = self
+                                .substitute_nominal_record_witnesses(field_rec, binders, opened)?
+                        {
+                            field.value_type = ValueType::Record(substituted_rec, qual, regions);
+                            rec_changed = substituted_rec != field_rec;
+                        }
+                        substitute_qualification(self.context, &mut field.value_type, rec_changed);
                     }
                 }
             }
             _ => {}
         }
+        for erased in &mut cloned.erased {
+            substitute_qualification(self.context, &mut erased.value_type, false);
+            let mut updated_type = erased.type_identity.as_ref().to_owned();
+            let mut type_changed = false;
+            for (formal_id, actual_id) in &replacements {
+                if updated_type.contains(formal_id.as_ref()) {
+                    updated_type = updated_type.replace(formal_id.as_ref(), actual_id.as_ref());
+                    type_changed = true;
+                }
+            }
+            if type_changed {
+                erased.type_identity = std::sync::Arc::from(updated_type);
+            }
+        }
+        if !cloned.requires.is_empty() {
+            struct WitnessLayoutRemap<'a, 'b> {
+                context: &'a mut SideTableContext<'b>,
+                machine_id: MachineId,
+                binders: &'a [StructuralTypeId],
+                opened: &'a [StructuralTypeId],
+            }
+            impl terminal_semantics::substitution::clauses::ClauseBindings for WitnessLayoutRemap<'_, '_> {
+                type Error = &'static str;
+
+                fn value(
+                    &mut self,
+                    id: semantic_vocabulary::ValueId,
+                    scalar_type: ScalarType,
+                ) -> Result<semantic_vocabulary::ScalarTerm, Self::Error> {
+                    Ok(semantic_vocabulary::ScalarTerm::Value { id, scalar_type })
+                }
+
+                fn application(
+                    &mut self,
+                    application: semantic_vocabulary::ScalarApplicationId,
+                    scalar_type: ScalarType,
+                ) -> Result<semantic_vocabulary::ScalarTerm, Self::Error> {
+                    if let Some(
+                        crate::side_table_lowering::context::ScalarAppEntry::LayoutObservation(
+                            subject,
+                            measurement,
+                        ),
+                    ) = self
+                        .context
+                        .layout_observations
+                        .get(application.get().saturating_sub(1) as usize)
+                        .copied()
+                        && let Some(position) =
+                            self.binders.iter().position(|&binder| binder == subject)
+                        && let Some(&actual) = self.opened.get(position)
+                        && let Ok(mapped) = self.context.intern_layout_observation(
+                            self.machine_id,
+                            actual,
+                            measurement,
+                        )
+                    {
+                        return Ok(semantic_vocabulary::ScalarTerm::Application {
+                            application: mapped,
+                            scalar_type,
+                        });
+                    }
+                    Ok(semantic_vocabulary::ScalarTerm::Application {
+                        application,
+                        scalar_type,
+                    })
+                }
+
+                fn field(
+                    &mut self,
+                    version: semantic_vocabulary::ContentPlaceVersion,
+                    root: semantic_vocabulary::PlaceId,
+                    path: &[semantic_vocabulary::CanonicalStructuralPathSegment],
+                    ty: ScalarType,
+                ) -> Result<semantic_vocabulary::ScalarTerm, Self::Error> {
+                    Ok(match ty {
+                        ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
+                            version,
+                            root,
+                            path: path.to_vec(),
+                        },
+                        ScalarType::Integer(scalar_type) => {
+                            semantic_vocabulary::ScalarTerm::IntegerField {
+                                version,
+                                root,
+                                path: path.to_vec(),
+                                scalar_type,
+                            }
+                        }
+                        ScalarType::IeeeFloat(format) => {
+                            semantic_vocabulary::ScalarTerm::IeeeFloatField {
+                                version,
+                                root,
+                                path: path.to_vec(),
+                                format,
+                            }
+                        }
+                        _ => return Err("unsupported field scalar in witness requirement remap"),
+                    })
+                }
+            }
+            let mut remap = WitnessLayoutRemap {
+                context: self.context,
+                machine_id: self.machine_id,
+                binders,
+                opened,
+            };
+            for clause in &mut cloned.requires {
+                if let Ok(mapped) =
+                    terminal_semantics::substitution::clauses::substitute_clause(clause, &mut remap)
+                {
+                    *clause = mapped;
+                }
+            }
+        }
+        let substituted_instance =
+            self.context
+                .data_instances
+                .find_by_record(record_id)
+                .map(|(owner_symbol, params)| {
+                    let args: Vec<_> = params
+                        .iter()
+                        .map(|arg| substitute_canonical_generic_arg(arg, binders, opened))
+                        .collect();
+                    (owner_symbol, args)
+                });
         let new_id = self.context.records.push(cloned);
         if let Some(meta) = self.context.record_metadata.get(record_id).cloned() {
             self.context.record_metadata.push(meta);
         }
+        if let Some((owner_symbol, args)) = substituted_instance {
+            self.context.data_instances.push(owner_symbol, args, new_id);
+        }
         Ok(Some(new_id))
+    }
+
+    fn substitute_callable_signature(
+        &mut self,
+        original: &crate::body::Signature,
+        binders: &[StructuralTypeId],
+        resolved: &[StructuralTypeId],
+    ) -> Checked<(crate::body::Signature, bool)> {
+        let mut signature = original.clone();
+        let mut changed = false;
+        let mut changed_places: Vec<(
+            semantic_vocabulary::PlaceId,
+            StructuralTypeId,
+            StructuralTypeId,
+        )> = Vec::new();
+        let mut next_place = 1u64;
+        let mut erased_iter = signature.erased.iter().copied().peekable();
+        let mut borrowed_iter = signature.borrowed.iter().peekable();
+        for (position, parameter) in signature.parameters.iter_mut().enumerate() {
+            let is_erased = erased_iter.next_if_eq(&position).is_some();
+            let is_borrowed = borrowed_iter
+                .next_if(|reference| reference.position == position)
+                .is_some();
+            let place = (!is_erased
+                && (is_borrowed || matches!(*parameter, ValueType::Record(..))))
+            .then(|| {
+                let id = semantic_vocabulary::PlaceId::new(next_place);
+                next_place += 1;
+                id
+            })
+            .flatten();
+            if let ValueType::Record(formal, ..) = parameter {
+                let before = *formal;
+                if let Some(pos) = binders.iter().position(|&binder| binder == before) {
+                    *formal = resolved[pos];
+                } else if let Some(StorageShape::Reference { referent, access }) = self
+                    .context
+                    .records
+                    .get(before)
+                    .map(|row| row.shape.clone())
+                    && let Some(pos) = binders.iter().position(|&binder| binder == referent)
+                {
+                    *formal = self.context.intern_reference_record(
+                        self.machine_id,
+                        ValueType::record(resolved[pos]),
+                        access,
+                    )?;
+                } else if let Some(substituted) =
+                    self.substitute_nominal_record_witnesses(before, binders, resolved)?
+                {
+                    *formal = substituted;
+                }
+                if *formal != before {
+                    changed = true;
+                    if let Some(place_id) = place {
+                        changed_places.push((place_id, before, *formal));
+                    }
+                }
+            }
+        }
+        let result_place = original.structural_result_place();
+        if let Some(ValueType::Record(formal, ..)) = &mut signature.result {
+            let before = *formal;
+            if let Some(pos) = binders.iter().position(|&binder| binder == before) {
+                *formal = resolved[pos];
+            } else if let Some(StorageShape::Reference { referent, access }) = self
+                .context
+                .records
+                .get(before)
+                .map(|row| row.shape.clone())
+                && let Some(pos) = binders.iter().position(|&binder| binder == referent)
+            {
+                *formal = self.context.intern_reference_record(
+                    self.machine_id,
+                    ValueType::record(resolved[pos]),
+                    access,
+                )?;
+            } else if let Some(substituted) =
+                self.substitute_nominal_record_witnesses(before, binders, resolved)?
+            {
+                *formal = substituted;
+            }
+            if *formal != before {
+                changed = true;
+                if let Some(place_id) = result_place {
+                    changed_places.push((place_id, before, *formal));
+                }
+            }
+        }
+        if !changed_places.is_empty()
+            && (!signature.requires.is_empty() || !signature.ensures.is_empty())
+        {
+            struct SignaturePlaceRemap<'a, 'b> {
+                context: &'a mut SideTableContext<'b>,
+                machine_id: MachineId,
+                binders: &'a [StructuralTypeId],
+                resolved: &'a [StructuralTypeId],
+                places: &'a [(
+                    semantic_vocabulary::PlaceId,
+                    StructuralTypeId,
+                    StructuralTypeId,
+                )],
+            }
+            impl SignaturePlaceRemap<'_, '_> {
+                fn remap_path(
+                    &self,
+                    root: semantic_vocabulary::PlaceId,
+                    path: &[semantic_vocabulary::CanonicalStructuralPathSegment],
+                ) -> Vec<semantic_vocabulary::CanonicalStructuralPathSegment> {
+                    use semantic_vocabulary::CanonicalStructuralPathSegment as Seg;
+                    let Some(&(_, mut pub_ty, mut act_ty)) =
+                        self.places.iter().find(|&&(place, _, _)| place == root)
+                    else {
+                        return path.to_vec();
+                    };
+                    let mut mapped = path.to_vec();
+                    let mut active_case_fields: Option<(
+                        Vec<crate::body::RecordField>,
+                        Vec<crate::body::RecordField>,
+                    )> = None;
+                    for segment in &mut mapped {
+                        match segment {
+                            Seg::Field(id) => {
+                                let (pub_fields, act_fields) =
+                                    if let Some((pf, af)) = active_case_fields.take() {
+                                        (pf, af)
+                                    } else {
+                                        if pub_ty == act_ty {
+                                            break;
+                                        }
+                                        let (Some(pr), Some(ar)) = (
+                                            self.context.records.get(pub_ty),
+                                            self.context.records.get(act_ty),
+                                        ) else {
+                                            break;
+                                        };
+                                        (pr.fields().to_vec(), ar.fields().to_vec())
+                                    };
+                                let Some(index) = pub_fields.iter().position(|f| f.id == *id)
+                                else {
+                                    break;
+                                };
+                                let Some(act_field) = act_fields.get(index) else {
+                                    break;
+                                };
+                                *id = act_field.id;
+                                match (pub_fields[index].value_type, act_field.value_type) {
+                                    (ValueType::Record(pt, ..), ValueType::Record(at, ..)) => {
+                                        pub_ty = pt;
+                                        act_ty = at;
+                                    }
+                                    _ => break,
+                                }
+                            }
+                            Seg::Case(case_id) => {
+                                if pub_ty == act_ty {
+                                    break;
+                                }
+                                let (Some(pr), Some(ar)) = (
+                                    self.context.records.get(pub_ty),
+                                    self.context.records.get(act_ty),
+                                ) else {
+                                    break;
+                                };
+                                let (pc, ac) = (pr.cases(), ar.cases());
+                                let Some(index) = pc.iter().position(|c| c.id == *case_id) else {
+                                    break;
+                                };
+                                let Some(act_case) = ac.get(index) else {
+                                    break;
+                                };
+                                *case_id = act_case.id;
+                                active_case_fields =
+                                    Some((pc[index].fields.clone(), act_case.fields.clone()));
+                            }
+                            Seg::FixedIndex(_) => {
+                                if pub_ty == act_ty {
+                                    break;
+                                }
+                                let (Some(pr), Some(ar)) = (
+                                    self.context.records.get(pub_ty),
+                                    self.context.records.get(act_ty),
+                                ) else {
+                                    break;
+                                };
+                                match (&pr.shape, &ar.shape) {
+                                    (
+                                        StorageShape::FixedArray { element: pe, .. },
+                                        StorageShape::FixedArray { element: ae, .. },
+                                    ) => {
+                                        pub_ty = *pe;
+                                        act_ty = *ae;
+                                    }
+                                    _ => break,
+                                }
+                            }
+                            Seg::Referent => {
+                                if pub_ty == act_ty {
+                                    break;
+                                }
+                                let (Some(pr), Some(ar)) = (
+                                    self.context.records.get(pub_ty),
+                                    self.context.records.get(act_ty),
+                                ) else {
+                                    break;
+                                };
+                                match (&pr.shape, &ar.shape) {
+                                    (
+                                        StorageShape::Reference {
+                                            referent: pr_id, ..
+                                        },
+                                        StorageShape::Reference {
+                                            referent: ar_id, ..
+                                        },
+                                    ) => {
+                                        pub_ty = *pr_id;
+                                        act_ty = *ar_id;
+                                    }
+                                    _ => break,
+                                }
+                            }
+                        }
+                    }
+                    mapped
+                }
+            }
+            impl terminal_semantics::substitution::clauses::ClauseBindings for SignaturePlaceRemap<'_, '_> {
+                type Error = &'static str;
+
+                fn value(
+                    &mut self,
+                    id: semantic_vocabulary::ValueId,
+                    scalar_type: ScalarType,
+                ) -> Result<semantic_vocabulary::ScalarTerm, Self::Error> {
+                    Ok(semantic_vocabulary::ScalarTerm::Value { id, scalar_type })
+                }
+
+                fn application(
+                    &mut self,
+                    application: semantic_vocabulary::ScalarApplicationId,
+                    scalar_type: ScalarType,
+                ) -> Result<semantic_vocabulary::ScalarTerm, Self::Error> {
+                    if let Some(
+                        crate::side_table_lowering::context::ScalarAppEntry::LayoutObservation(
+                            subject,
+                            measurement,
+                        ),
+                    ) = self
+                        .context
+                        .layout_observations
+                        .get(application.get().saturating_sub(1) as usize)
+                        .copied()
+                        && let Some(position) =
+                            self.binders.iter().position(|&binder| binder == subject)
+                        && let Some(&actual) = self.resolved.get(position)
+                        && let Ok(mapped) = self.context.intern_layout_observation(
+                            self.machine_id,
+                            actual,
+                            measurement,
+                        )
+                    {
+                        return Ok(semantic_vocabulary::ScalarTerm::Application {
+                            application: mapped,
+                            scalar_type,
+                        });
+                    }
+                    Ok(semantic_vocabulary::ScalarTerm::Application {
+                        application,
+                        scalar_type,
+                    })
+                }
+
+                fn field(
+                    &mut self,
+                    version: semantic_vocabulary::ContentPlaceVersion,
+                    root: semantic_vocabulary::PlaceId,
+                    path: &[semantic_vocabulary::CanonicalStructuralPathSegment],
+                    ty: ScalarType,
+                ) -> Result<semantic_vocabulary::ScalarTerm, Self::Error> {
+                    let mapped = self.remap_path(root, path);
+                    Ok(match ty {
+                        ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
+                            version,
+                            root,
+                            path: mapped,
+                        },
+                        ScalarType::Integer(scalar_type) => {
+                            semantic_vocabulary::ScalarTerm::IntegerField {
+                                version,
+                                root,
+                                path: mapped,
+                                scalar_type,
+                            }
+                        }
+                        ScalarType::IeeeFloat(format) => {
+                            semantic_vocabulary::ScalarTerm::IeeeFloatField {
+                                version,
+                                root,
+                                path: mapped,
+                                format,
+                            }
+                        }
+                        _ => return Err("unsupported field scalar in callable contract remap"),
+                    })
+                }
+            }
+            let mut remap = SignaturePlaceRemap {
+                context: self.context,
+                machine_id: self.machine_id,
+                binders,
+                resolved,
+                places: &changed_places,
+            };
+            for clause in &mut signature.requires {
+                if let Ok(mapped) =
+                    terminal_semantics::substitution::clauses::substitute_clause(clause, &mut remap)
+                {
+                    *clause = mapped;
+                }
+            }
+            for clause in &mut signature.ensures {
+                if let Ok(mapped) =
+                    terminal_semantics::substitution::clauses::substitute_clause(clause, &mut remap)
+                {
+                    *clause = mapped;
+                }
+            }
+        }
+        Ok((signature, changed))
     }
 
     pub(super) fn package_arguments(
@@ -402,6 +935,17 @@ impl BodyLowerer<'_, '_> {
             .into_iter()
             .map(|argument| argument.ok_or_else(invalid))
             .collect::<Checked<_>>()?;
+        for &witness_record in &resolved {
+            if let Some(rec) = self.context.records.get_mut(witness_record)
+                && !rec.declaration_identity.is_type_application()
+                && !rec.identity.starts_with("named(")
+                && !rec.identity.starts_with("generic(")
+            {
+                let raw = rec.identity.clone();
+                rec.identity = canonical_witness_type_identity(&raw);
+                rec.declaration_identity = crate::body::RecordIdentity::Named(raw);
+            }
+        }
         for (field_pos, formal_rec, qual, regions) in deferred_record_literals {
             if let Some(concrete_rec) =
                 self.substitute_nominal_record_witnesses(formal_rec, &binders, &resolved)?
@@ -435,57 +979,8 @@ impl BodyLowerer<'_, '_> {
             else {
                 continue;
             };
-            let mut signature = original.signature.clone();
-            let substitute_witness = |formal: StructuralTypeId| {
-                binders
-                    .iter()
-                    .position(|&binder| binder == formal)
-                    .map(|position| resolved[position])
-            };
-            for parameter in &mut signature.parameters {
-                if let ValueType::Record(formal, ..) = parameter {
-                    if let Some(actual) = substitute_witness(*formal) {
-                        *formal = actual;
-                    } else if let Some(StorageShape::Reference { referent, access }) = self
-                        .context
-                        .records
-                        .get(*formal)
-                        .map(|row| row.shape.clone())
-                        && let Some(actual) = substitute_witness(referent)
-                    {
-                        *formal = self.context.intern_reference_record(
-                            self.machine_id,
-                            ValueType::record(actual),
-                            access,
-                        )?;
-                    } else if let Some(substituted) =
-                        self.substitute_nominal_record_witnesses(*formal, &binders, &resolved)?
-                    {
-                        *formal = substituted;
-                    }
-                }
-            }
-            if let Some(ValueType::Record(formal, ..)) = &mut signature.result {
-                if let Some(actual) = substitute_witness(*formal) {
-                    *formal = actual;
-                } else if let Some(StorageShape::Reference { referent, access }) = self
-                    .context
-                    .records
-                    .get(*formal)
-                    .map(|row| row.shape.clone())
-                    && let Some(actual) = substitute_witness(referent)
-                {
-                    *formal = self.context.intern_reference_record(
-                        self.machine_id,
-                        ValueType::record(actual),
-                        access,
-                    )?;
-                } else if let Some(substituted) =
-                    self.substitute_nominal_record_witnesses(*formal, &binders, &resolved)?
-                {
-                    *formal = substituted;
-                }
-            }
+            let (signature, _) =
+                self.substitute_callable_signature(&original.signature, &binders, &resolved)?;
             let concrete_contract = self.context.intern_callable_contract(
                 format!(
                     "package#{}:{}:{}",
@@ -762,36 +1257,11 @@ impl BodyLowerer<'_, '_> {
                     .get(contract)
                     .ok_or_else(invalid)?
                     .clone();
-                let mut signature = original.signature.clone();
-                let mut changed = false;
-                for parameter in &mut signature.parameters {
-                    if let ValueType::Record(formal, ..) = parameter {
-                        if let Some(actual) = substitute(*formal) {
-                            *formal = actual;
-                            changed = true;
-                        } else if let Some(substituted) = self.substitute_nominal_record_witnesses(
-                            *formal,
-                            &binders,
-                            &opening.witnesses,
-                        )? {
-                            *formal = substituted;
-                            changed = true;
-                        }
-                    }
-                }
-                if let Some(ValueType::Record(formal, ..)) = &mut signature.result {
-                    if let Some(actual) = substitute(*formal) {
-                        *formal = actual;
-                        changed = true;
-                    } else if let Some(substituted) = self.substitute_nominal_record_witnesses(
-                        *formal,
-                        &binders,
-                        &opening.witnesses,
-                    )? {
-                        *formal = substituted;
-                        changed = true;
-                    }
-                }
+                let (signature, changed) = self.substitute_callable_signature(
+                    &original.signature,
+                    &binders,
+                    &opening.witnesses,
+                )?;
                 if !changed {
                     return Ok(stored);
                 }

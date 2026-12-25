@@ -597,8 +597,13 @@ pub(crate) fn declare<'a, 'b>(
                 // Keep erased fields in source order with their normalized type ID
                 // (contracts.md). They have no storage and are omitted from `identity_sink`.
                 for erased in record.erased.iter().filter(|erased| erased.case == case) {
+                    let field_decl_identity = record
+                        .declaration_identity
+                        .declaration()
+                        .map(|decl| identities.intern(&format!("{decl}::{}", erased.identity)))
+                        .unwrap_or_default();
                     let row = StructuralFieldDeclaration {
-                        declaration_identity: Default::default(),
+                        declaration_identity: field_decl_identity,
                         inline_carrier: None,
                         id: erased.id,
                         identity: identities.intern(&erased.identity),

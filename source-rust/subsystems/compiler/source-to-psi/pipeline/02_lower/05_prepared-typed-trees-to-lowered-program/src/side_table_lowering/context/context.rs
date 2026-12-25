@@ -602,7 +602,7 @@ impl DataInstanceTable {
         self.owner_args_buckets = buckets;
     }
 
-    fn push(
+    pub(in crate::side_table_lowering) fn push(
         &mut self,
         owner: u32,
         args: impl IntoIterator<Item = CanonicalGenericArg>,

@@ -508,7 +508,9 @@ data Settled [linear] {
 
 data SettleWord<T> = machine(
     owner: |owned|::ResidentOwner<PoolA, T>
-) -> Settled reaches none crashes? Trap;
+) -> Settled
+    ensures result.storage.base == owner.base, result.storage.length == owner.length
+    reaches none;
 
 data WordJob<some S> [linear] {
     owner: |owned|::ResidentOwner<PoolA, S>;
@@ -522,7 +524,9 @@ data PendingWord<some S> [linear] {
 
 data SettleCounter<T> = machine(
     owner: |owned|::ResidentOwner<PoolA, T>
-) -> Settled reaches none crashes? Trap;
+) -> Settled
+    ensures result.storage.base == owner.base, result.storage.length == owner.length
+    reaches none;
 
 data CounterJob<some S> [linear] {
     owner: |owned|::ResidentOwner<PoolA, S>;
@@ -536,7 +540,9 @@ data PendingCounter<some S> [linear] {
 
 machine mutate_and_retire_word(
     owner: |owned|::ResidentOwner<PoolA, Word>
-) -> Settled reaches none crashes? Trap {
+) -> Settled
+    ensures result.storage.base == owner.base, result.storage.length == owner.length
+    reaches none {
     mutable current: |owned|::ResidentOwner<PoolA, Word> = move owner;
     let view: @mutable Word = |owned|::borrow_resident_mut::<PoolA, Word>(@mutable current);
     let before: u64 = view.value;
@@ -546,16 +552,15 @@ machine mutate_and_retire_word(
     let { storage, align as retired_align, value } = move retired;
     transition before == 17 && value.prefix == 101 && value.value == 29 && value.suffix == 103 && retired_align == 8 {
         true -> Settled { storage: move storage, align: retired_align, result: value.value },
-        false -> bad_settle(move storage)
-    }
-    machine bad_settle(storage: |ext|::Extent) -> Settled crashes Trap {
-        crash Trap;
+        false -> Settled { storage: move storage, align: retired_align, result: 0u64 }
     }
 }
 
 machine mutate_and_retire_counter(
     owner: |owned|::ResidentOwner<PoolA, Counter>
-) -> Settled reaches none crashes? Trap {
+) -> Settled
+    ensures result.storage.base == owner.base, result.storage.length == owner.length
+    reaches none {
     mutable current: |owned|::ResidentOwner<PoolA, Counter> = move owner;
     let view: @mutable Counter = |owned|::borrow_resident_mut::<PoolA, Counter>(@mutable current);
     let before: u64 = view.count;
@@ -565,29 +570,34 @@ machine mutate_and_retire_counter(
     let { storage, align as retired_align, value } = move retired;
     transition before == 10 && value.count == 40 && value.bias == 2 && retired_align == 8 {
         true -> Settled { storage: move storage, align: retired_align, result: value.count +% value.bias },
-        false -> bad_settle(move storage)
-    }
-    machine bad_settle(storage: |ext|::Extent) -> Settled crashes Trap {
-        crash Trap;
+        false -> Settled { storage: move storage, align: retired_align, result: 0u64 }
     }
 }
 
-machine defer_word(job: WordJob) -> PendingWord reaches none {
+machine defer_word(job: WordJob) -> PendingWord
+    ensures result.owner.base == job.owner.base, result.owner.length == job.owner.length
+    reaches none {
     let { owner, settle } = move job;
     PendingWord { owner: move owner, settle: settle }
 }
 
-machine run_word(pending: PendingWord) -> Settled reaches none crashes? Trap {
+machine run_word(pending: PendingWord) -> Settled
+    ensures result.storage.base == pending.owner.base, result.storage.length == pending.owner.length
+    reaches none {
     let { owner, settle } = move pending;
     invoke settle(move owner)
 }
 
-machine defer_counter(job: CounterJob) -> PendingCounter reaches none {
+machine defer_counter(job: CounterJob) -> PendingCounter
+    ensures result.owner.base == job.owner.base, result.owner.length == job.owner.length
+    reaches none {
     let { owner, settle } = move job;
     PendingCounter { owner: move owner, settle: settle }
 }
 
-machine run_counter(pending: PendingCounter) -> Settled reaches none crashes? Trap {
+machine run_counter(pending: PendingCounter) -> Settled
+    ensures result.storage.base == pending.owner.base, result.storage.length == pending.owner.length
+    reaches none {
     let { owner, settle } = move pending;
     invoke settle(move owner)
 }
@@ -848,8 +858,8 @@ machine main() suspends? crashes? Trap {
             "let { owner, critical_step, close_sync as _, settle_async } = move job;",
         )
         .replace(
-            "let closed: u64 = (close_sync)(move held);",
-            "let closed: u64 = suspends? (settle_async)(move held);",
+            "let closed: u64 = invoke close_sync(move held);",
+            "let closed: u64 = suspends? invoke settle_async(move held);",
         );
     assert_ne!(suspend_in_critical, SOURCE);
     let (output, report) = program::invoke(&suspend_in_critical, &["--check"]);
@@ -862,8 +872,8 @@ machine main() suspends? crashes? Trap {
     // Negative twin 3: invoking the suspending `settle_async` operation without a `suspends?`
     // acknowledgement must be refused.
     let missing_ack = SOURCE.replace(
-        "let settled: u64 = suspends? (settle_async)(move held);",
-        "let settled: u64 = (settle_async)(move held);",
+        "let settled: u64 = suspends? invoke settle_async(move held);",
+        "let settled: u64 = invoke settle_async(move held);",
     );
     let (output, report) = program::invoke(&missing_ack, &["--check"]);
     assert!(!output.status.success(), "{report}");
