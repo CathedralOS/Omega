@@ -180,6 +180,37 @@ machine find_unique_view_field(
     }
 }
 
+machine access_view_err(
+    status: u8
+) -> AccessViewFieldOutcome {
+    AccessViewFieldOutcome { status: status, byte_offset: 0u32 }
+}
+
+machine resolve_access_view_field_row(
+    view_field: AccessViewFieldRow,
+    pointer_bytes: u64
+) -> AccessViewFieldOutcome {
+    let has_offset: bool8 = view_field.has_descriptor_offset || view_field.has_region_offset;
+    let offset_value: u64 = match view_field.has_descriptor_offset {
+        true -> view_field.descriptor_offset,
+        false -> view_field.region_offset
+    };
+    let has_length: bool8 = view_field.has_region_length || view_field.has_descriptor_length;
+    let length_value: u64 = match view_field.has_region_length {
+        true -> view_field.region_length,
+        false -> view_field.descriptor_length
+    };
+    match {
+        !view_field.has_read_accessor -> access_view_err(AV_ERR_NOT_READABLE),
+        !view_field.access_slot_found -> access_view_err(AV_ERR_SLOT_MISSING),
+        !view_field.slot_allows_read -> access_view_err(AV_ERR_NOT_READABLE),
+        !has_offset -> access_view_err(AV_ERR_OFFSET_MISSING_OR_OVERFLOW),
+        !has_length || pointer_bytes == 0u64 || length_value != pointer_bytes -> access_view_err(AV_ERR_WIDTH_MISMATCH),
+        offset_value > FFP_U32_MAX -> access_view_err(AV_ERR_OFFSET_MISSING_OR_OVERFLOW),
+        _ -> AccessViewFieldOutcome { status: AV_OK, byte_offset: offset_value as u32 }
+    }
+}
+
 public machine resolve_access_view_function_field(
     carrier_id: u64,
     pointer_bytes: u64,
@@ -188,97 +219,32 @@ public machine resolve_access_view_function_field(
 ) -> AccessViewFieldOutcome {
     let plan_hit: UniqueHit = find_unique_view_plan(plans, 0u64, carrier_id, 0u64, 0u64);
     match {
-        plan_hit.count == 0u64 -> AccessViewFieldOutcome { status: AV_ERR_PLAN_MISSING, byte_offset: 0u32 },
-        plan_hit.count > 1u64 -> AccessViewFieldOutcome { status: AV_ERR_PLAN_DUPLICATE, byte_offset: 0u32 },
+        plan_hit.count == 0u64 -> access_view_err(AV_ERR_PLAN_MISSING),
+        plan_hit.count > 1u64 -> access_view_err(AV_ERR_PLAN_DUPLICATE),
         _ -> {
             let plan: AccessViewPlanRow = plans[plan_hit.index];
-            match !plan.schema_found {
-                true -> AccessViewFieldOutcome { status: AV_ERR_SCHEMA_MISSING, byte_offset: 0u32 },
-                false ->
-                    match !plan.schema_owner_matches {
-                        true -> AccessViewFieldOutcome { status: AV_ERR_OWNER_MISMATCH, byte_offset: 0u32 },
-                        false ->
-                            match !plan.schema_is_record {
-                                true -> AccessViewFieldOutcome { status: AV_ERR_NOT_RECORD, byte_offset: 0u32 },
-                                false ->
-                                    match !plan.unique_live_address_field {
-                                        true -> AccessViewFieldOutcome { status: AV_ERR_FIELD_INVALID, byte_offset: 0u32 },
-                                        false ->
-                                            match plan.view_fields_start <= view_fields.length && plan.view_fields_len <= view_fields.length - plan.view_fields_start {
-                                                false -> AccessViewFieldOutcome { status: AV_ERR_VIEW_FIELD_MISSING, byte_offset: 0u32 },
-                                                true -> {
-                                                    let vf_hit: UniqueHit = find_unique_view_field(
-                                                        view_fields,
-                                                        plan.view_fields_start,
-                                                        plan.view_fields_start + plan.view_fields_len,
-                                                        plan.field_identity,
-                                                        0u64,
-                                                        0u64
-                                                    );
-                                                    match {
-                                                        vf_hit.count == 0u64 -> AccessViewFieldOutcome { status: AV_ERR_VIEW_FIELD_MISSING, byte_offset: 0u32 },
-                                                        vf_hit.count > 1u64 -> AccessViewFieldOutcome { status: AV_ERR_VIEW_FIELD_DUPLICATE, byte_offset: 0u32 },
-                                                        _ -> {
-                                                            let vf: AccessViewFieldRow = view_fields[vf_hit.index];
-                                                            match !vf.has_read_accessor {
-                                                                true -> AccessViewFieldOutcome { status: AV_ERR_NOT_READABLE, byte_offset: 0u32 },
-                                                                false ->
-                                                                    match !vf.access_slot_found {
-                                                                        true -> AccessViewFieldOutcome { status: AV_ERR_SLOT_MISSING, byte_offset: 0u32 },
-                                                                        false ->
-                                                                            match !vf.slot_allows_read {
-                                                                                true ->
-                                                                                    AccessViewFieldOutcome { status: AV_ERR_NOT_READABLE, byte_offset: 0u32 },
-                                                                                false -> {
-                                                                                    let has_off: bool8 = vf.has_descriptor_offset || vf.has_region_offset;
-                                                                                    let off_val: u64 = match vf.has_descriptor_offset {
-                                                                                        true -> vf.descriptor_offset,
-                                                                                        false -> vf.region_offset
-                                                                                    };
-                                                                                    let has_len: bool8 = vf.has_region_length || vf.has_descriptor_length;
-                                                                                    let len_val: u64 = match vf.has_region_length {
-                                                                                        true -> vf.region_length,
-                                                                                        false -> vf.descriptor_length
-                                                                                    };
-                                                                                    match !has_off {
-                                                                                        true ->
-                                                                                            AccessViewFieldOutcome {
-                                                                                                status: AV_ERR_OFFSET_MISSING_OR_OVERFLOW,
-                                                                                                byte_offset: 0u32
-                                                                                            },
-                                                                                        false ->
-                                                                                            match !has_len || pointer_bytes == 0u64 || len_val != pointer_bytes {
-                                                                                                true ->
-                                                                                                    AccessViewFieldOutcome {
-                                                                                                        status: AV_ERR_WIDTH_MISMATCH,
-                                                                                                        byte_offset: 0u32
-                                                                                                    },
-                                                                                                false ->
-                                                                                                    match off_val > FFP_U32_MAX {
-                                                                                                        true ->
-                                                                                                            AccessViewFieldOutcome {
-                                                                                                                status: AV_ERR_OFFSET_MISSING_OR_OVERFLOW,
-                                                                                                                byte_offset: 0u32
-                                                                                                            },
-                                                                                                        false ->
-                                                                                                            AccessViewFieldOutcome {
-                                                                                                                status: AV_OK,
-                                                                                                                byte_offset: off_val as u32
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
+            match {
+                !plan.schema_found -> access_view_err(AV_ERR_SCHEMA_MISSING),
+                !plan.schema_owner_matches -> access_view_err(AV_ERR_OWNER_MISMATCH),
+                !plan.schema_is_record -> access_view_err(AV_ERR_NOT_RECORD),
+                !plan.unique_live_address_field -> access_view_err(AV_ERR_FIELD_INVALID),
+                plan.view_fields_start > view_fields.length -> access_view_err(AV_ERR_VIEW_FIELD_MISSING),
+                plan.view_fields_len > view_fields.length - plan.view_fields_start -> access_view_err(AV_ERR_VIEW_FIELD_MISSING),
+                _ -> {
+                    let field_hit: UniqueHit = find_unique_view_field(
+                        view_fields,
+                        plan.view_fields_start,
+                        plan.view_fields_start + plan.view_fields_len,
+                        plan.field_identity,
+                        0u64,
+                        0u64
+                    );
+                    match {
+                        field_hit.count == 0u64 -> access_view_err(AV_ERR_VIEW_FIELD_MISSING),
+                        field_hit.count > 1u64 -> access_view_err(AV_ERR_VIEW_FIELD_DUPLICATE),
+                        _ -> resolve_access_view_field_row(view_fields[field_hit.index], pointer_bytes)
                     }
+                }
             }
         }
     }
@@ -650,6 +616,218 @@ machine route_immediate_admitted(
     }
 }
 
+data DomainGraphStepState [copy] {
+    done: bool8;
+    outcome: bool8;
+    sp: u64;
+    mode: u8;
+    enter_domain_idx: u64;
+    enter_carrier: u64;
+    return_val: bool8;
+}
+
+machine graph_step_done(
+    outcome: bool8
+) -> DomainGraphStepState
+    ensures result.sp == 0u64 {
+    DomainGraphStepState {
+        done: true,
+        outcome: outcome,
+        sp: 0u64,
+        mode: EVAL_MODE_RETURN,
+        enter_domain_idx: 0u64,
+        enter_carrier: 0u64,
+        return_val: outcome
+    }
+}
+
+machine graph_step_next(
+    sp: u64,
+    mode: u8,
+    enter_domain_idx: u64,
+    enter_carrier: u64,
+    return_val: bool8
+) -> DomainGraphStepState
+    ensures result.sp == sp {
+    DomainGraphStepState {
+        done: false,
+        outcome: false,
+        sp: sp,
+        mode: mode,
+        enter_domain_idx: enter_domain_idx,
+        enter_carrier: enter_carrier,
+        return_val: return_val
+    }
+}
+
+machine clear_visited_if_valid(
+    domain_count: u64,
+    visited: @mutable [bool8],
+    domain_index: u64
+)
+    requires domain_count <= visited.length {
+    match domain_index < domain_count {
+        true -> {
+            visited[domain_index] = false;
+        },
+        false -> {}
+    }
+}
+
+machine pop_frame_return(
+    domain_count: u64,
+    visited: @mutable [bool8],
+    domain_index: u64,
+    next_sp: u64,
+    return_val: bool8
+) -> DomainGraphStepState
+    requires domain_count <= visited.length
+    ensures result.sp == next_sp {
+    clear_visited_if_valid(domain_count, visited, domain_index);
+    graph_step_next(next_sp, EVAL_MODE_RETURN, 0u64, 0u64, return_val)
+}
+
+machine step_domain_graph_enter(
+    domains: @[DomainNodeRow],
+    routes: @[DomainRouteEdge],
+    visited: @mutable [bool8],
+    stack: @mutable [GraphEvalFrame],
+    sp: u64,
+    enter_domain_idx: u64,
+    enter_carrier: u64
+) -> DomainGraphStepState
+    requires domains.length <= visited.length
+    requires sp <= stack.length
+    ensures result.sp <= stack.length {
+    match enter_domain_idx >= domains.length || visited[enter_domain_idx] {
+        true -> graph_step_next(sp, EVAL_MODE_RETURN, 0u64, 0u64, false),
+        false -> {
+            let domain: DomainNodeRow = domains[enter_domain_idx];
+            let valid_domain: bool8 = domain.carrier_id == enter_carrier && domain.is_sealed && domain.routes_start <= routes.length && domain.routes_len <= routes.length - domain.routes_start;
+            match {
+                !valid_domain -> graph_step_next(sp, EVAL_MODE_RETURN, 0u64, 0u64, false),
+                domain.routes_len == 0u64 -> graph_step_next(sp, EVAL_MODE_RETURN, 0u64, 0u64, domain.external_entry_supplies),
+                sp >= stack.length -> graph_step_done(false),
+                _ -> {
+                    visited[enter_domain_idx] = true;
+                    stack[sp] = GraphEvalFrame {
+                        domain_index: enter_domain_idx,
+                        next_route_idx: domain.routes_start,
+                        routes_end: domain.routes_start + domain.routes_len,
+                        in_dep_scan: false,
+                        next_dep_idx: 0u64,
+                        deps_end: 0u64
+                    };
+                    graph_step_next(sp + 1u64, EVAL_MODE_STEP, 0u64, 0u64, false)
+                }
+            }
+        }
+    }
+}
+
+machine step_domain_graph_return(
+    domains: @[DomainNodeRow],
+    deps: @[DomainDepTarget],
+    visited: @mutable [bool8],
+    stack: @mutable [GraphEvalFrame],
+    sp: u64,
+    return_val: bool8
+) -> DomainGraphStepState
+    requires domains.length <= visited.length
+    requires sp <= stack.length
+    ensures result.sp <= stack.length {
+    match sp == 0u64 {
+        true -> graph_step_done(return_val),
+        false -> {
+            let top_idx: u64 = sp - 1u64;
+            let top: GraphEvalFrame = stack[top_idx];
+            match {
+                // Current dep-bearing route succeeded (OR over deps); advance to next route.
+                return_val && top.next_route_idx < top.routes_end -> {
+                    stack[top_idx] = GraphEvalFrame {
+                        domain_index: top.domain_index,
+                        next_route_idx: top.next_route_idx + 1u64,
+                        routes_end: top.routes_end,
+                        in_dep_scan: false,
+                        next_dep_idx: 0u64,
+                        deps_end: 0u64
+                    };
+                    graph_step_next(sp, EVAL_MODE_STEP, 0u64, 0u64, false)
+                },
+                // Try next dependency in OR scan; if exhausted, pop this frame with false.
+                !return_val && top.in_dep_scan && top.next_dep_idx < top.deps_end && top.next_dep_idx + 1u64 < top.deps_end && top.next_dep_idx + 1u64 < deps.length -> {
+                    let next_dep: u64 = top.next_dep_idx + 1u64;
+                    stack[top_idx] = GraphEvalFrame {
+                        domain_index: top.domain_index,
+                        next_route_idx: top.next_route_idx,
+                        routes_end: top.routes_end,
+                        in_dep_scan: true,
+                        next_dep_idx: next_dep,
+                        deps_end: top.deps_end
+                    };
+                    let dep: DomainDepTarget = deps[next_dep];
+                    graph_step_next(sp, EVAL_MODE_ENTER, dep.domain_index, dep.expected_carrier, false)
+                },
+                _ -> pop_frame_return(domains.length, visited, top.domain_index, top_idx, false)
+            }
+        }
+    }
+}
+
+machine step_domain_graph_route(
+    domains: @[DomainNodeRow],
+    routes: @[DomainRouteEdge],
+    deps: @[DomainDepTarget],
+    visited: @mutable [bool8],
+    stack: @mutable [GraphEvalFrame],
+    sp: u64
+) -> DomainGraphStepState
+    requires domains.length <= visited.length
+    requires sp <= stack.length
+    ensures result.sp <= stack.length {
+    match sp == 0u64 {
+        true -> graph_step_done(false),
+        false -> {
+            let top_idx: u64 = sp - 1u64;
+            let top: GraphEvalFrame = stack[top_idx];
+            match {
+                // All routes admitted (AND succeeded); pop with true.
+                top.next_route_idx >= top.routes_end -> pop_frame_return(domains.length, visited, top.domain_index, top_idx, true),
+                top.next_route_idx >= routes.length -> pop_frame_return(domains.length, visited, top.domain_index, top_idx, false),
+                _ -> {
+                    let route: DomainRouteEdge = routes[top.next_route_idx];
+                    match {
+                        !route_needs_deps(route) && route_immediate_admitted(route) -> {
+                            stack[top_idx] = GraphEvalFrame {
+                                domain_index: top.domain_index,
+                                next_route_idx: top.next_route_idx + 1u64,
+                                routes_end: top.routes_end,
+                                in_dep_scan: false,
+                                next_dep_idx: 0u64,
+                                deps_end: 0u64
+                            };
+                            graph_step_next(sp, EVAL_MODE_STEP, 0u64, 0u64, false)
+                        },
+                        route_needs_deps(route) && route_dep_precondition(route) && route.deps_len > 0u64 && route.deps_start < deps.length && route.deps_len <= deps.length - route.deps_start -> {
+                            stack[top_idx] = GraphEvalFrame {
+                                domain_index: top.domain_index,
+                                next_route_idx: top.next_route_idx,
+                                routes_end: top.routes_end,
+                                in_dep_scan: true,
+                                next_dep_idx: route.deps_start,
+                                deps_end: route.deps_start + route.deps_len
+                            };
+                            let dep: DomainDepTarget = deps[route.deps_start];
+                            graph_step_next(sp, EVAL_MODE_ENTER, dep.domain_index, dep.expected_carrier, false)
+                        },
+                        _ -> pop_frame_return(domains.length, visited, top.domain_index, top_idx, false)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Tail-recursive explicit-stack AND-OR DFS evaluator for sealed domain graphs.
 // Matches `admits_table_domain` / `admits_extent_domain` cycle-guarded semantics 1:1.
 machine eval_domain_graph_step(
@@ -670,334 +848,30 @@ machine eval_domain_graph_step(
     terminates by fuel {
     match fuel == 0u64 {
         true -> false,
-        false ->
-            match {
-                mode == EVAL_MODE_ENTER ->
-                    match enter_domain_idx < domains.length {
-                        false -> eval_domain_graph_step(domains, routes, deps, visited, stack, sp, EVAL_MODE_RETURN, 0u64, 0u64, false, fuel - 1u64),
-                        true ->
-                            match visited[enter_domain_idx] {
-                                true -> eval_domain_graph_step(domains, routes, deps, visited, stack, sp, EVAL_MODE_RETURN, 0u64, 0u64, false, fuel - 1u64),
-                                false -> {
-                                    let d: DomainNodeRow = domains[enter_domain_idx];
-                                    match d.carrier_id == enter_carrier && d.is_sealed && d.routes_start <= routes.length && d.routes_len <= routes.length - d.routes_start {
-                                        false ->
-                                            eval_domain_graph_step(domains, routes, deps, visited, stack, sp, EVAL_MODE_RETURN, 0u64, 0u64, false, fuel - 1u64),
-                                        true ->
-                                            match d.routes_len == 0u64 {
-                                                true ->
-                                                    eval_domain_graph_step(
-                                                        domains,
-                                                        routes,
-                                                        deps,
-                                                        visited,
-                                                        stack,
-                                                        sp,
-                                                        EVAL_MODE_RETURN,
-                                                        0u64,
-                                                        0u64,
-                                                        d.external_entry_supplies,
-                                                        fuel - 1u64
-                                                    ),
-                                                false ->
-                                                    match sp < stack.length {
-                                                        false -> false,
-                                                        true -> {
-                                                            visited[enter_domain_idx] = true;
-                                                            stack[sp] = GraphEvalFrame {
-                                                                domain_index: enter_domain_idx,
-                                                                next_route_idx: d.routes_start,
-                                                                routes_end: d.routes_start + d.routes_len,
-                                                                in_dep_scan: false,
-                                                                next_dep_idx: 0u64,
-                                                                deps_end: 0u64
-                                                            };
-                                                            eval_domain_graph_step(
-                                                                domains,
-                                                                routes,
-                                                                deps,
-                                                                visited,
-                                                                stack,
-                                                                sp + 1u64,
-                                                                EVAL_MODE_STEP,
-                                                                0u64,
-                                                                0u64,
-                                                                false,
-                                                                fuel - 1u64
-                                                            )
-                                                        }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
-                    },
-                mode == EVAL_MODE_RETURN ->
-                    match sp == 0u64 {
-                        true -> return_val,
-                        false -> {
-                            let top_idx: u64 = sp - 1u64;
-                            let top: GraphEvalFrame = stack[top_idx];
-                            match return_val {
-                                true ->
-                                    // Current dep-bearing route succeeded (OR over deps); advance to next route.
-                                    match top.next_route_idx < top.routes_end {
-                                        true -> {
-                                            stack[top_idx] = GraphEvalFrame {
-                                                domain_index: top.domain_index,
-                                                next_route_idx: top.next_route_idx + 1u64,
-                                                routes_end: top.routes_end,
-                                                in_dep_scan: false,
-                                                next_dep_idx: 0u64,
-                                                deps_end: 0u64
-                                            };
-                                            eval_domain_graph_step(domains, routes, deps, visited, stack, sp, EVAL_MODE_STEP, 0u64, 0u64, false, fuel - 1u64)
-                                        },
-                                        false -> {
-                                            match top.domain_index < domains.length {
-                                                true -> {
-                                                    visited[top.domain_index] = false;
-                                                },
-                                                false -> {}
-                                            };
-                                            eval_domain_graph_step(
-                                                domains,
-                                                routes,
-                                                deps,
-                                                visited,
-                                                stack,
-                                                top_idx,
-                                                EVAL_MODE_RETURN,
-                                                0u64,
-                                                0u64,
-                                                false,
-                                                fuel - 1u64
-                                            )
-                                        }
-                                    },
-                                false ->
-                                    // Try next dependency in OR scan; if exhausted, pop this frame with false.
-                                    match top.in_dep_scan && top.next_dep_idx < top.deps_end {
-                                        true -> {
-                                            let next_dep: u64 = top.next_dep_idx + 1u64;
-                                            match next_dep < top.deps_end && next_dep < deps.length {
-                                                true -> {
-                                                    stack[top_idx] = GraphEvalFrame {
-                                                        domain_index: top.domain_index,
-                                                        next_route_idx: top.next_route_idx,
-                                                        routes_end: top.routes_end,
-                                                        in_dep_scan: true,
-                                                        next_dep_idx: next_dep,
-                                                        deps_end: top.deps_end
-                                                    };
-                                                    let dep: DomainDepTarget = deps[next_dep];
-                                                    eval_domain_graph_step(
-                                                        domains,
-                                                        routes,
-                                                        deps,
-                                                        visited,
-                                                        stack,
-                                                        sp,
-                                                        EVAL_MODE_ENTER,
-                                                        dep.domain_index,
-                                                        dep.expected_carrier,
-                                                        false,
-                                                        fuel - 1u64
-                                                    )
-                                                },
-                                                false -> {
-                                                    match top.domain_index < domains.length {
-                                                        true -> {
-                                                            visited[top.domain_index] = false;
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    eval_domain_graph_step(
-                                                        domains,
-                                                        routes,
-                                                        deps,
-                                                        visited,
-                                                        stack,
-                                                        top_idx,
-                                                        EVAL_MODE_RETURN,
-                                                        0u64,
-                                                        0u64,
-                                                        false,
-                                                        fuel - 1u64
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            match top.domain_index < domains.length {
-                                                true -> {
-                                                    visited[top.domain_index] = false;
-                                                },
-                                                false -> {}
-                                            };
-                                            eval_domain_graph_step(
-                                                domains,
-                                                routes,
-                                                deps,
-                                                visited,
-                                                stack,
-                                                top_idx,
-                                                EVAL_MODE_RETURN,
-                                                0u64,
-                                                0u64,
-                                                false,
-                                                fuel - 1u64
-                                            )
-                                        }
-                                    }
-                            }
-                        }
-                    },
-                _ ->
-                    match sp == 0u64 {
-                        true -> false,
-                        false -> {
-                            let top_idx: u64 = sp - 1u64;
-                            let top: GraphEvalFrame = stack[top_idx];
-                            match top.next_route_idx >= top.routes_end {
-                                true -> {
-                                    // All routes admitted (AND succeeded); pop with true.
-                                    match top.domain_index < domains.length {
-                                        true -> {
-                                            visited[top.domain_index] = false;
-                                        },
-                                        false -> {}
-                                    };
-                                    eval_domain_graph_step(domains, routes, deps, visited, stack, top_idx, EVAL_MODE_RETURN, 0u64, 0u64, true, fuel - 1u64)
-                                },
-                                false ->
-                                    match top.next_route_idx < routes.length {
-                                        false -> {
-                                            match top.domain_index < domains.length {
-                                                true -> {
-                                                    visited[top.domain_index] = false;
-                                                },
-                                                false -> {}
-                                            };
-                                            eval_domain_graph_step(
-                                                domains,
-                                                routes,
-                                                deps,
-                                                visited,
-                                                stack,
-                                                top_idx,
-                                                EVAL_MODE_RETURN,
-                                                0u64,
-                                                0u64,
-                                                false,
-                                                fuel - 1u64
-                                            )
-                                        },
-                                        true -> {
-                                            let r: DomainRouteEdge = routes[top.next_route_idx];
-                                            match route_needs_deps(r) {
-                                                false ->
-                                                    match route_immediate_admitted(r) {
-                                                        true -> {
-                                                            stack[top_idx] = GraphEvalFrame {
-                                                                domain_index: top.domain_index,
-                                                                next_route_idx: top.next_route_idx + 1u64,
-                                                                routes_end: top.routes_end,
-                                                                in_dep_scan: false,
-                                                                next_dep_idx: 0u64,
-                                                                deps_end: 0u64
-                                                            };
-                                                            eval_domain_graph_step(
-                                                                domains,
-                                                                routes,
-                                                                deps,
-                                                                visited,
-                                                                stack,
-                                                                sp,
-                                                                EVAL_MODE_STEP,
-                                                                0u64,
-                                                                0u64,
-                                                                false,
-                                                                fuel - 1u64
-                                                            )
-                                                        },
-                                                        false -> {
-                                                            match top.domain_index < domains.length {
-                                                                true -> {
-                                                                    visited[top.domain_index] = false;
-                                                                },
-                                                                false -> {}
-                                                            };
-                                                            eval_domain_graph_step(
-                                                                domains,
-                                                                routes,
-                                                                deps,
-                                                                visited,
-                                                                stack,
-                                                                top_idx,
-                                                                EVAL_MODE_RETURN,
-                                                                0u64,
-                                                                0u64,
-                                                                false,
-                                                                fuel - 1u64
-                                                            )
-                                                        }
-                                                    },
-                                                true ->
-                                                    match route_dep_precondition(r) && r.deps_len > 0u64 && r.deps_start < deps.length && r.deps_len <= deps.length - r.deps_start {
-                                                        false -> {
-                                                            match top.domain_index < domains.length {
-                                                                true -> {
-                                                                    visited[top.domain_index] = false;
-                                                                },
-                                                                false -> {}
-                                                            };
-                                                            eval_domain_graph_step(
-                                                                domains,
-                                                                routes,
-                                                                deps,
-                                                                visited,
-                                                                stack,
-                                                                top_idx,
-                                                                EVAL_MODE_RETURN,
-                                                                0u64,
-                                                                0u64,
-                                                                false,
-                                                                fuel - 1u64
-                                                            )
-                                                        },
-                                                        true -> {
-                                                            stack[top_idx] = GraphEvalFrame {
-                                                                domain_index: top.domain_index,
-                                                                next_route_idx: top.next_route_idx,
-                                                                routes_end: top.routes_end,
-                                                                in_dep_scan: true,
-                                                                next_dep_idx: r.deps_start,
-                                                                deps_end: r.deps_start + r.deps_len
-                                                            };
-                                                            let dep: DomainDepTarget = deps[r.deps_start];
-                                                            eval_domain_graph_step(
-                                                                domains,
-                                                                routes,
-                                                                deps,
-                                                                visited,
-                                                                stack,
-                                                                sp,
-                                                                EVAL_MODE_ENTER,
-                                                                dep.domain_index,
-                                                                dep.expected_carrier,
-                                                                false,
-                                                                fuel - 1u64
-                                                            )
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
-                    }
+        false -> {
+            let next: DomainGraphStepState = match {
+                mode == EVAL_MODE_ENTER -> step_domain_graph_enter(domains, routes, visited, stack, sp, enter_domain_idx, enter_carrier),
+                mode == EVAL_MODE_RETURN -> step_domain_graph_return(domains, deps, visited, stack, sp, return_val),
+                _ -> step_domain_graph_route(domains, routes, deps, visited, stack, sp)
+            };
+            match next.done {
+                true -> next.outcome,
+                false ->
+                    eval_domain_graph_step(
+                        domains,
+                        routes,
+                        deps,
+                        visited,
+                        stack,
+                        next.sp,
+                        next.mode,
+                        next.enter_domain_idx,
+                        next.enter_carrier,
+                        next.return_val,
+                        fuel - 1u64
+                    )
             }
+        }
     }
 }
 

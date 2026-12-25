@@ -629,7 +629,6 @@
 92 source/subsystems/compiler/psi-to-code/verification/isa-conformance/checks/system_call.omg
 64 source/subsystems/compiler/psi-to-code/verification/isa-conformance/harness/conformance_harness.omg
 60 source/subsystems/compiler/psi-to-code/verification/native-bindings/function_field.omg
-112 source/subsystems/compiler/psi-to-code/verification/native-bindings/function_field_provenance.omg
 80 source/subsystems/compiler/psi-to-code/verification/native-bindings/provenance.omg
 52 source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/catalog.omg
 76 source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/selection.omg
