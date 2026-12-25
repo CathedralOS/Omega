@@ -12,6 +12,11 @@ public const ALPHA_WIDE_BIT_AND: u8 = 0u8;
 public const ALPHA_WIDE_BIT_OR: u8 = 1u8;
 public const ALPHA_WIDE_BIT_XOR: u8 = 2u8;
 
+public const ALPHA_WIDE_BIT_OP_LEADING_ZEROS: u8 = 0u8;
+public const ALPHA_WIDE_BIT_OP_TRAILING_ZEROS: u8 = 1u8;
+public const ALPHA_WIDE_BIT_OP_COUNT_ONES: u8 = 2u8;
+public const ALPHA_WIDE_BIT_OP_SWAP_BYTES: u8 = 3u8;
+
 const ALPHA_SIGN_BIT: u64 = 9223372036854775808u64;
 const ALPHA_ALL_ONES: u64 = 18446744073709551615u64;
 const ALPHA_TWO_POW_32: u64 = 4294967296u64;
@@ -976,6 +981,87 @@ public machine emit_wide_div_rem(
                             |tape|::pair(t, out, |tape|::MOV, dst_hi, 11u8);
                         }
                     };
+                }
+            };
+            true
+        }
+    }
+}
+
+// 128-bit unary bit operations (`LeadingZeros`, `TrailingZeros`, `CountOnes`,
+// `SwapBytes`) on `(src_lo, src_hi)` into `(dst_lo, dst_hi)`.
+// For count ops, `dst_lo` receives the count in `0..=128` and `dst_hi` receives `0`.
+// Clobbers `R3..R15`.
+public machine emit_wide_bit_op(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    op_kind: u8,
+    src_lo: u8,
+    src_hi: u8,
+    dst_lo: u8,
+    dst_hi: u8
+) -> bool8 {
+    let valid_op: bool8 = op_kind == ALPHA_WIDE_BIT_OP_LEADING_ZEROS || op_kind == ALPHA_WIDE_BIT_OP_TRAILING_ZEROS || op_kind == ALPHA_WIDE_BIT_OP_COUNT_ONES
+        || op_kind == ALPHA_WIDE_BIT_OP_SWAP_BYTES;
+    match !valid_op || !is_alloc_reg(src_lo) || !is_alloc_reg(src_hi) || !is_alloc_reg(dst_lo) || !is_alloc_reg(dst_hi) || dst_lo == dst_hi {
+        true -> false,
+        false -> {
+            // Stage input pair in R14/R15 (preserved across all `ops::emit_*_u64_r7` helpers).
+            |tape|::pair(t, out, |tape|::MOV, 14u8, src_lo);
+            |tape|::pair(t, out, |tape|::MOV, 15u8, src_hi);
+            match {
+                op_kind == ALPHA_WIDE_BIT_OP_LEADING_ZEROS -> {
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 15u8);
+                    let hi_zero: u64 = |tape|::forward(t, out);
+                    |tape|::pair(t, out, |tape|::MOV, 7u8, 15u8);
+                    |ops|::emit_clz_u64_r7(t, out);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, hi_zero);
+                    |tape|::pair(t, out, |tape|::MOV, 7u8, 14u8);
+                    |ops|::emit_clz_u64_r7(t, out);
+                    |tape|::immediate(t, out, 3u8, 64u64);
+                    |tape|::pair(t, out, |tape|::ADD, 7u8, 3u8);
+                    |tape|::resolve(t, out, done);
+                    |tape|::pair(t, out, |tape|::MOV, dst_lo, 7u8);
+                    |tape|::immediate(t, out, dst_hi, 0u64);
+                },
+                op_kind == ALPHA_WIDE_BIT_OP_TRAILING_ZEROS -> {
+                    |tape|::byte(t, out, |tape|::JZ);
+                    |tape|::byte(t, out, 14u8);
+                    let lo_zero: u64 = |tape|::forward(t, out);
+                    |tape|::pair(t, out, |tape|::MOV, 7u8, 14u8);
+                    |ops|::emit_ctz_u64_r7(t, out);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, lo_zero);
+                    |tape|::pair(t, out, |tape|::MOV, 7u8, 15u8);
+                    |ops|::emit_ctz_u64_r7(t, out);
+                    |tape|::immediate(t, out, 3u8, 64u64);
+                    |tape|::pair(t, out, |tape|::ADD, 7u8, 3u8);
+                    |tape|::resolve(t, out, done);
+                    |tape|::pair(t, out, |tape|::MOV, dst_lo, 7u8);
+                    |tape|::immediate(t, out, dst_hi, 0u64);
+                },
+                op_kind == ALPHA_WIDE_BIT_OP_COUNT_ONES -> {
+                    |tape|::pair(t, out, |tape|::MOV, 7u8, 14u8);
+                    |ops|::emit_popcnt_u64_r7(t, out);
+                    |tape|::pair(t, out, |tape|::MOV, 13u8, 7u8);
+                    |tape|::pair(t, out, |tape|::MOV, 7u8, 15u8);
+                    |ops|::emit_popcnt_u64_r7(t, out);
+                    |tape|::pair(t, out, |tape|::ADD, 7u8, 13u8);
+                    |tape|::pair(t, out, |tape|::MOV, dst_lo, 7u8);
+                    |tape|::immediate(t, out, dst_hi, 0u64);
+                },
+                _ -> {
+                    |tape|::pair(t, out, |tape|::MOV, 7u8, 15u8);
+                    |ops|::emit_bswap_u64_r7(t, out);
+                    |tape|::pair(t, out, |tape|::MOV, 13u8, 7u8);
+                    |tape|::pair(t, out, |tape|::MOV, 7u8, 14u8);
+                    |ops|::emit_bswap_u64_r7(t, out);
+                    |tape|::pair(t, out, |tape|::MOV, dst_lo, 13u8);
+                    |tape|::pair(t, out, |tape|::MOV, dst_hi, 7u8);
                 }
             };
             true

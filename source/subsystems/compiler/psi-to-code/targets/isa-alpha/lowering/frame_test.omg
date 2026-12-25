@@ -11543,6 +11543,67 @@ public machine test_wide_128_bit_integers_on_alpha_vm()
         },
         false -> require_true(false)
     };
+
+    // 11. 128-bit unary bit ops (CLZ, CTZ, popcount, byte swap) + invalid-kind rejection.
+    require_true(!|wide|::emit_wide_bit_op(@mutable bad_t, @mutable bad_code[..], 99u8, 16u8, 17u8, 18u8, 19u8));
+    require_true(!|wide|::emit_wide_bit_op(@mutable bad_t, @mutable bad_code[..], |wide|::ALPHA_WIDE_BIT_OP_LEADING_ZEROS, 16u8, 17u8, 18u8, 18u8));
+    mutable bt: |tape|::Tape;
+    mutable bcode: [u8; 8192];
+    bt.writing = true;
+    // CLZ(0) == 128, CTZ(0) == 128, popcnt(0) == 0.
+    |tape|::immediate(@mutable bt, @mutable bcode[..], 16u8, 0u64);
+    |tape|::immediate(@mutable bt, @mutable bcode[..], 17u8, 0u64);
+    require_true(|wide|::emit_wide_bit_op(@mutable bt, @mutable bcode[..], |wide|::ALPHA_WIDE_BIT_OP_LEADING_ZEROS, 16u8, 17u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable bt, @mutable bcode[..], 20u8, 128u64);
+    emit_assert_reg_eq(@mutable bt, @mutable bcode[..], 21u8, 0u64);
+    require_true(|wide|::emit_wide_bit_op(@mutable bt, @mutable bcode[..], |wide|::ALPHA_WIDE_BIT_OP_TRAILING_ZEROS, 16u8, 17u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable bt, @mutable bcode[..], 20u8, 128u64);
+    emit_assert_reg_eq(@mutable bt, @mutable bcode[..], 21u8, 0u64);
+    require_true(|wide|::emit_wide_bit_op(@mutable bt, @mutable bcode[..], |wide|::ALPHA_WIDE_BIT_OP_COUNT_ONES, 16u8, 17u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable bt, @mutable bcode[..], 20u8, 0u64);
+    emit_assert_reg_eq(@mutable bt, @mutable bcode[..], 21u8, 0u64);
+    // CLZ(1) == 127, CTZ(1) == 0, CLZ(1 << 64) == 63, CTZ(1 << 64) == 64.
+    |tape|::immediate(@mutable bt, @mutable bcode[..], 16u8, 1u64);
+    |tape|::immediate(@mutable bt, @mutable bcode[..], 17u8, 0u64);
+    require_true(|wide|::emit_wide_bit_op(@mutable bt, @mutable bcode[..], |wide|::ALPHA_WIDE_BIT_OP_LEADING_ZEROS, 16u8, 17u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable bt, @mutable bcode[..], 20u8, 127u64);
+    require_true(|wide|::emit_wide_bit_op(@mutable bt, @mutable bcode[..], |wide|::ALPHA_WIDE_BIT_OP_TRAILING_ZEROS, 16u8, 17u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable bt, @mutable bcode[..], 20u8, 0u64);
+    |tape|::immediate(@mutable bt, @mutable bcode[..], 16u8, 0u64);
+    |tape|::immediate(@mutable bt, @mutable bcode[..], 17u8, 1u64);
+    require_true(|wide|::emit_wide_bit_op(@mutable bt, @mutable bcode[..], |wide|::ALPHA_WIDE_BIT_OP_LEADING_ZEROS, 16u8, 17u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable bt, @mutable bcode[..], 20u8, 63u64);
+    require_true(|wide|::emit_wide_bit_op(@mutable bt, @mutable bcode[..], |wide|::ALPHA_WIDE_BIT_OP_TRAILING_ZEROS, 16u8, 17u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable bt, @mutable bcode[..], 20u8, 64u64);
+    // CLZ(1 << 127) == 0, CTZ(1 << 127) == 127, popcnt(0xFF..FF, 0xFF..FF) == 128.
+    |tape|::immediate(@mutable bt, @mutable bcode[..], 16u8, 0u64);
+    |tape|::immediate(@mutable bt, @mutable bcode[..], 17u8, 9223372036854775808u64);
+    require_true(|wide|::emit_wide_bit_op(@mutable bt, @mutable bcode[..], |wide|::ALPHA_WIDE_BIT_OP_LEADING_ZEROS, 16u8, 17u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable bt, @mutable bcode[..], 20u8, 0u64);
+    require_true(|wide|::emit_wide_bit_op(@mutable bt, @mutable bcode[..], |wide|::ALPHA_WIDE_BIT_OP_TRAILING_ZEROS, 16u8, 17u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable bt, @mutable bcode[..], 20u8, 127u64);
+    |tape|::immediate(@mutable bt, @mutable bcode[..], 16u8, 18446744073709551615u64);
+    |tape|::immediate(@mutable bt, @mutable bcode[..], 17u8, 18446744073709551615u64);
+    require_true(|wide|::emit_wide_bit_op(@mutable bt, @mutable bcode[..], |wide|::ALPHA_WIDE_BIT_OP_COUNT_ONES, 16u8, 17u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable bt, @mutable bcode[..], 20u8, 128u64);
+    emit_assert_reg_eq(@mutable bt, @mutable bcode[..], 21u8, 0u64);
+    // SwapBytes in-place (dst aliases src):
+    // (0x0102030405060708, 0x090A0B0C0D0E0F10) -> (0x100F0E0D0C0B0A09, 0x0807060504030201).
+    |tape|::immediate(@mutable bt, @mutable bcode[..], 16u8, 72623859790382856u64);
+    |tape|::immediate(@mutable bt, @mutable bcode[..], 17u8, 651345242494996240u64);
+    require_true(|wide|::emit_wide_bit_op(@mutable bt, @mutable bcode[..], |wide|::ALPHA_WIDE_BIT_OP_SWAP_BYTES, 16u8, 17u8, 16u8, 17u8));
+    emit_assert_reg_eq(@mutable bt, @mutable bcode[..], 16u8, 1157159078456920585u64);
+    emit_assert_reg_eq(@mutable bt, @mutable bcode[..], 17u8, 578437695752307201u64);
+    |tape|::immediate(@mutable bt, @mutable bcode[..], 0u8, 0u64);
+    |tape|::byte(@mutable bt, @mutable bcode[..], |tape|::HALT);
+    |tape|::byte(@mutable bt, @mutable bcode[..], 0u8);
+    match bt.length <= bcode.length {
+        true -> {
+            let bran: AlphaFullRunOutcome = eval_alpha_full_tape(@bcode[..], bt.length, @stdin[..0]);
+            require_true(bran.halted && bran.exit_code == 0u64);
+        },
+        false -> require_true(false)
+    };
 }
 
 public machine test_packed_128_bit_ops_on_alpha_vm()
