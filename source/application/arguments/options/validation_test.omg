@@ -151,6 +151,28 @@ public machine test_token_and_directory_mapping_policies()
     // "::/guest" (index 0) is rejected
     let bad_map: [u8; 5] = [58u8, 58u8, 47u8, 97u8, 98u8];
     assert_true(!|cap|::find_directory_mapping_separator(@bad_map[..]).found);
+
+    // Full directory mapping validation mirrors parse_directory + valid_components.
+    let valid_root: |cap|::DirectoryMappingCheck = |cap|::validate_directory_mapping("/host::/", false);
+    assert_true(valid_root.status == |cap|::DIR_MAP_OK && valid_root.separator == 5u64);
+    let valid_nested: |cap|::DirectoryMappingCheck = |cap|::validate_directory_mapping("C:\\dir::/a/b", true);
+    assert_true(valid_nested.status == |cap|::DIR_MAP_OK && valid_nested.separator == 6u64);
+    assert_true(|cap|::validate_directory_mapping("a::/b::/c", false).status == |cap|::DIR_MAP_OK);
+    assert_true(|cap|::validate_directory_mapping("/host:/guest", false).status == |cap|::DIR_MAP_ERR_SEPARATOR);
+    assert_true(|cap|::validate_directory_mapping("::/guest", false).status == |cap|::DIR_MAP_ERR_SEPARATOR);
+    let nul_host: [u8; 10] = [97u8, 0u8, 98u8, 58u8, 58u8, 47u8, 100u8, 105u8, 114u8, 115u8];
+    assert_true(|cap|::validate_directory_mapping(@nul_host[..], false).status == |cap|::DIR_MAP_ERR_NUL_IN_HOST);
+    assert_true(|cap|::validate_directory_mapping("/host::/a/../b", false).status == |cap|::DIR_MAP_ERR_INVALID_GUEST);
+    assert_true(|cap|::validate_directory_mapping("/host::/a/./b", false).status == |cap|::DIR_MAP_ERR_INVALID_GUEST);
+    assert_true(|cap|::validate_directory_mapping("/host::/a//b", false).status == |cap|::DIR_MAP_ERR_INVALID_GUEST);
+    assert_true(|cap|::validate_directory_mapping("/host::/a/", false).status == |cap|::DIR_MAP_ERR_INVALID_GUEST);
+    assert_true(|cap|::validate_directory_mapping("/host::/a\\b", false).status == |cap|::DIR_MAP_ERR_INVALID_GUEST);
+    assert_true(|cap|::validate_directory_mapping("/host::/C:foo", true).status == |cap|::DIR_MAP_ERR_INVALID_GUEST);
+    assert_true(|cap|::validate_directory_mapping("/host::/C:foo", false).status == |cap|::DIR_MAP_OK);
+    let nul_guest_map: [u8; 11] = [
+        47u8, 104u8, 58u8, 58u8, 47u8, 97u8, 0u8, 98u8, 47u8, 99u8, 100u8
+    ];
+    assert_true(|cap|::validate_directory_mapping(@nul_guest_map[..], false).status == |cap|::DIR_MAP_ERR_INVALID_GUEST);
 }
 
 public machine test_flag_combination_validators()

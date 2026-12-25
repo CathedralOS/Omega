@@ -218,8 +218,11 @@ machine parse_run_loop(
                                     transition val_len <= scratch.length {
                                         false -> |request|::Invocation::ReadError,
                                         true -> {
-                                            let sep: |policies|::OptionalU64 = |policies|::find_directory_mapping_separator(@scratch[0u64..val_len]);
-                                            match |policies|::option_value_admissible(@scratch[0u64..val_len]) && sep.found {
+                                            let check: |policies|::DirectoryMappingCheck = |policies|::validate_directory_mapping(
+                                                @scratch[0u64..val_len],
+                                                false
+                                            );
+                                            match |policies|::option_value_admissible(@scratch[0u64..val_len]) && check.status == |policies|::DIR_MAP_OK {
                                                 false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidDirectoryMapping },
                                                 true -> {
                                                     match is_build_dir {

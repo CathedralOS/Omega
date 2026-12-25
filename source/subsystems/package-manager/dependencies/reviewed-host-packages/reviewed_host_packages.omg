@@ -11,6 +11,10 @@ public const OPEN_STATUS_BYTE_LIMIT_EXCEEDED: u8 = 3u8;
 public const OPEN_STATUS_DIGEST_MISMATCH: u8 = 4u8;
 public const OPEN_STATUS_INVALID_UTF8: u8 = 5u8;
 
+public const HOST_LOCK_PAIR_DISABLED: u8 = 0u8;
+public const HOST_LOCK_PAIR_CONFIGURED: u8 = 1u8;
+public const HOST_LOCK_PAIR_INCOMPLETE: u8 = 2u8;
+
 public const ROOT_ROLE_APPLICATION: u8 = 1u8;
 public const ROOT_ROLE_SHARED_LIBRARY: u8 = 2u8;
 public const ROOT_ROLE_LIBRARY: u8 = 3u8;
@@ -24,6 +28,42 @@ public const PROVIDER_STATUS_FOREIGN_GRANT_PACKAGE: u8 = 4u8;
 public const PROVIDER_STATUS_DUPLICATE_SEMANTIC_ROLE: u8 = 5u8;
 public const PROVIDER_STATUS_CAPACITY_EXCEEDED: u8 = 6u8;
 public const PROVIDER_STATUS_DUPLICATE_ROOT_OCCURRENCE: u8 = 7u8;
+
+public machine host_lock_path_env_name(
+) -> [u8; 23] {
+    "OMEGA_HOST_PACKAGE_LOCK"
+}
+
+public machine host_lock_digest_env_name(
+) -> [u8; 30] {
+    "OMEGA_HOST_PACKAGE_LOCK_BLAKE3"
+}
+
+public machine host_lock_pair_incomplete_message(
+) -> [u8; 104] {
+    "set OMEGA_HOST_PACKAGE_LOCK and OMEGA_HOST_PACKAGE_LOCK_BLAKE3 together to select reviewed host packages"
+}
+
+// Mirrors `application/src/saved_program/saved_program.rs::configured_host_packages`:
+// both variables unset disables reviewed host packages, both set configures them,
+// and setting only one fails closed with HOST_LOCK_PAIR_INCOMPLETE.
+public machine classify_host_lock_env_pair(
+    has_path: bool8,
+    has_digest: bool8
+) -> u8 {
+    match has_path {
+        false ->
+            match has_digest {
+                false -> HOST_LOCK_PAIR_DISABLED,
+                true -> HOST_LOCK_PAIR_INCOMPLETE
+            },
+        true ->
+            match has_digest {
+                true -> HOST_LOCK_PAIR_CONFIGURED,
+                false -> HOST_LOCK_PAIR_INCOMPLETE
+            }
+    }
+}
 
 public data ReviewedOccurrenceRow [copy] {
     is_product_purpose: bool8;

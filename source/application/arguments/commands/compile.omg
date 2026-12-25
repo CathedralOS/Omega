@@ -369,8 +369,8 @@ machine accept_build_value(
             }
         },
         kind in BuildValue::BuildDirectoryMapping -> {
-            let sep: |policies|::OptionalU64 = |policies|::find_directory_mapping_separator(value);
-            transition sep.found {
+            let check: |policies|::DirectoryMappingCheck = |policies|::validate_directory_mapping(value, false);
+            transition check.status == |policies|::DIR_MAP_OK {
                 false -> BuildStep::Stop {
                         command: |request|::Invocation::BuildUsage {
                             reason: |compile|::BuildRefusal::InvalidBuildDirectoryMapping
