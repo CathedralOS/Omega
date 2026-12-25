@@ -21,7 +21,8 @@ public machine seed_build_prelude_specs(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
     let limit: u64 = resolved.symbol_count as u64;
-    transition |rside|::module_in_build_scope_get(resolved, 0) && resolved.build_plan != |rside|::SYMBOL_NONE && limit <= |rside|::MAX_SYMBOLS && |pside|::is_ok(prepared) {
+    transition |rside|::module_in_build_scope_get(resolved, 0) && resolved.build_plan != |rside|::SYMBOL_NONE && limit <= |rside|::MAX_SYMBOLS
+            && |pside|::is_ok(prepared) {
         false -> {},
         true -> walk(resolved, typed, 0u64, limit, prepared)
     }
@@ -480,7 +481,8 @@ public machine enqueue_nested_specs(
         _ -> {
             let base_slot: u64 = (span.start.arena_index - 1u32) as u64;
             let nested_count: u64 = span.count as u64;
-            transition base_slot <= tables.nested_machines.items.length && nested_count <= tables.nested_machines.items.length - base_slot && base_slot <= 4294967294u64 && nested_count <= 4294967294u64 - base_slot {
+            transition base_slot <= tables.nested_machines.items.length && nested_count <= tables.nested_machines.items.length - base_slot && base_slot <= 4294967294u64
+                    && nested_count <= 4294967294u64 - base_slot {
                 true -> enqueue_loop(resolved, parent_sym, parent_generic_count, base_slot, 0u64, nested_count, prepared),
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, parent_sym)
             }
@@ -509,7 +511,7 @@ public machine enqueue_nested_specs(
                 match found_sym != |rside|::SYMBOL_NONE {
                     true -> {
                         let stack_index: u64 = prepared.machine_work_length;
-                        match stack_index < prepared.machine_work_items.length {
+                        match stack_index < 512u64 && |pside|::ensure_machine_work_len(prepared, stack_index + 1u64) {
                             true -> {
                                 |pside|::machine_work_items_set(
                                     prepared,
@@ -785,7 +787,11 @@ public machine prepare_machine_spec(
                     |pside|::set_sym_generic_param_count(prepared, machine_sym, declaration.generics.type_parameters.count);
                     match declaration.generics.type_parameters.count == 1 && symbol_slot < prepared.forwarded_callback.length {
                         true -> {
-                            |pside|::forwarded_callback_set(prepared, symbol_slot, |ps_cc|::forwarded_callback(tables, resolved, machine_sym, declaration.statements));
+                            |pside|::forwarded_callback_set(
+                                prepared,
+                                symbol_slot,
+                                |ps_cc|::forwarded_callback(tables, resolved, machine_sym, declaration.statements)
+                            );
                             prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_FORWARDED_CALLBACK;
                         },
                         false -> {}
@@ -793,9 +799,12 @@ public machine prepare_machine_spec(
                     |pside|::set_sym_lifetime_param_count(prepared, machine_sym, declaration.generics.lifetime_parameters.count);
                     // Only a declared, closed-effect root body can be evaluated
                     // by the compile-time interpreter. Keep its ordinary spec.
-                    match resolved_kind == |rside|::KIND_MACHINE && symbol_slot < resolved.symbol_parent.length && (|rside|::symbol_parent_get(resolved, symbol_slot) == |rside|::ROOT_SYMBOL
-                            || |rside|::symbol_parent_get(resolved, symbol_slot) == resolved.active_module) && !declaration.bodyless && !declaration.boundary
-                            && declaration.service_reaches.count == 0 && !declaration.service_reach_is_installation_bound && declaration.invokes.count == 0 {
+                    match resolved_kind == |rside|::KIND_MACHINE && symbol_slot < resolved.symbol_parent.length && (|rside|::symbol_parent_get(
+                            resolved,
+                            symbol_slot
+                        ) == |rside|::ROOT_SYMBOL || |rside|::symbol_parent_get(resolved, symbol_slot) == resolved.active_module) && !declaration.bodyless
+                            && !declaration.boundary && declaration.service_reaches.count == 0 && !declaration.service_reach_is_installation_bound
+                            && declaration.invokes.count == 0 {
                         true -> |pside|::set_sym_flag_bits(prepared, machine_sym, |pside|::SYM_FLAG_INITIALIZER_BODY),
                         false -> {}
                     };
@@ -1041,7 +1050,7 @@ public machine push_item(
         true -> {},
         false -> {
             let slot_index: u64 = prepared.prep_work_length;
-            transition slot_index < |ps_root|::WORKLIST_CAP {
+            transition slot_index < |ps_root|::WORKLIST_CAP && |pside|::ensure_prep_work_len(prepared, slot_index + 1u64) {
                 true -> {
                     |pside|::prep_work_items_set(prepared, slot_index, item);
                     prepared.prep_work_length = slot_index + 1u64;
