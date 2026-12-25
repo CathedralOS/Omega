@@ -12,6 +12,9 @@ use {psi_artifact_codec}/envelope.omg as artifact_envelope;
 use {psi_artifact_codec}/inspection/inspection_records.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural_cat;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
@@ -32,9 +35,6 @@ use refusals.omg;
 public data VerificationState {
     digest: |digest_encoder|::DomainDigestEncoder;
     inspection: |scalar_inspection|::InspectionWorkspace;
-    scalar_parameters: [|scalar_body|::ScalarValue; |canonical_publish|::CANONICAL_MAX_PARAMS];
-    scalar_operations: [|scalar_body|::ScalarOperation; |canonical_publish|::CANONICAL_MAX_OPS];
-    scalar_arguments: [u64; |canonical_publish|::CANONICAL_MAX_ARGS];
 }
 
 // Interpreted programs can use the full catalogue vocabulary. Native
@@ -155,7 +155,9 @@ machine inspect_artifact_manifest_small(
     workspace: @mutable VerificationState
 ) -> ManifestInspection {
     mutable ids: [|semantic_prefix|::IdentitySlot; 2048];
-    inspect_artifact_manifest_with_slots(artifact_bytes, limits, @mutable ids[..], workspace)
+    mutable declaration_scratch: [u8; 16384];
+    mutable goals: [|evidence|::GoalLink; 512];
+    inspect_artifact_manifest_with_slots(artifact_bytes, limits, @mutable ids[..], @mutable declaration_scratch[..], @mutable goals[..], workspace)
 }
 
 machine inspect_artifact_manifest_medium(
@@ -166,7 +168,9 @@ machine inspect_artifact_manifest_medium(
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact_bytes.length;
     mutable ids: [|semantic_prefix|::IdentitySlot; 32768];
-    inspect_artifact_manifest_with_slots(artifact_bytes, limits, @mutable ids[..], workspace)
+    mutable declaration_scratch: [u8; 131072];
+    mutable goals: [|evidence|::GoalLink; 2048];
+    inspect_artifact_manifest_with_slots(artifact_bytes, limits, @mutable ids[..], @mutable declaration_scratch[..], @mutable goals[..], workspace)
 }
 
 machine inspect_artifact_manifest_large(
@@ -177,7 +181,9 @@ machine inspect_artifact_manifest_large(
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact_bytes.length;
     mutable ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
-    inspect_artifact_manifest_with_slots(artifact_bytes, limits, @mutable ids[..], workspace)
+    mutable declaration_scratch: [u8; |canonical_publish|::CANONICAL_MAX_META_BYTES];
+    mutable goals: [|evidence|::GoalLink; 8192];
+    inspect_artifact_manifest_with_slots(artifact_bytes, limits, @mutable ids[..], @mutable declaration_scratch[..], @mutable goals[..], workspace)
 }
 
 // Return the original codec refusal so callers can report the same failure
@@ -216,16 +222,18 @@ public machine inspect_artifact_manifest_with_slots(
     artifact_bytes: @[u8],
     limits: |closed_module|::PsiLoadLimits,
     ids: @mutable [|semantic_prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    goals: @mutable [|evidence|::GoalLink],
     workspace: @mutable VerificationState
 ) -> ManifestInspection {
     let inspection: |module_inspection|::ModuleInspection = |module_inspection|::read_summary_indexed(
         artifact_bytes,
         limits,
         ids,
-        @mutable workspace.inspection.declaration_scratch[..],
+        declaration_scratch,
         @mutable workspace.inspection.metadata,
         @mutable workspace.inspection.tables,
-        @mutable workspace.inspection.goals[..]
+        goals
     );
     match inspection {
         |module_inspection|::ModuleInspection::Module { summary } -> {
@@ -261,7 +269,9 @@ machine verify_psiart_v4_module_small(
     workspace: @mutable VerificationState
 ) -> |refusals|::ArtifactVerifyOutcome {
     mutable ids: [|semantic_prefix|::IdentitySlot; 2048];
-    verify_psiart_v4_module_with_slots(artifact_bytes, policy, @mutable ids[..], workspace)
+    mutable declaration_scratch: [u8; 16384];
+    mutable goals: [|evidence|::GoalLink; 512];
+    verify_psiart_v4_module_with_slots(artifact_bytes, policy, @mutable ids[..], @mutable declaration_scratch[..], @mutable goals[..], workspace)
 }
 
 machine verify_psiart_v4_module_medium(
@@ -272,7 +282,9 @@ machine verify_psiart_v4_module_medium(
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact_bytes.length;
     mutable ids: [|semantic_prefix|::IdentitySlot; 32768];
-    verify_psiart_v4_module_with_slots(artifact_bytes, policy, @mutable ids[..], workspace)
+    mutable declaration_scratch: [u8; 131072];
+    mutable goals: [|evidence|::GoalLink; 2048];
+    verify_psiart_v4_module_with_slots(artifact_bytes, policy, @mutable ids[..], @mutable declaration_scratch[..], @mutable goals[..], workspace)
 }
 
 machine verify_psiart_v4_module_large(
@@ -283,7 +295,9 @@ machine verify_psiart_v4_module_large(
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact_bytes.length;
     mutable ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
-    verify_psiart_v4_module_with_slots(artifact_bytes, policy, @mutable ids[..], workspace)
+    mutable declaration_scratch: [u8; |canonical_publish|::CANONICAL_MAX_META_BYTES];
+    mutable goals: [|evidence|::GoalLink; 8192];
+    verify_psiart_v4_module_with_slots(artifact_bytes, policy, @mutable ids[..], @mutable declaration_scratch[..], @mutable goals[..], workspace)
 }
 
 // Verify a `PSIART` v3/v4 (`PSITERM\0`) artifact across all trust-boundary
@@ -325,9 +339,14 @@ public machine verify_psiart_v4_module_with_slots(
     artifact_bytes: @[u8],
     policy: @PsiVerifyPolicy,
     ids: @mutable [|semantic_prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    goals: @mutable [|evidence|::GoalLink],
     workspace: @mutable VerificationState
 ) -> |refusals|::ArtifactVerifyOutcome {
     mutable no_machines: [|scalar_inspection|::MachineSummary; 0];
+    mutable no_params: [|scalar_body|::ScalarValue; 0];
+    mutable no_ops: [|scalar_body|::ScalarOperation; 0];
+    mutable no_args: [u64; 0];
     mutable no_blocks: [|scalar_body|::ScalarBlock; 0];
     mutable no_bparams: [|scalar_body|::ScalarValue; 0];
     mutable no_lits: [u8; 0];
@@ -335,11 +354,21 @@ public machine verify_psiart_v4_module_with_slots(
     mutable no_proofs: [[u64; 4]; 0];
     mutable no_rts: [|scalar_body|::RuntimeIndex; 0];
     mutable no_rrs: [|inputs|::RecordResult; 0];
+    mutable no_types: [u32; 0];
+    mutable no_graph_rows: [|scope|::GraphMachine; 0];
+    mutable no_rl_places: [|retained|::Place; 0];
+    mutable no_rl_fields: [|retained|::Field; 0];
+    mutable no_rl_keys: [u64; 0];
+    mutable no_rl_domains: [|retained|::DomainRow; 0];
+    mutable no_rl_clauses: [|conditions|::Comparison; 0];
     verify_psiart_v4_module_inner(
         artifact_bytes,
         policy,
         ids,
         @mutable no_machines[..],
+        @mutable no_params[..],
+        @mutable no_ops[..],
+        @mutable no_args[..],
         @mutable no_blocks[..],
         @mutable no_bparams[..],
         @mutable no_lits[..],
@@ -347,6 +376,15 @@ public machine verify_psiart_v4_module_with_slots(
         @mutable no_proofs[..],
         @mutable no_rts[..],
         @mutable no_rrs[..],
+        declaration_scratch,
+        goals,
+        @mutable no_types[..],
+        @mutable no_graph_rows[..],
+        @mutable no_rl_places[..],
+        @mutable no_rl_fields[..],
+        @mutable no_rl_keys[..],
+        @mutable no_rl_domains[..],
+        @mutable no_rl_clauses[..],
         false,
         workspace
     )
@@ -357,6 +395,9 @@ public machine verify_psiart_v4_module_with_machines(
     policy: @PsiVerifyPolicy,
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     machines: @mutable [|scalar_inspection|::MachineSummary],
+    scalar_parameters: @mutable [|scalar_body|::ScalarValue],
+    scalar_operations: @mutable [|scalar_body|::ScalarOperation],
+    scalar_arguments: @mutable [u64],
     block_rows: @mutable [|scalar_body|::ScalarBlock],
     block_params: @mutable [|scalar_body|::ScalarValue],
     block_literals: @mutable [u8],
@@ -364,6 +405,15 @@ public machine verify_psiart_v4_module_with_machines(
     proof_rows: @mutable [[u64; 4]],
     rt_rows: @mutable [|scalar_body|::RuntimeIndex],
     rr_rows: @mutable [|inputs|::RecordResult],
+    declaration_scratch: @mutable [u8],
+    goals: @mutable [|evidence|::GoalLink],
+    types: @mutable [u32],
+    graph_rows: @mutable [|scope|::GraphMachine],
+    rl_places: @mutable [|retained|::Place],
+    rl_fields: @mutable [|retained|::Field],
+    rl_key_segments: @mutable [u64],
+    rl_domains: @mutable [|retained|::DomainRow],
+    rl_clauses: @mutable [|conditions|::Comparison],
     workspace: @mutable VerificationState
 ) -> |refusals|::ArtifactVerifyOutcome {
     verify_psiart_v4_module_inner(
@@ -371,6 +421,9 @@ public machine verify_psiart_v4_module_with_machines(
         policy,
         ids,
         machines,
+        scalar_parameters,
+        scalar_operations,
+        scalar_arguments,
         block_rows,
         block_params,
         block_literals,
@@ -378,6 +431,15 @@ public machine verify_psiart_v4_module_with_machines(
         proof_rows,
         rt_rows,
         rr_rows,
+        declaration_scratch,
+        goals,
+        types,
+        graph_rows,
+        rl_places,
+        rl_fields,
+        rl_key_segments,
+        rl_domains,
+        rl_clauses,
         true,
         workspace
     )
@@ -388,6 +450,9 @@ machine verify_psiart_v4_module_inner(
     policy: @PsiVerifyPolicy,
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     machines: @mutable [|scalar_inspection|::MachineSummary],
+    scalar_parameters: @mutable [|scalar_body|::ScalarValue],
+    scalar_operations: @mutable [|scalar_body|::ScalarOperation],
+    scalar_arguments: @mutable [u64],
     block_rows: @mutable [|scalar_body|::ScalarBlock],
     block_params: @mutable [|scalar_body|::ScalarValue],
     block_literals: @mutable [u8],
@@ -395,6 +460,15 @@ machine verify_psiart_v4_module_inner(
     proof_rows: @mutable [[u64; 4]],
     rt_rows: @mutable [|scalar_body|::RuntimeIndex],
     rr_rows: @mutable [|inputs|::RecordResult],
+    declaration_scratch: @mutable [u8],
+    goals: @mutable [|evidence|::GoalLink],
+    types: @mutable [u32],
+    graph_rows: @mutable [|scope|::GraphMachine],
+    rl_places: @mutable [|retained|::Place],
+    rl_fields: @mutable [|retained|::Field],
+    rl_key_segments: @mutable [u64],
+    rl_domains: @mutable [|retained|::DomainRow],
+    rl_clauses: @mutable [|conditions|::Comparison],
     has_machines: bool8,
     workspace: @mutable VerificationState
 ) -> |refusals|::ArtifactVerifyOutcome {
@@ -429,6 +503,9 @@ machine verify_psiart_v4_module_inner(
                                         policy,
                                         ids,
                                         machines,
+                                        scalar_parameters,
+                                        scalar_operations,
+                                        scalar_arguments,
                                         block_rows,
                                         block_params,
                                         block_literals,
@@ -436,6 +513,15 @@ machine verify_psiart_v4_module_inner(
                                         proof_rows,
                                         rt_rows,
                                         rr_rows,
+                                        declaration_scratch,
+                                        goals,
+                                        types,
+                                        graph_rows,
+                                        rl_places,
+                                        rl_fields,
+                                        rl_key_segments,
+                                        rl_domains,
+                                        rl_clauses,
                                         has_machines,
                                         workspace,
                                         decoded.slices.marker,
@@ -482,6 +568,9 @@ machine verify_decoded_module_in(
     descriptor_edges: @mutable [u64],
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     machines: @mutable [|scalar_inspection|::MachineSummary],
+    scalar_parameters: @mutable [|scalar_body|::ScalarValue],
+    scalar_operations: @mutable [|scalar_body|::ScalarOperation],
+    scalar_arguments: @mutable [u64],
     block_rows: @mutable [|scalar_body|::ScalarBlock],
     block_params: @mutable [|scalar_body|::ScalarValue],
     block_literals: @mutable [u8],
@@ -489,6 +578,15 @@ machine verify_decoded_module_in(
     proof_rows: @mutable [[u64; 4]],
     rt_rows: @mutable [|scalar_body|::RuntimeIndex],
     rr_rows: @mutable [|inputs|::RecordResult],
+    declaration_scratch: @mutable [u8],
+    goals: @mutable [|evidence|::GoalLink],
+    types: @mutable [u32],
+    graph_rows: @mutable [|scope|::GraphMachine],
+    rl_places: @mutable [|retained|::Place],
+    rl_fields: @mutable [|retained|::Field],
+    rl_key_segments: @mutable [u64],
+    rl_domains: @mutable [|retained|::DomainRow],
+    rl_clauses: @mutable [|conditions|::Comparison],
     has_machines: bool8,
     workspace: @mutable VerificationState,
     format_marker: u16,
@@ -498,7 +596,7 @@ machine verify_decoded_module_in(
             artifact_bytes,
             policy.limits,
             ids,
-            @mutable workspace.inspection.declaration_scratch[..],
+            declaration_scratch,
             @mutable workspace.inspection.metadata,
             @mutable workspace.inspection.tables,
             scalar_invariants,
@@ -515,7 +613,7 @@ machine verify_decoded_module_in(
             catalog_machines,
             descriptor_edges,
             native_layouts,
-            @mutable workspace.inspection.goals[..]
+            goals
         ) {
         |module_inspection|::ModuleInspection::Module { summary } ->
             verify_module_custody_and_admission(
@@ -536,6 +634,9 @@ machine verify_decoded_module_in(
                 @descriptor_edges[..],
                 @native_layouts[..],
                 machines,
+                scalar_parameters,
+                scalar_operations,
+                scalar_arguments,
                 block_rows,
                 block_params,
                 block_literals,
@@ -543,6 +644,14 @@ machine verify_decoded_module_in(
                 proof_rows,
                 rt_rows,
                 rr_rows,
+                @goals[..],
+                types,
+                graph_rows,
+                rl_places,
+                rl_fields,
+                rl_key_segments,
+                rl_domains,
+                rl_clauses,
                 has_machines,
                 workspace,
                 format_marker,
@@ -568,6 +677,9 @@ machine verify_decoded_module_small(
     policy: @PsiVerifyPolicy,
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     machines: @mutable [|scalar_inspection|::MachineSummary],
+    scalar_parameters: @mutable [|scalar_body|::ScalarValue],
+    scalar_operations: @mutable [|scalar_body|::ScalarOperation],
+    scalar_arguments: @mutable [u64],
     block_rows: @mutable [|scalar_body|::ScalarBlock],
     block_params: @mutable [|scalar_body|::ScalarValue],
     block_literals: @mutable [u8],
@@ -575,6 +687,15 @@ machine verify_decoded_module_small(
     proof_rows: @mutable [[u64; 4]],
     rt_rows: @mutable [|scalar_body|::RuntimeIndex],
     rr_rows: @mutable [|inputs|::RecordResult],
+    declaration_scratch: @mutable [u8],
+    goals: @mutable [|evidence|::GoalLink],
+    types: @mutable [u32],
+    graph_rows: @mutable [|scope|::GraphMachine],
+    rl_places: @mutable [|retained|::Place],
+    rl_fields: @mutable [|retained|::Field],
+    rl_key_segments: @mutable [u64],
+    rl_domains: @mutable [|retained|::DomainRow],
+    rl_clauses: @mutable [|conditions|::Comparison],
     has_machines: bool8,
     workspace: @mutable VerificationState,
     format_marker: u16,
@@ -613,6 +734,9 @@ machine verify_decoded_module_small(
         @mutable descriptor_edges[..],
         @mutable native_layouts[..],
         machines,
+        scalar_parameters,
+        scalar_operations,
+        scalar_arguments,
         block_rows,
         block_params,
         block_literals,
@@ -620,6 +744,15 @@ machine verify_decoded_module_small(
         proof_rows,
         rt_rows,
         rr_rows,
+        declaration_scratch,
+        goals,
+        types,
+        graph_rows,
+        rl_places,
+        rl_fields,
+        rl_key_segments,
+        rl_domains,
+        rl_clauses,
         has_machines,
         workspace,
         format_marker,
@@ -632,6 +765,9 @@ machine verify_decoded_module_medium(
     policy: @PsiVerifyPolicy,
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     machines: @mutable [|scalar_inspection|::MachineSummary],
+    scalar_parameters: @mutable [|scalar_body|::ScalarValue],
+    scalar_operations: @mutable [|scalar_body|::ScalarOperation],
+    scalar_arguments: @mutable [u64],
     block_rows: @mutable [|scalar_body|::ScalarBlock],
     block_params: @mutable [|scalar_body|::ScalarValue],
     block_literals: @mutable [u8],
@@ -639,6 +775,15 @@ machine verify_decoded_module_medium(
     proof_rows: @mutable [[u64; 4]],
     rt_rows: @mutable [|scalar_body|::RuntimeIndex],
     rr_rows: @mutable [|inputs|::RecordResult],
+    declaration_scratch: @mutable [u8],
+    goals: @mutable [|evidence|::GoalLink],
+    types: @mutable [u32],
+    graph_rows: @mutable [|scope|::GraphMachine],
+    rl_places: @mutable [|retained|::Place],
+    rl_fields: @mutable [|retained|::Field],
+    rl_key_segments: @mutable [u64],
+    rl_domains: @mutable [|retained|::DomainRow],
+    rl_clauses: @mutable [|conditions|::Comparison],
     has_machines: bool8,
     workspace: @mutable VerificationState,
     format_marker: u16,
@@ -679,6 +824,9 @@ machine verify_decoded_module_medium(
         @mutable descriptor_edges[..],
         @mutable native_layouts[..],
         machines,
+        scalar_parameters,
+        scalar_operations,
+        scalar_arguments,
         block_rows,
         block_params,
         block_literals,
@@ -686,6 +834,15 @@ machine verify_decoded_module_medium(
         proof_rows,
         rt_rows,
         rr_rows,
+        declaration_scratch,
+        goals,
+        types,
+        graph_rows,
+        rl_places,
+        rl_fields,
+        rl_key_segments,
+        rl_domains,
+        rl_clauses,
         has_machines,
         workspace,
         format_marker,
@@ -698,6 +855,9 @@ machine verify_decoded_module_large(
     policy: @PsiVerifyPolicy,
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     machines: @mutable [|scalar_inspection|::MachineSummary],
+    scalar_parameters: @mutable [|scalar_body|::ScalarValue],
+    scalar_operations: @mutable [|scalar_body|::ScalarOperation],
+    scalar_arguments: @mutable [u64],
     block_rows: @mutable [|scalar_body|::ScalarBlock],
     block_params: @mutable [|scalar_body|::ScalarValue],
     block_literals: @mutable [u8],
@@ -705,6 +865,15 @@ machine verify_decoded_module_large(
     proof_rows: @mutable [[u64; 4]],
     rt_rows: @mutable [|scalar_body|::RuntimeIndex],
     rr_rows: @mutable [|inputs|::RecordResult],
+    declaration_scratch: @mutable [u8],
+    goals: @mutable [|evidence|::GoalLink],
+    types: @mutable [u32],
+    graph_rows: @mutable [|scope|::GraphMachine],
+    rl_places: @mutable [|retained|::Place],
+    rl_fields: @mutable [|retained|::Field],
+    rl_key_segments: @mutable [u64],
+    rl_domains: @mutable [|retained|::DomainRow],
+    rl_clauses: @mutable [|conditions|::Comparison],
     has_machines: bool8,
     workspace: @mutable VerificationState,
     format_marker: u16,
@@ -745,6 +914,9 @@ machine verify_decoded_module_large(
         @mutable descriptor_edges[..],
         @mutable native_layouts[..],
         machines,
+        scalar_parameters,
+        scalar_operations,
+        scalar_arguments,
         block_rows,
         block_params,
         block_literals,
@@ -752,6 +924,15 @@ machine verify_decoded_module_large(
         proof_rows,
         rt_rows,
         rr_rows,
+        declaration_scratch,
+        goals,
+        types,
+        graph_rows,
+        rl_places,
+        rl_fields,
+        rl_key_segments,
+        rl_domains,
+        rl_clauses,
         has_machines,
         workspace,
         format_marker,
@@ -764,6 +945,9 @@ machine verify_decoded_module(
     policy: @PsiVerifyPolicy,
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     machines: @mutable [|scalar_inspection|::MachineSummary],
+    scalar_parameters: @mutable [|scalar_body|::ScalarValue],
+    scalar_operations: @mutable [|scalar_body|::ScalarOperation],
+    scalar_arguments: @mutable [u64],
     block_rows: @mutable [|scalar_body|::ScalarBlock],
     block_params: @mutable [|scalar_body|::ScalarValue],
     block_literals: @mutable [u8],
@@ -771,6 +955,15 @@ machine verify_decoded_module(
     proof_rows: @mutable [[u64; 4]],
     rt_rows: @mutable [|scalar_body|::RuntimeIndex],
     rr_rows: @mutable [|inputs|::RecordResult],
+    declaration_scratch: @mutable [u8],
+    goals: @mutable [|evidence|::GoalLink],
+    types: @mutable [u32],
+    graph_rows: @mutable [|scope|::GraphMachine],
+    rl_places: @mutable [|retained|::Place],
+    rl_fields: @mutable [|retained|::Field],
+    rl_key_segments: @mutable [u64],
+    rl_domains: @mutable [|retained|::DomainRow],
+    rl_clauses: @mutable [|conditions|::Comparison],
     has_machines: bool8,
     workspace: @mutable VerificationState,
     format_marker: u16,
@@ -783,6 +976,9 @@ machine verify_decoded_module(
                 policy,
                 ids,
                 machines,
+                scalar_parameters,
+                scalar_operations,
+                scalar_arguments,
                 block_rows,
                 block_params,
                 block_literals,
@@ -790,6 +986,15 @@ machine verify_decoded_module(
                 proof_rows,
                 rt_rows,
                 rr_rows,
+                declaration_scratch,
+                goals,
+                types,
+                graph_rows,
+                rl_places,
+                rl_fields,
+                rl_key_segments,
+                rl_domains,
+                rl_clauses,
                 has_machines,
                 workspace,
                 format_marker,
@@ -803,6 +1008,9 @@ machine verify_decoded_module(
                         policy,
                         ids,
                         machines,
+                        scalar_parameters,
+                        scalar_operations,
+                        scalar_arguments,
                         block_rows,
                         block_params,
                         block_literals,
@@ -810,6 +1018,15 @@ machine verify_decoded_module(
                         proof_rows,
                         rt_rows,
                         rr_rows,
+                        declaration_scratch,
+                        goals,
+                        types,
+                        graph_rows,
+                        rl_places,
+                        rl_fields,
+                        rl_key_segments,
+                        rl_domains,
+                        rl_clauses,
                         has_machines,
                         workspace,
                         format_marker,
@@ -823,6 +1040,9 @@ machine verify_decoded_module(
                                 policy,
                                 ids,
                                 machines,
+                                scalar_parameters,
+                                scalar_operations,
+                                scalar_arguments,
                                 block_rows,
                                 block_params,
                                 block_literals,
@@ -830,6 +1050,15 @@ machine verify_decoded_module(
                                 proof_rows,
                                 rt_rows,
                                 rr_rows,
+                                declaration_scratch,
+                                goals,
+                                types,
+                                graph_rows,
+                                rl_places,
+                                rl_fields,
+                                rl_key_segments,
+                                rl_domains,
+                                rl_clauses,
                                 has_machines,
                                 workspace,
                                 format_marker,
@@ -845,6 +1074,9 @@ machine verify_decoded_module(
                 policy,
                 ids,
                 machines,
+                scalar_parameters,
+                scalar_operations,
+                scalar_arguments,
                 block_rows,
                 block_params,
                 block_literals,
@@ -852,6 +1084,15 @@ machine verify_decoded_module(
                 proof_rows,
                 rt_rows,
                 rr_rows,
+                declaration_scratch,
+                goals,
+                types,
+                graph_rows,
+                rl_places,
+                rl_fields,
+                rl_key_segments,
+                rl_domains,
+                rl_clauses,
                 has_machines,
                 workspace,
                 format_marker,
@@ -865,6 +1106,9 @@ machine verify_decoded_module(
                         policy,
                         ids,
                         machines,
+                        scalar_parameters,
+                        scalar_operations,
+                        scalar_arguments,
                         block_rows,
                         block_params,
                         block_literals,
@@ -872,6 +1116,15 @@ machine verify_decoded_module(
                         proof_rows,
                         rt_rows,
                         rr_rows,
+                        declaration_scratch,
+                        goals,
+                        types,
+                        graph_rows,
+                        rl_places,
+                        rl_fields,
+                        rl_key_segments,
+                        rl_domains,
+                        rl_clauses,
                         has_machines,
                         workspace,
                         format_marker,
@@ -885,6 +1138,9 @@ machine verify_decoded_module(
                 policy,
                 ids,
                 machines,
+                scalar_parameters,
+                scalar_operations,
+                scalar_arguments,
                 block_rows,
                 block_params,
                 block_literals,
@@ -892,6 +1148,15 @@ machine verify_decoded_module(
                 proof_rows,
                 rt_rows,
                 rr_rows,
+                declaration_scratch,
+                goals,
+                types,
+                graph_rows,
+                rl_places,
+                rl_fields,
+                rl_key_segments,
+                rl_domains,
+                rl_clauses,
                 has_machines,
                 workspace,
                 format_marker,
@@ -918,6 +1183,9 @@ machine verify_module_custody_and_admission(
     descriptor_edges: @[u64],
     native_layouts: @[|layouts|::NativeLayoutRecordRow],
     machines: @mutable [|scalar_inspection|::MachineSummary],
+    scalar_parameters: @mutable [|scalar_body|::ScalarValue],
+    scalar_operations: @mutable [|scalar_body|::ScalarOperation],
+    scalar_arguments: @mutable [u64],
     block_rows: @mutable [|scalar_body|::ScalarBlock],
     block_params: @mutable [|scalar_body|::ScalarValue],
     block_literals: @mutable [u8],
@@ -925,6 +1193,14 @@ machine verify_module_custody_and_admission(
     proof_rows: @mutable [[u64; 4]],
     rt_rows: @mutable [|scalar_body|::RuntimeIndex],
     rr_rows: @mutable [|inputs|::RecordResult],
+    goals: @[|evidence|::GoalLink],
+    types: @mutable [u32],
+    graph_rows: @mutable [|scope|::GraphMachine],
+    rl_places: @mutable [|retained|::Place],
+    rl_fields: @mutable [|retained|::Field],
+    rl_key_segments: @mutable [u64],
+    rl_domains: @mutable [|retained|::DomainRow],
+    rl_clauses: @mutable [|conditions|::Comparison],
     has_machines: bool8,
     workspace: @mutable VerificationState,
     format_marker: u16,
@@ -990,6 +1266,9 @@ machine verify_module_custody_and_admission(
                                         descriptor_edges,
                                         native_layouts,
                                         machines,
+                                        scalar_parameters,
+                                        scalar_operations,
+                                        scalar_arguments,
                                         block_rows,
                                         block_params,
                                         block_literals,
@@ -997,6 +1276,14 @@ machine verify_module_custody_and_admission(
                                         proof_rows,
                                         rt_rows,
                                         rr_rows,
+                                        goals,
+                                        types,
+                                        graph_rows,
+                                        rl_places,
+                                        rl_fields,
+                                        rl_key_segments,
+                                        rl_domains,
+                                        rl_clauses,
                                         has_machines,
                                         workspace,
                                         format_marker,
@@ -1031,6 +1318,9 @@ machine verify_entry_and_bodies(
     descriptor_edges: @[u64],
     native_layouts: @[|layouts|::NativeLayoutRecordRow],
     machines: @mutable [|scalar_inspection|::MachineSummary],
+    scalar_parameters: @mutable [|scalar_body|::ScalarValue],
+    scalar_operations: @mutable [|scalar_body|::ScalarOperation],
+    scalar_arguments: @mutable [u64],
     block_rows: @mutable [|scalar_body|::ScalarBlock],
     block_params: @mutable [|scalar_body|::ScalarValue],
     block_literals: @mutable [u8],
@@ -1038,6 +1328,14 @@ machine verify_entry_and_bodies(
     proof_rows: @mutable [[u64; 4]],
     rt_rows: @mutable [|scalar_body|::RuntimeIndex],
     rr_rows: @mutable [|inputs|::RecordResult],
+    goals: @[|evidence|::GoalLink],
+    types: @mutable [u32],
+    graph_rows: @mutable [|scope|::GraphMachine],
+    rl_places: @mutable [|retained|::Place],
+    rl_fields: @mutable [|retained|::Field],
+    rl_key_segments: @mutable [u64],
+    rl_domains: @mutable [|retained|::DomainRow],
+    rl_clauses: @mutable [|conditions|::Comparison],
     has_machines: bool8,
     workspace: @mutable VerificationState,
     format_marker: u16,
@@ -1099,6 +1397,9 @@ machine verify_entry_and_bodies(
                         descriptor_edges,
                         native_layouts,
                         machines,
+                        scalar_parameters,
+                        scalar_operations,
+                        scalar_arguments,
                         block_rows,
                         block_params,
                         block_literals,
@@ -1106,6 +1407,14 @@ machine verify_entry_and_bodies(
                         proof_rows,
                         rt_rows,
                         rr_rows,
+                        goals,
+                        types,
+                        graph_rows,
+                        rl_places,
+                        rl_fields,
+                        rl_key_segments,
+                        rl_domains,
+                        rl_clauses,
                         has_machines,
                         workspace,
                         summary
@@ -1166,6 +1475,9 @@ machine verify_scalar_program_bodies(
     descriptor_edges: @[u64],
     native_layouts: @[|layouts|::NativeLayoutRecordRow],
     machines: @mutable [|scalar_inspection|::MachineSummary],
+    scalar_parameters: @mutable [|scalar_body|::ScalarValue],
+    scalar_operations: @mutable [|scalar_body|::ScalarOperation],
+    scalar_arguments: @mutable [u64],
     block_rows: @mutable [|scalar_body|::ScalarBlock],
     block_params: @mutable [|scalar_body|::ScalarValue],
     block_literals: @mutable [u8],
@@ -1173,6 +1485,14 @@ machine verify_scalar_program_bodies(
     proof_rows: @mutable [[u64; 4]],
     rt_rows: @mutable [|scalar_body|::RuntimeIndex],
     rr_rows: @mutable [|inputs|::RecordResult],
+    goals: @[|evidence|::GoalLink],
+    types: @mutable [u32],
+    graph_rows: @mutable [|scope|::GraphMachine],
+    rl_places: @mutable [|retained|::Place],
+    rl_fields: @mutable [|retained|::Field],
+    rl_key_segments: @mutable [u64],
+    rl_domains: @mutable [|retained|::DomainRow],
+    rl_clauses: @mutable [|conditions|::Comparison],
     has_machines: bool8,
     workspace: @mutable VerificationState,
     module_summary: @|module_inspection|::ModuleSummary
@@ -1197,6 +1517,9 @@ machine verify_scalar_program_bodies(
                 descriptor_edges,
                 native_layouts,
                 machines,
+                scalar_parameters,
+                scalar_operations,
+                scalar_arguments,
                 block_rows,
                 block_params,
                 block_literals,
@@ -1204,6 +1527,14 @@ machine verify_scalar_program_bodies(
                 proof_rows,
                 rt_rows,
                 rr_rows,
+                goals,
+                types,
+                graph_rows,
+                rl_places,
+                rl_fields,
+                rl_key_segments,
+                rl_domains,
+                rl_clauses,
                 workspace,
                 module_summary
             ),
@@ -1231,6 +1562,7 @@ machine verify_scalar_program_bodies(
                         catalog_machines,
                         descriptor_edges,
                         native_layouts,
+                        goals,
                         workspace,
                         module_summary
                     );
@@ -1254,6 +1586,7 @@ machine verify_scalar_program_bodies(
                                 catalog_machines,
                                 descriptor_edges,
                                 native_layouts,
+                                goals,
                                 workspace,
                                 module_summary
                             );
@@ -1277,6 +1610,7 @@ machine verify_scalar_program_bodies(
                                         catalog_machines,
                                         descriptor_edges,
                                         native_layouts,
+                                        goals,
                                         workspace,
                                         module_summary
                                     )
@@ -1302,6 +1636,7 @@ machine verify_scalar_program_bodies(
                         catalog_machines,
                         descriptor_edges,
                         native_layouts,
+                        goals,
                         workspace,
                         module_summary
                     );
@@ -1325,6 +1660,7 @@ machine verify_scalar_program_bodies(
                                 catalog_machines,
                                 descriptor_edges,
                                 native_layouts,
+                                goals,
                                 workspace,
                                 module_summary
                             )
@@ -1348,6 +1684,7 @@ machine verify_scalar_program_bodies(
                         catalog_machines,
                         descriptor_edges,
                         native_layouts,
+                        goals,
                         workspace,
                         module_summary
                     )
@@ -1404,10 +1741,14 @@ machine verify_scalar_program_bodies_tiny(
     catalog_machines: @[|catalog|::MachineEntryRow],
     descriptor_edges: @[u64],
     native_layouts: @[|layouts|::NativeLayoutRecordRow],
+    goals: @[|evidence|::GoalLink],
     workspace: @mutable VerificationState,
     module_summary: @|module_inspection|::ModuleSummary
 ) -> BodyAudit {
     mutable local_machines: [|scalar_inspection|::MachineSummary; 64];
+    mutable local_params: [|scalar_body|::ScalarValue; 256];
+    mutable local_ops: [|scalar_body|::ScalarOperation; 1024];
+    mutable local_args: [u64; 2048];
     mutable local_blocks: [|scalar_body|::ScalarBlock; 256];
     mutable local_bparams: [|scalar_body|::ScalarValue; 256];
     mutable local_lits: [u8; 4096];
@@ -1415,6 +1756,13 @@ machine verify_scalar_program_bodies_tiny(
     mutable local_proofs: [[u64; 4]; 128];
     mutable local_rts: [|scalar_body|::RuntimeIndex; 128];
     mutable local_rrs: [|inputs|::RecordResult; 128];
+    mutable local_types: [u32; 64];
+    mutable local_graph_rows: [|scope|::GraphMachine; 64];
+    mutable local_rl_places: [|retained|::Place; 128];
+    mutable local_rl_fields: [|retained|::Field; 256];
+    mutable local_rl_keys: [u64; 512];
+    mutable local_rl_domains: [|retained|::DomainRow; 64];
+    mutable local_rl_clauses: [|conditions|::Comparison; 64];
     verify_scalar_program_bodies_in_slice(
         artifact_bytes,
         policy,
@@ -1433,6 +1781,9 @@ machine verify_scalar_program_bodies_tiny(
         descriptor_edges,
         native_layouts,
         @mutable local_machines[..],
+        @mutable local_params[..],
+        @mutable local_ops[..],
+        @mutable local_args[..],
         @mutable local_blocks[..],
         @mutable local_bparams[..],
         @mutable local_lits[..],
@@ -1440,6 +1791,14 @@ machine verify_scalar_program_bodies_tiny(
         @mutable local_proofs[..],
         @mutable local_rts[..],
         @mutable local_rrs[..],
+        goals,
+        @mutable local_types[..],
+        @mutable local_graph_rows[..],
+        @mutable local_rl_places[..],
+        @mutable local_rl_fields[..],
+        @mutable local_rl_keys[..],
+        @mutable local_rl_domains[..],
+        @mutable local_rl_clauses[..],
         workspace,
         module_summary
     )
@@ -1462,12 +1821,16 @@ machine verify_scalar_program_bodies_small(
     catalog_machines: @[|catalog|::MachineEntryRow],
     descriptor_edges: @[u64],
     native_layouts: @[|layouts|::NativeLayoutRecordRow],
+    goals: @[|evidence|::GoalLink],
     workspace: @mutable VerificationState,
     module_summary: @|module_inspection|::ModuleSummary
 ) -> BodyAudit {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact_bytes.length;
     mutable local_machines: [|scalar_inspection|::MachineSummary; 512];
+    mutable local_params: [|scalar_body|::ScalarValue; 2048];
+    mutable local_ops: [|scalar_body|::ScalarOperation; 8192];
+    mutable local_args: [u64; 16384];
     mutable local_blocks: [|scalar_body|::ScalarBlock; 2048];
     mutable local_bparams: [|scalar_body|::ScalarValue; |scalar_body|::MAX_BLOCK_PARAMS];
     mutable local_lits: [u8; |scalar_body|::MAX_BYTE_LITERAL_POOL];
@@ -1475,6 +1838,13 @@ machine verify_scalar_program_bodies_small(
     mutable local_proofs: [[u64; 4]; 1024];
     mutable local_rts: [|scalar_body|::RuntimeIndex; 1024];
     mutable local_rrs: [|inputs|::RecordResult; 1024];
+    mutable local_types: [u32; 256];
+    mutable local_graph_rows: [|scope|::GraphMachine; 512];
+    mutable local_rl_places: [|retained|::Place; 1024];
+    mutable local_rl_fields: [|retained|::Field; 2048];
+    mutable local_rl_keys: [u64; 4096];
+    mutable local_rl_domains: [|retained|::DomainRow; 256];
+    mutable local_rl_clauses: [|conditions|::Comparison; 256];
     verify_scalar_program_bodies_in_slice(
         artifact_bytes,
         policy,
@@ -1493,6 +1863,9 @@ machine verify_scalar_program_bodies_small(
         descriptor_edges,
         native_layouts,
         @mutable local_machines[..],
+        @mutable local_params[..],
+        @mutable local_ops[..],
+        @mutable local_args[..],
         @mutable local_blocks[..],
         @mutable local_bparams[..],
         @mutable local_lits[..],
@@ -1500,6 +1873,14 @@ machine verify_scalar_program_bodies_small(
         @mutable local_proofs[..],
         @mutable local_rts[..],
         @mutable local_rrs[..],
+        goals,
+        @mutable local_types[..],
+        @mutable local_graph_rows[..],
+        @mutable local_rl_places[..],
+        @mutable local_rl_fields[..],
+        @mutable local_rl_keys[..],
+        @mutable local_rl_domains[..],
+        @mutable local_rl_clauses[..],
         workspace,
         module_summary
     )
@@ -1522,12 +1903,16 @@ machine verify_scalar_program_bodies_large(
     catalog_machines: @[|catalog|::MachineEntryRow],
     descriptor_edges: @[u64],
     native_layouts: @[|layouts|::NativeLayoutRecordRow],
+    goals: @[|evidence|::GoalLink],
     workspace: @mutable VerificationState,
     module_summary: @|module_inspection|::ModuleSummary
 ) -> BodyAudit {
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = artifact_bytes.length;
     mutable local_machines: [|scalar_inspection|::MachineSummary; |catalog|::MAX_MACHINES];
+    mutable local_params: [|scalar_body|::ScalarValue; |canonical_publish|::CANONICAL_MAX_PARAMS];
+    mutable local_ops: [|scalar_body|::ScalarOperation; |canonical_publish|::CANONICAL_MAX_OPS];
+    mutable local_args: [u64; |canonical_publish|::CANONICAL_MAX_ARGS];
     mutable local_blocks: [|scalar_body|::ScalarBlock; |scalar_body|::MAX_BLOCKS];
     mutable local_bparams: [|scalar_body|::ScalarValue; |scalar_body|::MAX_BLOCK_PARAMS];
     mutable local_lits: [u8; |scalar_body|::MAX_BYTE_LITERAL_POOL];
@@ -1535,6 +1920,13 @@ machine verify_scalar_program_bodies_large(
     mutable local_proofs: [[u64; 4]; |scalar_body|::MAX_COLD_PROOFS];
     mutable local_rts: [|scalar_body|::RuntimeIndex; |scalar_body|::MAX_COLD_RUNTIME_INDICES];
     mutable local_rrs: [|inputs|::RecordResult; |scalar_body|::MAX_COLD_RECORD_RESULTS];
+    mutable local_types: [u32; 1024];
+    mutable local_graph_rows: [|scope|::GraphMachine; |catalog|::MAX_MACHINES];
+    mutable local_rl_places: [|retained|::Place; 16384];
+    mutable local_rl_fields: [|retained|::Field; 32768];
+    mutable local_rl_keys: [u64; 65536];
+    mutable local_rl_domains: [|retained|::DomainRow; 4096];
+    mutable local_rl_clauses: [|conditions|::Comparison; 4096];
     verify_scalar_program_bodies_in_slice(
         artifact_bytes,
         policy,
@@ -1553,6 +1945,9 @@ machine verify_scalar_program_bodies_large(
         descriptor_edges,
         native_layouts,
         @mutable local_machines[..],
+        @mutable local_params[..],
+        @mutable local_ops[..],
+        @mutable local_args[..],
         @mutable local_blocks[..],
         @mutable local_bparams[..],
         @mutable local_lits[..],
@@ -1560,6 +1955,14 @@ machine verify_scalar_program_bodies_large(
         @mutable local_proofs[..],
         @mutable local_rts[..],
         @mutable local_rrs[..],
+        goals,
+        @mutable local_types[..],
+        @mutable local_graph_rows[..],
+        @mutable local_rl_places[..],
+        @mutable local_rl_fields[..],
+        @mutable local_rl_keys[..],
+        @mutable local_rl_domains[..],
+        @mutable local_rl_clauses[..],
         workspace,
         module_summary
     )
@@ -1583,6 +1986,9 @@ machine verify_scalar_program_bodies_in_slice(
     descriptor_edges: @[u64],
     native_layouts: @[|layouts|::NativeLayoutRecordRow],
     machines: @mutable [|scalar_inspection|::MachineSummary],
+    scalar_parameters: @mutable [|scalar_body|::ScalarValue],
+    scalar_operations: @mutable [|scalar_body|::ScalarOperation],
+    scalar_arguments: @mutable [u64],
     block_rows: @mutable [|scalar_body|::ScalarBlock],
     block_params: @mutable [|scalar_body|::ScalarValue],
     block_literals: @mutable [u8],
@@ -1590,6 +1996,14 @@ machine verify_scalar_program_bodies_in_slice(
     proof_rows: @mutable [[u64; 4]],
     rt_rows: @mutable [|scalar_body|::RuntimeIndex],
     rr_rows: @mutable [|inputs|::RecordResult],
+    goals: @[|evidence|::GoalLink],
+    types: @mutable [u32],
+    graph_rows: @mutable [|scope|::GraphMachine],
+    rl_places: @mutable [|retained|::Place],
+    rl_fields: @mutable [|retained|::Field],
+    rl_key_segments: @mutable [u64],
+    rl_domains: @mutable [|retained|::DomainRow],
+    rl_clauses: @mutable [|conditions|::Comparison],
     workspace: @mutable VerificationState,
     module_summary: @|module_inspection|::ModuleSummary
 ) -> BodyAudit {
@@ -1628,9 +2042,9 @@ machine verify_scalar_program_bodies_in_slice(
             descriptor_edges,
             native_layouts,
             machines,
-            @mutable workspace.scalar_parameters[..],
-            @mutable workspace.scalar_operations[..],
-            @mutable workspace.scalar_arguments[..],
+            scalar_parameters,
+            scalar_operations,
+            scalar_arguments,
             block_rows,
             block_params,
             block_literals,
@@ -1640,15 +2054,29 @@ machine verify_scalar_program_bodies_in_slice(
             rr_rows,
             native_admission,
             @ids[..],
-            @mutable workspace.inspection
+            @mutable workspace.inspection,
+            goals,
+            types,
+            graph_rows,
+            rl_places,
+            rl_fields,
+            rl_key_segments,
+            rl_domains,
+            rl_clauses
         ) {
         |scalar_inspection|::InspectionStatus::Program ->
             audit_all_machines(
                 @workspace.inspection.summary,
+                @rl_places[..],
+                @rl_fields[..],
+                @rl_key_segments[..],
+                @rl_domains[..],
+                @rl_clauses[..],
                 @machines[..],
                 @block_rows[..],
-                @workspace.scalar_operations[..],
+                @scalar_operations[..],
                 @workspace.inspection.graph,
+                @graph_rows[..],
                 @mutable workspace.inspection.row_scratch,
                 native_admission
             ),
@@ -1690,7 +2118,7 @@ machine operation_is_admitted(
 // that order. Check the decoded rows against the graph before searching it,
 // leaving every parameter, operation and call argument intact for emission.
 machine ordered_machine_rows(
-    graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     machines: @[|scalar_inspection|::MachineSummary],
     index: u64
 ) -> bool8
@@ -1698,14 +2126,15 @@ machine ordered_machine_rows(
     terminates by machines.length - index {
     transition {
         index == machines.length -> true,
-        index >= graph.rows.length || graph.rows[index].decl.machine != machines[index].id -> false,
+        index >= graph_rows.length || graph_rows[index].decl.machine != machines[index].id -> false,
         index != 0 && machines[index - 1u64].id >= machines[index].id -> false,
-        _ -> ordered_machine_rows(graph, machines, index + 1u64)
+        _ -> ordered_machine_rows(graph_rows, machines, index + 1u64)
     }
 }
 
 machine audit_machine_operations(
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     machine_id: u64,
     operations: @[|scalar_body|::ScalarOperation],
     first_operation: u64,
@@ -1731,7 +2160,7 @@ machine audit_machine_operations(
                                 reason: |refusals|::VerifyRefusal::MachineOperationIllegal { machine_id: machine_id, operation_kind: operation.kind }
                             },
                         false -> {
-                            transition |scalar_body|::direct_call(operation.kind) && |scope|::machine_index(graph, operation.callee) == graph.count {
+                            transition |scalar_body|::direct_call(operation.kind) && |scope|::machine_index(graph, graph_rows, operation.callee) == graph.count {
                                 true ->
                                     |refusals|::AspectVerifyOutcome::Refused {
                                         reason: |refusals|::VerifyRefusal::DirectCallTargetMissing { machine_id: machine_id, callee_id: operation.callee }
@@ -1739,6 +2168,7 @@ machine audit_machine_operations(
                                 false ->
                                     audit_machine_operations(
                                         graph,
+                                        graph_rows,
                                         machine_id,
                                         operations,
                                         first_operation,
@@ -1846,29 +2276,60 @@ machine audit_machine_cfg(
 
 machine audit_all_machines(
     program: @|scalar_inspection|::ScalarProgram,
+    rl_places: @[|retained|::Place],
+    rl_fields: @[|retained|::Field],
+    rl_key_segments: @[u64],
+    rl_domains: @[|retained|::DomainRow],
+    rl_clauses: @[|conditions|::Comparison],
     machines: @[|scalar_inspection|::MachineSummary],
     block_rows: @[|scalar_body|::ScalarBlock],
     operations: @[|scalar_body|::ScalarOperation],
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     machine_row: @mutable |scalar_inspection|::LoadedMachine,
     native_admission: bool8
 ) -> BodyAudit {
-    transition program.count > |catalog|::MAX_MACHINES || program.count > machines.length || program.count > graph.rows.length {
+    transition program.count > machines.length || program.count > graph_rows.length {
         true -> BodyAudit::Refused { reason: |refusals|::VerifyRefusal::ScalarClosureUnsupported },
         false -> {
             let count: u64 = program.count;
-            transition graph.count != count || !ordered_machine_rows(graph, @machines[..count], 0u64) {
+            transition graph.count != count || !ordered_machine_rows(graph_rows, @machines[..count], 0u64) {
                 true -> BodyAudit::Refused { reason: |refusals|::VerifyRefusal::MachineProvenanceInvalid },
-                false -> audit_machine_step(program, machines, block_rows, graph, count, 0u64, operations, 0u64, 0u64, native_admission, machine_row)
+                false ->
+                    audit_machine_step(
+                        program,
+                        rl_places,
+                        rl_fields,
+                        rl_key_segments,
+                        rl_domains,
+                        rl_clauses,
+                        machines,
+                        block_rows,
+                        graph,
+                        graph_rows,
+                        count,
+                        0u64,
+                        operations,
+                        0u64,
+                        0u64,
+                        native_admission,
+                        machine_row
+                    )
             }
         }
     }
 
     machine audit_machine_step(
         program: @|scalar_inspection|::ScalarProgram,
+        rl_places: @[|retained|::Place],
+        rl_fields: @[|retained|::Field],
+        rl_key_segments: @[u64],
+        rl_domains: @[|retained|::DomainRow],
+        rl_clauses: @[|conditions|::Comparison],
         machines: @[|scalar_inspection|::MachineSummary],
         block_rows: @[|scalar_body|::ScalarBlock],
         graph: @|scope|::ScalarGraph,
+        graph_rows: @[|scope|::GraphMachine],
         machine_count: u64,
         machine_index: u64,
         operations: @[|scalar_body|::ScalarOperation],
@@ -1877,7 +2338,6 @@ machine audit_all_machines(
         native_admission: bool8,
         machine_row: @mutable |scalar_inspection|::LoadedMachine
     ) -> BodyAudit
-        requires machine_count <= |catalog|::MAX_MACHINES
         requires machine_index <= machine_count
         terminates by machine_count - machine_index {
         transition machine_index == machine_count {
@@ -1887,7 +2347,17 @@ machine audit_all_machines(
                     operation_count: total_operations
                 },
             false -> {
-                let loaded: bool8 = |scalar_inspection|::load_machine_into(program, machines, machine_index, machine_row);
+                let loaded: bool8 = |scalar_inspection|::load_machine_into(
+                    program,
+                    rl_places,
+                    rl_fields,
+                    rl_key_segments,
+                    rl_domains,
+                    rl_clauses,
+                    machines,
+                    machine_index,
+                    machine_row
+                );
                 let cfg_status: u32 = match loaded && machine_row.body.ok {
                     true -> audit_machine_cfg(@program.blocks, block_rows, @machine_row.body),
                     false -> |control_graph|::ERR_MISSING_ENTRY
@@ -1899,6 +2369,7 @@ machine audit_all_machines(
                     false -> {
                         let op_audit: |refusals|::AspectVerifyOutcome = audit_machine_operations(
                             graph,
+                            graph_rows,
                             machine_row.id,
                             operations,
                             machine_row.first_operation,
@@ -1918,9 +2389,15 @@ machine audit_all_machines(
                                     false ->
                                         audit_machine_step(
                                             program,
+                                            rl_places,
+                                            rl_fields,
+                                            rl_key_segments,
+                                            rl_domains,
+                                            rl_clauses,
                                             machines,
                                             block_rows,
                                             graph,
+                                            graph_rows,
                                             machine_count,
                                             machine_index + 1u64,
                                             operations,

@@ -4,6 +4,10 @@
 
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
@@ -50,10 +54,6 @@ public data VerifyTestFn = machine(buffers: @mutable VerifyTestBuffers) crashes?
 public machine with_verify_test_buffers<const Test: VerifyTestFn>()
     crashes? Trap {
     mutable buffers: VerifyTestBuffers;
-    require_true(buffers.workspace.inspection.graph.rows.length >= |canonical_publish|::CANONICAL_MAX_MACHINES);
-    require_true(buffers.workspace.scalar_operations.length >= buffers.publish_input.ops.length);
-    require_true(buffers.workspace.scalar_parameters.length >= |canonical_publish|::CANONICAL_MAX_PARAMS);
-    require_true(buffers.workspace.scalar_arguments.length >= buffers.publish_input.args.length);
     Test(@mutable buffers);
 }
 
@@ -567,6 +567,9 @@ public machine test_positive_psiart_v4_modules(
 
     mutable host_ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
     mutable host_machines: [|scalar_inspection|::MachineSummary; 8];
+    mutable host_params: [|scalar_body|::ScalarValue; 32];
+    mutable host_ops: [|scalar_body|::ScalarOperation; 64];
+    mutable host_args: [u64; 128];
     mutable host_blocks: [|scalar_body|::ScalarBlock; 16];
     mutable host_bparams: [|scalar_body|::ScalarValue; 16];
     mutable host_lits: [u8; 64];
@@ -574,11 +577,23 @@ public machine test_positive_psiart_v4_modules(
     mutable host_proofs: [[u64; 4]; 16];
     mutable host_rts: [|scalar_body|::RuntimeIndex; 16];
     mutable host_rrs: [|rec_inputs|::RecordResult; 16];
+    mutable host_decl_scratch: [u8; 4096];
+    mutable host_goals: [|evidence|::GoalLink; 64];
+    mutable host_types: [u32; 64];
+    mutable host_graph_rows: [|scope|::GraphMachine; 16];
+    mutable host_rl_places: [|retained|::Place; 64];
+    mutable host_rl_fields: [|retained|::Field; 64];
+    mutable host_rl_keys: [u64; 256];
+    mutable host_rl_domains: [|retained|::DomainRow; 64];
+    mutable host_rl_clauses: [|conditions|::Comparison; 64];
     let host_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_machines(
         @buffers.artifact_bytes[0u64..arith_len],
         @host_policy,
         @mutable host_ids[..],
         @mutable host_machines[..],
+        @mutable host_params[..],
+        @mutable host_ops[..],
+        @mutable host_args[..],
         @mutable host_blocks[..],
         @mutable host_bparams[..],
         @mutable host_lits[..],
@@ -586,6 +601,15 @@ public machine test_positive_psiart_v4_modules(
         @mutable host_proofs[..],
         @mutable host_rts[..],
         @mutable host_rrs[..],
+        @mutable host_decl_scratch[..],
+        @mutable host_goals[..],
+        @mutable host_types[..],
+        @mutable host_graph_rows[..],
+        @mutable host_rl_places[..],
+        @mutable host_rl_fields[..],
+        @mutable host_rl_keys[..],
+        @mutable host_rl_domains[..],
+        @mutable host_rl_clauses[..],
         @mutable buffers.workspace
     );
     require_true(
@@ -602,17 +626,21 @@ public machine test_positive_psiart_v4_modules(
     );
 
     // The successful audit leaves the same closed body available to execution.
-    require_true(buffers.workspace.inspection.summary.count == 1 && host_machines[0].body.operation_count == 3 && buffers.workspace.scalar_operations[2].kind == |scalar_body|::WRAPPING_INTEGER_ADD);
+    require_true(buffers.workspace.inspection.summary.count == 1 && host_machines[0].body.operation_count == 3 && host_ops[2].kind == |scalar_body|::WRAPPING_INTEGER_ADD);
 
     // The interpreter verifies the same catalogue and manifest with its own
     // identity storage. It does not ask the native backend to lower bodies.
     mutable catalog_policy: |verify|::PsiVerifyPolicy = host_policy;
     catalog_policy.bodies = |verify|::BodyInspection::Catalog;
     mutable catalog_ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
+    mutable catalog_decl_scratch: [u8; 4096];
+    mutable catalog_goals: [|evidence|::GoalLink; 64];
     let catalog: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_slots(
         @buffers.artifact_bytes[..arith_len],
         @catalog_policy,
         @mutable catalog_ids[..],
+        @mutable catalog_decl_scratch[..],
+        @mutable catalog_goals[..],
         @mutable buffers.workspace
     );
     require_true(
@@ -1696,6 +1724,9 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
     let policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
     mutable cfg_ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
     mutable cfg_machines: [|scalar_inspection|::MachineSummary; 8];
+    mutable cfg_params: [|scalar_body|::ScalarValue; 32];
+    mutable cfg_ops: [|scalar_body|::ScalarOperation; 64];
+    mutable cfg_args: [u64; 128];
     mutable cfg_blocks: [|scalar_body|::ScalarBlock; 128];
     mutable cfg_bparams: [|scalar_body|::ScalarValue; 16];
     mutable cfg_lits: [u8; 64];
@@ -1703,11 +1734,23 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
     mutable cfg_proofs: [[u64; 4]; 16];
     mutable cfg_rts: [|scalar_body|::RuntimeIndex; 16];
     mutable cfg_rrs: [|rec_inputs|::RecordResult; 16];
+    mutable cfg_decl_scratch: [u8; 4096];
+    mutable cfg_goals: [|evidence|::GoalLink; 64];
+    mutable cfg_types: [u32; 64];
+    mutable cfg_graph_rows: [|scope|::GraphMachine; 16];
+    mutable cfg_rl_places: [|retained|::Place; 64];
+    mutable cfg_rl_fields: [|retained|::Field; 64];
+    mutable cfg_rl_keys: [u64; 256];
+    mutable cfg_rl_domains: [|retained|::DomainRow; 64];
+    mutable cfg_rl_clauses: [|conditions|::Comparison; 64];
     let verified: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_machines(
         @buffers.artifact_bytes[..byte_length],
         @policy,
         @mutable cfg_ids[..],
         @mutable cfg_machines[..],
+        @mutable cfg_params[..],
+        @mutable cfg_ops[..],
+        @mutable cfg_args[..],
         @mutable cfg_blocks[..],
         @mutable cfg_bparams[..],
         @mutable cfg_lits[..],
@@ -1715,6 +1758,15 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
         @mutable cfg_proofs[..],
         @mutable cfg_rts[..],
         @mutable cfg_rrs[..],
+        @mutable cfg_decl_scratch[..],
+        @mutable cfg_goals[..],
+        @mutable cfg_types[..],
+        @mutable cfg_graph_rows[..],
+        @mutable cfg_rl_places[..],
+        @mutable cfg_rl_fields[..],
+        @mutable cfg_rl_keys[..],
+        @mutable cfg_rl_domains[..],
+        @mutable cfg_rl_clauses[..],
         @mutable buffers.workspace
     );
     require_true(
@@ -1725,7 +1777,16 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
         }
     );
 
-    let loaded: |scalar_inspection|::LoadedMachine = |scalar_inspection|::load_machine(@buffers.workspace.inspection.summary, @cfg_machines[..], 0);
+    let loaded: |scalar_inspection|::LoadedMachine = |scalar_inspection|::load_machine(
+        @buffers.workspace.inspection.summary,
+        @cfg_rl_places[..],
+        @cfg_rl_fields[..],
+        @cfg_rl_keys[..],
+        @cfg_rl_domains[..],
+        @cfg_rl_clauses[..],
+        @cfg_machines[..],
+        0
+    );
     mutable body: |scalar_body|::ScalarBodyResult = loaded.body;
     mutable audit_blocks: |scalar_body|::ScalarBlocks;
     audit_blocks.count = buffers.publish_input.blocks.count;

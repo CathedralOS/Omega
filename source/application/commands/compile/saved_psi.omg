@@ -6,6 +6,7 @@ use {application_source_to_native}/application_image.omg as executable;
 use {cli_options}/compile.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/stderr.omg as err;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine check(
     bytes: @[u8],
@@ -13,7 +14,7 @@ public machine check(
     options: |compile|::PsiInput,
     workspace: @mutable |executable|::Workspace
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError + |vm|::OsPageMemory {
     match |executable|::inspect_saved_with_slots(bytes, options.identity, ids, workspace) {
         |executable|::SavedInspection::Malformed { reason } -> {
             |err|::ErrorConsole::write("error: ");

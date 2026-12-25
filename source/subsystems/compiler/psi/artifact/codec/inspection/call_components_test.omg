@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 // Publish whole call chains, then read them back through scalar inspection.
 // Chains too long for the interpreter's default work limit are checked in
 // tests/compiler/program_size.
@@ -173,6 +174,15 @@ public machine check_groups(
     mutable rt_rows: [|scalar|::RuntimeIndex; 16];
     mutable rr_rows: [|inputs|::RecordResult; 16];
     mutable scratch: |inspection|::InspectionWorkspace;
+    mutable decl_scratch: [u8; 4096];
+    mutable goals: [|evidence|::GoalLink; 64];
+    mutable types: [u32; 64];
+    mutable graph_rows: [|scope|::GraphMachine; 16];
+    mutable rl_places: [|retained|::Place; 64];
+    mutable rl_fields: [|retained|::Field; 128];
+    mutable rl_key_segments: [u64; 256];
+    mutable rl_domains: [|retained|::DomainRow; 32];
+    mutable rl_clauses: [|conditions|::Comparison; 32];
     let inspected: |inspection|::InspectionStatus = |inspection|::inspect_program(
         @bufs.artifact[..published.written],
         |closed|::default_load_limits(),
@@ -190,7 +200,16 @@ public machine check_groups(
         @mutable rr_rows[..],
         false,
         @mutable ids[..],
-        @mutable scratch
+        @mutable scratch,
+        @mutable decl_scratch[..],
+        @mutable goals[..],
+        @mutable types[..],
+        @mutable graph_rows[..],
+        @mutable rl_places[..],
+        @mutable rl_fields[..],
+        @mutable rl_key_segments[..],
+        @mutable rl_domains[..],
+        @mutable rl_clauses[..]
     );
     match inspected {
         |inspection|::InspectionStatus::Program -> {
@@ -273,6 +292,11 @@ public machine test_retained_layouts_keep_machine_local_indices(
     satisfies CallComponentTests::run
     crashes? Trap {
     mutable tables: |retained|::Tables;
+    mutable rl_places: [|retained|::Place; 64];
+    mutable rl_fields: [|retained|::Field; 128];
+    mutable rl_key_segments: [u64; 256];
+    mutable rl_domains: [|retained|::DomainRow; 32];
+    mutable rl_clauses: [|conditions|::Comparison; 32];
     mutable first: |retained|::Span;
     mutable second: |retained|::Span;
     mutable clauses: |retained|::Clauses;
@@ -292,29 +316,45 @@ public machine test_retained_layouts_keep_machine_local_indices(
     layout.domains.rows[0].prefix = 7;
     predicates.count = 1;
     predicates.rows[0].relation = 2;
-    check(|retained|::retain(@mutable tables, @layout, @mutable first));
-    check(|retained|::retain_clauses(@mutable tables, @predicates, @mutable clauses));
+    check(|retained|::retain(
+        @mutable tables,
+        @mutable rl_places[..],
+        @mutable rl_fields[..],
+        @mutable rl_key_segments[..],
+        @mutable rl_domains[..],
+        @layout,
+        @mutable first
+    ));
+    check(|retained|::retain_clauses(@mutable tables, @mutable rl_clauses[..], @predicates, @mutable clauses));
     layout.field_keys[0].element = 4;
     layout.frame_required[1] = false;
     layout.domains.count = 0;
-    check(|retained|::retain(@mutable tables, @layout, @mutable second));
+    check(|retained|::retain(
+        @mutable tables,
+        @mutable rl_places[..],
+        @mutable rl_fields[..],
+        @mutable rl_key_segments[..],
+        @mutable rl_domains[..],
+        @layout,
+        @mutable second
+    ));
     check(second.first_place == 2 && second.first_field == 1 && second.first_domain == 1);
     mutable restored: |scalar|::FieldLayout;
-    check(|retained|::restore(@tables, @first, @mutable restored));
+    check(|retained|::restore(@tables, @rl_places[..], @rl_fields[..], @rl_key_segments[..], @rl_domains[..], @first, @mutable restored));
     check(restored.first[1] == 1 && restored.frame_required[1] && restored.byte_views.words[0] == 2);
     check(restored.array_elements[1].width == 8 && restored.fields[0].width == 16);
     check(restored.field_keys[0].element == 3 && restored.element_sources[0] == 2);
     check(restored.domains.count == 1 && restored.domains.rows[0].prefix == 7);
-    check(|retained|::restore(@tables, @second, @mutable restored));
+    check(|retained|::restore(@tables, @rl_places[..], @rl_fields[..], @rl_key_segments[..], @rl_domains[..], @second, @mutable restored));
     check(!restored.frame_required[1] && restored.field_keys[0].element == 4 && restored.domains.count == 0);
     predicates.rows[0].relation = 0;
-    check(|retained|::restore_clauses(@tables, clauses, @mutable predicates));
+    check(|retained|::restore_clauses(@tables, @rl_clauses[..], clauses, @mutable predicates));
     check(predicates.count == 1 && predicates.rows[0].relation == 2);
     tables.field_count = 1;
-    check(!|retained|::restore(@tables, @second, @mutable restored));
+    check(!|retained|::restore(@tables, @rl_places[..], @rl_fields[..], @rl_key_segments[..], @rl_domains[..], @second, @mutable restored));
     |retained|::reset(@mutable tables);
-    check(!|retained|::restore(@tables, @first, @mutable restored));
-    check(!|retained|::restore_clauses(@tables, clauses, @mutable predicates));
+    check(!|retained|::restore(@tables, @rl_places[..], @rl_fields[..], @rl_key_segments[..], @rl_domains[..], @first, @mutable restored));
+    check(!|retained|::restore_clauses(@tables, @rl_clauses[..], clauses, @mutable predicates));
 }
 
 // Packed key segments, compact spans, and fail-closed overflow checks must
@@ -326,6 +366,10 @@ public machine test_retained_layouts_packed_keys_and_overflow_twins(
     satisfies CallComponentTests::run
     crashes? Trap {
     mutable tables: |retained|::Tables;
+    mutable rl_places: [|retained|::Place; 64];
+    mutable rl_fields: [|retained|::Field; 128];
+    mutable rl_key_segments: [u64; 64];
+    mutable rl_domains: [|retained|::DomainRow; 32];
     mutable saved: |retained|::Span;
     mutable overflow_span: |retained|::Span;
     mutable layout: |scalar|::FieldLayout;
@@ -347,10 +391,18 @@ public machine test_retained_layouts_packed_keys_and_overflow_twins(
     layout.domains.rows[0].zero_case = 99u64;
     layout.domains.rows[0].clauses.start = 7u64;
     layout.domains.rows[0].clauses.end = 9u64;
-    check(|retained|::retain(@mutable tables, @layout, @mutable saved));
+    check(|retained|::retain(
+        @mutable tables,
+        @mutable rl_places[..],
+        @mutable rl_fields[..],
+        @mutable rl_key_segments[..],
+        @mutable rl_domains[..],
+        @layout,
+        @mutable saved
+    ));
     check(tables.key_segment_count == 3u64);
     restored.field_keys[0].ids[3] = 777u64;
-    check(|retained|::restore(@tables, @saved, @mutable restored));
+    check(|retained|::restore(@tables, @rl_places[..], @rl_fields[..], @rl_key_segments[..], @rl_domains[..], @saved, @mutable restored));
     check(restored.place_requirements[0].start == 12u64 && restored.place_requirements[0].end == 15u64);
     check(restored.field_keys[0].element == 5u64 && restored.field_keys[0].depth == 3u64);
     check(restored.field_keys[0].ids[0] == 11u64 && restored.field_keys[0].ids[1] == 22u64 && restored.field_keys[0].ids[2] == 33u64);
@@ -360,25 +412,57 @@ public machine test_retained_layouts_packed_keys_and_overflow_twins(
 
     // Negative twin 1: key depth > PL_MAX_SEGMENTS must fail closed transactionally.
     layout.field_keys[0].depth = 17u64;
-    check(!|retained|::retain(@mutable tables, @layout, @mutable overflow_span));
+    check(!|retained|::retain(
+        @mutable tables,
+        @mutable rl_places[..],
+        @mutable rl_fields[..],
+        @mutable rl_key_segments[..],
+        @mutable rl_domains[..],
+        @layout,
+        @mutable overflow_span
+    ));
     check(tables.place_count == 1u64 && tables.field_count == 1u64 && tables.key_segment_count == 3u64 && tables.domain_count == 1u64);
 
     // Negative twin 2: key_segment_count exhaustion must fail closed transactionally.
     layout.field_keys[0].depth = 3u64;
-    tables.key_segment_count = |retained|::RETAINED_KEY_SEGMENT_LIMIT - 2u64;
-    check(!|retained|::retain(@mutable tables, @layout, @mutable overflow_span));
+    tables.key_segment_count = rl_key_segments.length - 2u64;
+    check(!|retained|::retain(
+        @mutable tables,
+        @mutable rl_places[..],
+        @mutable rl_fields[..],
+        @mutable rl_key_segments[..],
+        @mutable rl_domains[..],
+        @layout,
+        @mutable overflow_span
+    ));
     check(tables.place_count == 1u64 && tables.field_count == 1u64 && tables.domain_count == 1u64);
     tables.key_segment_count = 3u64;
 
     // Negative twin 3: out-of-range requirement span fails closed transactionally.
     layout.place_requirements[0].start = 4294967296u64;
-    check(!|retained|::retain(@mutable tables, @layout, @mutable overflow_span));
+    check(!|retained|::retain(
+        @mutable tables,
+        @mutable rl_places[..],
+        @mutable rl_fields[..],
+        @mutable rl_key_segments[..],
+        @mutable rl_domains[..],
+        @layout,
+        @mutable overflow_span
+    ));
     check(tables.place_count == 1u64 && tables.field_count == 1u64 && tables.key_segment_count == 3u64 && tables.domain_count == 1u64);
     layout.place_requirements[0].start = 12u64;
 
     // Negative twin 4: out-of-range domain field index fails closed transactionally.
     layout.domains.rows[0].first = 65536u64;
-    check(!|retained|::retain(@mutable tables, @layout, @mutable overflow_span));
+    check(!|retained|::retain(
+        @mutable tables,
+        @mutable rl_places[..],
+        @mutable rl_fields[..],
+        @mutable rl_key_segments[..],
+        @mutable rl_domains[..],
+        @layout,
+        @mutable overflow_span
+    ));
     check(tables.place_count == 1u64 && tables.field_count == 1u64 && tables.key_segment_count == 3u64 && tables.domain_count == 1u64);
 }
 
@@ -405,6 +489,7 @@ public machine test_full_tables_are_distinct_from_malformed_rows(
 // definition: a call is recursive when its callee can reach the caller.
 data SmallGraph {
     graph: |scope|::ScalarGraph;
+    graph_rows: [|scope|::GraphMachine; 6];
     summary: |inspection|::ScalarProgram;
     machines: [|inspection|::MachineSummary; 6];
     operations: [|scalar|::ScalarOperation; 12];
@@ -443,6 +528,7 @@ public machine test_components_match_reachability_on_mixed_graphs(
                     @mutable visits[..],
                     @mutable open[..],
                     @small.graph,
+                    @small.graph_rows[..],
                     @small.machines[..],
                     @heads[..],
                     @small.operations[..]
@@ -468,7 +554,7 @@ public machine test_components_match_reachability_on_mixed_graphs(
                 let next: u64 = seed *% 6364136223846793005u64 +% 1442695040888963407u64;
                 let pick: u64 = (next >> 33) % 9;
                 let caller: u64 = slot / 2;
-                small.graph.rows[caller].decl.
+                small.graph_rows[caller].decl.
 
                 machine = caller + 1;
 

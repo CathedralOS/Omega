@@ -823,6 +823,7 @@ machine check_supplied_index(
     expected: [u8; 32],
     workspace: @mutable |application|::Workspace
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let slots: u64 = |records|::identity_slots(bytes, |closed|::default_load_limits());
     mutable supplied: [|prefix|::IdentitySlot; 16385];

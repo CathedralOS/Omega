@@ -1,8 +1,11 @@
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_wire}/codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use {psi_artifact_codec}/inspection/retained_layouts.omg as retained;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_block_wire}/block_wire.omg;
-use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as rec_inputs;
@@ -10,7 +13,6 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use canonical_native_pipeline.omg as driver;
 use psiart_to_canonical_native.omg as psiart_bridge;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 
 public data TrappingIntegerTestBufs {
     publish_input: |canonical_publish|::CanonicalPublishInput;
@@ -188,102 +190,80 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
     require_ok(length > 0 && length <= 16384);
     let bytes: @[u8] = @bufs.psiart_bytes[..length];
     mutable machines: [|scalar_inspection|::MachineSummary; 4];
-    match |dyn|::allocate::<|scalar_body|::ScalarValue>(|canonical_publish|::CANONICAL_MAX_PARAMS) {
-        |dyn|::CreateOutcome::Failed -> {
-            crash Trap;
-        },
-        |dyn|::CreateOutcome::Ok { buffer as p_raw } ->
-            match |dyn|::resize_zeroed::<|scalar_body|::ScalarValue>(move p_raw, |canonical_publish|::CANONICAL_MAX_PARAMS) {
-                |dyn|::GrowOutcome::Failed { buffer as p_kept } -> {
-                    |dyn|::release::<|scalar_body|::ScalarValue>(move p_kept);
-                    crash Trap;
-                },
-                |dyn|::GrowOutcome::Ok { buffer as p_ready } ->
-                    match |dyn|::allocate::<|scalar_body|::ScalarOperation>(|canonical_publish|::CANONICAL_MAX_OPS) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|scalar_body|::ScalarValue>(move p_ready);
-                            crash Trap;
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as o_raw } ->
-                            match |dyn|::resize_zeroed::<|scalar_body|::ScalarOperation>(move o_raw, |canonical_publish|::CANONICAL_MAX_OPS) {
-                                |dyn|::GrowOutcome::Failed { buffer as o_kept } -> {
-                                    |dyn|::release::<|scalar_body|::ScalarValue>(move p_ready);
-                                    |dyn|::release::<|scalar_body|::ScalarOperation>(move o_kept);
-                                    crash Trap;
-                                },
-                                |dyn|::GrowOutcome::Ok { buffer as o_ready } ->
-                                    match |dyn|::allocate::<u64>(|abstract_ir|::BACKEND_MAX_ARGS) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release::<|scalar_body|::ScalarValue>(move p_ready);
-                                            |dyn|::release::<|scalar_body|::ScalarOperation>(move o_ready);
-                                            crash Trap;
-                                        },
-                                        |dyn|::CreateOutcome::Ok { buffer as a_raw } ->
-                                            match |dyn|::resize_zeroed::<u64>(move a_raw, |abstract_ir|::BACKEND_MAX_ARGS) {
-                                                |dyn|::GrowOutcome::Failed { buffer as a_kept } -> {
-                                                    |dyn|::release::<|scalar_body|::ScalarValue>(move p_ready);
-                                                    |dyn|::release::<|scalar_body|::ScalarOperation>(move o_ready);
-                                                    |dyn|::release::<u64>(move a_kept);
-                                                    crash Trap;
-                                                },
-                                                |dyn|::GrowOutcome::Ok { buffer as a_ready } -> {
-                                                    mutable params_buf: |dyn|::DynamicBuffer<|scalar_body|::ScalarValue> = move p_ready;
-                                                    mutable ops_buf: |dyn|::DynamicBuffer<|scalar_body|::ScalarOperation> = move o_ready;
-                                                    mutable args_buf: |dyn|::DynamicBuffer<u64> = move a_ready;
-                                                    require_ok(
-                                                        match |scalar_inspection|::read_program(
-                                                                bytes,
-                                                                |closed_module|::default_load_limits(),
-                                                                "linux_x86_64",
-                                                                @mutable machines[..],
-                                                                |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable params_buf),
-                                                                |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable ops_buf),
-                                                                |dyn|::as_mut_slice::<u64>(@mutable args_buf)
-                                                            ) {
-                                                            |scalar_inspection|::Inspection::UnsupportedShape -> true,
-                                                            _ -> false
-                                                        }
-                                                    );
-                                                    mutable block_rows: [|scalar_body|::ScalarBlock; 32];
-                                                    mutable block_params: [|scalar_body|::ScalarValue; 32];
-                                                    mutable block_literals: [u8; 64];
-                                                    mutable record_rows: [|rec_inputs|::Input; 32];
-                                                    mutable proof_rows: [[u64; 4]; 16];
-                                                    mutable rt_rows: [|scalar_body|::RuntimeIndex; 16];
-                                                    mutable rr_rows: [|rec_inputs|::RecordResult; 16];
-                                                    let inspected_status: |scalar_inspection|::InspectionStatus = |scalar_inspection|::inspect_program(
-                                                        bytes,
-                                                        |closed_module|::default_load_limits(),
-                                                        "linux_x86_64",
-                                                        @mutable machines[..],
-                                                        |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable params_buf),
-                                                        |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable ops_buf),
-                                                        |dyn|::as_mut_slice::<u64>(@mutable args_buf),
-                                                        @mutable block_rows[..],
-                                                        @mutable block_params[..],
-                                                        @mutable block_literals[..],
-                                                        @mutable record_rows[..],
-                                                        @mutable proof_rows[..],
-                                                        @mutable rt_rows[..],
-                                                        @mutable rr_rows[..],
-                                                        true,
-                                                        @mutable bufs.ids[..],
-                                                        @mutable bufs.inspection
-                                                    );
-                                                    |dyn|::release::<|scalar_body|::ScalarValue>(move params_buf);
-                                                    |dyn|::release::<|scalar_body|::ScalarOperation>(move ops_buf);
-                                                    |dyn|::release::<u64>(move args_buf);
-                                                    require_ok((inspected_status in |scalar_inspection|::InspectionStatus::Program) == true);
-                                                }
-                                            }
-                                    }
-                            }
-                    }
-            }
-    };
+    mutable decl_scratch: [u8; 4096];
+    mutable goals: [|evidence|::GoalLink; 64];
+    mutable types: [u32; 64];
+    mutable graph_rows: [|scope|::GraphMachine; 16];
+    mutable rl_places: [|retained|::Place; 64];
+    mutable rl_fields: [|retained|::Field; 64];
+    mutable rl_keys: [u64; 256];
+    mutable rl_domains: [|retained|::DomainRow; 64];
+    mutable rl_clauses: [|conditions|::Comparison; 64];
+    mutable params_stack: [|scalar_body|::ScalarValue; 32];
+    mutable ops_stack: [|scalar_body|::ScalarOperation; 32];
+    mutable args_stack: [u64; 64];
+    require_ok(
+        match |scalar_inspection|::read_program(
+                bytes,
+                |closed_module|::default_load_limits(),
+                "linux_x86_64",
+                @mutable machines[..],
+                @mutable params_stack[..],
+                @mutable ops_stack[..],
+                @mutable args_stack[..]
+            ) {
+            |scalar_inspection|::Inspection::UnsupportedShape -> true,
+            _ -> false
+        }
+    );
+    mutable block_rows: [|scalar_body|::ScalarBlock; 32];
+    mutable block_params: [|scalar_body|::ScalarValue; 32];
+    mutable block_literals: [u8; 64];
+    mutable record_rows: [|rec_inputs|::Input; 32];
+    mutable proof_rows: [[u64; 4]; 16];
+    mutable rt_rows: [|scalar_body|::RuntimeIndex; 16];
+    mutable rr_rows: [|rec_inputs|::RecordResult; 16];
+    let inspected_status: |scalar_inspection|::InspectionStatus = |scalar_inspection|::inspect_program(
+        bytes,
+        |closed_module|::default_load_limits(),
+        "linux_x86_64",
+        @mutable machines[..],
+        @mutable params_stack[..],
+        @mutable ops_stack[..],
+        @mutable args_stack[..],
+        @mutable block_rows[..],
+        @mutable block_params[..],
+        @mutable block_literals[..],
+        @mutable record_rows[..],
+        @mutable proof_rows[..],
+        @mutable rt_rows[..],
+        @mutable rr_rows[..],
+        true,
+        @mutable bufs.ids[..],
+        @mutable bufs.inspection,
+        @mutable decl_scratch[..],
+        @mutable goals[..],
+        @mutable types[..],
+        @mutable graph_rows[..],
+        @mutable rl_places[..],
+        @mutable rl_fields[..],
+        @mutable rl_keys[..],
+        @mutable rl_domains[..],
+        @mutable rl_clauses[..]
+    );
+    require_ok((inspected_status in |scalar_inspection|::InspectionStatus::Program) == true);
     require_ok(bufs.inspection.summary.count == 1);
     require_ok(machines[0].body.has_trapping_integer == true);
-    let loaded: |scalar_inspection|::LoadedMachine = |scalar_inspection|::load_machine(@bufs.inspection.summary, @machines[..], 0);
+    let loaded: |scalar_inspection|::LoadedMachine = |scalar_inspection|::load_machine(
+        @bufs.inspection.summary,
+        @rl_places[..],
+        @rl_fields[..],
+        @rl_keys[..],
+        @rl_domains[..],
+        @rl_clauses[..],
+        @machines[..],
+        0
+    );
     require_ok(loaded.body.ok && !|scalar_body|::supports_scalar_output(@loaded.body));
     let result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         bytes,

@@ -59,11 +59,12 @@ public machine find(
     visits: @mutable [Visit],
     open: @mutable [u64],
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     machines: @[|program|::MachineSummary],
     heads: @[u64],
     operations: @[|scalar|::ScalarOperation]
 ) -> bool8 {
-    find_in_slices(visits, open, @mutable components.discovered, @mutable components.open_count, graph, machines, heads, operations)
+    find_in_slices(visits, open, @mutable components.discovered, @mutable components.open_count, graph, graph_rows, machines, heads, operations)
 }
 
 public machine find_in_slices(
@@ -72,6 +73,7 @@ public machine find_in_slices(
     discovered: @mutable u64,
     open_count: @mutable u64,
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     machines: @[|program|::MachineSummary],
     heads: @[u64],
     operations: @[|scalar|::ScalarOperation]
@@ -80,7 +82,7 @@ public machine find_in_slices(
     let steps: u64 = heads.length +| operations.length +| graph.count +| 1;
     transition graph.count > visits.length || graph.count > machines.length {
         true -> false,
-        false -> visit_roots(visits, open, discovered, open_count, graph, machines, heads, operations, steps, 0)
+        false -> visit_roots(visits, open, discovered, open_count, graph, graph_rows, machines, heads, operations, steps, 0)
     }
 }
 
@@ -90,6 +92,7 @@ machine visit_roots(
     discovered: @mutable u64,
     open_count: @mutable u64,
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     machines: @[|program|::MachineSummary],
     heads: @[u64],
     operations: @[|scalar|::ScalarOperation],
@@ -101,10 +104,10 @@ machine visit_roots(
     transition {
         index == graph.count -> true,
         index >= visits.length -> false,
-        visits[index].discovery != 0 -> visit_roots(visits, open, discovered, open_count, graph, machines, heads, operations, steps, index + 1),
-        !discover(visits, open, discovered, open_count, index, 0) || !walk(visits, open, discovered, open_count, graph, machines, heads, operations, index + 1, steps) ->
+        visits[index].discovery != 0 -> visit_roots(visits, open, discovered, open_count, graph, graph_rows, machines, heads, operations, steps, index + 1),
+        !discover(visits, open, discovered, open_count, index, 0) || !walk(visits, open, discovered, open_count, graph, graph_rows, machines, heads, operations, index + 1, steps) ->
             false,
-        _ -> visit_roots(visits, open, discovered, open_count, graph, machines, heads, operations, steps, index + 1)
+        _ -> visit_roots(visits, open, discovered, open_count, graph, graph_rows, machines, heads, operations, steps, index + 1)
     }
 }
 
@@ -136,6 +139,7 @@ machine walk(
     discovered: @mutable u64,
     open_count: @mutable u64,
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     machines: @[|program|::MachineSummary],
     heads: @[u64],
     operations: @[|scalar|::ScalarOperation],
@@ -149,17 +153,17 @@ machine walk(
         steps == 0 || index >= visits.length || index >= machines.length -> false,
         _ -> {
             let row: Visit = visits[index];
-            let edge: Edge = edge_at(graph, @machines[index], heads, operations, row.next_edge);
+            let edge: Edge = edge_at(graph, graph_rows, @machines[index], heads, operations, row.next_edge);
             visits[index].next_edge = row.next_edge +| 1;
             match edge {
                 Edge::Invalid -> false,
-                Edge::Local -> walk(visits, open, discovered, open_count, graph, machines, heads, operations, current, steps - 1),
+                Edge::Local -> walk(visits, open, discovered, open_count, graph, graph_rows, machines, heads, operations, current, steps - 1),
                 Edge::Finished -> {
                     transition row.earliest != row.discovery || close(visits, open, open_count, index) {
                         false -> false,
                         true -> {
                             lower(visits, row.parent -| 1, row.parent != 0, row.earliest);
-                            walk(visits, open, discovered, open_count, graph, machines, heads, operations, row.parent, steps - 1)
+                            walk(visits, open, discovered, open_count, graph, graph_rows, machines, heads, operations, row.parent, steps - 1)
                         }
                     }
                 },
@@ -168,7 +172,7 @@ machine walk(
                         target >= visits.length -> false,
                         visits[target].discovery == 0 -> {
                             transition discover(visits, open, discovered, open_count, target, current) {
-                                true -> walk(visits, open, discovered, open_count, graph, machines, heads, operations, target +| 1, steps - 1),
+                                true -> walk(visits, open, discovered, open_count, graph, graph_rows, machines, heads, operations, target +| 1, steps - 1),
                                 false -> false
                             }
                         },
@@ -181,7 +185,7 @@ machine walk(
                                 },
                                 false -> {}
                             };
-                            walk(visits, open, discovered, open_count, graph, machines, heads, operations, current, steps - 1)
+                            walk(visits, open, discovered, open_count, graph, graph_rows, machines, heads, operations, current, steps - 1)
                         }
                     }
                 }
@@ -208,6 +212,7 @@ machine lower(
 // machine selection alone does not transfer control.
 machine edge_at(
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     caller: @|program|::MachineSummary,
     heads: @[u64],
     operations: @[|scalar|::ScalarOperation],
@@ -223,20 +228,21 @@ machine edge_at(
     transition {
         position < blocks && block >= heads.length -> Edge::Invalid,
         position < blocks && heads[block] == 0 -> Edge::Local,
-        position < blocks -> target_edge(graph, heads[block]),
+        position < blocks -> target_edge(graph, graph_rows, heads[block]),
         ordinal >= caller.body.operation_count -> Edge::Finished,
         operation >= operations.length -> Edge::Invalid,
-        operations[operation].kind == |scalar|::CALL_MACHINE -> target_edge(graph, operations[operation].callee),
+        operations[operation].kind == |scalar|::CALL_MACHINE -> target_edge(graph, graph_rows, operations[operation].callee),
         !|scalar|::direct_call(operations[operation].kind) || !(operations[operation].external in |scalar|::ExternalCall::None) -> Edge::Local,
-        _ -> target_edge(graph, operations[operation].callee)
+        _ -> target_edge(graph, graph_rows, operations[operation].callee)
     }
 }
 
 machine target_edge(
     graph: @|scope|::ScalarGraph,
+    graph_rows: @[|scope|::GraphMachine],
     callee: u64
 ) -> Edge {
-    let index: u64 = |scope|::machine_index(graph, callee);
+    let index: u64 = |scope|::machine_index(graph, graph_rows, callee);
     transition callee == 0 || index >= graph.count {
         true -> Edge::Invalid,
         false -> Edge::Target { index: index }
