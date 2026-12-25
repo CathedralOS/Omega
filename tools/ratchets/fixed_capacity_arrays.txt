@@ -11,8 +11,6 @@
 5 source/application/project_build/entry/product/dependency_reach.omg
 2 source/application/project_build/inputs/build_sources.omg
 5 source/application/project_build/planning/child_selections.omg
-1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol/frame_protocol.omg
-1 source/subsystems/compiler/psi-to-code/targets/wasm/components/component_interface.omg
 2 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/prepare_source_batch.omg
 2 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/resolve_source_batch.omg
 17 source/subsystems/compiler/source-to-psi/driver/source_batch/stages/type_source_batch.omg

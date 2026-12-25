@@ -23,7 +23,6 @@ data Parameter [copy] {
 
 data Signature {
     command: bool8;
-    params: [Parameter; MAX_FLAT_PARAMS];
     count: u64;
     result: Scalar;
 }
@@ -31,7 +30,8 @@ data Signature {
 machine describe(
     surface: |emit|::ComponentExport,
     core: @|emit|::CompiledWasmModule,
-    signature: @mutable Signature
+    signature: @mutable Signature,
+    sig_params: @mutable [Parameter]
 ) -> bool8 {
     signature.command = (surface in |emit|::ComponentExport::Command) == true;
     signature.count = 0;
@@ -39,7 +39,7 @@ machine describe(
     let count: u64 = core.entry_param_count;
     transition {
         signature.command -> count == 0,
-        count > signature.params.length || count > core.entry_parameters.length -> false,
+        count > sig_params.length || count > core.entry_parameters.length -> false,
         _ -> {
             signature.count = count;
             match core.entry_has_result {
@@ -49,7 +49,7 @@ machine describe(
                 false -> {}
             };
             transition !core.entry_has_result || signature.result.primitive != 0 {
-                true -> describe_params(@core.entry_parameters[..count], signature, 0),
+                true -> describe_params(@core.entry_parameters[..count], sig_params, 0),
                 false -> false
             }
         }
@@ -88,19 +88,19 @@ machine scalar(
 
 machine describe_params(
     params: @[u8],
-    signature: @mutable Signature,
+    sig_params: @mutable [Parameter],
     index: u64
 ) -> bool8
     requires index <= params.length
     terminates by params.length - index {
     transition {
         index == params.length -> true,
-        index >= signature.params.length || index >= 100 -> false,
+        index >= sig_params.length || index >= 100 -> false,
         _ -> {
             let ty: Scalar = scalar(params[index]);
             let last: u8 = (48 + index % 10) as u8;
             // Canonical ABI flat signatures have at most sixteen parameters.
-            signature.params[index] = match index < 10 {
+            sig_params[index] = match index < 10 {
                 true -> Parameter { name: [0x70, last, 0], length: 2, scalar: ty },
                 false -> Parameter {
                         name: [0x70, (48 + index / 10) as u8, last],
@@ -110,7 +110,7 @@ machine describe_params(
             };
             transition ty.primitive == 0 {
                 true -> false,
-                false -> describe_params(params, signature, index + 1)
+                false -> describe_params(params, sig_params, index + 1)
             }
         }
     }
@@ -118,6 +118,7 @@ machine describe_params(
 
 machine render(
     signature: @Signature,
+    sig_params: @[Parameter],
     package: @[u8],
     name: @[u8],
     scratch: @mutable [u8],
@@ -134,7 +135,7 @@ machine render(
             let prefix: |leb|::EncodeResult = append(out, header, "  export ");
             let named: |leb|::EncodeResult = append(out, prefix, name);
             let open: |leb|::EncodeResult = append(out, named, ": func(");
-            let args: |leb|::EncodeResult = write_params(signature, 0, out, open);
+            let args: |leb|::EncodeResult = write_params(signature, sig_params, 0, out, open);
             transition signature.result.primitive == 0 {
                 true -> append(out, args, ");\n}\n"),
                 false -> {
@@ -171,17 +172,18 @@ machine write_type(
 
 machine write_params(
     signature: @Signature,
+    sig_params: @[Parameter],
     index: u64,
     out: @mutable [u8],
     cursor: |leb|::EncodeResult
 ) -> |leb|::EncodeResult
-    requires index <= signature.params.length
-    terminates by signature.params.length - index {
+    requires index <= sig_params.length
+    terminates by sig_params.length - index {
     transition {
         cursor.status != |leb|::CODEC_OK || index == signature.count -> cursor,
-        index >= signature.params.length -> |leb|::EncodeResult { status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL, .. },
+        index >= sig_params.length -> |leb|::EncodeResult { status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL, .. },
         _ -> {
-            let parameter: Parameter = signature.params[index];
+            let parameter: Parameter = sig_params[index];
             transition parameter.length <= parameter.name.length {
                 false -> |leb|::EncodeResult { status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL, .. },
                 true -> {
@@ -192,7 +194,7 @@ machine write_params(
                     let named: |leb|::EncodeResult = append(out, sep, @parameter.name[..parameter.length]);
                     let colon: |leb|::EncodeResult = append(out, named, ": ");
                     let end: |leb|::EncodeResult = write_type(out, colon, parameter.scalar);
-                    write_params(signature, index + 1, out, end)
+                    write_params(signature, sig_params, index + 1, out, end)
                 }
             }
         }

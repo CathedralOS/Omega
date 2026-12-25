@@ -216,8 +216,7 @@ public machine scalar_call_layout(
     }
 }
 
-public data ScalarInputs {
-    rows: [|bound_ir|::ScalarInput; |bound_ir|::MAX_PARAMETERS];
+public data ScalarInputs [copy] {
     stack_bytes: u16;
 }
 
@@ -226,6 +225,7 @@ public data ScalarInputs {
 public machine direct_inputs(
     abi: u8,
     bits: @[u16],
+    rows: @mutable [|bound_ir|::ScalarInput],
     inputs: @mutable ScalarInputs
 ) -> bool8 {
     mutable shapes: [|convention|::ValueShape; |bound_ir|::MAX_PARAMETERS];
@@ -236,7 +236,7 @@ public machine direct_inputs(
     mutable stack: [|call_plan|::ByteInterval; |bound_ir|::MAX_PARAMETERS];
     let count: u64 = bits.length;
     transition {
-        count > shapes.length -> false,
+        count > shapes.length || count > rows.length -> false,
         !describe(bits, @mutable shapes[..count], 0) -> false,
         _ -> {
             let plan: |call_plan|::CallPlanSummary = |call_plan|::evaluate_direct_only_call_plan(
@@ -251,7 +251,7 @@ public machine direct_inputs(
                 @mutable stack[..]
             );
             transition plan.error == |call_plan|::PLAN_OK && plan.param_count == count && plan.loc_count == count {
-                true -> project(@locations[..count], inputs, 0, 0),
+                true -> project(@locations[..count], rows, inputs, 0, 0),
                 false -> false
             }
         }
@@ -287,11 +287,12 @@ public machine direct_inputs(
 
     machine project(
         locations: @[|convention|::ValueLocation],
+        rows: @mutable [|bound_ir|::ScalarInput],
         output: @mutable ScalarInputs,
         index: u64,
         extent: u32
     ) -> bool8
-        requires index <= locations.length && locations.length <= |bound_ir|::MAX_PARAMETERS && extent <= 512
+        requires index <= locations.length && locations.length <= rows.length && extent <= 512
         terminates by locations.length - index {
         transition index < locations.length {
             false -> {
@@ -307,7 +308,7 @@ public machine direct_inputs(
                     !stacked && location.kind != |convention|::LOC_REGISTER -> false,
                     bytes == 0 || bytes > 8 || offset > 512 || bytes > 512 - offset -> false,
                     _ -> {
-                        output.rows[index] = |bound_ir|::ScalarInput {
+                        rows[index] = |bound_ir|::ScalarInput {
                             register: match stacked {
                                 true -> |bound_ir|::PHYS_REG_NONE,
                                 false -> location.register.index
@@ -320,7 +321,7 @@ public machine direct_inputs(
                             true -> end,
                             false -> extent
                         };
-                        project(locations, output, index + 1, next)
+                        project(locations, rows, output, index + 1, next)
                     }
                 }
             }
