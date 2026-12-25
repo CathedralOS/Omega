@@ -6,7 +6,7 @@ use judgment.omg as judg;
 use arena.omg as ar;
 use family.omg as fam;
 use pointwise.omg as pw;
-use proving_and_family.omg as pf;
+use proving.omg as pf;
 
 public data ProvingFamilyWorkspace [copy] {
     nodes: [|ar|::LawTermNode; 256];

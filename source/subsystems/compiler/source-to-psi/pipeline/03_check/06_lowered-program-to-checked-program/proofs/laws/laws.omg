@@ -7,7 +7,7 @@
 // - `arena.omg`: kernel term arena primitives, shifted equality, and shift/instantiate/abstract walker.
 // - `family.omg`: indexed-data family induction, integer goal checking, law frames, and arrow binders.
 // - `pointwise.omg`: pointwise theorem lifting, declared statement equivalence, and failure rendering.
-// - `proving_and_family.omg`: family law proving, pointwise lifting, and derivation routines.
+// - `proving.omg`: held projections, quotient lift points, fallbacks, split/mutual induction, and signature law orchestration.
 // - `laws_test.omg`, `proving_and_family_test.omg`: Psi + native verification suites.
 
 use citations.omg;
