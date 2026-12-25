@@ -45,8 +45,8 @@ fn project(
     let sandbox = TemporaryDirectory::create("staged-build-providers", false).unwrap();
     let app = sandbox.path().join("app");
     fs::create_dir(&app).unwrap();
-    let (meter, import_root, registration) = match source {
-        ProviderSource::Local => (app.clone(), "", ""),
+    let (meter, import_root, dependency_import, registration) = match source {
+        ProviderSource::Local => (app.clone(), "", "", ""),
         ProviderSource::Dependency => {
             let meter = sandbox.path().join("meter");
             fs::create_dir(&meter).unwrap();
@@ -58,6 +58,7 @@ fn project(
             (
                 meter,
                 "{meter}/",
+                "use {omega}/build/dependency.omg;\n",
                 r#"let source: DependencyDescription = |dependency|::from_source(Source::Path { location: "../meter" });
     _ = Build::dependency(builder, source);"#,
             )
@@ -78,8 +79,7 @@ fn project(
     fs::write(
         app.join("build.omg"),
         format!(
-            r#"use {{omega}}/build/dependency.omg;
-{provider_files}
+            r#"{dependency_import}{provider_files}
 machine build(builder: @mutable BuildPlan) {{
     {registration}
     builder.product = BuildProduct::InterpretedBuild {{ entry: "configure.omg" }};

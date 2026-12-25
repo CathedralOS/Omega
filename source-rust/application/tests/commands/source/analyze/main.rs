@@ -274,7 +274,12 @@ fn malformed_options_fail_before_compilation() {
 
 #[test]
 fn rejected_source_preserves_the_compiler_diagnostic() {
-    let invalid = "source/invalid/type_mismatch/main.omg";
+    let scratch = TemporaryDirectory::create("analysis-rejected-source", false).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/analyze/source/invalid/type_mismatch/main.omg");
+    let isolated = scratch.path().join("main.omg");
+    fs::copy(fixture, &isolated).unwrap();
+    let invalid = isolated.to_str().unwrap();
     let ordinary = invoke(&["--check", "--target", "linux_x86_64", invalid]);
     let analysis = invoke(&["source", "analyze", "--target", "linux_x86_64", invalid]);
     assert!(!ordinary.status.success());

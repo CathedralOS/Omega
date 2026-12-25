@@ -14,7 +14,6 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // Expected exit: 5.
 // Expected output contains: run: C x2
 
-domain[u8]::Utf8 requires |byte_observation|::valid_utf8(@self [..]);
 domain[u8; 20]::Utf8 requires |byte_observation|::valid_utf8(@self [..]);
 
 data Main {

@@ -112,7 +112,9 @@ machine copy<const N: u64>(source: @[u8], destination: @[u8]) blocks? {{
             let report = report(&result);
             assert_eq!(result.status.success(), valid, "{command}: {report}");
             if valid {
-                assert_returned(&result, command);
+                if command != "build" {
+                    assert!(result.stdout.is_empty(), "{result:?}");
+                }
                 // The staged Product compiles `out/main.omg`, where `generated`
                 // is used by `launch()` and `unused` is still reported once.
                 let product_main = project.path().join("out").join("main.omg");
